@@ -350,22 +350,27 @@ func readSchemaVersion(ctx context.Context, database schemaVersionQuerier) (int6
 }
 
 func parseDirectConfig(rawURL string) (*pgx.ConnConfig, error) {
-	if err := validateDatabaseURL(rawURL); err != nil {
+	rawURL, err := databaseConnectionURL(rawURL)
+	if err != nil {
 		return nil, err
 	}
 	config, err := pgx.ParseConfig(rawURL)
 	if err != nil {
 		return nil, fmt.Errorf("configure PostgreSQL URL: %w", err)
 	}
+	if err := configureDatabaseTLS(&config.Config); err != nil {
+		return nil, err
+	}
 	config.DefaultQueryExecMode = pgx.QueryExecModeExec
 	return config, nil
 }
 
 func (p PoolConfig) pgxConfig() (*pgxpool.Config, error) {
-	if err := validateDatabaseURL(p.URL); err != nil {
+	connectionURL, err := databaseConnectionURL(p.URL)
+	if err != nil {
 		return nil, err
 	}
-	parsed, _ := url.Parse(p.URL) // validated above.
+	parsed, _ := url.Parse(connectionURL) // validated above.
 	parameters := parsed.Query()
 	if !parameters.Has("pool_max_conns") {
 		parameters.Set("pool_max_conns", "8")
@@ -374,6 +379,9 @@ func (p PoolConfig) pgxConfig() (*pgxpool.Config, error) {
 	config, err := pgxpool.ParseConfig(parsed.String())
 	if err != nil {
 		return nil, fmt.Errorf("configure PostgreSQL URL: %w", err)
+	}
+	if err := configureDatabaseTLS(&config.ConnConfig.Config); err != nil {
+		return nil, err
 	}
 	if p.DisablePreparedStatements {
 		config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec

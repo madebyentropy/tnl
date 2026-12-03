@@ -7,6 +7,23 @@ vars:
   HARNESS: 'go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}}'
 
 tasks:
+  local-compose-database:
+    desc: Check the local Compose migration path through a disposable PostgreSQL Unix socket
+    cmds:
+      - |
+        set -eu
+        project="tnl-local-db-check-$(openssl rand -hex 8)"
+        cleanup() {
+          docker compose --project-name "$project" \
+            --file development/local/compose.yaml \
+            --file development/local/database-check.compose.yaml down --volumes --remove-orphans
+        }
+        trap cleanup EXIT
+        docker compose --project-name "$project" \
+          --file development/local/compose.yaml \
+          --file development/local/database-check.compose.yaml \
+          up --build --abort-on-container-exit --exit-code-from migrate migrate
+
   post-quantum:
     desc: Check pinned Node TLS and ML-DSA-65 interoperability with Go and Go/WASM
     cmds:

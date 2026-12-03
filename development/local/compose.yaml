@@ -39,6 +39,7 @@ services:
       - "127.0.0.1:25432:5432"
     volumes:
       - postgres-state:/var/lib/postgresql/data
+      - postgres-socket:/var/run/postgresql
 
   pebble:
     image: ghcr.io/letsencrypt/pebble:2.10.1@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
@@ -65,7 +66,9 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      TNLD_DATABASE_DIRECT_URL: postgresql://tnl:tnl@postgres/${TNL_LOCAL_DATABASE:-tnl}?sslmode=disable
+      TNLD_DATABASE_DIRECT_URL: postgresql://tnl:tnl@localhost/${TNL_LOCAL_DATABASE:-tnl}?host=/var/run/postgresql&sslmode=disable
+    volumes:
+      - postgres-socket:/var/run/postgresql:ro
 
   tnld:
     build:
@@ -108,7 +111,7 @@ services:
       TNLD_RELAY_TLS_PRIVATE_KEY_FILE: /etc/tnl/local.key
       # standalone workerd uses classical WSS; other TLS boundaries stay strict.
       TNLD_ALLOW_CLASSICAL_RELAY_TLS: "true"
-      TNLD_DATABASE_URL: postgresql://tnl:tnl@postgres/${TNL_LOCAL_DATABASE:-tnl}?sslmode=disable
+      TNLD_DATABASE_URL: postgresql://tnl:tnl@localhost/${TNL_LOCAL_DATABASE:-tnl}?host=/var/run/postgresql&sslmode=disable
       TNLD_INGRESS_LISTEN: :443
       TNLD_OIDC_ISSUER: http://localhost:8444
       TNLD_OIDC_CLIENT_ID: tnl-local
@@ -136,6 +139,7 @@ services:
     tmpfs:
       - /tmp:size=16m,mode=1777
     volumes:
+      - postgres-socket:/var/run/postgresql:ro
       - ../../.local/certs/local.crt:/etc/tnl/local.crt:ro
       - ../../.local/certs/local.key:/etc/tnl/local.key:ro
       - ../../.local/certs/local-root.pem:/etc/ssl/certs/tnl-local-root.pem:ro
@@ -154,3 +158,4 @@ networks:
 
 volumes:
   postgres-state:
+  postgres-socket:

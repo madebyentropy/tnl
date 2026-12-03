@@ -473,6 +473,14 @@ jobs:
           docker compose --file development/local/compose.yaml config --format json |
             jq -e '.services.migrate.command == ["migrate"] and ([.services.migrate, .services.tnld] | all(.entrypoint == ["/usr/local/bin/tnld"]))' > /dev/null
 
+      - name: Set up local database check
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: task
+
+      - name: Check local database Unix socket
+        run: task go:test:integration:local-compose-database
+
   github-actions:
     name: GitHub Actions
     runs-on: ubuntu-latest

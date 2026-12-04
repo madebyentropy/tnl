@@ -217,7 +217,11 @@ func TestControlHTTPShutdownWatchReconnectsToAnotherReplica(t *testing.T) {
 			_, err := client.WatchPublisherRuns(t.Context(), runs)
 			requestDone <- err
 		}()
-		<-store.compared
+		select {
+		case <-store.compared:
+		case err := <-requestDone:
+			t.Fatal("watch failed before reaching its store", err)
+		}
 		shutdownDone := make(chan error, 1)
 		start := time.Now()
 		go func() { shutdownDone <- d.shutdown(30 * time.Second) }()
@@ -300,9 +304,18 @@ func newControlShutdownFixture(t *testing.T, private bool, handler http.Handler)
 			_ = client.Close()
 			return nil, net.ErrClosed
 		}
-		return client, nil
+		return controlShutdownConnection{Conn: client, peer: listener.Addr()}, nil
 	}}
 	t.Cleanup(transport.CloseIdleConnections)
 	t.Cleanup(func() { _ = server.Close() })
 	return d, &http.Client{Transport: transport}
 }
+
+// preserve the fixture's loopback endpoint while net.Pipe supplies deterministic
+// in-memory I/O for synctest.
+type controlShutdownConnection struct {
+	net.Conn
+	peer net.Addr
+}
+
+func (c controlShutdownConnection) RemoteAddr() net.Addr { return c.peer }

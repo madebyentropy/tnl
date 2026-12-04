@@ -17,6 +17,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/testutil"
@@ -41,23 +42,26 @@ func TestIntegrationWorkloadHTTPPublicStreamRenewal(t *testing.T) {
 	if f.controlConfig.ControlOutageTolerance != controloutage.DefaultTolerance {
 		t.Fatal("public workload proof must retain the product's default outage allowance")
 	}
-	// the same public transport serves the workload and native publisher APIs.
-	// block it as well as the private role APIs; no control request may succeed
-	// merely because the test forgot a second address.
-	publicTransport := f.publicHTTP.Transport.(*http.Transport)
-	base := publicTransport.Clone()
-	t.Cleanup(base.CloseIdleConnections)
+	// block the workload's public API as well as the private role APIs. compose
+	// above the configured TLS pool so native client cloning retains the fault.
 	var publicBlocked atomic.Bool
 	t.Cleanup(func() { publicBlocked.Store(false) })
-	publicTransport.RegisterProtocol("https", splitACMERoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if publicBlocked.Load() {
-			gate.mu.Lock()
-			gate.refusals["public"]++
-			gate.mu.Unlock()
-			return nil, clientcontrol.ErrUnavailable
-		}
-		return base.RoundTrip(r)
-	}))
+	publicClient, err := httpclient.WithMiddleware(f.publicHTTP, func(base http.RoundTripper) http.RoundTripper {
+		return splitACMERoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if publicBlocked.Load() {
+				gate.mu.Lock()
+				gate.refusals["public"]++
+				gate.mu.Unlock()
+				return nil, clientcontrol.ErrUnavailable
+			}
+			return base.RoundTrip(r)
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(publicClient.CloseIdleConnections)
+	f.publicHTTP = publicClient
 	startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	publicFront := serviceRuntimeListener(t, f.owner)
 	startSplitIngressProxy(t, f.owner, publicFront, f.ingressAddresses[0])

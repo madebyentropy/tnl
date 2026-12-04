@@ -44,7 +44,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := &runtimeHTTPTransport{handler: h, peer: "8.8.8.8:1234"}
-	httpClient := &http.Client{Transport: transport}
+	httpClient := testutil.HTTPClient(t, transport)
 	owner, err := clientcontrol.New(server, httpClient, session.AccessToken)
 	if err != nil {
 		t.Fatal(err)

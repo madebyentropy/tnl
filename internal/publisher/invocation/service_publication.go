@@ -118,10 +118,10 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 	if flags.System && (selected != 1 || flags.Service != "" || flags.ServerURL == "") {
 		return publisherCLIError("system publications require an explicit server, target, and scoped publisher")
 	}
-	if selected == 0 || flags.Service != "" {
-		if err := targetplan.PreflightPrivate(ctx, targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}); err != nil {
-			return err
-		}
+	plan := targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}
+	existing := flags.PublisherIdentityID != "" || flags.PublisherCredentialFile != ""
+	if err := preflightBeforeTargetPolicy(ctx, plan, flags.PublicOptions, existing); err != nil {
+		return err
 	}
 	var registry *installedjobs.Registry
 	if flags.Install {

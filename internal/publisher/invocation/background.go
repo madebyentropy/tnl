@@ -101,7 +101,7 @@ func InstallEnrolled(ctx context.Context, flags BackgroundOptions, selection Enr
 			fixed = config.TargetType(definition) == "address"
 		}
 	}
-	if fixed && protocol.Valid() && selection.EnrollmentKey == "" && selection.PublisherIdentityID == "" && selection.PublisherCredentialFile == "" {
+	if fixed && protocol.Valid() {
 		selected := flags.ServiceOptions
 		if strings.HasPrefix(flags.Target, "https://") && selected.TargetTLS == nil {
 			selected.TargetTLS = new(true)
@@ -114,7 +114,8 @@ func InstallEnrolled(ctx context.Context, flags BackgroundOptions, selection Enr
 		if err := plan.Normalize(); err != nil {
 			return err
 		}
-		if err := targetplan.PreflightPrivate(ctx, plan); err != nil {
+		existing := selection.PublisherIdentityID != "" || selection.PublisherCredentialFile != ""
+		if err := preflightBeforeTargetPolicy(ctx, plan, flags.PublicOptions, existing); err != nil {
 			return err
 		}
 	}

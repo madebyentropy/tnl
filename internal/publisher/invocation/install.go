@@ -84,6 +84,9 @@ func InstallHTTP(ctx context.Context, flags InstallationOptions, presentation se
 	if err := plan.Normalize(); err != nil {
 		return err
 	}
+	if err := preflightBeforeTargetPolicy(ctx, plan, flags.PublicOptions, true); err != nil {
+		return err
+	}
 	server, database, err := resolveServer(ctx, flags.StateDir, flags.ServerURL)
 	if err != nil {
 		return err

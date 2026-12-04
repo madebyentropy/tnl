@@ -55,7 +55,9 @@ func TestBinaryIntegrationManualComposePublisherPublicHTTPAndPostgres(t *testing
 	if err := os.WriteFile(base, []byte(configuration), 0600); err != nil {
 		t.Fatal(err)
 	}
-	projectConfig := "version: 1\ntnl:\n  server: https://control.127.0.0.1.nip.io:8445\n  services:\n    web: {}\n    db: {protocol: postgres}\n  deployments:\n    local:\n      targets:\n        web:\n          name: compose-web\n          address: http://web:3000\n          public: true\n          http: {access: anonymous}\n        db:\n          name: compose-db\n          access: {team: true}\n          address: db:5432\n"
+	// these disposable applications speak plaintext across the Compose network.
+	// that compatibility choice must be explicit; visitor TLS remains strict.
+	projectConfig := "version: 1\ntnl:\n  server: https://control.127.0.0.1.nip.io:8445\n  services:\n    web: {}\n    db: {protocol: postgres}\n  deployments:\n    local:\n      targets:\n        web:\n          name: compose-web\n          address: http://web:3000\n          target_security: {allow_plaintext: true}\n          public: true\n          http: {access: anonymous}\n        db:\n          name: compose-db\n          access: {team: true}\n          address: db:5432\n          target_security: {allow_plaintext: true}\n"
 	if err := os.WriteFile(filepath.Join(root, "tnl.yml"), []byte(projectConfig), 0600); err != nil {
 		t.Fatal(err)
 	}

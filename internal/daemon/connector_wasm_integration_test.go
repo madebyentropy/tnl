@@ -174,6 +174,9 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 			service.TargetTls = &trust
 		} else if name == "mysql" {
 			service.TargetTls = mySQLTrust
+			// the pinned MySQL image has verified classical TLS. this fixture
+			// checks SDK compatibility, not strict post-quantum target support.
+			service.TargetSecurity = &controlv1.TargetSecurity{AllowClassicalTls: true}
 		}
 		configuration.Services[name] = service
 	}

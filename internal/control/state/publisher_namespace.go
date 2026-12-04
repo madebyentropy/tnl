@@ -237,8 +237,12 @@ func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherId
 	if err != nil {
 		return ServiceRecord{}, err
 	}
+	security, err := json.Marshal(s.TargetSecurity)
+	if err != nil {
+		return ServiceRecord{}, err
+	}
 	if _, err = tx.Exec(ctx, `UPDATE control.services SET protocol='http',tls_metadata=$2::jsonb,ephemeral=true,
-		expires_at=$3,require_post_quantum=$4 WHERE id=$1`, id, string(encoded), until, config.VisitorPostQuantumRequired(s.RequirePostQuantum)); err != nil {
+		expires_at=$3,require_post_quantum=$4,target_security=$5::jsonb WHERE id=$1`, id, string(encoded), until, config.VisitorPostQuantumRequired(s.RequirePostQuantum), string(security)); err != nil {
 		return ServiceRecord{}, err
 	}
 	if err = d.saveServiceConfiguration(ctx, tx, id, s); err != nil {

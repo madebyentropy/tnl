@@ -53,7 +53,7 @@ func (a *ProjectRuntime) ServiceConfiguration(ctx context.Context, service publi
 	if err != nil {
 		return publisherapp.Configuration{}, err
 	}
-	plan := targetplan.TargetPlan{Protocol: config.ProtocolName(config.Protocol(definition)), Target: target.Address, Trust: trust}
+	plan := targetplan.TargetPlan{Protocol: config.ProtocolName(config.Protocol(definition)), Target: target.Address, Trust: trust, Security: config.ServiceTargetSecurity(definition)}
 	if err := targetplan.PreflightPrivate(ctx, plan); err != nil {
 		return publisherapp.Configuration{}, err
 	}

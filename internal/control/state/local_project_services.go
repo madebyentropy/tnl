@@ -97,7 +97,7 @@ func (d *Database) updateLocalService(ctx context.Context, tx pgx.Tx, q *control
 	if err != nil {
 		return err
 	}
-	if !serviceMetadataMatches(saved, ServiceMetadata{Protocol: s.Protocol, TLS: trust}) {
+	if !serviceMetadataMatches(saved, ServiceMetadata{Protocol: s.Protocol, TLS: trust, TargetSecurity: s.TargetSecurity}) {
 		if err := closeServiceRuns(ctx, tx, row.ID, now); err != nil {
 			return err
 		}

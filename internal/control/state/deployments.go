@@ -320,6 +320,7 @@ func (d *Database) UpdateDeployment(ctx context.Context, r UpdateDeploymentReque
 		previous := snapshot.Services[name]
 		next := requested.Services[name]
 		previous.Target, previous.TargetTLS, previous.TargetDiscovery = next.Target, next.TargetTLS, nil
+		previous.TargetSecurity = next.TargetSecurity
 		if reflect.DeepEqual(previous, snapshot.Services[name]) {
 			continue
 		}

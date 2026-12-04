@@ -3,6 +3,7 @@
 package serviceaccess
 
 import (
+	"github.com/madebyentropy/tnl/internal/config"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -11,6 +12,7 @@ import (
 func Service(record controlstate.ServiceRecord) controlv1.Service {
 	result := controlv1.Service{Id: record.ID, TeamId: record.TeamID, GuestId: record.GuestID, Name: record.Name,
 		HttpExposePath:             record.HTTPExposePath,
+		TargetSecurity:             TargetSecurity(record.TargetSecurity),
 		HttpRequestBodyIdleTimeout: record.HTTPRequestBodyIdleTimeout,
 		Enabled:                    record.Enabled, CreatedAt: record.CreatedAt, Protocol: controlv1.ServiceProtocol(record.Protocol),
 		PublisherPool: record.PublisherPool, TrustRevision: record.TrustRevision, EndpointRevision: record.EndpointRevision, ServiceRevision: record.ServiceRevision,
@@ -55,6 +57,13 @@ func Service(record controlstate.ServiceRecord) controlv1.Service {
 		}
 	}
 	return result
+}
+
+func TargetSecurity(value config.TargetSecurity) *controlv1.TargetSecurity {
+	if value == (config.TargetSecurity{}) {
+		return nil
+	}
+	return &controlv1.TargetSecurity{AllowPlaintext: value.AllowPlaintext, AllowClassicalTls: value.AllowClassicalTLS}
 }
 
 // Summary preserves service identity and selection fields without publisher-only

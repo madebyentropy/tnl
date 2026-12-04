@@ -172,6 +172,7 @@ export type DeploymentTarget = {
    */
   address: string;
   tls?: DeploymentTargetTls;
+  target_security?: TargetSecurity;
 };
 
 /**
@@ -198,6 +199,7 @@ export type DeploymentTargetStatus = {
    */
   address?: string;
   tls?: DeploymentTargetTls;
+  target_security?: TargetSecurity;
   discovery?: ProjectTargetDiscovery;
 };
 
@@ -217,7 +219,7 @@ export type CreateDeploymentRequest = {
 /**
  * Update Deployment Request
  *
- * Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+ * Replace address, TLS trust, and target encryption exceptions for selected existing services. Omitted services keep their values. Within a submitted target, omit target_security to restore strict encryption. Visitor policies stay unchanged. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
  */
 export type UpdateDeploymentRequest = {
   targets: DeploymentTargets;
@@ -454,6 +456,27 @@ export type PublisherRuntimeStatus = {
  * The application protocol served by the service.
  */
 export type ServiceProtocol = "http" | "tcp" | "mysql" | "postgres" | "kubernetes";
+
+/**
+ * Target Encryption Exceptions
+ *
+ * Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+ *
+ * - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+ * - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+ *
+ * These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+ */
+export type TargetSecurity = {
+  /**
+   * Allow an unencrypted connection to a non-loopback target. Omission uses false. This does not allow classical TLS or change visitor TLS.
+   */
+  allow_plaintext?: boolean;
+  /**
+   * Allow classical key agreement for target TLS while still verifying its certificate and hostname. Omission uses false. This does not allow plaintext or change visitor TLS.
+   */
+  allow_classical_tls?: boolean;
+};
 
 /**
  * Service Endpoint

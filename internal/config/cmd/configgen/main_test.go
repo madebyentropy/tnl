@@ -196,6 +196,16 @@ func TestSchemaHasDisjointTargetsAndNoRetiredPublicFields(t *testing.T) {
 	}
 	for _, variant := range target.OneOf {
 		kind, _ := variant.Properties.Get("type")
+		security, found := variant.Properties.Get("target_security")
+		if !found || security == jsonschema.FalseSchema || security.AdditionalProperties != jsonschema.FalseSchema {
+			t.Fatal("target encryption exceptions must remain explicit and closed for every discovery variant")
+		}
+		for _, field := range []string{"allow_plaintext", "allow_classical_tls"} {
+			property, found := security.Properties.Get(field)
+			if !found || property.Type != "boolean" {
+				t.Fatal("target encryption exceptions lost an independent boolean", field)
+			}
+		}
 		if kind.Const == "compose" && (slices.Contains(variant.Required, "project") || slices.Contains(variant.Required, "file") || !slices.Contains(variant.Required, "service") || !slices.Contains(variant.Required, "port")) {
 			t.Fatalf("Compose target required fields = %v", variant.Required)
 		}

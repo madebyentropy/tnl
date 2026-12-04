@@ -251,6 +251,7 @@ func deploymentBindingSchema() *jsonschema.Schema {
 	properties.Set("ephemeral", &jsonschema.Schema{Type: "boolean", Description: "Remove the service after its publication stops."})
 	properties.Set("require_post_quantum", &jsonschema.Schema{Type: "boolean", Default: config.VisitorPostQuantumRequired(nil), Description: "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS."})
 	properties.Set("traffic", trafficLimitsSchema())
+	properties.Set("target_security", (&jsonschema.Reflector{Anonymous: true, ExpandedStruct: true}).Reflect(config.TargetSecurity{}))
 	httpProperties := jsonschema.NewProperties()
 	httpProperties.Set("routing", &jsonschema.Schema{Type: "string", Enum: []any{"round-robin", "regional"}, Default: "regional",
 		Description: "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."})

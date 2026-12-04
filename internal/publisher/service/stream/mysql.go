@@ -6,14 +6,12 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
 	"encoding/pem"
 	"io"
 	"net"
 
-	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/targettransport"
 )
@@ -83,12 +81,16 @@ func acceptMySQLTLS(client, backend net.Conn, targetTLS bool) (*managedMySQLHand
 	return &managedMySQLHandshake{request: request, scramble: scramble, plugin: plugin}, nil
 }
 
-func connectMySQLTarget(ctx context.Context, client net.Conn, backend net.Conn, handshake *managedMySQLHandshake, verification *tls.Config) (net.Conn, error) {
+func connectMySQLTarget(ctx context.Context, client net.Conn, backend net.Conn, handshake *managedMySQLHandshake, transport targettransport.Transport) (net.Conn, error) {
 	if handshake == nil {
 		return backend, ErrEndpoint
 	}
 	defer clear(handshake.request)
 	defer func() { clear(handshake.scramble) }()
+	if err := transport.CheckPlaintext(backend); err != nil {
+		return backend, err
+	}
+	verification := transport.TLS
 	if verification != nil {
 		_, negotiationDone := observability.PublisherOperation(ctx, "target_negotiation")
 		err := managedMySQLWrite(backend, handshake.request, 1)
@@ -96,7 +98,7 @@ func connectMySQLTarget(ctx context.Context, client net.Conn, backend net.Conn, 
 		if err != nil {
 			return backend, err
 		}
-		secured, err := (targettransport.Transport{Protocol: config.ProtocolMySQL, TLS: verification}).Handshake(ctx, backend)
+		secured, err := transport.Handshake(ctx, backend)
 		if err != nil {
 			return backend, err
 		}
@@ -152,6 +154,12 @@ func connectMySQLTarget(ctx context.Context, client net.Conn, backend net.Conn, 
 		}
 		full := kind == 0x01 && len(packet) == 6 && packet[5] == 0x04
 		fast := kind == 0x01 && len(packet) == 6 && packet[5] == 0x03
+		if full && verification == nil && !transport.Security.AllowPlaintext {
+			// even loopback's plaintext exception does not opt into classical
+			// RSA password exchange. remote targets require verified hybrid TLS.
+			clear(packet)
+			return backend, ErrEndpoint
+		}
 		if err = managedMySQLWrite(client, packet, frontSequence); err != nil {
 			clear(packet)
 			return backend, err

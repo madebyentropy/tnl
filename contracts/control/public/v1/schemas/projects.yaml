@@ -625,6 +625,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/TrafficSelection"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ProjectTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       access:
         $ref: "../openapi.yaml#/components/schemas/ProjectServiceAccess"
       http:

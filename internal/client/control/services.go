@@ -53,7 +53,7 @@ func (c *Client) ReserveServiceAt(ctx context.Context, team, name, key string, p
 
 func (c *Client) createServiceAt(ctx context.Context, team, name, key string, placement *controlv1.ServicePlacement, metadata controlv1.ServiceMetadata, configuration *controlv1.ProjectServiceConfiguration, reserve bool) (controlv1.Service, bool, error) {
 	body := controlv1.CreateServiceRequest{TeamId: team, Name: name, Placement: placement,
-		TargetTls: metadata.TargetTls, PublisherPool: &metadata.PublisherPool, Configuration: configuration}
+		TargetTls: metadata.TargetTls, TargetSecurity: metadata.TargetSecurity, PublisherPool: &metadata.PublisherPool, Configuration: configuration}
 	if reserve {
 		body.Reserve = new(true)
 	}

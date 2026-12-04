@@ -45,52 +45,6 @@ class CreateDeploymentPublisherEnrollmentRequest(BaseModel):
     )
 
 
-class DeploymentTarget(BaseModel):
-    """Deployment Target
-
-    An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    address: Annotated[str, Field(min_length=1, max_length=8192)] = Field(
-        ...,
-        description="Explicit host:port, or an HTTP origin for a declared HTTP service. Does not evaluate local configuration or discover cloud resources.",
-    )
-    tls: DeploymentTargetTls | None = None
-
-
-class DeploymentTargets(RootModel[dict[str, DeploymentTarget]]):
-    """Deployment Targets
-
-    Explicit target addresses and TLS settings, keyed by service name.
-    """
-
-    root: dict[str, DeploymentTarget]
-
-
-class CreateDeploymentRequest(BaseModel):
-    """Create Deployment Request
-
-    A deployment name and targets for existing project service declarations.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    name: Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = Field(
-        ..., description="Project-unique name; local is reserved for client-side selection."
-    )
-    targets: DeploymentTargets
-
-
-class UpdateDeploymentRequest(BaseModel):
-    """Update Deployment Request
-
-    Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    targets: DeploymentTargets
-
-
 class ProjectTargetDiscoveryType(StrEnum):
     """Whether the publisher resolves an EKS cluster or an RDS database."""
 
@@ -127,30 +81,6 @@ class ProjectTargetDiscovery(BaseModel):
     endpoint: ProjectTargetDiscoveryEndpoint | None = Field(
         default=None, description="Select the database writer or reader endpoint."
     )
-
-
-class DeploymentTargetStatusApp(Enum):
-    """The application supplies its bound HTTP listener at publication time."""
-
-    TRUE = True
-
-
-class DeploymentTargetStatus(BaseModel):
-    """Deployment Target Status
-
-    A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-    app: DeploymentTargetStatusApp | None = Field(
-        default=None,
-        description="The application supplies its bound HTTP listener at publication time.",
-    )
-    address: Annotated[str, Field(min_length=1, max_length=8192)] | None = Field(
-        default=None, description="The target hostname or IP address and port."
-    )
-    tls: DeploymentTargetTls | None = None
-    discovery: ProjectTargetDiscovery | None = None
 
 
 class PublisherDeploymentReport(BaseModel):
@@ -376,6 +306,100 @@ class DeploymentPublisherPage(BaseModel):
         default=None,
         description="Pass this value as the cursor for the next page. Omitted when there are no more results.",
     )
+
+
+class TargetSecurity(BaseModel):
+    """Target Encryption Exceptions
+
+    Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+
+    - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+    - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+
+    These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    allow_plaintext: bool | None = Field(
+        default=False,
+        description="Allow an unencrypted connection to a non-loopback target. Omission uses false. This does not allow classical TLS or change visitor TLS.",
+    )
+    allow_classical_tls: bool | None = Field(
+        default=False,
+        description="Allow classical key agreement for target TLS while still verifying its certificate and hostname. Omission uses false. This does not allow plaintext or change visitor TLS.",
+    )
+
+
+class DeploymentTarget(BaseModel):
+    """Deployment Target
+
+    An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    address: Annotated[str, Field(min_length=1, max_length=8192)] = Field(
+        ...,
+        description="Explicit host:port, or an HTTP origin for a declared HTTP service. Does not evaluate local configuration or discover cloud resources.",
+    )
+    tls: DeploymentTargetTls | None = None
+    target_security: TargetSecurity | None = None
+
+
+class DeploymentTargets(RootModel[dict[str, DeploymentTarget]]):
+    """Deployment Targets
+
+    Explicit target addresses and TLS settings, keyed by service name.
+    """
+
+    root: dict[str, DeploymentTarget]
+
+
+class DeploymentTargetStatusApp(Enum):
+    """The application supplies its bound HTTP listener at publication time."""
+
+    TRUE = True
+
+
+class DeploymentTargetStatus(BaseModel):
+    """Deployment Target Status
+
+    A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    app: DeploymentTargetStatusApp | None = Field(
+        default=None,
+        description="The application supplies its bound HTTP listener at publication time.",
+    )
+    address: Annotated[str, Field(min_length=1, max_length=8192)] | None = Field(
+        default=None, description="The target hostname or IP address and port."
+    )
+    tls: DeploymentTargetTls | None = None
+    target_security: TargetSecurity | None = None
+    discovery: ProjectTargetDiscovery | None = None
+
+
+class CreateDeploymentRequest(BaseModel):
+    """Create Deployment Request
+
+    A deployment name and targets for existing project service declarations.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    name: Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = Field(
+        ..., description="Project-unique name; local is reserved for client-side selection."
+    )
+    targets: DeploymentTargets
+
+
+class UpdateDeploymentRequest(BaseModel):
+    """Update Deployment Request
+
+    Replace address, TLS trust, and target encryption exceptions for selected existing services. Omitted services keep their values. Within a submitted target, omit target_security to restore strict encryption. Visitor policies stay unchanged. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    targets: DeploymentTargets
 
 
 class ServiceEndpoint(BaseModel):

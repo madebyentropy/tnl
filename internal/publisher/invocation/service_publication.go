@@ -118,8 +118,8 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 	if flags.System && (selected != 1 || flags.Service != "" || flags.ServerURL == "") {
 		return publisherCLIError("system publications require an explicit server, target, and scoped publisher")
 	}
-	if selected == 0 || flags.Service != "" || flags.TargetTLS != nil || flags.TargetTLSName != "" || flags.TargetCAFile != "" {
-		if err := targetplan.PreflightPrivate(ctx, targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust}); err != nil {
+	if selected == 0 || flags.Service != "" {
+		if err := targetplan.PreflightPrivate(ctx, targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}); err != nil {
 			return err
 		}
 	}
@@ -244,7 +244,7 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 					placement.WorktreeLabel = &label
 				}
 				service, err = authenticated.Control.CreateServiceAt(ctx, current.team.Id, name, key, placement,
-					controlv1.ServiceMetadata{Protocol: protocol, TargetTls: publisheridentity.ServiceTargetTLS(trust), TrustRevision: 1}, nil)
+					controlv1.ServiceMetadata{Protocol: protocol, TargetTls: publisheridentity.ServiceTargetTLS(trust), TargetSecurity: publisheridentity.TargetSecurityDeclaration(selectedTargetSecurity(flags.PublicOptions)), TrustRevision: 1}, nil)
 				if err != nil {
 					return err
 				}
@@ -304,6 +304,10 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 	if err := validateProfileService(approved); err != nil {
 		return failure.Wrap("read service endpoint", failure.ServerResponseInvalid, err)
 	}
+	security := publisheridentity.TargetSecurity(approved.TargetSecurity)
+	if applyTargetSecurity(flags.PublicOptions, security) != security {
+		return failure.Wrap("select target security", failure.PublisherGrantMismatch, errors.New("target security differs from the saved service; update it with a manager sign-in"))
+	}
 	if flags.Service != "" {
 		source := project.LocalPublicationIdentity()
 		if approved.Source == nil || approved.Source.ProjectKey != source.Key || approved.Source.SourceFingerprint != source.Fingerprint || approved.Source.Service != flags.Service || approved.Source.WorktreeKey != project.LocalWorktreeKey() {
@@ -335,15 +339,15 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 		if protocol == controlv1.ServiceProtocolHTTP && trust != nil && !strings.Contains(flags.Target, "://") {
 			target = "https://" + strings.TrimPrefix(target, "http://")
 		}
-		if err := targetplan.PreflightPrivate(ctx, targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust}); err != nil {
-			return err
-		}
 	}
 	if err := publisheridentity.MatchServiceDeclaration(approved, string(protocol), trust); err != nil {
 		return failure.Wrap("match service declaration", failure.ServerConflict, errors.Join(err, errors.New("saved service protocol or TLS trust differs from the local declaration")))
 	}
+	if err := targetplan.PreflightPrivate(ctx, targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: target, Trust: trust, Security: security}); err != nil {
+		return err
+	}
 	job := installedjobs.Job{TelemetryDisabled: flags.TelemetryDisabled, Kind: installedjobs.KindService, Name: name, Server: server,
-		ServiceID: *identity.ServiceId, PublisherIdentityID: identity.ClientId, GrantID: identity.GrantId, Target: target, Protocol: config.ProtocolName(protocol), Trust: trust, ServerCAPEM: serverCAPEM,
+		ServiceID: *identity.ServiceId, PublisherIdentityID: identity.ClientId, GrantID: identity.GrantId, Target: target, Protocol: config.ProtocolName(protocol), Trust: trust, TargetSecurity: security, ServerCAPEM: serverCAPEM,
 		TrustRevision: approved.TrustRevision, PublisherPool: approved.PublisherPool, Endpoint: approved.Endpoint,
 		StreamCapacity: flags.StreamCapacity, Traffic: flags.Traffic}
 	job.PreferredRegions = flags.PreferredRegions

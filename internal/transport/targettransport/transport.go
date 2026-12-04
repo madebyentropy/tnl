@@ -14,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 )
 
 var ErrTargetTLS = errors.New("target TLS negotiation failed")
@@ -23,6 +24,7 @@ var ErrTargetTLS = errors.New("target TLS negotiation failed")
 type Transport struct {
 	Protocol config.ProtocolName
 	TLS      *tls.Config
+	Security config.TargetSecurity
 }
 
 // FromTrust selects the publisher's approved target trust. Kubernetes pins an
@@ -56,7 +58,7 @@ func (t Transport) Secure(ctx context.Context, backend net.Conn) (net.Conn, erro
 		return backend, err
 	}
 	if t.TLS == nil {
-		return backend, nil
+		return backend, t.CheckPlaintext(backend)
 	}
 	if t.Protocol == config.ProtocolMySQL {
 		// MySQL is server-first. callers forwarding a real client must use its
@@ -96,6 +98,9 @@ func (t Transport) Handshake(ctx context.Context, backend net.Conn) (_ net.Conn,
 	}
 	verification := t.TLS.Clone()
 	verification.MinVersion = max(verification.MinVersion, tls.VersionTLS12)
+	if !t.Security.AllowClassicalTLS {
+		tlspolicy.ConfigurePostQuantum(verification)
+	}
 	verification.NextProtos = nil
 	if t.Protocol == config.ProtocolHTTP || t.Protocol == config.ProtocolKubernetes {
 		verification.NextProtos = []string{"http/1.1"}
@@ -163,7 +168,7 @@ func (t Transport) PreflightConnection(ctx context.Context, backend net.Conn) (r
 		return err
 	}
 	if t.TLS == nil {
-		return nil
+		return t.CheckPlaintext(backend)
 	}
 	if t.Protocol == config.ProtocolMySQL {
 		greeting, err := ReadMySQLPacket(backend, 64<<10)

@@ -22,7 +22,7 @@ func prepareForegroundService(ctx context.Context, services publisherServices, f
 		return nil, controlv1.Service{}, plan, err
 	}
 	saved, err := reserveConfiguredService(ctx, services, declaration, func(current controlv1.Service, configured *controlv1.ProjectServiceConfiguration) (*controlv1.ProjectServiceConfiguration, error) {
-		if !policy.explicit && flags.Limits == (applicationlimits.Limits{}) && flags.RequirePostQuantum == nil && !foregroundTrustSelected(flags) {
+		if !policy.explicit && flags.Limits == (applicationlimits.Limits{}) && flags.RequirePostQuantum == nil && !foregroundTrustSelected(flags) && !targetSecuritySelected(flags) {
 			return nil, nil
 		}
 		captured := plan
@@ -39,6 +39,7 @@ func prepareForegroundService(ctx context.Context, services publisherServices, f
 				return nil, err
 			}
 			configured = &controlv1.ProjectServiceConfiguration{Target: "app", TargetTls: targetTLS,
+				TargetSecurity:     current.TargetSecurity,
 				RequirePostQuantum: new(current.RequirePostQuantum),
 				Http:               &controlv1.ProjectServiceHTTP{Limits: current.HttpLimits}}
 		}
@@ -57,6 +58,7 @@ func prepareForegroundService(ctx context.Context, services publisherServices, f
 			plan.Target = "https://" + strings.TrimPrefix(strings.TrimPrefix(plan.Target, "http://"), "https://")
 		}
 	}
+	plan.Security = publisheridentity.TargetSecurity(saved.TargetSecurity)
 	if err := plan.Normalize(); err != nil {
 		return nil, saved, plan, err
 	}
@@ -104,6 +106,13 @@ func foregroundServiceDeclaration(flags PublicOptions, policy resolvedVisitorAcc
 		if err != nil {
 			return declaration, err
 		}
+	}
+	if current == nil || targetSecuritySelected(flags) {
+		security := plan.Security
+		if current != nil {
+			security = applyTargetSecurity(flags, publisheridentity.TargetSecurity(current.TargetSecurity))
+		}
+		declaration.TargetSecurity = publisheridentity.TargetSecurityDeclaration(security)
 	}
 	if flags.RequirePostQuantum != nil {
 		declaration.RequirePostQuantum = new(*flags.RequirePostQuantum)

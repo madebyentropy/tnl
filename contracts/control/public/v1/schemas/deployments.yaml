@@ -31,6 +31,8 @@ schemas:
         description: Explicit host:port, or an HTTP origin for a declared HTTP service. Does not evaluate local configuration or discover cloud resources.
       tls:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
     title: Deployment Target
   DeploymentTargets:
     type: object
@@ -59,6 +61,8 @@ schemas:
         description: The target hostname or IP address and port.
       tls:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       discovery:
         $ref: "../openapi.yaml#/components/schemas/ProjectTargetDiscovery"
     title: Deployment Target Status
@@ -82,6 +86,8 @@ schemas:
         targets:
           web:
             address: http://web.internal:3000
+            target_security:
+              allow_plaintext: true
   UpdateDeploymentRequest:
     type: object
     additionalProperties: false
@@ -90,12 +96,14 @@ schemas:
     properties:
       targets:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
-    description: Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+    description: Replace address, TLS trust, and target encryption exceptions for selected existing services. Omitted services keep their values. Within a submitted target, omit target_security to restore strict encryption. Visitor policies stay unchanged. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
     title: Update Deployment Request
     examples:
       - targets:
           web:
             address: http://web.internal:3001
+            target_security:
+              allow_plaintext: true
   DeploymentService:
     type: object
     additionalProperties: false
@@ -167,6 +175,8 @@ schemas:
         targets:
           web:
             address: http://web.internal:3000
+            target_security:
+              allow_plaintext: true
         services:
           web:
             id: svc_0123456789ABCDEFGHIJKL

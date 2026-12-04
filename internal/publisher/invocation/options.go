@@ -19,6 +19,9 @@ import (
 
 // PublicOptions contains selected publication inputs, independent of CLI flags.
 type PublicOptions struct {
+	AllowPlaintextTarget    *bool
+	AllowClassicalTargetTLS *bool
+
 	Telemetry          *clienttelemetry.Collector
 	TelemetryDisabled  bool
 	PreferredRegions   []string

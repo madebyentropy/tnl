@@ -75,6 +75,7 @@ export type {
   RevokeDeploymentPublisherResponses,
   ServiceEndpoint,
   ServiceProtocol,
+  TargetSecurity,
   TeamIdQuery,
   UpdateDeploymentData,
   UpdateDeploymentError,

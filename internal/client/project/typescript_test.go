@@ -454,7 +454,7 @@ func TestLoadPreservesParentDeadline(t *testing.T) {
 func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
 	value, err := unmarshalTypeScriptTNL([]byte(`{
   "team":"Team One",
-    "services":{"web":{}}, "deployments":{"local":{"targets":{"web":{"ephemeral":true,"requirePostQuantum":true,"http":{"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}}}}}}
+    "services":{"web":{}}, "deployments":{"local":{"targets":{"web":{"ephemeral":true,"requirePostQuantum":true,"targetSecurity":{"allowPlaintext":true,"allowClassicalTLS":true},"http":{"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}}}}}}
 }`))
 	if err != nil {
 		t.Fatal(err)
@@ -462,6 +462,13 @@ func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
 	service := value.Deployments["local"].Targets["web"]
 	if service.RequirePostQuantum == nil || !*service.RequirePostQuantum {
 		t.Fatal("TypeScript lost the public HTTPS requirement")
+	}
+	if service.Security == nil || !service.Security.AllowPlaintext || !service.Security.AllowClassicalTLS {
+		t.Fatal("TypeScript lost the independent target exceptions")
+	}
+	resolved, err := config.ResolveDeployment(value, "local")
+	if err != nil || config.ServiceTargetSecurity(resolved.Services["web"]) != (config.TargetSecurity{AllowPlaintext: true, AllowClassicalTLS: true}) {
+		t.Fatal("deployment resolution lost the target exceptions", err)
 	}
 	if service.HTTP == nil || service.HTTP.Access == nil || len(service.HTTP.Access.IP) != 1 || service.Ephemeral == nil || !*service.Ephemeral ||
 		service.HTTP.Readiness == nil || service.HTTP.Readiness.Path != "/health" {

@@ -100,6 +100,9 @@ func reserveConfiguredService(ctx context.Context, services publisherServices, d
 		if desired.RequirePostQuantum != nil && saved.RequirePostQuantum != *desired.RequirePostQuantum {
 			return controlv1.Service{}, publisheridentity.ErrScope
 		}
+		if publisheridentity.TargetSecurity(saved.TargetSecurity) != publisheridentity.TargetSecurity(desired.TargetSecurity) {
+			return controlv1.Service{}, publisheridentity.ErrScope
+		}
 		return saved, nil
 	}
 	key, err := randomIdempotencyKey()
@@ -118,7 +121,7 @@ func reserveConfiguredService(ctx context.Context, services publisherServices, d
 		}
 		current, created, err = services.routes.ReserveServiceAt(ctx, services.teamID, name, key,
 			placement,
-			controlv1.ServiceMetadata{Protocol: controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(trust)}, &declaration)
+			controlv1.ServiceMetadata{Protocol: controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(trust), TargetSecurity: declaration.TargetSecurity}, &declaration)
 		if err == nil {
 			break
 		}
@@ -163,7 +166,7 @@ func reserveConfiguredService(ctx context.Context, services publisherServices, d
 		saved, updateErr := services.routes.ConfigureService(ctx, current.Id, controlv1.UpdateServiceRequest{
 			ExpectedTrustRevision: current.TrustRevision, ExpectedConfigurationDigest: &digest,
 			ExpectedPublisherPool: new(current.PublisherPool),
-			Protocol:              controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(desiredTrust),
+			Protocol:              controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(desiredTrust), TargetSecurity: desired.TargetSecurity,
 			PublisherPool: current.PublisherPool, Configuration: &desired})
 		if updateErr == nil {
 			if saved.Id != current.Id || saved.PublisherPool != current.PublisherPool {

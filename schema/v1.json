@@ -242,6 +242,21 @@
                           "additionalProperties": false,
                           "type": "object"
                         },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
                         "http": {
                           "properties": {
                             "routing": {
@@ -553,6 +568,21 @@
                             "rate_per": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
                             }
                           },
                           "additionalProperties": false,
@@ -877,6 +907,21 @@
                           "additionalProperties": false,
                           "type": "object"
                         },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
                         "http": {
                           "properties": {
                             "routing": {
@@ -1189,6 +1234,21 @@
                           "additionalProperties": false,
                           "type": "object"
                         },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
                         "http": {
                           "properties": {
                             "routing": {
@@ -1478,6 +1538,21 @@
                             "rate_per": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
                             }
                           },
                           "additionalProperties": false,
@@ -1783,6 +1858,21 @@
                           "additionalProperties": false,
                           "type": "object"
                         },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
                         "http": {
                           "properties": {
                             "routing": {
@@ -2079,6 +2169,21 @@
                             "rate_per": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "type": "object"
+                        },
+                        "target_security": {
+                          "$schema": "https://json-schema.org/draft/2020-12/schema",
+                          "properties": {
+                            "allow_plaintext": {
+                              "type": "boolean",
+                              "description": "Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS."
+                            },
+                            "allow_classical_tls": {
+                              "type": "boolean",
+                              "description": "Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS."
                             }
                           },
                           "additionalProperties": false,

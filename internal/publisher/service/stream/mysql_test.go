@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -8,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -17,6 +19,42 @@ import (
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/targettransport"
 )
+
+type mysqlExchangeFixture struct {
+	net.Conn
+	input  *bytes.Reader
+	output bytes.Buffer
+}
+
+func (c *mysqlExchangeFixture) Read(data []byte) (int, error)  { return c.input.Read(data) }
+func (c *mysqlExchangeFixture) Write(data []byte) (int, error) { return c.output.Write(data) }
+func (*mysqlExchangeFixture) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)}
+}
+
+func TestStrictMySQLNeverRequestsClassicalRSAPasswordExchange(t *testing.T) {
+	request := make([]byte, 36)
+	request[0], request[3] = 32, 1
+	binary.LittleEndian.PutUint32(request[4:], managedMySQLSSL|managedMySQLProtocol41)
+	login := bytes.Clone(request)
+	login[3] = 2
+	password := nativeMySQLPacket(4, []byte("never-forward-this-password\x00"))
+	client := &mysqlExchangeFixture{input: bytes.NewReader(append(login, password...))}
+	target := &mysqlExchangeFixture{input: bytes.NewReader(nativeMySQLPacket(2, []byte{1, 4}))}
+	_, err := connectMySQLTarget(t.Context(), client, target,
+		&managedMySQLHandshake{request: request, plugin: "caching_sha2_password", scramble: []byte("abcdefghijklmnopqrst")},
+		targettransport.Transport{Protocol: config.ProtocolMySQL})
+	if !errors.Is(err, ErrEndpoint) || client.input.Len() != len(password) || client.output.Len() != 0 {
+		t.Fatal("strict target requested or consumed a password for classical RSA exchange", err)
+	}
+	reader := bytes.NewReader(target.output.Bytes())
+	if _, err := targettransport.ReadMySQLPacket(reader, 512); err != nil {
+		t.Fatal("loopback did not receive its allowed initial salted login", err)
+	}
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatal("strict target sent an RSA key request after full-authentication refusal")
+	}
+}
 
 func nativeMySQLPacket(sequence byte, payload []byte) []byte {
 	return append([]byte{byte(len(payload)), byte(len(payload) >> 8), byte(len(payload) >> 16), sequence}, payload...)
@@ -217,7 +255,7 @@ func TestManagedMySQLEmptyAuthSwitchStillRequiresExpectedSequence(t *testing.T) 
 		}
 		targetDone <- err
 	}()
-	_, err := connectMySQLTarget(t.Context(), front, backend, &managedMySQLHandshake{request: request, plugin: "caching_sha2_password"}, nil)
+	_, err := connectMySQLTarget(t.Context(), front, backend, &managedMySQLHandshake{request: request, plugin: "caching_sha2_password"}, targettransport.Transport{Protocol: config.ProtocolMySQL, Security: config.TargetSecurity{AllowPlaintext: true}})
 	if !errors.Is(err, ErrEndpoint) {
 		t.Fatal("wrong-sequence empty auth response accepted", err)
 	}

@@ -67,6 +67,7 @@ type Stream struct {
 	ConnectorHTTP          ConnectorHTTPFrontend
 	TLS                    *tls.Config
 	TargetTLS              *tls.Config
+	TargetSecurity         config.TargetSecurity
 	Visitor                Authentication
 	// FinishVisitor joins delivery after entered work, socket cleanup, and
 	// callbacks have joined, before connector admission is stopped.
@@ -97,7 +98,7 @@ func (s Stream) Forward(ctx context.Context, visitor net.Conn) (result error) {
 	ctx, admissionDone := observability.PublisherOperation(ctx, "visitor_admission")
 	defer func() { admissionDone(result) }()
 	canonical, nameErr := naming.CanonicalizeHostname(s.Hostname)
-	transport := targettransport.Transport{Protocol: s.Protocol, TLS: s.TargetTLS}
+	transport := targettransport.Transport{Protocol: s.Protocol, TLS: s.TargetTLS, Security: s.TargetSecurity}
 	inline := s.Protocol == config.ProtocolHTTP && s.Handler != nil && s.Target == "" && s.TargetTLS == nil
 	if HandlerOnly && !inline {
 		return ErrEndpoint
@@ -301,6 +302,9 @@ func (s Stream) Forward(ctx context.Context, visitor net.Conn) (result error) {
 				return err
 			}
 			_, negotiationDone := observability.PublisherOperation(setup, "visitor_negotiation")
+			if err = transport.CheckPlaintext(backend); err != nil {
+				return err
+			}
 			greeting, err = acceptMySQLTLS(visitor, backend, s.TargetTLS != nil)
 			negotiationDone(err)
 			if err != nil {
@@ -500,7 +504,7 @@ func (s Stream) Forward(ctx context.Context, visitor net.Conn) (result error) {
 	}
 	if s.Protocol == config.ProtocolMySQL {
 		authCtx, authDone := observability.PublisherOperation(setup, "native_auth")
-		backend, err = connectMySQLTarget(authCtx, client, backend, greeting, s.TargetTLS)
+		backend, err = connectMySQLTarget(authCtx, client, backend, greeting, transport)
 		authDone(err)
 	} else {
 		backend, err = transport.Secure(setup, backend)

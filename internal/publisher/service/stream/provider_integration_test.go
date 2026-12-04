@@ -135,8 +135,9 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 			certificates := serviceCertificates(t)
 			const host = "orders.production.storefront.example.test"
 			server := servicestream.Stream{Protocol: setting.protocol, Hostname: host, Target: *setting.address,
-				TLS:       &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
-				TargetTLS: &tls.Config{RootCAs: targetRoots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
+				TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},
+				TLS:            &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
+				TargetTLS:      &tls.Config{RootCAs: targetRoots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
 				Visitor: servicestream.CertificateVisitor{Check: func(_ context.Context, leaf *x509.Certificate) (servicestream.Decision, error) {
 					_, err := leaf.Verify(x509.VerifyOptions{Roots: certificates.roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 					return servicestream.Decision{Allowed: err == nil, ValidUntil: time.Now().Add(time.Minute)}, err
@@ -160,6 +161,11 @@ func TestIntegrationManagedDatabaseProviders(t *testing.T) {
 			}
 			t.Run("publisher-native-preflight", func(t *testing.T) {
 				transport := targettransport.Transport{Protocol: setting.protocol, TLS: server.TargetTLS}
+				if err := transport.Preflight(t.Context(), server.Target); err == nil {
+					t.Fatal("pinned classical provider fixture unexpectedly passed strict hybrid preflight; update its qualification")
+				}
+				t.Log("classical-only provider rejected without credentials; remaining workload uses an explicit classical TLS exception")
+				transport.Security = server.TargetSecurity
 				if err := transport.Preflight(t.Context(), server.Target); err != nil {
 					t.Fatal(err)
 				}

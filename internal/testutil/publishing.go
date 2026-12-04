@@ -495,7 +495,7 @@ func (f *PublishingFixture) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := controlv1.Service{Id: publishingID(f.t, opaqueid.ServicePrefix), TeamId: request.TeamId, Name: request.Name, DomainId: c.DomainId,
-		Enabled: true, CreatedAt: time.Now(), Protocol: *c.Protocol, TrustRevision: 1, EndpointRevision: 1, ServiceRevision: 1, TargetTls: trust,
+		Enabled: true, CreatedAt: time.Now(), Protocol: *c.Protocol, TrustRevision: 1, EndpointRevision: 1, ServiceRevision: 1, TargetTls: trust, TargetSecurity: c.TargetSecurity,
 		Ephemeral: c.Ephemeral != nil && *c.Ephemeral, RequirePostQuantum: c.RequirePostQuantum != nil && *c.RequirePostQuantum,
 		Endpoint: &controlv1.ServiceEndpoint{Hostname: *c.Hostname, Port: 443, Public: c.Public != nil && *c.Public}}
 	if c.Http != nil {
@@ -517,7 +517,8 @@ func (f *PublishingFixture) prepare(w http.ResponseWriter, r *http.Request, serv
 	identity, bound := f.publishers[r.Header.Get("Idempotency-Key")]
 	if !found || !saved.Enabled || saved.ExpiresAt != nil && !saved.ExpiresAt.After(time.Now()) ||
 		!bound || identity.TeamId != saved.TeamId || declaration.Protocol != saved.Protocol ||
-		declaration.TrustRevision != saved.TrustRevision || !reflect.DeepEqual(declaration.TargetTls, saved.TargetTls) {
+		declaration.TrustRevision != saved.TrustRevision || !reflect.DeepEqual(declaration.TargetTls, saved.TargetTls) ||
+		!reflect.DeepEqual(declaration.TargetSecurity, saved.TargetSecurity) {
 		w.WriteHeader(403)
 		return
 	}

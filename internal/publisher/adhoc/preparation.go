@@ -76,7 +76,7 @@ func Prepare(ctx context.Context, options Options) (*Prepared, error) {
 	if err != nil {
 		return prepared, err
 	}
-	if saved.RequirePostQuantum != options.RequirePostQuantum {
+	if saved.RequirePostQuantum != options.RequirePostQuantum || publisheridentity.TargetSecurity(saved.TargetSecurity) != options.TargetSecurity {
 		return prepared, publisheridentity.ErrScope
 	}
 	if err := publisheridentity.MatchServiceDeclaration(saved, "http", trust); err != nil {

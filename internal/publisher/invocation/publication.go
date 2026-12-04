@@ -101,7 +101,7 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 	if err != nil {
 		return err
 	}
-	plan := targetplan.TargetPlan{Protocol: config.ProtocolHTTP, Target: address, Trust: trust}
+	plan := targetplan.TargetPlan{Protocol: config.ProtocolHTTP, Target: address, Trust: trust, Security: selectedTargetSecurity(flags)}
 	var server string
 	server, state, err = resolveServer(ctx, flags.StateDir, flags.ServerURL)
 	if err != nil {
@@ -202,7 +202,7 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 			}
 			options := publisheradhoc.Options{State: profile, Publisher: native, ControlURL: server,
 				InvocationID: invocation, Target: address, TargetTLS: targetTLS, AccessMode: policy.access, IP: policy.prefixes, Limits: flags.Limits,
-				RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum)}
+				RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum), TargetSecurity: plan.Security}
 			prepared, err := publisheradhoc.Prepare(ctx, options)
 			if prepared != nil {
 				cleanup = func() error {

@@ -26,11 +26,12 @@ type ServiceTargetTLS struct {
 }
 
 type ServiceMetadata struct {
-	Protocol      string            `json:"protocol"`
-	TLS           *ServiceTargetTLS `json:"target_tls,omitempty"`
-	PublisherPool bool              `json:"publisher_pool"`
-	TrustRevision int64             `json:"trust_revision,string"`
-	Endpoint      *ServiceEndpoint  `json:"endpoint,omitempty"`
+	Protocol       string                `json:"protocol"`
+	TLS            *ServiceTargetTLS     `json:"target_tls,omitempty"`
+	TargetSecurity config.TargetSecurity `json:"target_security,omitzero"`
+	PublisherPool  bool                  `json:"publisher_pool"`
+	TrustRevision  int64                 `json:"trust_revision,string"`
+	Endpoint       *ServiceEndpoint      `json:"endpoint,omitempty"`
 }
 
 type ServiceEndpoint struct {
@@ -60,6 +61,11 @@ func checkedServiceMetadata(row controlstatedb.ControlService) (ServiceMetadata,
 	if err != nil {
 		return m, err
 	}
+	if len(row.TargetSecurity) != 0 {
+		if err := json.Unmarshal(row.TargetSecurity, &m.TargetSecurity); err != nil {
+			return m, errors.Join(ErrServiceConflict, err)
+		}
+	}
 	if row.CertificateHostname != "" && row.ServicePort.Valid {
 		m.Endpoint = managedServiceTLS(row.Protocol, row.CertificateHostname, int(row.ServicePort.Int32), row.Public)
 	}
@@ -77,7 +83,7 @@ func serviceMetadataMatches(saved ServiceMetadata, declared ServiceMetadata) boo
 	if saved.Validate() != nil || declared.Validate() != nil {
 		return false
 	}
-	if saved.Protocol != declared.Protocol || (saved.TLS == nil) != (declared.TLS == nil) {
+	if saved.Protocol != declared.Protocol || saved.TargetSecurity != declared.TargetSecurity || (saved.TLS == nil) != (declared.TLS == nil) {
 		return false
 	}
 	return saved.TLS == nil || *saved.TLS == *declared.TLS
@@ -157,7 +163,7 @@ func (d *Database) ConfigureService(ctx context.Context, serviceID, actorID stri
 		if err != nil {
 			return result, err
 		}
-		if !serviceMetadataMatches(metadata, ServiceMetadata{Protocol: declaration.Protocol, TLS: trust}) {
+		if !serviceMetadataMatches(metadata, ServiceMetadata{Protocol: declaration.Protocol, TLS: trust, TargetSecurity: declaration.TargetSecurity}) {
 			return result, ErrServiceConflict
 		}
 	}
@@ -194,9 +200,13 @@ func (d *Database) ConfigureService(ctx context.Context, serviceID, actorID stri
 		}
 	}
 	now = clock.current()
+	security, err := json.Marshal(metadata.TargetSecurity)
+	if err != nil {
+		return result, err
+	}
 	_, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2, tls_metadata=convert_from($3::bytea,'UTF8')::jsonb, publisher_pool=$4,
 	    service_port=CASE WHEN protocol<>$2 THEN CASE WHEN $2='http' THEN 443 ELSE 0 END ELSE service_port END,
-	    trust_revision=trust_revision+CASE WHEN $5 THEN 1 ELSE 0 END, updated_at=$6 WHERE id=$1`, serviceID, metadata.Protocol, encoded, metadata.PublisherPool, changed, now)
+	    trust_revision=trust_revision+CASE WHEN $5 THEN 1 ELSE 0 END, updated_at=$6,target_security=$7::jsonb WHERE id=$1`, serviceID, metadata.Protocol, encoded, metadata.PublisherPool, changed, now, string(security))
 	if err != nil {
 		return result, err
 	}

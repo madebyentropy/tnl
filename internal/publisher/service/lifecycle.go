@@ -315,6 +315,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	}
 	if approved.Endpoint == nil || approved.Id != config.ServiceID || !approved.Enabled || approved.TrustRevision < 1 || approved.EndpointRevision < 1 ||
 		approved.Protocol != config.Metadata.Protocol || !samePrivateTrust(approved.TargetTls, config.Metadata.TargetTls) ||
+		targetSecurity(approved.TargetSecurity) != targetSecurity(config.Metadata.TargetSecurity) ||
 		config.Metadata.TrustRevision != 0 && config.Metadata.TrustRevision != approved.TrustRevision {
 		return ErrPrivateStream
 	}
@@ -349,10 +350,11 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			}
 		}
 	}
+	transport.Security = targetSecurity(approved.TargetSecurity)
 	if err := transport.Validate(); err != nil {
 		return err
 	}
-	declaration := controlv1.ServiceRunDeclaration{Protocol: config.Metadata.Protocol, TargetTls: config.Metadata.TargetTls, TrustRevision: approved.TrustRevision}
+	declaration := controlv1.ServiceRunDeclaration{Protocol: config.Metadata.Protocol, TargetTls: config.Metadata.TargetTls, TargetSecurity: config.Metadata.TargetSecurity, TrustRevision: approved.TrustRevision}
 	if len(config.PreferredRegions) == 0 {
 		config.PreferredRegions, err = measuredPublicationRegions(ctx, &config, connectOptions)
 		if err != nil {

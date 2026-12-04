@@ -49,6 +49,9 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 		savedName, protocol := config.ServiceName(name, service), controlv1.ServiceProtocol(config.Protocol(service))
 		entry := controlv1.ProjectServiceConfiguration{Name: &savedName, Protocol: &protocol, Public: service.Public,
 			Hostname: service.Hostname, PublisherAliasParent: service.RunAliasParent, CertificateScope: service.CertificateScope, Ephemeral: service.Ephemeral, RequirePostQuantum: service.RequirePostQuantum}
+		if security := config.ServiceTargetSecurity(service); security != (config.TargetSecurity{}) {
+			entry.TargetSecurity = &controlv1.TargetSecurity{AllowPlaintext: security.AllowPlaintext, AllowClassicalTls: security.AllowClassicalTLS}
+		}
 		if service.Domain != nil {
 			domain, err := current.ReadyDomain(*service.Domain)
 			if err != nil {

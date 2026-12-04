@@ -209,7 +209,7 @@ func (f commonCompanyMigrationFixture) snapshot(t *testing.T, ctx context.Contex
 	    (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM control.identities r WHERE id=ANY($1::text[])),
 	    (SELECT to_jsonb(r) FROM control.teams r WHERE id=$2),
 	    (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM control.team_memberships r WHERE team_id=$2),
-	    (SELECT to_jsonb(r) FROM control.services r WHERE id=$3),
+	    (SELECT to_jsonb(r)-'target_security' FROM control.services r WHERE id=$3),
 	    (SELECT jsonb_agg(to_jsonb(r) ORDER BY id) FROM control.visitor_grants r WHERE service_id=$3),
 	    (SELECT to_jsonb(r) FROM control.identity_connections r WHERE id=$4),
 	    (SELECT jsonb_agg(to_jsonb(r) ORDER BY identity_id) FROM control.company_eligibility r WHERE identity_connection_id=$4),

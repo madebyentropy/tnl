@@ -35,8 +35,10 @@ func postgresManagedFixture(t *testing.T) (servicestream.Stream, endpointFixture
 	}
 	certificates := serviceCertificates(t)
 	return servicestream.Stream{Protocol: config.ProtocolPostgres, Hostname: "orders.production.storefront.example.test", Target: *managedPostgresAddress,
-		TLS:       &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
-		TargetTLS: &tls.Config{RootCAs: roots, ServerName: *managedPostgresHostname, MinVersion: tls.VersionTLS12},
+		// the pinned provider fixture has classical-only TLS, not production PQ qualification.
+		TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},
+		TLS:            &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
+		TargetTLS:      &tls.Config{RootCAs: roots, ServerName: *managedPostgresHostname, MinVersion: tls.VersionTLS12},
 		Visitor: servicestream.ConnectorVisitor{Admission: servicestream.AdmissionFixture{Check: func(context.Context) (servicestream.Decision, error) {
 			return servicestream.Decision{Allowed: true, ValidUntil: time.Now().Add(time.Minute)}, nil
 		}}}}, certificates

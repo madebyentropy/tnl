@@ -208,6 +208,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
+		privateTarget.Security = publisheridentity.TargetSecurity(saved.TargetSecurity)
 	}
 	id, err = a.manager.Reserve(request.InvocationId, request.Owner, request.Pid, address)
 	if err != nil {

@@ -26,42 +26,6 @@ export const createDeploymentPublisherEnrollmentRequestSchema = z.strictObject({
 });
 
 /**
- * Deployment Target
- *
- * An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
- */
-export const deploymentTargetSchema = z.strictObject({
-  address: z.string().min(1).max(8192),
-  tls: deploymentTargetTlsSchema.optional(),
-});
-
-/**
- * Deployment Targets
- *
- * Explicit target addresses and TLS settings, keyed by service name.
- */
-export const deploymentTargetsSchema = z.record(z.string(), deploymentTargetSchema);
-
-/**
- * Create Deployment Request
- *
- * A deployment name and targets for existing project service declarations.
- */
-export const createDeploymentRequestSchema = z.strictObject({
-  name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
-  targets: deploymentTargetsSchema,
-});
-
-/**
- * Update Deployment Request
- *
- * Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
- */
-export const updateDeploymentRequestSchema = z.strictObject({
-  targets: deploymentTargetsSchema,
-});
-
-/**
  * Project Target Discovery
  *
  * An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
@@ -72,18 +36,6 @@ export const projectTargetDiscoverySchema = z.strictObject({
   cluster: z.string().max(100).optional(),
   instance: z.string().max(100).optional(),
   endpoint: z.enum(["writer", "reader"]).optional(),
-});
-
-/**
- * Deployment Target Status
- *
- * A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
- */
-export const deploymentTargetStatusSchema = z.strictObject({
-  app: z.literal(true).optional(),
-  address: z.string().min(1).max(8192).optional(),
-  tls: deploymentTargetTlsSchema.optional(),
-  discovery: projectTargetDiscoverySchema.optional(),
 });
 
 /**
@@ -219,6 +171,71 @@ export const deploymentPublisherSchema = z.strictObject({
 export const deploymentPublisherPageSchema = z.strictObject({
   publishers: z.array(deploymentPublisherSchema).max(100),
   next_cursor: z.string().optional(),
+});
+
+/**
+ * Target Encryption Exceptions
+ *
+ * Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+ *
+ * - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+ * - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+ *
+ * These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+ */
+export const targetSecuritySchema = z.strictObject({
+  allow_plaintext: z.boolean().optional().default(false),
+  allow_classical_tls: z.boolean().optional().default(false),
+});
+
+/**
+ * Deployment Target
+ *
+ * An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
+ */
+export const deploymentTargetSchema = z.strictObject({
+  address: z.string().min(1).max(8192),
+  tls: deploymentTargetTlsSchema.optional(),
+  target_security: targetSecuritySchema.optional(),
+});
+
+/**
+ * Deployment Targets
+ *
+ * Explicit target addresses and TLS settings, keyed by service name.
+ */
+export const deploymentTargetsSchema = z.record(z.string(), deploymentTargetSchema);
+
+/**
+ * Deployment Target Status
+ *
+ * A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
+ */
+export const deploymentTargetStatusSchema = z.strictObject({
+  app: z.literal(true).optional(),
+  address: z.string().min(1).max(8192).optional(),
+  tls: deploymentTargetTlsSchema.optional(),
+  target_security: targetSecuritySchema.optional(),
+  discovery: projectTargetDiscoverySchema.optional(),
+});
+
+/**
+ * Create Deployment Request
+ *
+ * A deployment name and targets for existing project service declarations.
+ */
+export const createDeploymentRequestSchema = z.strictObject({
+  name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
+  targets: deploymentTargetsSchema,
+});
+
+/**
+ * Update Deployment Request
+ *
+ * Replace address, TLS trust, and target encryption exceptions for selected existing services. Omitted services keep their values. Within a submitted target, omit target_security to restore strict encryption. Visitor policies stay unchanged. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+ */
+export const updateDeploymentRequestSchema = z.strictObject({
+  targets: deploymentTargetsSchema,
 });
 
 /**

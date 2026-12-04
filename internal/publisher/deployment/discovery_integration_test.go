@@ -138,7 +138,7 @@ func TestSignedCloudAssignmentProductionCallbackAndTargetTLS(t *testing.T) {
 }
 
 func TestCloudAssignmentRejectsSavedServiceDriftBeforeAWS(t *testing.T) {
-	for _, name := range []string{"protocol", "trust-revision", "service", "team", "disabled", "mixed-target", "mixed-trust", "empty-selector", "wrong-provider-protocol"} {
+	for _, name := range []string{"protocol", "trust-revision", "service", "team", "disabled", "mixed-target", "mixed-trust", "target-security", "empty-selector", "wrong-provider-protocol"} {
 		t.Run(name, func(t *testing.T) {
 			fixture := deploymentdiscovery.New(t)
 			assignment := fixture.Assignment()
@@ -157,6 +157,8 @@ func TestCloudAssignmentRejectsSavedServiceDriftBeforeAWS(t *testing.T) {
 				assignment.Configuration.Target = "unapproved.example:443"
 			case "mixed-trust":
 				assignment.Configuration.TargetTls = &controlv1.ProjectTargetTLS{Hostname: "unapproved.example"}
+			case "target-security":
+				assignment.Configuration.TargetSecurity = &controlv1.TargetSecurity{AllowClassicalTls: true}
 			case "empty-selector":
 				assignment.Configuration.TargetDiscovery.Instance = new("")
 			case "wrong-provider-protocol":

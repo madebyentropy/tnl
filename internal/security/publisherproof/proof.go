@@ -1,5 +1,5 @@
-// package publisheridentity owns publisher-held Ed25519 proofs. control owns
-// the live grants, short-lived access tokens, and replay exclusion.
+// package publisherproof owns publisher-held proofs. control owns the live
+// grants, short-lived access tokens, and replay exclusion.
 package publisherproof
 
 import (
@@ -78,7 +78,7 @@ func KeyID(token string) (string, error) {
 	return h.Key, nil
 }
 
-// RotationAudience binds the current-key assertion to the exact replacement
+// rotation audience binds the current-key assertion to the exact replacement
 // key. a scoped bearer token alone cannot replace an identity's signing key.
 func RotationAudience(audience, replacementID string, public ed25519.PublicKey) string {
 	return audience + "#" + replacementID + "." + base64.RawURLEncoding.EncodeToString(public)

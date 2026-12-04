@@ -8,6 +8,7 @@ x-runtime: &runtime
   volumes:
     - artifacts:/artifacts:ro
     - coordination:/load
+    - postgres-socket:/var/run/postgresql
     - ${RUNTIME_DATABASE_TLS_DIR:-.}:/database-fixture:ro
     - ${RESULTS:?results directory required}:/results
   environment: &environment
@@ -27,7 +28,7 @@ x-runtime: &runtime
         -test.run="$$test_name" \
         -test.timeout=30m \
         -tnl-test-tier=runtime-load \
-        -tnl-test-postgres-url='postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable' \
+        -tnl-test-postgres-url='postgres://postgres:postgres@localhost/postgres?host=/var/run/postgresql&sslmode=disable' \
         -tnl-separated-component="$${SEPARATED_COMPONENT}" \
         -tnl-runtime-load-workload='${RUNTIME_WORKLOAD:-public-url}' \
         -tnl-connect-load-payload-bytes='${CONNECT_PAYLOAD_BYTES:-256}' \
@@ -118,6 +119,8 @@ services:
       POSTGRES_DB: postgres
       POSTGRES_PASSWORD: postgres
       POSTGRES_USER: postgres
+    volumes:
+      - postgres-socket:/var/run/postgresql
     healthcheck:
       test: [CMD-SHELL, pg_isready --username postgres --dbname postgres]
       interval: 2s
@@ -159,7 +162,7 @@ services:
       - -test.run=^TestSeparatedRuntimeSetup$$
       - -test.timeout=1m
       - -tnl-test-tier=runtime-load
-      - -tnl-test-postgres-url=postgres://postgres:postgres@postgres:5432/postgres?sslmode=disable
+      - -tnl-test-postgres-url=postgres://postgres:postgres@localhost/postgres?host=/var/run/postgresql&sslmode=disable
       - -tnl-separated-component=setup
       - -tnl-runtime-load-workload=${RUNTIME_WORKLOAD:-public-url}
       - -tnl-runtime-load-public-urls=${PUBLIC_URLS:-4}
@@ -426,10 +429,12 @@ services:
     volumes:
       - artifacts:/artifacts:ro
       - coordination:/load
+      - postgres-socket:/var/run/postgresql
       - ${RUNTIME_DATABASE_TLS_DIR:-.}:/database-fixture:ro
       - ${RESULTS:?results directory required}:/results
 
 volumes:
+  postgres-socket:
   artifacts:
   coordination:
   go-cache:

@@ -101,7 +101,7 @@ func (s *browserFlowStore) IssueBrowserHandoff(_ context.Context, _ controlstate
 }
 
 func TestBrowserOIDCLoginBindsCodeNonceAndPreviewReturn(t *testing.T) {
-	signer := oidctest.NewSigner(t)
+	signer := oidctest.NewMLDSASigner(t)
 	var provider *httptest.Server
 	var nonce string
 	var signedToken string
@@ -113,7 +113,7 @@ func TestBrowserOIDCLoginBindsCodeNonceAndPreviewReturn(t *testing.T) {
 				"issuer": provider.URL, "authorization_endpoint": provider.URL + "/authorize",
 				"token_endpoint": provider.URL + "/token", "jwks_uri": provider.URL + "/jwks",
 				"response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
-				"id_token_signing_alg_values_supported": []string{"RS256"},
+				"id_token_signing_alg_values_supported": []string{"ML-DSA-65"},
 			})
 		case "/jwks":
 			writeJSON(response, http.StatusOK, map[string]any{"keys": []any{signer.JWK("browser-test")}})

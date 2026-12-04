@@ -11,7 +11,6 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	jose "github.com/go-jose/go-jose/v4"
-	"github.com/madebyentropy/tnl/internal/httpclient"
 	"golang.org/x/oauth2"
 )
 
@@ -116,11 +115,5 @@ func providerKeySet(ctx context.Context, provider *oidc.Provider) (oidc.KeySet, 
 	if configured, ok := ctx.Value(oauth2.HTTPClient).(*http.Client); ok {
 		client = *configured
 	}
-	secured, err := httpclient.WithMiddleware(&client, func(base http.RoundTripper) http.RoundTripper {
-		return keyFetchTransport{base: base, algorithms: []string{"RS256"}}
-	})
-	if err != nil {
-		return nil, &keyFetchError{err}
-	}
-	return oidc.NewRemoteKeySet(oidc.ClientContext(ctx, secured), metadata.URI), nil
+	return &humanKeySet{client: &client, uri: metadata.URI, gate: make(chan struct{}, 1)}, nil
 }

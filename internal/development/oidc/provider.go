@@ -1,10 +1,10 @@
-// Package devoidc is a local development OIDC provider. it has one explicitly
+// package oidc is a local development oidc provider. it has one explicitly
 // named account and must only listen on a development machine or private stack.
 package oidc
 
 import (
+	"crypto/mldsa"
 	"crypto/rand"
-	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	jose "github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/madebyentropy/tnl/internal/browserpage"
 )
 
@@ -29,22 +27,17 @@ type grant struct {
 }
 type Provider struct {
 	config Config
-	signer jose.Signer
-	key    jose.JSONWebKey
+	key    *mldsa.PrivateKey
 	mu     sync.Mutex
 	grants map[string]grant
 }
 
 func New(c Config) (*Provider, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		return nil, err
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, (&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", "local"))
-	if err != nil {
-		return nil, err
-	}
-	return &Provider{config: c, signer: signer, key: jose.JSONWebKey{Key: &key.PublicKey, KeyID: "local", Algorithm: "RS256", Use: "sig"}, grants: map[string]grant{}}, nil
+	return &Provider{config: c, key: key, grants: map[string]grant{}}, nil
 }
 
 func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,9 +45,12 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	switch r.Method + " " + r.URL.Path {
 	case "GET /.well-known/openid-configuration":
-		p.json(w, map[string]any{"issuer": p.config.Issuer, "authorization_endpoint": p.config.Issuer + "/authorize", "token_endpoint": p.config.Issuer + "/token", "jwks_uri": p.config.Issuer + "/keys", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"client_secret_post", "none"}})
+		p.json(w, map[string]any{"issuer": p.config.Issuer, "authorization_endpoint": p.config.Issuer + "/authorize", "token_endpoint": p.config.Issuer + "/token", "jwks_uri": p.config.Issuer + "/keys", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"ML-DSA-65"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"client_secret_post", "none"}})
 	case "GET /keys":
-		p.json(w, map[string]any{"keys": []jose.JSONWebKey{p.key}})
+		p.json(w, map[string]any{"keys": []map[string]string{{
+			"alg": "ML-DSA-65", "kty": "AKP", "kid": "local", "use": "sig",
+			"pub": base64.RawURLEncoding.EncodeToString(p.key.PublicKey().Bytes()),
+		}}})
 	case "GET /authorize":
 		if !p.validAuthorization(r.URL.Query()) {
 			browserpage.Error(w, r, "invalid authorization", http.StatusBadRequest)
@@ -124,7 +120,7 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		now := time.Now()
-		raw, err := jwt.Signed(p.signer).Claims(map[string]any{"iss": p.config.Issuer, "sub": p.config.Subject, "name": p.config.Subject, "aud": p.config.ClientID, "iat": now.Unix(), "auth_time": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "nonce": g.nonce}).Serialize()
+		raw, err := p.sign(map[string]any{"iss": p.config.Issuer, "sub": p.config.Subject, "name": p.config.Subject, "aud": p.config.ClientID, "iat": now.Unix(), "auth_time": now.Unix(), "exp": now.Add(5 * time.Minute).Unix(), "nonce": g.nonce})
 		if err != nil {
 			http.Error(w, "signing unavailable", http.StatusServiceUnavailable)
 			return
@@ -133,6 +129,20 @@ func (p *Provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (p *Provider) sign(claims map[string]any) (string, error) {
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	header := []byte(`{"alg":"ML-DSA-65","kid":"local","typ":"JWT"}`)
+	message := base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	signature, err := p.key.Sign(rand.Reader, []byte(message), nil)
+	if err != nil {
+		return "", err
+	}
+	return message + "." + base64.RawURLEncoding.EncodeToString(signature), nil
 }
 func (p *Provider) json(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")

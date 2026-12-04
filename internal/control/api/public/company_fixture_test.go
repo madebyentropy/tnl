@@ -33,7 +33,7 @@ type companyHTTPFixture struct {
 	t              *testing.T
 	d              *controlstate.Database
 	sql            *pgx.Conn
-	signer         *oidctest.Signer
+	signer         *oidctest.MLDSASigner
 	issuer, server *httptest.Server
 	mux            *http.ServeMux
 	now            time.Time
@@ -46,7 +46,7 @@ type companyHTTPFixture struct {
 func newCompanyHTTPFixture(t *testing.T, name string) *companyHTTPFixture {
 	t.Helper()
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
-	f := &companyHTTPFixture{t: t, signer: oidctest.NewSigner(t), mux: http.NewServeMux()}
+	f := &companyHTTPFixture{t: t, signer: oidctest.NewMLDSASigner(t), mux: http.NewServeMux()}
 	dbURL := testutil.NewDisposablePostgresDatabaseURL(t, name)
 	if err := controlstate.Migrate(t.Context(), dbURL); err != nil {
 		t.Fatal(err)

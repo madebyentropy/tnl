@@ -290,6 +290,10 @@ def test_default_selection_omits_credentials_and_explicit_file_is_sent_only_to_n
             assert "publisher_identity_id" not in tunnel._payload
             assert "/private/publisher.json" not in repr(tunnel)
             assert "/private/publisher.json" not in repr(native.snapshot())
+        async with await start_publication(
+            tnl.handler(endpoint), require_post_quantum=False
+        ) as tunnel:
+            assert tunnel._payload["require_post_quantum"] is False
         monkeypatch.setenv("TNL_PUBLISHER_CREDENTIAL_FILE", "/private/deployed.json")
         async with await start_publication(tnl.handler(endpoint)) as tunnel:
             assert tunnel._payload["publisher_credential_file"] == "/private/deployed.json"

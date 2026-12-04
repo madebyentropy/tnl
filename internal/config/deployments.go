@@ -54,7 +54,7 @@ type DeploymentBinding struct {
 	CertificateScope   *string        `json:"certificate_scope,omitempty" yaml:"certificate_scope,omitempty"`
 	Domain             *string        `json:"domain,omitempty" yaml:"domain,omitempty"`
 	Ephemeral          *bool          `json:"ephemeral,omitempty" yaml:"ephemeral,omitempty"`
-	RequirePostQuantum *bool          `json:"require_post_quantum,omitempty" yaml:"require_post_quantum,omitempty"`
+	RequirePostQuantum *bool          `json:"require_post_quantum,omitempty" yaml:"require_post_quantum,omitempty" jsonschema:"default=true" jsonschema_description:"Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS."`
 	Traffic            *TrafficLimits `json:"traffic,omitempty" yaml:"traffic,omitempty"`
 	HTTP               *HTTPService   `json:"http,omitempty" yaml:"http,omitempty"`
 }

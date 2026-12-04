@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -237,7 +238,7 @@ func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherId
 		return ServiceRecord{}, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE control.services SET protocol='http',tls_metadata=$2::jsonb,ephemeral=true,
-		expires_at=$3,require_post_quantum=COALESCE($4,false) WHERE id=$1`, id, string(encoded), until, s.RequirePostQuantum); err != nil {
+		expires_at=$3,require_post_quantum=$4 WHERE id=$1`, id, string(encoded), until, config.VisitorPostQuantumRequired(s.RequirePostQuantum)); err != nil {
 		return ServiceRecord{}, err
 	}
 	if err = d.saveServiceConfiguration(ctx, tx, id, s); err != nil {

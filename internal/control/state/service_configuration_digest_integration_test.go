@@ -211,7 +211,7 @@ func TestIntegrationServiceConfigurationOmissionResetsDefaults(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			original := ProjectServiceConfiguration{
-				Target: "localhost:3000", RequirePostQuantum: new(true),
+				Target: "localhost:3000", RequirePostQuantum: new(false),
 				HTTP: &config.HTTPService{
 					RequestBodyIdleTimeout: new(config.Duration(45 * time.Second)),
 					Access:                 &config.Access{Mode: "anonymous", IP: []string{"192.0.2.10"}},
@@ -230,8 +230,8 @@ func TestIntegrationServiceConfigurationOmissionResetsDefaults(t *testing.T) {
 			replacement := ProjectServiceConfiguration{Target: "localhost:4000", HTTP: test.http}
 			updated, err := d.ConfigureService(ctx, service.ID, actor.ActingIdentityID, service.ServiceMetadata, &replacement,
 				ServiceUpdateConditions{ConfigurationDigest: digest}, now)
-			if err != nil || updated.RequirePostQuantum || updated.TrustRevision != service.TrustRevision {
-				t.Fatal("replacement retained omitted post-quantum setting or changed target trust", err)
+			if err != nil || !updated.RequirePostQuantum || updated.TrustRevision != service.TrustRevision {
+				t.Fatal("replacement retained the classical exception or changed target trust", err)
 			}
 			want, err := normalizeServiceConfiguration(service.Name, &replacement)
 			if err != nil {

@@ -38,8 +38,11 @@ schemas:
         description: Actual bound HTTP loopback listener origin with an explicit port. No credentials, path other than /, query, fragment, or remote host.
       require_post_quantum:
         type: boolean
-        default: false
-        description: Whether the service requires post-quantum protection for visitor connections.
+        default: true
+        description: Require hybrid post-quantum key agreement for visitor TLS. Omission uses true; set false explicitly to accept visitors that support only classical TLS.
+        examples:
+          - true
+          - false
     title: Allocate Guest Demo Service Request
   EnrollGuestPublisherRequest:
     type: object

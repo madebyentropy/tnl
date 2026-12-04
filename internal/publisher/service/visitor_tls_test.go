@@ -9,7 +9,7 @@ import (
 
 func TestServiceVisitorTLSUsesTheCapturedRequirement(t *testing.T) {
 	for _, required := range []bool{false, true} {
-		name := "default"
+		name := "explicit classical exception"
 		if required {
 			name = "post-quantum"
 		}
@@ -34,7 +34,7 @@ func TestServiceVisitorTLSUsesTheCapturedRequirement(t *testing.T) {
 					t.Fatal("service did not enforce the approved visitor TLS requirement")
 				}
 			} else if visitorTLS.MinVersion != tls.VersionTLS12 || len(visitorTLS.CurvePreferences) != 0 {
-				t.Fatal("default service unexpectedly narrowed visitor TLS")
+				t.Fatal("classical exception unexpectedly narrowed visitor TLS")
 			}
 			prepared.Preparation.RequirePostQuantum = !required
 			if prepared.visitorTLS != visitorTLS || prepared.managedTargetTLS != nil {

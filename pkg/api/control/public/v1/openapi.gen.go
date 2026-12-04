@@ -4465,7 +4465,7 @@ type ProjectServiceConfiguration struct {
 	// PublisherAliasParent The approved DNS parent for stable per-publisher HTTP hostnames. An empty value disables aliases without changing target trust or stopping connector sessions.
 	PublisherAliasParent *string `json:"publisher_alias_parent,omitempty"`
 
-	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS, independently of target TLS.
+	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
 	RequirePostQuantum *bool `json:"require_post_quantum,omitempty"`
 
 	// Target The publisher's target, usually `host:port`, with TLS configured separately.

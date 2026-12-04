@@ -143,6 +143,27 @@ func TestGuestAllocationForwardsActualCredentialListenerAndSourceToState(t *test
 	}
 }
 
+func TestGuestAllocationVisitorTLSDefaultAndException(t *testing.T) {
+	for _, test := range []struct {
+		name, policy string
+		want         bool
+	}{
+		{"omitted", "", true},
+		{"required", `,"require_post_quantum":true`, true},
+		{"explicit exception", `,"require_post_quantum":false`, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := guestAPIStore(t)
+			h := &handler{config: Config{GuestDemoEnabled: true}, guests: store}
+			w := httptest.NewRecorder()
+			h.AllocateGuestDemoService(w, guestAllocationRequest(`{"target":"http://127.0.0.1:3000"`+test.policy+`}`), controlv1.AllocateGuestDemoServiceParams{})
+			if w.Code != http.StatusCreated || store.calls != 1 || store.allocation.RequirePostQuantum != test.want {
+				t.Fatal("allocation changed the visitor TLS choice", w.Code, store.allocation.RequirePostQuantum)
+			}
+		})
+	}
+}
+
 func TestGuestAllocationSourceAndExpiryDecisionsRemainInState(t *testing.T) {
 	for _, tc := range []struct {
 		err    error

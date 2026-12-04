@@ -82,7 +82,7 @@ type tunnelFlags struct {
 	Name               string                `name:"name" env:"TNL_NAME" help:"One label beneath the selected domain or member namespace. Defaults to a service-and-worktree name."`
 	PublicURL          string                `name:"hostname" env:"TNL_HOSTNAME" help:"Exact public hostname to publish. Also accepts an HTTPS origin."`
 	Anonymous          bool                  `name:"anonymous" help:"Do not require a tnl visitor credential; the local service still owns its own authentication."`
-	RequirePostQuantum *bool                 `name:"require-post-quantum" help:"Require hybrid post-quantum key agreement from public HTTPS visitors."`
+	RequirePostQuantum *bool                 `name:"require-post-quantum" help:"Require hybrid visitor TLS (default); false explicitly permits classical visitor TLS."`
 	IP                 []string              `name:"ip" help:"Restrict visitor source addresses; repeat for each address, CIDR or 'current'."`
 	Ephemeral          bool                  `name:"ephemeral" env:"TNL_EPHEMERAL" help:"Remove the public URL when this tunnel stops."`
 	Requests           *int                  `name:"requests" env:"TNL_REQUESTS" help:"Total application requests admitted before the tunnel drains."`

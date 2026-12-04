@@ -388,7 +388,7 @@ class Deployment:
                 state_dir=self._environment.get("TNL_STATE_DIR"),
                 access=access,
                 limits=limits,
-                require_post_quantum=require_post_quantum or False,
+                require_post_quantum=require_post_quantum,
                 public=public,
                 telemetry=telemetry,
                 certificate=certificate,

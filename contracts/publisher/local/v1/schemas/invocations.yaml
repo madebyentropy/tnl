@@ -206,7 +206,9 @@ schemas:
         description: Defaults to true for a temporary service. False enables connector access only. Omit for a saved named binding.
       require_post_quantum:
         type: boolean
-        description: Whether the service requires post-quantum protection for visitor connections.
+        default: true
+        description: Require hybrid post-quantum key agreement for visitor TLS on a temporary publication. Omission uses true; set false explicitly to accept classical TLS visitors. Omit when publishing a saved named binding, which uses its saved policy.
+        example: false
       ip:
         type: array
         maxItems: 32

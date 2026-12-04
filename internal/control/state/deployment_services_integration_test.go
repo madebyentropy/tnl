@@ -355,6 +355,7 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 			r.ExpectedRevision, r.Configuration = current.Revision, current.Configuration
 			web := r.Configuration.Services["web"]
 			web.Target = "http://original.internal:3000"
+			web.RequirePostQuantum = new(false)
 			r.Configuration.Services["web"] = web
 			applied, err := d.ApplyProjectConfiguration(ctx, r)
 			if err != nil {

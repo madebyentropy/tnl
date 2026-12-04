@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/api/serviceaccess"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/failure"
@@ -93,7 +94,7 @@ func (h *handler) AllocateGuestDemoService(w http.ResponseWriter, r *http.Reques
 	}
 	record, err := h.guests.AllocateGuestDemoService(r.Context(), controlstate.AllocateGuestDemoServiceRequest{
 		Credential: credential, IdempotencyKey: key, Target: body.Target, DNSAutomation: h.config.DNSAutomation,
-		RequirePostQuantum: body.RequirePostQuantum != nil && *body.RequirePostQuantum, Now: time.Now(),
+		RequirePostQuantum: config.VisitorPostQuantumRequired(body.RequirePostQuantum), Now: time.Now(),
 	})
 	if err != nil {
 		guestProblem(r.Context(), w, "allocate guest demo service", err)

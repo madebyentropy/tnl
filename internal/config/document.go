@@ -74,7 +74,7 @@ type Service struct {
 	CertificateScope   *string        `json:"certificate_scope,omitempty" yaml:"certificate_scope,omitempty"`
 	Domain             *string        `json:"domain,omitempty" yaml:"domain,omitempty" jsonschema_description:"Ready team domain used for the service endpoint."`
 	Ephemeral          *bool          `json:"ephemeral,omitempty" yaml:"ephemeral,omitempty" jsonschema_description:"Remove the service after its publication stops."`
-	RequirePostQuantum *bool          `json:"require_post_quantum,omitempty" yaml:"require_post_quantum,omitempty" jsonschema_description:"Require hybrid post-quantum key agreement for visitor TLS."`
+	RequirePostQuantum *bool          `json:"require_post_quantum,omitempty" yaml:"require_post_quantum,omitempty" jsonschema:"default=true" jsonschema_description:"Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS."`
 	Traffic            *TrafficLimits `json:"traffic,omitempty" yaml:"traffic,omitempty"`
 	Protocol           *string        `json:"protocol,omitempty" yaml:"protocol,omitempty" jsonschema:"enum=http,enum=tcp,enum=mysql,enum=postgres,enum=kubernetes" jsonschema_description:"Defaults to http. Protocol selects native client guidance, never public exposure or target TLS."`
 	Target             *ServiceTarget `json:"target,omitempty" yaml:"target,omitempty"`
@@ -157,6 +157,12 @@ func Protocol(service Service) string {
 		return "http"
 	}
 	return *service.Protocol
+}
+
+// VisitorPostQuantumRequired resolves an omitted visitor policy to strict TLS.
+// retain omission in saved declarations; false is an explicit owner exception.
+func VisitorPostQuantumRequired(require *bool) bool {
+	return require == nil || *require
 }
 
 func SelectedDeployment(configuration TNL) string {

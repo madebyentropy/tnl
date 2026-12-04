@@ -50,7 +50,7 @@ func TestIntegrationConfigureServiceClosureSettlesCertificateAndRecovery(t *test
 					t.Fatal(err)
 				}
 			} else {
-				declaration.RequirePostQuantum = new(true)
+				declaration.RequirePostQuantum = new(!f.service.RequirePostQuantum)
 			}
 			closedAt := f.now.Add(3 * time.Second)
 			updated, err := d.ConfigureService(ctx, f.service.ID, actor, metadata, declaration,

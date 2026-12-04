@@ -71,7 +71,7 @@ func TestIntegrationAppliedServiceClosureRetiresUnusedCertificateWork(t *testing
 				case "target":
 					service.Target = "replacement.internal:8080"
 				case "visitor_tls":
-					service.RequirePostQuantum = new(true)
+					service.RequirePostQuantum = new(!f.prepared.RequirePostQuantum)
 				}
 				request.Configuration.Services["api"] = service
 				if operation == "remove_binding" {
@@ -212,7 +212,7 @@ func TestIntegrationAppliedServiceClosureCancelsRecovery(t *testing.T) {
 				if operation == "target" {
 					service.Target = "replacement.internal:8080"
 				} else if operation == "visitor_tls" {
-					service.RequirePostQuantum = new(true)
+					service.RequirePostQuantum = new(!f.service.RequirePostQuantum)
 				}
 				request.Configuration.Services["api"] = service
 				if operation == "remove_binding" {

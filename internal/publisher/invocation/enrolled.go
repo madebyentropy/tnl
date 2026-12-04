@@ -234,10 +234,7 @@ func PublishEnrolled(ctx context.Context, flags EnrolledOptions, selection Enrol
 			return err
 		}
 		options := publisheradhoc.Options{ControlURL: server, State: profile, InvocationID: invocation, Target: target, Limits: flags.Limits,
-			AccessMode: policy.access, IP: policy.prefixes}
-		if flags.RequirePostQuantum != nil {
-			options.RequirePostQuantum = *flags.RequirePostQuantum
-		}
+			AccessMode: policy.access, IP: policy.prefixes, RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum)}
 		if trust != nil {
 			declaration, err := trust.Declaration()
 			if err != nil {

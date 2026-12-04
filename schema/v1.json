@@ -189,7 +189,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -504,7 +505,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -822,7 +824,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -1133,7 +1136,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -1426,7 +1430,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -1725,7 +1730,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {
@@ -2025,7 +2031,8 @@
                         },
                         "require_post_quantum": {
                           "type": "boolean",
-                          "description": "Require hybrid post-quantum key agreement for visitor TLS."
+                          "description": "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.",
+                          "default": true
                         },
                         "traffic": {
                           "properties": {

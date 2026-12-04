@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
@@ -52,7 +53,7 @@ func (d *Database) createAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 		return "", err
 	}
 	_, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2,tls_metadata=$3::jsonb,publisher_pool=$4,
-	    ephemeral=$5,require_post_quantum=COALESCE($6::boolean,require_post_quantum) WHERE id=$1`, id, s.Protocol, string(encoded), publisherPool, s.Ephemeral, s.RequirePostQuantum)
+	    ephemeral=$5,require_post_quantum=$6 WHERE id=$1`, id, s.Protocol, string(encoded), publisherPool, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum))
 	if err != nil {
 		return "", err
 	}
@@ -87,7 +88,7 @@ func (d *Database) updateAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 			return err
 		}
 	}
-	if s.RequirePostQuantum != nil && *s.RequirePostQuantum != row.RequirePostQuantum {
+	if config.VisitorPostQuantumRequired(s.RequirePostQuantum) != row.RequirePostQuantum {
 		// visitor TLS is captured for each run. changing it ends that run
 		// without changing publisher-to-target trust or a broader grant.
 		if err = closeServiceRuns(ctx, tx, id, now); err != nil {
@@ -100,7 +101,7 @@ func (d *Database) updateAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 	}
 	_, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2,tls_metadata=$3::jsonb,publisher_pool=$4,trust_revision=trust_revision+CASE WHEN $5 THEN 1 ELSE 0 END,
 	    service_port=CASE WHEN protocol<>$2 THEN CASE WHEN $2='http' THEN 443 ELSE 0 END ELSE service_port END,
-	    updated_at=$6,name=$7,name_scope=$8,ephemeral=$9,require_post_quantum=COALESCE($10::boolean,require_post_quantum) WHERE id=$1`, id, s.Protocol, string(encoded), metadata.PublisherPool, changed, now, s.Name, scope, s.Ephemeral, s.RequirePostQuantum)
+	    updated_at=$6,name=$7,name_scope=$8,ephemeral=$9,require_post_quantum=$10 WHERE id=$1`, id, s.Protocol, string(encoded), metadata.PublisherPool, changed, now, s.Name, scope, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum))
 	return projectConstraintError(err)
 }
 

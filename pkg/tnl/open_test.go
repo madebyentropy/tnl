@@ -18,6 +18,15 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
+func TestOpenRejectsConflictingVisitorTLSPolicyBeforeEnrollment(t *testing.T) {
+	_, err := Open(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("invalid publication reached the handler")
+	}), Options{RequirePostQuantum: true, AllowClassicalVisitorTLS: true})
+	if err == nil || err.Error() != "RequirePostQuantum conflicts with AllowClassicalVisitorTLS" {
+		t.Fatal("contradictory visitor policy was accepted", err)
+	}
+}
+
 func TestOpenRealPublicationReusesIdentityAndCleansCanceledContext(t *testing.T) {
 	if !testutil.IsolatedPublishingTest(t) {
 		return
@@ -36,10 +45,10 @@ func TestOpenRealPublicationReusesIdentityAndCleansCanceledContext(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for attempt := range 2 {
+	for attempt := range 3 {
 		ctx, cancel := context.WithCancel(t.Context())
-		options := Options{RequirePostQuantum: attempt == 1, PublisherIdentity: prepared, StateDir: root, StateProtection: ProtectionFile, HTTPClient: f.HTTP}
-		if attempt == 1 {
+		options := Options{RequirePostQuantum: attempt == 1, AllowClassicalVisitorTLS: attempt == 2, PublisherIdentity: prepared, StateDir: root, StateProtection: ProtectionFile, HTTPClient: f.HTTP}
+		if attempt != 0 {
 			options.PublisherIdentity, options.PublisherIdentityID, options.ServerURL = nil, prepared.value.PublisherIdentityID(), f.URL
 			options.AccessMode = controlv1.Anonymous
 		}
@@ -59,7 +68,7 @@ func TestOpenRealPublicationReusesIdentityAndCleansCanceledContext(t *testing.T)
 			cancel()
 			t.Fatal("SDK did not return an ordinary public HTTP service snapshot")
 		}
-		if setup := <-atReady; setup.Service.RequirePostQuantum != options.RequirePostQuantum || setup.Service.Id != service.Id ||
+		if setup := <-atReady; setup.Service.RequirePostQuantum == options.AllowClassicalVisitorTLS || setup.Service.Id != service.Id ||
 			setup.Setup.ServiceRunId != setup.Preparation.ServiceRunId || setup.Setup.RunNumber < 1 {
 			cancel()
 			t.Fatal("Go SDK lost the exact service run or public HTTPS requirement")
@@ -111,7 +120,7 @@ func TestOpenRealPublicationReusesIdentityAndCleansCanceledContext(t *testing.T)
 		}
 	}
 	deleted := f.DeletedIDs()
-	if f.Enrollments.Load() != 1 || f.Allocations.Load() != 2 || f.Runs.Load() != 2 || len(deleted) != 2 || deleted[0] == deleted[1] {
+	if f.Enrollments.Load() != 1 || f.Allocations.Load() != 3 || f.Runs.Load() != 3 || len(deleted) != 3 || deleted[0] == deleted[1] || deleted[1] == deleted[2] || deleted[0] == deleted[2] {
 		t.Fatalf("publisher reuse or invocation cleanup changed: enrollments=%d allocations=%d runs=%d deleted=%v", f.Enrollments.Load(), f.Allocations.Load(), f.Runs.Load(), deleted)
 	}
 }

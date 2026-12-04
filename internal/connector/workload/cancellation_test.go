@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -39,7 +40,7 @@ func TestSessionCanceledUpdatesRetainConfirmedAuthority(t *testing.T) {
 				data, _ := json.Marshal(next)
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(bytes.NewReader(data)), Request: r}, nil
 			})
-			client, err := New("https://control.example", &http.Client{Transport: transport})
+			client, err := New("https://control.example", testutil.HTTPClient(t, transport))
 			if err != nil {
 				t.Fatal(err)
 			}

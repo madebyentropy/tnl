@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -35,7 +36,7 @@ func TestRedeemPublisherEnrollmentPreservesKeyWithoutManagementAuthority(t *test
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			client, err := New("https://authority.example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			client, err := New("https://authority.example", testutil.HTTPClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++
 				defer r.Body.Close()
 				if r.Method != http.MethodPost || r.URL.String() != "https://authority.example/v1/publisher-enrollments/redeem" {
@@ -55,7 +56,7 @@ func TestRedeemPublisherEnrollmentPreservesKeyWithoutManagementAuthority(t *test
 					t.Error("redemption changed its signing public key")
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(response))}, nil
-			})}, test.access)
+			})), test.access)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -203,7 +203,7 @@ func TestOpenDefaultsTelemetryOnAcrossPublicationRestarts(t *testing.T) {
 	options := preparedSDKOptions(t, fixture)
 	original := http.DefaultTransport
 	recorded := &sdkTelemetryTransport{next: original}
-	http.DefaultTransport = recorded
+	http.DefaultTransport = testutil.HTTPClient(t, recorded).Transport
 	defer func() { http.DefaultTransport = original }()
 	for attempt := range 2 {
 		tunnel, err := Open(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -236,7 +236,7 @@ func TestOpenTelemetryOptOutNeverChangesSiblingOrSavedPreference(t *testing.T) {
 	options := preparedSDKOptions(t, fixture)
 	original := http.DefaultTransport
 	recorded := &sdkTelemetryTransport{next: original, received: make(chan struct{}, 1)}
-	http.DefaultTransport = recorded
+	http.DefaultTransport = testutil.HTTPClient(t, recorded).Transport
 	defer func() { http.DefaultTransport = original }()
 	var publications []*Tunnel
 	defer func() {

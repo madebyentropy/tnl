@@ -15,6 +15,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	telemetryv1 "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
 
@@ -206,13 +207,13 @@ func TestNativeProcessExpiredTelemetryCloseInterruptsOwnedIOAndJoins(t *testing.
 		done <- runNativeCommand(parent, func(ctx context.Context, factory telemetryFactory) error {
 			collector := factory(clienttelemetry.Config{Root: root, Protection: clientstate.ProtectionFile, Interval: time.Hour,
 				Metadata: &telemetryv1.Client{Version: "test", Os: "linux", Arch: "arm64"},
-				Client: &http.Client{Transport: telemetryTransport(func(request *http.Request) (*http.Response, error) {
+				Client: testutil.HTTPClient(t, telemetryTransport(func(request *http.Request) (*http.Response, error) {
 					close(entered)
 					<-request.Context().Done()
 					close(interrupted)
 					<-release
 					return nil, request.Context().Err()
-				})}})
+				}))})
 			if collector == nil {
 				return errors.New("could not initialize fixture telemetry")
 			}

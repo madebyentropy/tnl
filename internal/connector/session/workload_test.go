@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/connector/workload"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -36,7 +37,7 @@ func TestWorkloadDeploymentRefreshesProofThenRenewsWithinHardDeadline(t *testing
 			RenewAfter: now.Add(30 * time.Second),
 		}
 		var exchanged, attached, renewed, revoked int
-		client := &http.Client{Transport: workloadTransport(func(r *http.Request) (*http.Response, error) {
+		client := testutil.HTTPClient(t, workloadTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Host != "control.tnl.dev" {
 				t.Fatalf("workload request used unexpected host %q", r.URL.Host)
 			}
@@ -75,7 +76,7 @@ func TestWorkloadDeploymentRefreshesProofThenRenewsWithinHardDeadline(t *testing
 				body, _ = json.Marshal(session)
 			}
 			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
-		})}
+		}))
 		proofs := 0
 		acquire := func(ctx context.Context) (string, error) {
 			if ctx.Err() != nil {

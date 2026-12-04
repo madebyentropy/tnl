@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/serverhttp"
 	processv1 "github.com/madebyentropy/tnl/pkg/api/control/private/process/v1"
 )
@@ -35,7 +36,11 @@ func New(endpoint, credential string, base *http.Client) (*Client, error) {
 		address.RawQuery != "" || address.Fragment != "" || base == nil || credential == "" {
 		return nil, errors.New("process enrollment requires a private control HTTPS endpoint, credential and HTTP client")
 	}
-	copy := *base
+	secured, err := httpclient.PostQuantum(base)
+	if err != nil {
+		return nil, err
+	}
+	copy := *secured
 	copy.Timeout = 30 * time.Second
 	copy.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	generated, err := processv1.NewClient(endpoint, processv1.WithHTTPClient(&copy))

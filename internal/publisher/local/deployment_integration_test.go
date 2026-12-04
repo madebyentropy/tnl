@@ -92,12 +92,12 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		t.Fatal(err)
 	}
 	original := http.DefaultTransport
-	http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme+"://"+r.URL.Host == remote.URL {
 			return remote.Client().Transport.RoundTrip(r)
 		}
 		return original.RoundTrip(r)
-	})
+	})).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -259,7 +259,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		t.Run("discovery/"+discovery.name, func(t *testing.T) {
 			transport := http.DefaultTransport
 			otherRequests := 0
-			http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+			http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Scheme+"://"+r.URL.Host == remote.URL {
 					if r.URL.Path == "/v1/discovery" {
 						if discovery.failure != nil {
@@ -274,7 +274,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 					otherRequests++
 				}
 				return transport.RoundTrip(r)
-			})
+			})).Transport
 			defer func() { http.DefaultTransport = transport }()
 			for _, service := range []string{"web", ""} {
 				invocation, err := opaqueid.New(opaqueid.InvocationPrefix)
@@ -336,7 +336,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		exchanges, allocations := 0, 0
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+		http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Host == strings.TrimPrefix(remote.URL, "https://") && r.URL.Path == "/v1/publisher-token" {
 				exchanges++
 				if exchanges == 1 {
@@ -349,7 +349,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 				allocations++
 			}
 			return transport.RoundTrip(r)
-		})
+		})).Transport
 		if _, err := a.invocation(ctx, request); err == nil || exchanges != 1 || allocations != 0 {
 			t.Fatal("pre-attempt failure caused cleanup to create an allocation", err, exchanges, allocations)
 		}
@@ -374,7 +374,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		var declarations []string
 		var allocated controlv1.Service
 		selections := 0
-		http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+		http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 			if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/publisher/services/") {
 				selections++
 				return nil, errors.New("publication selection is unavailable during cleanup")
@@ -399,7 +399,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 				return nil, io.ErrUnexpectedEOF
 			}
 			return response, err
-		})
+		})).Transport
 		if _, err := a.invocation(ctx, request); !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatal("registered allocation lost its response error", err)
 		}
@@ -435,7 +435,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		var declarations, deletions []string
 		independent := errors.New("cleanup transport failed")
 		selections, exchanges := 0, 0
-		http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+		http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Path == "/v1/publisher-token" {
 				exchanges++
 			}
@@ -468,7 +468,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 				return nil, io.ErrUnexpectedEOF
 			}
 			return response, err
-		})
+		})).Transport
 		prepared, operationErr := a.prepareDeploymentInvocation(ctx, request, options)
 		if prepared.cleanup == nil || !errors.Is(operationErr, io.ErrUnexpectedEOF) {
 			t.Fatal("uncertain allocation lost its cleanup owner", operationErr)

@@ -90,7 +90,9 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := http.DefaultTransport
-	http.DefaultTransport = sdkControlTransport{origin: f.controlConfig.ControlOrigin(), selected: f.controlHTTP.Transport, other: original}
+	http.DefaultTransport = testutil.HTTPClient(t, sdkControlTransport{
+		origin: f.controlConfig.ControlOrigin(), selected: f.controlHTTP.Transport, other: original,
+	}).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	ready := make(chan string, 1)
 	var recovering atomic.Bool

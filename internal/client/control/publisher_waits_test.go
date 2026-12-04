@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -21,7 +22,7 @@ func TestPublisherWaitsShareOneRequestAndJoinCancellation(t *testing.T) {
 			done chan struct{}
 		}
 		requests := make(chan call, 4)
-		client, err := New("https://control.example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		client, err := New("https://control.example", testutil.HTTPClient(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			defer r.Body.Close()
 			var body controlv1.PublisherWatchRequest
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -36,7 +37,7 @@ func TestPublisherWaitsShareOneRequestAndJoinCancellation(t *testing.T) {
 			case reply := <-c.send:
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
 			}
-		})}, "")
+		})), "")
 		if err != nil {
 			t.Fatal(err)
 		}

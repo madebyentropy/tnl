@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheradhoc "github.com/madebyentropy/tnl/internal/publisher/adhoc"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -25,7 +26,7 @@ import (
 func TestForegroundServingClientCannotSupplyManagementAuthority(t *testing.T) {
 	f := newForegroundFixture(t)
 	serving, err := clientcontrol.New(f.services.authenticated.ServerEndpoint,
-		&http.Client{Transport: serviceSetupTransport(f.serve)}, "")
+		testutil.HTTPClient(t, serviceSetupTransport(f.serve)), "")
 	if err != nil {
 		t.Fatal(err)
 	}

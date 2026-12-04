@@ -16,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -202,7 +203,7 @@ func TestConnectionPendingReplacementCleanupRecoverySharesBudget(t *testing.T) {
 		w.WriteHeader(404)
 	})
 	transport := &blockedReplacementRecovery{entered: make(chan struct{}), done: make(chan struct{})}
-	client, err := workload.New("https://control.example.test", &http.Client{Transport: transport})
+	client, err := workload.New("https://control.example.test", testutil.HTTPClient(t, transport))
 	if err != nil {
 		t.Fatal(err)
 	}

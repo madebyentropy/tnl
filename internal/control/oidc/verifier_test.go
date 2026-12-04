@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/oidctest"
 )
 
@@ -89,9 +90,9 @@ func TestVerifierRejectsInvalidIdentityClaims(t *testing.T) {
 
 func TestVerifierMapsDiscoveryFailureToUnavailable(t *testing.T) {
 	failure := errors.New("network failure")
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	client := testutil.HTTPClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return nil, failure
-	})}
+	}))
 	verifier, err := NewVerifier(VerifierConfig{Issuer: "https://issuer.example", ClientID: "tnl-cli", HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
@@ -104,11 +105,11 @@ func TestVerifierMapsDiscoveryFailureToUnavailable(t *testing.T) {
 func TestVerifierPreservesParentCancellationCause(t *testing.T) {
 	cause := errors.New("caller stopped")
 	ctx, cancel := context.WithCancelCause(t.Context())
-	client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client := testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		cancel(cause)
 		<-request.Context().Done()
 		return nil, request.Context().Err()
-	})}
+	}))
 	verifier, err := NewVerifier(VerifierConfig{Issuer: "https://issuer.example", ClientID: "tnl-cli", HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
@@ -121,11 +122,11 @@ func TestVerifierPreservesParentCancellationCause(t *testing.T) {
 func TestVerifierDiscoveryWaitHonorsCancellation(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	client := testutil.HTTPClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		close(started)
 		<-release
 		return nil, errors.New("discovery failed")
-	})}
+	}))
 	verifier, err := NewVerifier(VerifierConfig{Issuer: "https://issuer.example", ClientID: "tnl-cli", HTTPClient: client})
 	if err != nil {
 		t.Fatal(err)
@@ -201,7 +202,7 @@ func TestVerifierDistinguishesKeyFetchFailuresFromInvalidSignatures(t *testing.T
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			client := *p.client
-			client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			client.Transport = testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if request.URL.Path != "/jwks" {
 					return p.client.Transport.RoundTrip(request)
 				}
@@ -209,7 +210,7 @@ func TestVerifierDistinguishesKeyFetchFailuresFromInvalidSignatures(t *testing.T
 					return nil, cause
 				}
 				return &http.Response{StatusCode: test.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(test.body))}, nil
-			})
+			})).Transport
 			verifier, err := NewVerifier(VerifierConfig{Issuer: p.issuer, ClientID: "tnl-cli", HTTPClient: &client})
 			if err != nil {
 				t.Fatal(err)
@@ -236,12 +237,12 @@ func TestVerifierReusesKeysAfterDiscoveryContextEnds(t *testing.T) {
 	var offline atomic.Bool
 	cause := errors.New("provider is offline")
 	client := *p.client
-	client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client.Transport = testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if offline.Load() {
 			return nil, cause
 		}
 		return p.client.Transport.RoundTrip(request)
-	})
+	})).Transport
 	verifier, err := NewVerifier(VerifierConfig{Issuer: p.issuer, ClientID: "tnl-cli", HTTPClient: &client})
 	if err != nil {
 		t.Fatal(err)

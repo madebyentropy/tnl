@@ -17,6 +17,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -84,9 +85,11 @@ func Authenticate(ctx context.Context, config Config) (*Client, error) {
 }
 
 func authenticatedResult(resolved control, source *tokenSource) (*Client, error) {
-	authenticatedHTTP := authenticatedClient(resolved.rawHTTP, source)
+	authenticatedHTTP, err := authenticatedClient(resolved.rawHTTP, source)
+	if err != nil {
+		return nil, err
+	}
 	result := &Client{ServerEndpoint: resolved.serverEndpoint, Discovery: resolved.discovery}
-	var err error
 	result.Control, err = clientcontrol.NewExternallyAuthenticated(resolved.serverEndpoint, authenticatedHTTP)
 	if err != nil {
 		return nil, err
@@ -146,6 +149,10 @@ func resolveControl(ctx context.Context, serverEndpoint string, httpClient *http
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Second}
+	}
+	httpClient, err = httpclient.PostQuantum(httpClient)
+	if err != nil {
+		return control{}, err
 	}
 	controlClient, err := clientcontrol.New(serverEndpoint, httpClient, "")
 	if err != nil {
@@ -347,14 +354,10 @@ type bearerTransport struct {
 	source *tokenSource
 }
 
-func authenticatedClient(base *http.Client, source *tokenSource) *http.Client {
-	copy := *base
-	transport := base.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	copy.Transport = &bearerTransport{base: transport, source: source}
-	return &copy
+func authenticatedClient(base *http.Client, source *tokenSource) (*http.Client, error) {
+	return httpclient.WithMiddleware(base, func(next http.RoundTripper) http.RoundTripper {
+		return &bearerTransport{base: next, source: source}
+	})
 }
 
 func (t *bearerTransport) RoundTrip(request *http.Request) (*http.Response, error) {

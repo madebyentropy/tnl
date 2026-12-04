@@ -40,12 +40,12 @@ func invocationRuntime(t *testing.T) (*appRuntime, publisherprotocol.Endpoint, m
 	t.Helper()
 	f := publishingtest.New(t, testutil.PublishingHooks{})
 	original := http.DefaultTransport
-	http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme+"://"+r.URL.Host == f.URL {
 			return f.HTTP.Transport.RoundTrip(r)
 		}
 		return original.RoundTrip(r)
-	})
+	})).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
 	a, _ := testAppRuntimeWorkers(t, true)
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -109,7 +109,7 @@ func TestInvocationWorkerPublicationAndLimits(t *testing.T) {
 	a.project.Config.PreferredRegions = []string{"aws:us-west-1", "aws:us-east-1"}
 	allocations := make(chan controlv1.AllocateServiceRequest, 2)
 	transport := f.HTTP.Transport
-	f.HTTP.Transport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	f.HTTP.Transport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method == "POST" && r.URL.Path == "/v1/publisher/services" {
 			encoded, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -123,7 +123,7 @@ func TestInvocationWorkerPublicationAndLimits(t *testing.T) {
 			allocations <- allocation
 		}
 		return transport.RoundTrip(r)
-	})
+	})).Transport
 	captured := make(chan publisherservice.RunConfig, 1)
 	attach := a.AttachPublication
 	a.AttachPublication = func(ctx context.Context, service publisherapp.Service, cfg *publisherservice.RunConfig) error {
@@ -358,7 +358,7 @@ func TestInvocationFailedDeletionRetainsExactCleanupForRetry(t *testing.T) {
 	failing.Store(true)
 	var attempts atomic.Int32
 	var deleted sync.Map
-	http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodDelete && r.URL.Host == strings.TrimPrefix(f.URL, "https://") && strings.HasPrefix(r.URL.Path, "/v1/publisher/services/") {
 			attempts.Add(1)
 			deleted.Store(r.URL.Path, true)
@@ -367,7 +367,7 @@ func TestInvocationFailedDeletionRetainsExactCleanupForRetry(t *testing.T) {
 			}
 		}
 		return transport.RoundTrip(r)
-	})
+	})).Transport
 	t.Cleanup(func() { http.DefaultTransport = transport })
 	var registration publisherprotocol.Registration
 	if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", body, &registration); err != nil {
@@ -409,7 +409,7 @@ func TestInvocationExpiredOrRevokedCleanupRetiresWithoutRetryingItsCapturedKey(t
 	transport := f.HTTP.Transport
 	var denied atomic.Int32
 	var attempts atomic.Int32
-	f.HTTP.Transport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	f.HTTP.Transport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if status := denied.Load(); status != 0 && r.URL.Path == "/v1/publisher-token" {
 			attempts.Add(1)
 			code := "unauthenticated"
@@ -422,7 +422,7 @@ func TestInvocationExpiredOrRevokedCleanupRetiresWithoutRetryingItsCapturedKey(t
 			}, nil
 		}
 		return transport.RoundTrip(r)
-	})
+	})).Transport
 	defer func() { f.HTTP.Transport = transport }()
 	for _, status := range []int32{http.StatusUnauthorized, http.StatusForbidden} {
 		denied.Store(0)
@@ -631,7 +631,7 @@ func TestInvocationLostAllocationReplyCleansOriginalDeclarationAfterCancellation
 	defer cancel()
 	transport := f.HTTP.Transport
 	var declarations []string
-	f.HTTP.Transport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	f.HTTP.Transport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/publisher/services" {
 			return transport.RoundTrip(r)
 		}
@@ -650,7 +650,7 @@ func TestInvocationLostAllocationReplyCleansOriginalDeclarationAfterCancellation
 			return nil, io.ErrUnexpectedEOF
 		}
 		return response, err
-	})
+	})).Transport
 	defer func() { f.HTTP.Transport = transport }()
 	if _, err := a.invocation(ctx, request); !errors.Is(err, context.Canceled) {
 		t.Fatal("allocation lost its request cancellation", err)

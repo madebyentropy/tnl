@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -104,10 +105,10 @@ func TestClientPreservesInternalProblemInsteadOfRetryableOutage(t *testing.T) {
 }
 
 func TestClientBoundsRequests(t *testing.T) {
-	client, err := New("https://server.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client, err := New("https://server.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		<-request.Context().Done()
 		return nil, request.Context().Err()
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,11 +121,11 @@ func TestClientBoundsRequests(t *testing.T) {
 func TestClientPreservesParentCancellationCause(t *testing.T) {
 	cause := errors.New("caller stopped")
 	ctx, cancel := context.WithCancelCause(t.Context())
-	client, err := New("https://server.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client, err := New("https://server.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		cancel(cause)
 		<-request.Context().Done()
 		return nil, request.Context().Err()
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,10 +136,10 @@ func TestClientPreservesParentCancellationCause(t *testing.T) {
 
 func TestClientCancellationRetainsIndependentLostReply(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	client, err := New("https://server.example", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	client, err := New("https://server.example", testutil.HTTPClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		cancel()
 		return nil, io.ErrUnexpectedEOF
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,10 +152,10 @@ func TestClientCancellationRetainsIndependentLostReply(t *testing.T) {
 func TestClientPreservesParentDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
 	defer cancel()
-	client, err := New("https://server.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client, err := New("https://server.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		<-request.Context().Done()
 		return nil, request.Context().Err()
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}

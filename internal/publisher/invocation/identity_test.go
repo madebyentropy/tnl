@@ -22,6 +22,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -89,7 +90,7 @@ func newServiceSetupFixture(t *testing.T, hostname string) *serviceSetupFixture 
 		GrantId: serviceTestID(t, opaqueid.PublisherGrantPrefix), KeyId: serviceTestID(t, opaqueid.PublisherIdentityKeyPrefix),
 		TeamId: f.saved.TeamId, Kind: authorityv1.Service, ServiceId: &f.saved.Id}
 	f.enrollment = serviceTestID(t, opaqueid.PublisherEnrollmentPrefix)
-	client := &http.Client{Transport: serviceSetupTransport(f.serve)}
+	client := testutil.HTTPClient(t, serviceSetupTransport(f.serve))
 	control, err := clientcontrol.New(server, client, "session")
 	if err != nil {
 		t.Fatal(err)

@@ -19,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/security/workloadproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -205,7 +206,12 @@ func runConnectionReplacement(t *testing.T, options replacementTestOptions) {
 	httpClient := server.Client()
 	entered, release := make(chan struct{}), make(chan struct{})
 	if options.raceExchange {
-		httpClient = &http.Client{Transport: &lateReplacementExchange{transport: httpClient.Transport, entered: entered, release: release}}
+		httpClient, err = httpclient.WithMiddleware(httpClient, func(next http.RoundTripper) http.RoundTripper {
+			return &lateReplacementExchange{transport: next, entered: entered, release: release}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	b := &connectorConnectionBackend{scope: connectorruntime.Context{Schema: 1, Server: server.URL, TeamID: team, ProjectKey: "project", SourceID: strings.Repeat("a", 64), Workload: "worker", Services: []string{"db", "removed"}}, httpClient: httpClient, connectorConnectionSession: connectorConnectionSession{workload: client, deadline: workload.SessionDeadline(oldSession)}, listeners: map[string]*ownedServiceListener{}, project: projectConfiguration{Project: clientproject.Project{Config: config.TNL{Services: config.Services{"db": {Protocol: new("postgres")}}}}}}
 	// a replacement session invalidates old snapshots without rebuilding their

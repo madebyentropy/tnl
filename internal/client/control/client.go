@@ -76,7 +76,10 @@ func New(server string, httpClient *http.Client, access credentials.AccessToken)
 	if err != nil {
 		return nil, failure.Wrap("select control server", failure.InvalidControlURL, err)
 	}
-	httpClient = observability.OwnedHTTPClient(httpclient.NoRedirects(httpClient), "control")
+	httpClient, err = httpclient.WithMiddleware(httpClient, observability.OwnedHTTPMiddleware("control"))
+	if err != nil {
+		return nil, failure.Wrap("configure control HTTP transport", failure.ServerRequestInvalid, err)
+	}
 	apiClient, err := controlv1.NewClient(
 		server,
 		controlv1.WithHTTPClient(httpClient),

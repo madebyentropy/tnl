@@ -11,6 +11,7 @@ import (
 
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -19,7 +20,7 @@ func TestVisitorTokenSourceDoesNotInheritManagementBearer(t *testing.T) {
 		return jsonResponse(http.StatusBadRequest, map[string]any{"code": "invalid_request"}), nil
 	}}
 	source := &tokenSource{control: control{serverEndpoint: testControlOrigin}, explicit: "management-access"}
-	client, err := clientcontrol.NewExternallyAuthenticated(testControlOrigin, &http.Client{Transport: &bearerTransport{base: base, source: source}})
+	client, err := clientcontrol.NewExternallyAuthenticated(testControlOrigin, testutil.HTTPClient(t, &bearerTransport{base: base, source: source}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -90,15 +90,19 @@ func NewVerifier(config VerifierConfig) (Verifier, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
-	client = httpclient.NoRedirects(client)
+	client, err = httpclient.PostQuantum(client)
+	if err != nil {
+		return nil, err
+	}
 	if client.Timeout <= 0 || client.Timeout > 20*time.Second {
 		client.Timeout = 20 * time.Second
 	}
-	base := client.Transport
-	if base == nil {
-		base = http.DefaultTransport
+	client, err = httpclient.WithMiddleware(client, func(base http.RoundTripper) http.RoundTripper {
+		return boundedProviderTransport{base}
+	})
+	if err != nil {
+		return nil, err
 	}
-	client.Transport = boundedProviderTransport{base}
 	return &providerVerifier{
 		issuer: config.Issuer, clientID: config.ClientID, httpClient: client,
 		discovery: make(chan struct{}, 1),

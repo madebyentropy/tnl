@@ -175,7 +175,13 @@ function FeedbackLayer({ api, document, host }: Props) {
         <PixelIcon name="down" />
       </Menu.Trigger>
       <Menu.Portal container={host.shadowRoot ?? (host instanceof HTMLElement ? host : null)}>
-        <Menu.Positioner side="bottom" align="end" sideOffset={4} collisionPadding={12}>
+        <Menu.Positioner
+          className="account-menu-positioner"
+          side="bottom"
+          align="end"
+          sideOffset={4}
+          collisionPadding={12}
+        >
           <Menu.Popup className="menu surface" finalFocus={accountTrigger}>
             <Menu.List>
               <div class="menu-label">

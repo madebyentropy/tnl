@@ -10,6 +10,57 @@ afterAll(async () => {
   await browser?.close();
 });
 
+test.each([320, 390, 480, 481, 768, 1440])(
+  "fills the diagram width without overflowing publisher values at %ipx",
+  async (width) => {
+    const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+    const page = await browser.newPage({ viewport: { width, height: 1000 } });
+    try {
+      await page.route("http://demo.test/**", async (route) => {
+        if (new URL(route.request().url()).pathname === "/") {
+          await route.fulfill({ contentType: "text/html", body: html });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            public_url: "https://demo.mirage-flare.tnl.dev",
+            publisher_label: "aws:us-west-1",
+            request_count: 65,
+            generated_at: "2026-12-06T01:00:00.123456789Z",
+          },
+        });
+      });
+      await page.goto("http://demo.test/");
+      await expect.poll(() => page.locator("#publisher-label").textContent()).toBe("aws:us-west-1");
+      const expectFilled = async () => {
+        const bounds = await page.locator(".computer").evaluate((publisher) => {
+          const diagram = publisher.parentElement;
+          if (!diagram) throw new Error("publisher diagram is missing");
+          const style = getComputedStyle(diagram);
+          return {
+            width: publisher.getBoundingClientRect().width,
+            available:
+              diagram.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+            overflow: publisher.scrollWidth > publisher.clientWidth,
+          };
+        });
+        expect(Math.abs(bounds.width - bounds.available)).toBeLessThan(1);
+        expect(bounds.overflow).toBe(false);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      };
+      await expectFilled();
+      await page.getByRole("button", { name: "ping", exact: true }).click();
+      await expect.poll(() => page.getByRole("status").textContent()).toBe("pong");
+      expect(await page.locator("#generated-at").textContent()).toBe("01:00:00.123 UTC");
+      await expectFilled();
+    } finally {
+      await page.close();
+    }
+  },
+);
+
 test.each([320, 390, 1440])(
   "shows loading without greying out the ping button at %ipx",
   async (width) => {

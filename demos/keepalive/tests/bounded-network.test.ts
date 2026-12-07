@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import { afterEach, expect, test } from "vitest";
-import { BoundedNetwork, SmokeError } from "./bounded-network.ts";
+import { BoundedNetwork, PublisherLoadNetwork, SmokeError } from "./bounded-network.ts";
 
 const close: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -163,4 +163,33 @@ test("rejects invalid ceilings and expires once without retries", async () => {
     code: "smoke.deadline",
   });
   expect(guard.snapshot().requests).toBe(0);
+});
+
+test("publisher load uses its own ceiling and still blocks issuance before network work", async () => {
+  let requests = 0;
+  const options = {
+    bytes: 8 * 1024 ** 3,
+    milliseconds: 15 * 60_000,
+    allow: () => true,
+    responseLimit: () => 32,
+    get: async () => {
+      requests++;
+      return new Response(null, { status: 204 });
+    },
+  };
+  expect(() => new BoundedNetwork(options)).toThrow(SmokeError);
+  expect(() => new PublisherLoadNetwork({ ...options, bytes: 16 * 1024 ** 3 + 1 })).toThrow(
+    SmokeError,
+  );
+  expect(() => new PublisherLoadNetwork({ ...options, milliseconds: 20 * 60_000 + 1 })).toThrow(
+    SmokeError,
+  );
+  const guard = new PublisherLoadNetwork(options);
+  close.push(() => guard.close());
+  await expect(
+    guard.fetch("https://fixture.test/v1/services/a/runs/b/certificate-issuances", {
+      method: "POST",
+    }),
+  ).rejects.toMatchObject({ code: "smoke.issuance_blocked" });
+  expect(requests).toBe(0);
 });

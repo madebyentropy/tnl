@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -18,8 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
+	"github.com/madebyentropy/tnl/pkg/tnl"
 )
 
 func TestIntegrationIngressRTTBrowserAndWorker(t *testing.T) {
@@ -37,7 +40,31 @@ func TestIntegrationIngressRTTBrowserAndWorker(t *testing.T) {
 	})
 	var origin string
 	var discoveries, probes atomic.Int32
+	var cancelMode atomic.Bool
+	var invalidMode atomic.Bool
+	started := make(chan struct{}, 1)
+	finished := make(chan struct{}, 18)
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /fixture/cancel", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		cancelMode.Store(true)
+	})
+	mux.HandleFunc("GET /fixture/normal", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		cancelMode.Store(false)
+		invalidMode.Store(false)
+	})
+	mux.HandleFunc("GET /fixture/invalid", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		invalidMode.Store(true)
+	})
+	mux.HandleFunc("GET /fixture/started", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		select {
+		case <-started:
+		case <-r.Context().Done():
+		}
+	})
 	mux.HandleFunc("GET /v1/discovery", func(w http.ResponseWriter, _ *http.Request) {
 		discoveries.Add(1)
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -46,6 +73,22 @@ func TestIntegrationIngressRTTBrowserAndWorker(t *testing.T) {
 	})
 	mux.Handle(RTTPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		probes.Add(1)
+		defer func() { finished <- struct{}{} }()
+		if cancelMode.Load() || invalidMode.Load() {
+			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{RTTProtocol}, InsecureSkipVerify: true})
+			if err != nil {
+				return
+			}
+			defer c.CloseNow()
+			closed := c.CloseRead(r.Context())
+			if invalidMode.Load() {
+				_ = c.Write(closed, websocket.MessageText, []byte(`{"schema":1,"rtt_ms":0}`))
+			} else {
+				started <- struct{}{}
+			}
+			<-closed.Done()
+			return
+		}
 		handler.ServeHTTP(w, r)
 	}))
 	server := httptest.NewUnstartedServer(mux)
@@ -58,6 +101,32 @@ func TestIntegrationIngressRTTBrowserAndWorker(t *testing.T) {
 	server.TLS = &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}
 	server.StartTLS()
 	t.Cleanup(server.Close)
+	result, err := tnl.Ingress(t.Context(), tnl.IngressOptions{ControlURL: origin, HTTPClient: server.Client()})
+	if err != nil || result.URL != origin || result.IngressRunID != run || result.RTTMs <= 0 {
+		t.Fatal("Go ingress measurement", result, err)
+	}
+	cancelMode.Store(true)
+	cancelCtx, stop := context.WithCancel(t.Context())
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := tnl.Ingress(cancelCtx, tnl.IngressOptions{ControlURL: origin, HTTPClient: server.Client()})
+		canceled <- err
+	}()
+	select {
+	case <-started:
+	case <-t.Context().Done():
+		t.Fatal("Go probe did not start")
+	}
+	stop()
+	if err := <-canceled; !errors.Is(err, context.Canceled) {
+		t.Fatal("Go cancellation", err)
+	}
+	cancelMode.Store(false)
+	invalidMode.Store(true)
+	if _, err := tnl.Ingress(t.Context(), tnl.IngressOptions{ControlURL: origin, HTTPClient: server.Client()}); !errors.Is(err, tnl.ErrIngressUnavailable) {
+		t.Fatal("Go accepted invalid measurement", err)
+	}
+	invalidMode.Store(false)
 	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
 	if err != nil {
 		t.Fatal(err)
@@ -80,13 +149,20 @@ func TestIntegrationIngressRTTBrowserAndWorker(t *testing.T) {
 	command := exec.CommandContext(ctx, "node", "../../scripts/test/ingress-rtt.ts")
 	command.Stdin = bytes.NewReader(input)
 	if output, err := command.CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "ok" {
-		t.Fatalf("browser/Worker ingress measurement: %v\n%s", err, output)
+		t.Fatalf("SDK ingress measurement: %v\n%s", err, output)
+	}
+	for range 18 {
+		select {
+		case <-finished:
+		case <-ctx.Done():
+			t.Fatal("SDK retained measurement connection", ctx.Err())
+		}
 	}
 	if err := handler.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if discoveries.Load() != 2 || probes.Load() != 2 {
-		t.Fatal("runtimes did not each discover and probe once", discoveries.Load(), probes.Load())
+	if discoveries.Load() != 18 || probes.Load() != 18 {
+		t.Fatal("runtimes did not each complete the three measurement cases", discoveries.Load(), probes.Load())
 	}
 	if handler.active != 0 || len(handler.sources) != 0 {
 		t.Fatal("portable clients retained measurement connections")

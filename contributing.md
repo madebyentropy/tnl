@@ -55,9 +55,9 @@ Browser tests need Chrome. Hosted Worker tests also need a Wrangler login:
 
 `task go:test:integration:transport-rtt` checks the first RTT read after more
 than a minute idle on real QUIC and WSS sessions.
-`task go:test:integration:ingress-rtt` checks `tnl.ingress()` against a local TLS
-endpoint in Chrome and the pinned Worker runtime. It builds the SDK and needs
-no PostgreSQL, publisher enrollment, or deployed server.
+`task go:test:integration:ingress-rtt` checks ingress measurement against a local
+TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
+builds the SDK and needs no PostgreSQL, publisher enrollment, or deployed server.
 Use `task go:test:integration:ingress-rtt:run` to reuse an existing SDK build.
 The demo's embedded browser probe is generated from `internal/publisher/demo/ingress.ts`
 by `task generate`; it shares the SDK implementation and loads no tunnel WASM.

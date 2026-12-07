@@ -12,11 +12,12 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madebyentropy/tnl/pkg/protocol/ingressv1"
 )
 
 const (
-	RTTPath     = "/tnl/v1/ingress"
-	RTTProtocol = "tnl-ingress-v1"
+	RTTPath     = ingressv1.Path
+	RTTProtocol = ingressv1.Subprotocol
 )
 
 // RTTConfig describes one infrastructure endpoint, never a service hostname.
@@ -161,14 +162,10 @@ func (h *RTTHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.config.Region != "" && h.config.Region != "local" {
 		region = &h.config.Region
 	}
-	payload, err := json.Marshal(struct {
-		Schema       int       `json:"schema"`
-		IngressID    string    `json:"ingress_id"`
-		IngressRunID string    `json:"ingress_run_id"`
-		Region       *string   `json:"region"`
-		RTTMs        float64   `json:"rtt_ms"`
-		MeasuredAt   time.Time `json:"measured_at"`
-	}{1, h.config.IngressID, h.config.IngressRunID, region, samples[1], time.Now().UTC()})
+	payload, err := json.Marshal(ingressv1.Measurement{
+		Schema: 1, IngressID: h.config.IngressID, IngressRunID: h.config.IngressRunID,
+		Region: region, RTTMs: samples[1], MeasuredAt: time.Now().UTC(),
+	})
 	if err == nil && connection.Write(ctx, websocket.MessageText, payload) == nil {
 		_ = connection.Close(websocket.StatusNormalClosure, "")
 	}

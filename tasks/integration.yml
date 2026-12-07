@@ -56,13 +56,13 @@ tasks:
       - go -C tools/testharness run . postgres -- go test -race -v {{.PACKAGES}} -run='{{.RUN}}' -count=1 -timeout=8m -args -tnl-test-tier=integration
 
   ingress-rtt:
-    desc: Measure a real ingress endpoint from Chrome and a Cloudflare Worker runtime
+    desc: Measure a real ingress endpoint from Go, Python, Node, Bun, Chrome, and workerd
     cmds:
       - task: :js:build
       - task: ingress-rtt:run
 
   ingress-rtt:run:
-    desc: Reuse the SDK build for real ingress measurements in Chrome and the Worker runtime
+    desc: Reuse the SDK build for real ingress measurements in every supported runtime
     vars:
       COUNT: '{{default "1" .COUNT}}'
     cmds:

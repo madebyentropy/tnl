@@ -1,42 +1,48 @@
 paths:
   /v1/teams/{team_id}/feedback-policy:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
     get:
       operationId: getTeamFeedbackPolicy
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       responses:
         "200":
           description: Live feedback author policy
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Get the team's feedback policy
       description: Read who is allowed to post feedback on the team's previews.
       tags:
         - teams
     put:
       operationId: setTeamFeedbackPolicy
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy"
       responses:
         "200":
           description: Policy applies to every subsequent feedback write
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Set the team's feedback policy
       description: Change who may post feedback. The new policy applies to subsequent feedback writes.
       tags:

@@ -5,76 +5,80 @@ paths:
       tags:
         - deployment-runtime
       summary: Rename a deployment's DNS namespace
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Change the DNS label while keeping deployment IDs and ports. Existing service runs close; new publishing grants and certificate plans are assigned. Old names stay reserved until certificate and DNS cleanup checks finish.
 
         The configuration key and separately configured URLs keep their names. Send the current revision. An identical retry with the same key returns the original result.
       parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The portable project key derived from its Git origin and configuration path.,
-          }
-        - {
-            name: deployment,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The deployment key selected in project configuration.,
-          }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: deployment
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The deployment key selected in project configuration.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RenameDeploymentNamespaceRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RenameDeploymentNamespaceRequest"
       responses:
         "200":
           description: Applied descriptors with the new service hostnames
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/deployments/{deployment}/rename:
     post:
       operationId: renameDeployment
       tags:
         - deployment-runtime
       summary: Rename a deployment
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
 
         Update project configuration before the next apply. Repeating a completed rename is safe.
       parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The portable project key derived from its Git origin and configuration path.,
-          }
-        - {
-            name: deployment,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The deployment key selected in project configuration.,
-          }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: deployment
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The deployment key selected in project configuration.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RenameDeploymentRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RenameDeploymentRequest"
       responses:
         "200":
           description: Renamed desired configuration and unchanged endpoint identities
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/deployments/enroll:
     post:
       operationId: redeemDeploymentPublisherEnrollment
@@ -84,33 +88,20 @@ paths:
       security: []
       description: Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    {
-                      $ref: "../openapi.yaml#/components/schemas/RedeemDeploymentPublisherEnrollmentRequest",
-                    },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RedeemDeploymentPublisherEnrollmentRequest"
       responses:
         "200":
-          {
-            description: One signed publisher identity scoped to one deployment,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: One signed publisher identity scoped to one deployment
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/deployments/verify:
     post:
       operationId: verifyDeploymentIdentity
@@ -123,15 +114,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest"
       responses:
         "200":
           description: Verified membership without a lease or service targets
           content:
             application/json:
               schema:
-                { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherVerification" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherVerification"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/deployments/lease:
     post:
       operationId: acquireDeploymentPublisherLease
@@ -141,31 +134,20 @@ paths:
       security: []
       description: Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest" },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest"
       responses:
         "200":
-          {
-            description: Current deployment lease,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLease" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Current deployment lease
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLease"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/deployments/assignments:
     get:
       operationId: getDeploymentPublisherAssignments
@@ -176,28 +158,24 @@ paths:
         Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
 
         A `pta_` publisher token cannot read these assignments.
-      security: [{ deploymentPublisherLeaseAuth: [] }]
+      security:
+        - deploymentPublisherLeaseAuth: []
       parameters:
         - name: app_owned
           in: query
-          schema: { type: boolean, default: false }
+          schema:
+            type: boolean
+            default: false
           description: Set to true to return app-owned service bindings instead of socket targets.
       responses:
         "200":
-          {
-            description: Exact assigned services and native publisher grants for this replica,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      {
-                        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAssignments",
-                      },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Exact assigned services and native publisher grants for this replica
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAssignments"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/deployments/configuration-acknowledgements:
     post:
       operationId: acknowledgeDeploymentPublisherConfiguration
@@ -205,21 +183,16 @@ paths:
         - deployment-runtime
       summary: Confirm publisher configuration
       description: Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-      security: [{ deploymentPublisherLeaseAuth: [] }]
+      security:
+        - deploymentPublisherLeaseAuth: []
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    {
-                      $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAcknowledgement",
-                    },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAcknowledgement"
       responses:
-        "204": { description: Exact current configuration revision acknowledged }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Exact current configuration revision acknowledged
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

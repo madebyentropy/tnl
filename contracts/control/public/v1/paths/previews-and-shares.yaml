@@ -13,7 +13,8 @@ paths:
         - name: service_run_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
           description: The ID of one publication of the saved service.
       requestBody:
         required: true
@@ -36,26 +37,29 @@ paths:
       summary: List your previews
       tags:
         - previews
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         List previews created by the signed-in identity in this team. Team visitor access does not allow reading another creator's preview records.
 
         Read each preview for its services. Pass `next_cursor` unchanged to continue; each page checks current access.
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - {
-            name: cursor,
-            in: query,
-            schema: { type: string, maxLength: 2048 },
-            description: The position used to resume this listing or event history. Pass it unchanged.,
-          }
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+          description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           description: Up to 100 creator-owned preview summaries
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PreviewPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PreviewPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: createPreview
       tags:
@@ -336,23 +340,28 @@ paths:
         - shares
       summary: Redeem a share
       description: Use the live service run's exact token and number to redeem a share or one-use cross-host handoff. Control checks the share's services, issuer access, expiry, revocation, and any service runs captured by the handoff. This does not authorize connector access.
-      security: [{ serviceRunAuth: [] }]
+      security:
+        - serviceRunAuth: []
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: service_run_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
           description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RedeemServiceShareRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RedeemServiceShareRequest"
       responses:
         "200":
           description: Host-bound share credential and the next canonical origin
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ShareRedemption" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ShareRedemption"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

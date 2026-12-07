@@ -2,7 +2,8 @@ schemas:
   RefreshControlSessionRequest:
     type: object
     additionalProperties: false
-    required: [refresh_token]
+    required:
+      - refresh_token
     properties:
       refresh_token:
         type: string
@@ -15,7 +16,12 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [session_id, access_token, access_expires_at, refresh_token, refresh_expires_at, identity]
+      - session_id
+      - access_token
+      - access_expires_at
+      - refresh_token
+      - refresh_expires_at
+      - identity
     properties:
       company_authentication_expires_at:
         type: string

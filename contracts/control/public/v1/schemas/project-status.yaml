@@ -2,122 +2,139 @@ schemas:
   ProjectStatus:
     type: object
     additionalProperties: false
-    required: [team_id, project_key, project_label, revision, observed_at, publications]
+    required:
+      - team_id
+      - project_key
+      - project_label
+      - revision
+      - observed_at
+      - publications
     properties:
-      retired_at: { type: string, format: date-time, description: When this resource was retired. }
-      team_id: { type: string, description: The stable ID of the team. }
+      retired_at:
+        type: string
+        format: date-time
+        description: When this resource was retired.
+      team_id:
+        type: string
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      project_label: { type: string, description: The saved label used to name this project. }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      project_label:
+        type: string
+        description: The saved label used to name this project.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       observed_at:
-        { type: string, format: date-time, description: When the server observed this state. }
+        type: string
+        format: date-time
+        description: When the server observed this state.
       publications:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/ProjectPublicationStatus" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ProjectPublicationStatus"
         description: Local or remote publications included in this snapshot.
       next_cursor:
-        {
-          type: string,
-          description: Pass this value as the cursor for the next page. Omitted when there are no more results.,
-        }
+        type: string
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
     description: The project's saved services and publications across worktrees and deployments.
     title: Project Status
   ProjectPublicationStatus:
     type: object
     additionalProperties: false
     required:
-      [service, deployment, service_kind, hostname, ready, reason, ready_publisher_connections]
+      - service
+      - deployment
+      - service_kind
+      - hostname
+      - ready
+      - reason
+      - ready_publisher_connections
     properties:
-      service: { type: string, description: The service key used in project configuration. }
+      service:
+        type: string
+        description: The service key used in project configuration.
       deployment:
-        { type: string, description: The deployment key selected in project configuration. }
+        type: string
+        description: The deployment key selected in project configuration.
       service_kind:
-        {
-          type: string,
-          enum: [local, service],
-          description: Whether this record describes a saved service or a local declaration.,
-        }
-      worktree_key: { type: string, description: "Opaque worktree selector, not a checkout path." }
-      service_id: { type: string, description: The ID of the saved service. }
+        type: string
+        enum:
+          - local
+          - service
+        description: Whether this record describes a saved service or a local declaration.
+      worktree_key:
+        type: string
+        description: "Opaque worktree selector, not a checkout path."
+      service_id:
+        type: string
+        description: The ID of the saved service.
       hostname:
-        {
-          type: string,
-          description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-        }
+        type: string
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
       port:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 65535,
-          description: The port number used by this public service endpoint.,
-        }
-      service_run_id: { type: string, description: The ID of one publication of the saved service. }
+        type: integer
+        minimum: 0
+        maximum: 65535
+        description: The port number used by this public service endpoint.
+      service_run_id:
+        type: string
+        description: The ID of one publication of the saved service.
       run_number:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-go-type-skip-optional-pointer: true,
-          x-oapi-codegen-extra-tags: { json: "run_number,omitempty,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-go-type-skip-optional-pointer: true
+        x-oapi-codegen-extra-tags:
+          json: "run_number,omitempty,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       publication_state:
-        {
-          type: string,
-          enum: [prepared, starting, ready],
-          description: The publication's current lifecycle state.,
-        }
+        type: string
+        enum:
+          - prepared
+          - starting
+          - ready
+        description: The publication's current lifecycle state.
       publisher_expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: When the publisher's current service-run permission expires.,
-        }
+        type: string
+        format: date-time
+        description: When the publisher's current service-run permission expires.
       certificate_expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: When the observed service certificate expires.,
-        }
+        type: string
+        format: date-time
+        description: When the observed service certificate expires.
       ready_publisher_connections:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 2,
-          description: Number of publisher connections currently ready to carry traffic.,
-        }
+        type: integer
+        minimum: 0
+        maximum: 2
+        description: Number of publisher connections currently ready to carry traffic.
       ready:
-        { type: boolean, description: Whether the latest observation considers the service ready. }
+        type: boolean
+        description: Whether the latest observation considers the service ready.
       reason:
         type: string
         enum:
-          [
-            not_realized,
-            not_publishing,
-            disabled,
-            publisher_expired,
-            certificate_pending,
-            certificate_expired,
-            publisher_unhealthy,
-            connections_pending,
-            dns_unavailable,
-            starting,
-            ready,
-          ]
+          - not_realized
+          - not_publishing
+          - disabled
+          - publisher_expired
+          - certificate_pending
+          - certificate_expired
+          - publisher_unhealthy
+          - connections_pending
+          - dns_unavailable
+          - starting
+          - ready
         description: The readiness state or condition currently preventing the publication from being ready.
     description: One publication's latest readiness, or a saved service that has not started publishing.
     title: Project Publication Status

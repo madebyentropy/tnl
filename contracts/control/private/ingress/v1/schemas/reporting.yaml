@@ -4,7 +4,12 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity"
       - type: object
-        required: [service_id, service_run_id, run_number, visitor_connection_id, observed_at]
+        required:
+          - service_id
+          - service_run_id
+          - run_number
+          - visitor_connection_id
+          - observed_at
         properties:
           service_id:
             $ref: "../openapi.yaml#/components/schemas/ServiceID"
@@ -33,15 +38,13 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        recovery_episode_id,
-        service_id,
-        service_run_id,
-        run_number,
-        opened_at,
-        observed_at,
-        observed_seconds,
-      ]
+      - recovery_episode_id
+      - service_id
+      - service_run_id
+      - run_number
+      - opened_at
+      - observed_at
+      - observed_seconds
     properties:
       recovery_episode_id:
         type: integer

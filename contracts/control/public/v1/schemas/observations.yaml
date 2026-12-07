@@ -2,22 +2,25 @@ schemas:
   ServiceRunObservations:
     type: object
     additionalProperties: false
-    required: [run_number, events]
+    required:
+      - run_number
+      - events
     properties:
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       events:
         type: array
         minItems: 1
         maxItems: 256
-        items: { $ref: "../openapi.yaml#/components/schemas/ServiceObservation" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ServiceObservation"
         description: The connection observations to record for this run.
     description: Connection observations reported for one service run number.
     title: Service Run Observations
@@ -25,75 +28,76 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        event_id,
-        service_id,
-        service_kind,
-        event_type,
-        occurred_at,
-        run_id,
-        run_number,
-        visitor_connection_id,
-        outcome,
-      ]
+      - event_id
+      - service_id
+      - service_kind
+      - event_type
+      - occurred_at
+      - run_id
+      - run_number
+      - visitor_connection_id
+      - outcome
     properties:
       event_id:
-        {
-          type: string,
-          pattern: "^sae_([A-Za-z0-9]{22}|[A-Za-z0-9]{64})$",
-          description: Unique event ID. Keep it unchanged when retrying the report.,
-        }
-      service_id: { type: string, maxLength: 128, description: The ID of the saved service. }
+        type: string
+        pattern: "^sae_([A-Za-z0-9]{22}|[A-Za-z0-9]{64})$"
+        description: Unique event ID. Keep it unchanged when retrying the report.
+      service_id:
+        type: string
+        maxLength: 128
+        description: The ID of the saved service.
       service_kind:
-        {
-          type: string,
-          enum: [service],
-          description: Whether this record describes a saved service or a local declaration.,
-        }
+        type: string
+        enum:
+          - service
+        description: Whether this record describes a saved service or a local declaration.
       event_type:
         type: string
-        enum: [connection.open, connection.close, http.decision]
+        enum:
+          - connection.open
+          - connection.close
+          - http.decision
         x-enum-varnames:
-          [ObservationConnectionOpen, ObservationConnectionClose, ObservationHTTPDecision]
+          - ObservationConnectionOpen
+          - ObservationConnectionClose
+          - ObservationHTTPDecision
         description: The kind of service activity recorded by this event.
       occurred_at:
-        { type: string, format: date-time, description: When the reported service event happened. }
-      run_id: { type: string, description: The service run associated with this observation. }
+        type: string
+        format: date-time
+        description: When the reported service event happened.
+      run_id:
+        type: string
+        description: The service run associated with this observation.
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       pair_id:
-        {
-          type: string,
-          pattern: "^cpp_[A-Za-z0-9]{22}$",
-          description: The ID of the connector pair being read or changed.,
-        }
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The ID of the connector pair being read or changed.
       delivery_generation:
-        {
-          type: string,
-          x-go-type-skip-optional-pointer: true,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "delivery_generation,omitempty,string" },
-          description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        x-go-type-skip-optional-pointer: true
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "delivery_generation,omitempty,string"
+        description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       visitor_connection_id:
-        {
-          type: string,
-          description: The ID tracking one visitor connection across the serving processes.,
-        }
+        type: string
+        description: The ID tracking one visitor connection across the serving processes.
       source_ip:
-        {
-          type: string,
-          description: The original visitor source IP verified by the serving process.,
-        }
+        type: string
+        description: The original visitor source IP verified by the serving process.
       routing_authority:
         description: Signed routing authority for an ingress HTTP selection denial; verified during ingestion and not saved in service history.
         type: string
@@ -102,67 +106,64 @@ schemas:
         x-go-type-skip-optional-pointer: true
       outcome:
         type: string
-        enum: [allowed, denied, failed, forwarded, closed]
+        enum:
+          - allowed
+          - denied
+          - failed
+          - forwarded
+          - closed
         x-enum-varnames:
-          [
-            ObservationAllowed,
-            ObservationDenied,
-            ObservationFailed,
-            ObservationForwarded,
-            ObservationClosed,
-          ]
+          - ObservationAllowed
+          - ObservationDenied
+          - ObservationFailed
+          - ObservationForwarded
+          - ObservationClosed
         description: The observed connection or HTTP request result.
       reason:
         type: string
         enum:
-          [
-            ip_policy,
-            capacity,
-            draining,
-            unavailable,
-            authorization,
-            invalid_request,
-            forwarding,
-            closed,
-            revoked,
-            expired,
-            cancelled,
-          ]
+          - ip_policy
+          - capacity
+          - draining
+          - unavailable
+          - authorization
+          - invalid_request
+          - forwarding
+          - closed
+          - revoked
+          - expired
+          - cancelled
         x-enum-varnames:
-          [
-            ObservationIPPolicy,
-            ObservationCapacity,
-            ObservationDraining,
-            ObservationUnavailable,
-            ObservationAuthorization,
-            ObservationInvalidRequest,
-            ObservationForwarding,
-            ObservationReasonClosed,
-            ObservationRevoked,
-            ObservationExpired,
-            ObservationCancelled,
-          ]
+          - ObservationIPPolicy
+          - ObservationCapacity
+          - ObservationDraining
+          - ObservationUnavailable
+          - ObservationAuthorization
+          - ObservationInvalidRequest
+          - ObservationForwarding
+          - ObservationReasonClosed
+          - ObservationRevoked
+          - ObservationExpired
+          - ObservationCancelled
         description: The classified reason for the result.
     description: A publisher or ingress report of a connection result or HTTP access decision.
     title: Service Observation
   ServiceObservationResult:
     type: object
     additionalProperties: false
-    required: [accepted, duplicates]
+    required:
+      - accepted
+      - duplicates
     properties:
       accepted:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 256,
-          description: Number of observations accepted from this request.,
-        }
+        type: integer
+        minimum: 0
+        maximum: 256
+        description: Number of observations accepted from this request.
       duplicates:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 256,
-          description: Number of event IDs that were already recorded.,
-        }
+        type: integer
+        minimum: 0
+        maximum: 256
+        description: Number of event IDs that were already recorded.
     description: Counts of accepted observations and already-received duplicates.
     title: Service Observation Result

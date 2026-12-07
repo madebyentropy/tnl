@@ -11,19 +11,22 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest"
       responses:
         "200":
           description: Current runtime epoch and optional deployment lease
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     parameters:
-      - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
+      - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
   /v1/publisher/runtimes/{publisher_identity_id}/start:
     parameters:
-      - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
+      - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
     post:
       operationId: startPublisherRuntime
       tags:
@@ -38,17 +41,20 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest"
       responses:
         "200":
           description: Started runtime epoch and optional deployment lease
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/runtimes/{publisher_identity_id}/renew:
     parameters:
-      - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
+      - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
     post:
       operationId: renewPublisherRuntime
       tags:
@@ -60,17 +66,20 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest"
       responses:
         "200":
           description: Current runtime epoch and optional deployment lease
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/runtimes/{publisher_identity_id}/stop:
     parameters:
-      - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
+      - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
     post:
       operationId: stopPublisherRuntime
       tags:
@@ -82,14 +91,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeRequest"
       responses:
         "200":
           description: Stopped runtime epoch
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher/services/{service_id}:
     delete:
       operationId: deletePublisherService
@@ -97,43 +109,47 @@ paths:
         - services
       summary: Delete a temporary publisher service
       description: Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
-      security: [{ publisherAuth: [] }]
+      security:
+        - publisherAuth: []
       parameters:
-        - {
-            name: service_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
-            description: The ID of the saved service.,
-          }
+        - name: service_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceID"
+          description: The ID of the saved service.
       responses:
-        "204": { description: Temporary service removed }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Temporary service removed
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: getPublisherService
       tags:
         - publisher-identities
       summary: Get a publisher's service
-      security: [{ publisherAuth: [] }]
+      security:
+        - publisherAuth: []
       description: |-
         Use the current publisher grant to read the service's approved protocol and target TLS settings. Control checks publishing permission without changing the grant.
 
         When preparing a run, the publisher must supply matching configuration.
       parameters:
-        - {
-            name: service_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
-            description: The ID of the saved service.,
-          }
+        - name: service_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceID"
+          description: The ID of the saved service.
       responses:
         "200":
           description: Exact granted service, without target addresses or credentials
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/guest-demo/publisher:
     post:
       operationId: enrollGuestPublisher
@@ -144,19 +160,23 @@ paths:
         Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 
         Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
-      security: [{ guestAuth: [] }]
+      security:
+        - guestAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/EnrollGuestPublisherRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/EnrollGuestPublisherRequest"
       responses:
         "200":
           description: Ordinary enrollment facts for the trial's exact service
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherEnrollmentResult" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherEnrollmentResult"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher-enrollments:
     post:
       operationId: createPublisherEnrollment
@@ -226,21 +246,25 @@ paths:
         - publisher-identities
       summary: Grant publisher access
       description: Use management permission for the selected scope to grant a publisher permission to serve it. The grant can be revoked independently and does not grant visitor or control-session access.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CreatePublisherGrantRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreatePublisherGrantRequest"
       responses:
         "201":
           description: Grant created
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherGrant" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherGrant"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id}:
     delete:
       operationId: revokePublisherGrant
@@ -248,15 +272,19 @@ paths:
         - publisher-identities
       summary: Revoke a publisher grant
       description: Requires team management permission. Stop this grant from authorizing publishing. Other grants on the publisher identity remain separate.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
         - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
         - name: grant_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ResourceID"
           description: The ID of the permission grant used by this credential.
       responses:
-        "204": { description: Grant revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Grant revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

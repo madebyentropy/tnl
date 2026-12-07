@@ -7,27 +7,28 @@ schemas:
   GuestDemoSession:
     type: object
     additionalProperties: false
-    required: [access_token, guest_id, expires_at]
+    required:
+      - access_token
+      - guest_id
+      - expires_at
     description: A guest trial credential tied to the observed source address and a fixed expiry. It is separate from a control session or publisher grant. Allocate a demo service to obtain its address.
     properties:
       access_token:
-        {
-          type: string,
-          minLength: 1,
-          description: Bearer credential for the returned session or lease. Keep it private.,
-        }
-      guest_id: { $ref: "../openapi.yaml#/components/schemas/GuestID" }
+        type: string
+        minLength: 1
+        description: Bearer credential for the returned session or lease. Keep it private.
+      guest_id:
+        $ref: "../openapi.yaml#/components/schemas/GuestID"
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     title: Guest Demo Session
   AllocateGuestDemoServiceRequest:
     type: object
     additionalProperties: false
-    required: [target]
+    required:
+      - target
     description: The bound listener for the built-in demo. Control supplies its HTTP settings, visitor policy, hostname, shared port 443, and trial expiry. The server observes the source address.
     properties:
       target:
@@ -36,18 +37,19 @@ schemas:
         maxLength: 256
         description: Actual bound HTTP loopback listener origin with an explicit port. No credentials, path other than /, query, fragment, or remote host.
       require_post_quantum:
-        {
-          type: boolean,
-          default: false,
-          description: Whether the service requires post-quantum protection for visitor connections.,
-        }
+        type: boolean
+        default: false
+        description: Whether the service requires post-quantum protection for visitor connections.
     title: Allocate Guest Demo Service Request
   EnrollGuestPublisherRequest:
     type: object
     additionalProperties: false
-    required: [service_id, public_key]
+    required:
+      - service_id
+      - public_key
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       public_key:
         type: string
         minLength: 43

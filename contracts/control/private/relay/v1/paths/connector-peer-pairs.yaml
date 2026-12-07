@@ -12,29 +12,39 @@ paths:
         - name: pair_id
           in: path
           required: true
-          schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^cpp_[A-Za-z0-9]{22}$"
           description: The ID of the connector pair being read or changed.
         - name: connection_slot
           in: path
           required: true
-          schema: { type: integer, minimum: 0, maximum: 1 }
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1
           description: Which of the service run's two publisher connections this entry describes.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaimRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaimRequest"
       responses:
         "200":
           description: exact signed relay leg claim. contains a secret; never cache or log.
           headers:
             Cache-Control:
-              schema: { type: string, const: no-store }
+              schema:
+                type: string
+                const: no-store
               description: Caching rules for this response. `no-store` means it must not be saved.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaim" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaim"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Claim a connector connection
       tags:
         - connectors

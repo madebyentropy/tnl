@@ -108,19 +108,27 @@ paths:
             TNL-Webhook-Policy-Observed-At:
               required: true
               description: Control time at which this catalog result was observed.
-              schema: { type: string, format: date-time }
+              schema:
+                type: string
+                format: date-time
             TNL-Webhook-Policy-Checked-At:
               required: true
               description: Last successful provider check; unchanged on fetch failure.
-              schema: { type: string, format: date-time }
+              schema:
+                type: string
+                format: date-time
             TNL-Webhook-Policy-Fresh-Until:
               required: true
               description: Fifteen minutes after the last successful provider check.
-              schema: { type: string, format: date-time }
+              schema:
+                type: string
+                format: date-time
             TNL-Webhook-Policy-Valid-Until:
               required: true
               description: Twenty-four hours after the last successful provider check; no later confirmation may extend this without a new provider check.
-              schema: { type: string, format: date-time }
+              schema:
+                type: string
+                format: date-time
           content:
             application/json:
               schema:
@@ -129,15 +137,13 @@ paths:
           description: Source policy matches If-None-Match
           headers:
             ETag:
-              {
-                schema: { type: string },
-                description: The response version. Send it with a conditional request to detect changes.,
-              }
+              schema:
+                type: string
+              description: The response version. Send it with a conditional request to detect changes.
             Cache-Control:
-              {
-                schema: { type: string },
-                description: Caching rules for this response. `no-store` means it must not be saved.,
-              }
+              schema:
+                type: string
+              description: Caching rules for this response. `no-store` means it must not be saved.
             TNL-Webhook-Policy-Observed-At:
               $ref: "#/paths/~1v1~1webhook-providers~1{provider}~1source/get/responses/200/headers/TNL-Webhook-Policy-Observed-At"
             TNL-Webhook-Policy-Checked-At:
@@ -179,12 +185,14 @@ paths:
       summary: Create a guest demo service
       security:
         - guestAuth: []
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/AllocateGuestDemoServiceRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/AllocateGuestDemoServiceRequest"
       responses:
         "201":
           description: Original ordinary service and its assigned endpoint

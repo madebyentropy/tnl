@@ -5,19 +5,21 @@ schemas:
     type: object
     additionalProperties: false
     properties:
-      team: { type: string, maxLength: 128, description: The team name to select after sign-in. }
+      team:
+        type: string
+        maxLength: 128
+        description: The team name to select after sign-in.
       refresh_token:
-        {
-          type: string,
-          maxLength: 4096,
-          description: Private token used to renew the control session.,
-        }
+        type: string
+        maxLength: 4096
+        description: Private token used to renew the control session.
     description: Optional team selection and an existing refresh token for device sign-in.
     title: Start Device Login Request
   DeviceLoginCredential:
     type: object
     additionalProperties: false
-    required: [polling_credential]
+    required:
+      - polling_credential
     properties:
       polling_credential:
         type: string
@@ -29,61 +31,64 @@ schemas:
   DeviceLoginChallenge:
     type: object
     additionalProperties: false
-    required: [polling_credential, approval_url, user_code, expires_at, interval_seconds]
+    required:
+      - polling_credential
+      - approval_url
+      - user_code
+      - expires_at
+      - interval_seconds
     properties:
       polling_credential:
-        {
-          type: string,
-          minLength: 43,
-          maxLength: 43,
-          description: Private credential used to poll or cancel this device sign-in attempt.,
-        }
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: Private credential used to poll or cancel this device sign-in attempt.
       approval_url:
-        {
-          type: string,
-          format: uri,
-          description: Open this URL in a browser to approve device sign-in.,
-        }
+        type: string
+        format: uri
+        description: Open this URL in a browser to approve device sign-in.
       user_code:
-        {
-          type: string,
-          minLength: 13,
-          maxLength: 13,
-          description: The short code the user must confirm in the browser.,
-        }
+        type: string
+        minLength: 13
+        maxLength: 13
+        description: The short code the user must confirm in the browser.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
       interval_seconds:
-        {
-          type: integer,
-          minimum: 1,
-          maximum: 30,
-          description: Minimum delay in seconds between device sign-in polls.,
-        }
+        type: integer
+        minimum: 1
+        maximum: 30
+        description: Minimum delay in seconds between device sign-in polls.
     description: The browser URL, user code, and polling details for device sign-in.
     title: Device Login Challenge
   DeviceLoginResult:
     type: object
     additionalProperties: false
-    required: [status]
+    required:
+      - status
     properties:
       status:
-        {
-          type: string,
-          enum: [pending, approved, cancelled, denied],
-          description: "Whether sign-in is still pending, approved, canceled, or denied.",
-        }
-      session: { $ref: "../openapi.yaml#/components/schemas/ControlSessionResponse" }
+        type: string
+        enum:
+          - pending
+          - approved
+          - cancelled
+          - denied
+        description: "Whether sign-in is still pending, approved, canceled, or denied."
+      session:
+        $ref: "../openapi.yaml#/components/schemas/ControlSessionResponse"
     description: The sign-in attempt's current state and session when approved.
     title: Device Login Result
   Identity:
     type: object
     additionalProperties: false
-    required: [id, display_name, administrator, created_at]
+    required:
+      - id
+      - display_name
+      - administrator
+      - created_at
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/IdentityID"
@@ -112,7 +117,10 @@ schemas:
   IdentityContext:
     type: object
     additionalProperties: false
-    required: [identity, personal_team_id, memberships]
+    required:
+      - identity
+      - personal_team_id
+      - memberships
     properties:
       identity:
         $ref: "../openapi.yaml#/components/schemas/Identity"

@@ -5,77 +5,79 @@ paths:
       tags:
         - deployments
       summary: Find a deployment service to publish
-      security: [{ publisherAuth: [] }]
+      security:
+        - publisherAuth: []
       description: |-
         Find a named HTTP service using a signed credential that permits publishing this service in this deployment. Management permission is not required.
 
         The result does not issue another grant or allow changes to the endpoint or visitor policy.
       parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The portable project key derived from its Git origin and configuration path.,
-          }
-        - {
-            name: deployment,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The deployment key selected in project configuration.,
-          }
-        - {
-            name: service,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The service key used in project configuration.,
-          }
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: deployment
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The deployment key selected in project configuration.
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The service key used in project configuration.
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
       responses:
         "200":
           description: Approved saved publication
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/deployments/{deployment}/services:
     post:
       operationId: allocateDeploymentPublication
       tags:
         - deployments
       summary: Create a temporary deployment service
-      security: [{ publisherAuth: [] }]
+      security:
+        - publisherAuth: []
       description: |-
         Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
 
         An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
       parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The portable project key derived from its Git origin and configuration path.,
-          }
-        - {
-            name: deployment,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The deployment key selected in project configuration.,
-          }
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: deployment
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The deployment key selected in project configuration.
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/AllocateServiceRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/AllocateServiceRequest"
       responses:
         "201":
           description: Original temporary service
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

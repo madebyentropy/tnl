@@ -2,7 +2,10 @@ schemas:
   TeamInvitationEmail:
     type: object
     additionalProperties: false
-    required: [team_display_name, secret, expires_at]
+    required:
+      - team_display_name
+      - secret
+      - expires_at
     properties:
       team_display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
@@ -20,7 +23,9 @@ schemas:
   ServiceInvitationRequest:
     type: object
     additionalProperties: false
-    required: [identity, secret]
+    required:
+      - identity
+      - secret
     properties:
       identity:
         $ref: "../openapi.yaml#/components/schemas/ServiceIdentity"
@@ -34,7 +39,10 @@ schemas:
   InvitationPreview:
     type: object
     additionalProperties: false
-    required: [team_display_name, initial_role, expires_at]
+    required:
+      - team_display_name
+      - initial_role
+      - expires_at
     properties:
       team_display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
@@ -50,16 +58,28 @@ schemas:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   InvitationState:
     type: string
-    enum: [pending, accepted, revoked, expired]
+    enum:
+      - pending
+      - accepted
+      - revoked
+      - expired
     description: Whether an invitation is pending, accepted, expired, or revoked.
     title: Invitation State
   Invitation:
     type: object
     additionalProperties: false
-    required: [id, team_id, member_slug, initial_role, state, created_at, expires_at]
+    required:
+      - id
+      - team_id
+      - member_slug
+      - initial_role
+      - state
+      - created_at
+      - expires_at
     properties:
       personal_account_exception:
-        { type: boolean, description: Explicit owner-approved personal-account sign-in exception }
+        type: boolean
+        description: Explicit owner-approved personal-account sign-in exception
       id:
         $ref: "../openapi.yaml#/components/schemas/InvitationID"
       team_id:
@@ -87,7 +107,8 @@ schemas:
   InvitationPage:
     type: object
     additionalProperties: false
-    required: [invitations]
+    required:
+      - invitations
     properties:
       invitations:
         type: array
@@ -101,7 +122,9 @@ schemas:
   InvitationSecret:
     type: object
     additionalProperties: false
-    required: [invitation, secret]
+    required:
+      - invitation
+      - secret
     properties:
       invitation:
         $ref: "../openapi.yaml#/components/schemas/Invitation"
@@ -115,14 +138,15 @@ schemas:
   CreateInvitationRequest:
     type: object
     additionalProperties: false
-    required: [member_slug, initial_role, expires_at]
+    required:
+      - member_slug
+      - initial_role
+      - expires_at
     properties:
       personal_account_exception:
-        {
-          type: boolean,
-          default: false,
-          description: Only a current team owner may explicitly allow personal-account sign-in,
-        }
+        type: boolean
+        default: false
+        description: Only a current team owner may explicitly allow personal-account sign-in
       member_slug:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
       initial_role:
@@ -140,7 +164,8 @@ schemas:
   AcceptInvitationRequest:
     type: object
     additionalProperties: false
-    required: [secret]
+    required:
+      - secret
     properties:
       secret:
         type: string

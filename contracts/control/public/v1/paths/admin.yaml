@@ -9,56 +9,57 @@ paths:
         Requires team management permission. Read a page of committed service access and lifecycle events. Filter by service or time, then continue with the returned cursor.
 
         Concurrent transactions can commit events with earlier cursors after a page is read. Start a fresh query to include them; pagination is not a complete incremental event stream. Audit records do not grant visitor access.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - {
-            name: team_id,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The stable ID of the team.,
-          }
-        - {
-            name: service_id,
-            in: query,
-            schema: { type: string, maxLength: 128 },
-            description: The ID of the saved service.,
-          }
-        - {
-            name: service,
-            in: query,
-            schema: { type: string, maxLength: 253 },
-            description: The service key used in project configuration.,
-          }
-        - {
-            name: after,
-            in: query,
-            schema: { type: string, minLength: 1, maxLength: 128 },
-            description: Copy next_cursor verbatim from the previous page. Late commits may require a fresh query.,
-          }
-        - {
-            name: since,
-            in: query,
-            schema: { type: string, format: date-time },
-            description: Return events occurring at or after this time.,
-          }
-        - {
-            name: limit,
-            in: query,
-            schema: { type: integer, minimum: 1, maximum: 256, default: 100 },
-            description: Maximum number of entries to return in this page.,
-          }
+        - name: team_id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The stable ID of the team.
+        - name: service_id
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+          description: The ID of the saved service.
+        - name: service
+          in: query
+          schema:
+            type: string
+            maxLength: 253
+          description: The service key used in project configuration.
+        - name: after
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: Copy next_cursor verbatim from the previous page. Late commits may require a fresh query.
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Return events occurring at or after this time.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 256
+            default: 100
+          description: Maximum number of entries to return in this page.
       responses:
         "200":
-          {
-            description: Bounded safe service audit page,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceAuditPage" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Bounded safe service audit page
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceAuditPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/admin/status:
     get:
       operationId: getAdminServerStatus

@@ -2,94 +2,114 @@ schemas:
   WorkloadServiceAuthorization:
     type: object
     additionalProperties: false
-    required: [subject, service_id, valid_until, policy_revision]
+    required:
+      - subject
+      - service_id
+      - valid_until
+      - policy_revision
     properties:
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorSubject" }
-      service_id: { type: string, description: The ID of the saved service. }
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorSubject"
+      service_id:
+        type: string
+        description: The ID of the saved service.
       valid_until:
-        {
-          type: string,
-          format: date-time,
-          description: The deadline after which this observation or permission must no longer be used.,
-        }
+        type: string
+        format: date-time
+        description: The deadline after which this observation or permission must no longer be used.
       policy_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "policy_revision,string" },
-          description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "policy_revision,string"
+        description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     description: A workload's current service access and the deadline for that decision.
     title: Workload Service Authorization
   WorkloadServices:
     type: object
     additionalProperties: false
-    required: [services]
+    required:
+      - services
     properties:
       services:
         type: array
         items:
           type: object
           additionalProperties: false
-          required: [id, service, protocol, endpoint]
+          required:
+            - id
+            - service
+            - protocol
+            - endpoint
           properties:
             id:
-              {
-                type: string,
-                description: The stable identifier of this record. Treat it as opaque.,
-              }
-            service: { type: string, description: The service key used in project configuration. }
-            protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-            endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
-            kubernetes_auth: { $ref: "../openapi.yaml#/components/schemas/KubernetesAuth" }
+              type: string
+              description: The stable identifier of this record. Treat it as opaque.
+            service:
+              type: string
+              description: The service key used in project configuration.
+            protocol:
+              $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+            endpoint:
+              $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
+            kubernetes_auth:
+              $ref: "../openapi.yaml#/components/schemas/KubernetesAuth"
         description: The services included in this request or response.
     description: Services the workload session is currently allowed to visit.
     title: Workload Services
   WorkloadProvider:
     type: string
-    enum: [github, vercel, fly, oidc, google, kubernetes, gitlab]
+    enum:
+      - github
+      - vercel
+      - fly
+      - oidc
+      - google
+      - kubernetes
+      - gitlab
     x-enum-varnames:
-      [
-        WorkloadGitHub,
-        WorkloadVercel,
-        WorkloadFly,
-        WorkloadOIDC,
-        WorkloadGoogle,
-        WorkloadKubernetes,
-        WorkloadGitLab,
-      ]
+      - WorkloadGitHub
+      - WorkloadVercel
+      - WorkloadFly
+      - WorkloadOIDC
+      - WorkloadGoogle
+      - WorkloadKubernetes
+      - WorkloadGitLab
     description: The identity provider whose signed assertions identify the workload.
     title: Workload Provider
   WorkloadTrust:
     type: object
     additionalProperties: false
-    required: [provider, issuer, jwks_url, audience, claims]
+    required:
+      - provider
+      - issuer
+      - jwks_url
+      - audience
+      - claims
     properties:
-      provider: { $ref: "../openapi.yaml#/components/schemas/WorkloadProvider" }
+      provider:
+        $ref: "../openapi.yaml#/components/schemas/WorkloadProvider"
       issuer:
-        {
-          type: string,
-          maxLength: 1024,
-          description: The trusted issuer of the identity or visitor token.,
-        }
+        type: string
+        maxLength: 1024
+        description: The trusted issuer of the identity or visitor token.
       jwks_url:
-        {
-          type: string,
-          maxLength: 1024,
-          description: The trusted URL of the issuer's public token-signing keys.,
-        }
+        type: string
+        maxLength: 1024
+        description: The trusted URL of the issuer's public token-signing keys.
       audience:
-        {
-          type: string,
-          maxLength: 1024,
-          description: The audience value that accepted identity tokens must contain.,
-        }
+        type: string
+        maxLength: 1024
+        description: The audience value that accepted identity tokens must contain.
       claims:
         type: object
         maxProperties: 32
-        additionalProperties: { type: string, maxLength: 1024 }
+        additionalProperties:
+          type: string
+          maxLength: 1024
         description: Required identity-token claims and their approved values.
     description: The trusted issuer, signing-key URL, audience, and claims for workload assertions.
     title: Workload Trust

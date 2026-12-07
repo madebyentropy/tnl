@@ -2,7 +2,9 @@ schemas:
   ServiceIdentity:
     type: object
     additionalProperties: false
-    required: [subject, display_name]
+    required:
+      - subject
+      - display_name
     properties:
       subject:
         type: string
@@ -26,19 +28,27 @@ schemas:
   ServiceInvitationPreview:
     type: object
     additionalProperties: false
-    required: [service_id, team_id, name, protocol, expires_at]
+    required:
+      - service_id
+      - team_id
+      - name
+      - protocol
+      - expires_at
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      team_id: { $ref: "../openapi.yaml#/components/schemas/TeamID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      team_id:
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
       name:
-        { type: string, description: The name of the service the recipient is invited to visit. }
-      protocol: { type: string, description: The application protocol served by the service. }
+        type: string
+        description: The name of the service the recipient is invited to visit.
+      protocol:
+        type: string
+        description: The application protocol served by the service.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     description: The service and expiry shown before accepting an invitation.
     title: Service Invitation Preview
   ServiceID:

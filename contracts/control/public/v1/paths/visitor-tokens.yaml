@@ -12,16 +12,21 @@ paths:
         - For `browser_session`, `workload`, `share`, `share_session`, or `grant`, send the source credential in the body and omit `Authorization`, including an empty header.
 
         A refresh credential can request a new visitor token; it cannot be used directly to visit the service.
-      security: [{}, { bearerAuth: [] }]
+      security:
+        - {}
+        - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/VisitorTokenRequest"
       responses:
         "200":
           description: Signed permission, independently bounded by current visitor policy and stream capacity
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

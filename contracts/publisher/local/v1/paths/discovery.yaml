@@ -6,10 +6,14 @@ paths:
         - name: configuration_digest
           in: query
           description: Owner only. Fence reuse of an evaluated project configuration; a mismatch returns 409.
-          schema: { type: string, pattern: "^[a-f0-9]{64}$" }
+          schema:
+            type: string
+            pattern: "^[a-f0-9]{64}$"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: authenticated owner is available }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: authenticated owner is available
       summary: Check the local publisher
       description: Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
       tags:
@@ -22,14 +26,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CapabilityRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CapabilityRequest"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: private endpoint descriptor
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Endpoint" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Endpoint"
       summary: Issue an app or invocation credential
       tags:
         - discovery

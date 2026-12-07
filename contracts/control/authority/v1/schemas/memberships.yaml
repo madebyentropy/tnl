@@ -5,39 +5,34 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        id,
-        team_id,
-        identity_id,
-        team_display_name,
-        team_kind,
-        role,
-        member_slug,
-        managed_label,
-        policy_revision,
-        created_at,
-        updated_at,
-      ]
+      - id
+      - team_id
+      - identity_id
+      - team_display_name
+      - team_kind
+      - role
+      - member_slug
+      - managed_label
+      - policy_revision
+      - created_at
+      - updated_at
     properties:
       identity_connection_id:
-        {
-          type: string,
-          description: Immutable managed admission source; absent for manually admitted members,
-        }
+        type: string
+        description: Immutable managed admission source; absent for manually admitted members
       manual_suspended_at:
-        {
-          type: string,
-          format: date-time,
-          description: When an owner manually suspended this membership.,
-        }
+        type: string
+        format: date-time
+        description: When an owner manually suspended this membership.
       personal_account_exception:
-        {
-          type: boolean,
-          description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.,
-        }
+        type: boolean
+        description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
       company_sign_in_required:
-        { type: boolean, description: Whether this membership currently requires company sign-in. }
-      active: { type: boolean, description: Whether this membership currently permits team access. }
+        type: boolean
+        description: Whether this membership currently requires company sign-in.
+      active:
+        type: boolean
+        description: Whether this membership currently permits team access.
       id:
         $ref: "../openapi.yaml#/components/schemas/MembershipID"
       team_id:
@@ -55,14 +50,14 @@ schemas:
       managed_label:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
       policy_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "policy_revision,string" },
-          description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "policy_revision,string"
+        description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       created_at:
         type: string
         format: date-time
@@ -76,7 +71,8 @@ schemas:
   MembershipPage:
     type: object
     additionalProperties: false
-    required: [memberships]
+    required:
+      - memberships
     properties:
       memberships:
         type: array
@@ -90,7 +86,8 @@ schemas:
   SetMembershipRoleRequest:
     type: object
     additionalProperties: false
-    required: [role]
+    required:
+      - role
     properties:
       role:
         $ref: "../openapi.yaml#/components/schemas/TeamRole"

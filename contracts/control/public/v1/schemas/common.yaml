@@ -33,19 +33,22 @@ parameters:
     name: service_id
     in: path
     required: true
-    schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ServiceID"
     description: The ID of the saved service.
   ServiceCursor:
     name: cursor
     in: query
     required: false
-    schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ServiceID"
     description: The position used to resume this listing or event history. Pass it unchanged.
   PublisherIdentityID:
     name: publisher_identity_id
     in: path
     required: true
-    schema: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ResourceID"
     description: The enrolled publisher identity ID.
   IdempotencyKey:
     name: Idempotency-Key
@@ -159,53 +162,59 @@ schemas:
   KubernetesAuth:
     type: object
     additionalProperties: false
-    required: [provider, cluster, region]
+    required:
+      - provider
+      - cluster
+      - region
     description: Nonsecret Kubernetes client authentication details. Targets, certificate authorities, and credentials are excluded.
     properties:
       provider:
-        {
-          type: string,
-          enum: [eks],
-          x-enum-varnames: [KubernetesEKS],
-          description: The Kubernetes authentication provider; currently Amazon EKS.,
-        }
+        type: string
+        enum:
+          - eks
+        x-enum-varnames:
+          - KubernetesEKS
+        description: The Kubernetes authentication provider; currently Amazon EKS.
       cluster:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 100,
-          description: The selected Kubernetes or database cluster name.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 100
+        description: The selected Kubernetes or database cluster name.
       region:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 64,
-          description: The region in which this resource is located.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 64
+        description: The region in which this resource is located.
     title: Kubernetes Auth
   VisitorSubject:
     type: object
     additionalProperties: false
-    required: [kind]
+    required:
+      - kind
     properties:
       kind:
-        {
-          type: string,
-          enum: [human_device, workload_session, registered_key],
-          description: "Whether the visitor is a human device, workload session, or registered signing key.",
-        }
-      identity_id: { type: string, description: The ID of the person represented by this record. }
-      device_id: { type: string, description: The enrolled visitor device ID. }
+        type: string
+        enum:
+          - human_device
+          - workload_session
+          - registered_key
+        description: "Whether the visitor is a human device, workload session, or registered signing key."
+      identity_id:
+        type: string
+        description: The ID of the person represented by this record.
+      device_id:
+        type: string
+        description: The enrolled visitor device ID.
       workload_session_id:
-        {
-          type: string,
-          pattern: "^wls_[A-Za-z0-9]{22}$",
-          description: The workload session represented by this visitor subject.,
-        }
+        type: string
+        pattern: "^wls_[A-Za-z0-9]{22}$"
+        description: The workload session represented by this visitor subject.
       grant_id:
-        { type: string, description: The ID of the permission grant used by this credential. }
-      key_id: { type: string, description: The identifier of the signing or verification key. }
+        type: string
+        description: The ID of the permission grant used by this credential.
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
     description: |-
       The identity represented by a visitor credential.
 
@@ -218,60 +227,55 @@ schemas:
   ServiceEndpoint:
     type: object
     additionalProperties: false
-    required: [hostname, port, public]
+    required:
+      - hostname
+      - port
+      - public
     description: |-
       The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
 
       Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
     properties:
       hostname:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: The service hostname visitors connect to.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The service hostname visitors connect to.
       port:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 65535,
-          description: The port number used by this public service endpoint.,
-        }
+        type: integer
+        minimum: 0
+        maximum: 65535
+        description: The port number used by this public service endpoint.
       public:
-        {
-          type: boolean,
-          description: Whether visitors can reach the service through ingress. Visitor access rules still apply.,
-        }
+        type: boolean
+        description: Whether visitors can reach the service through ingress. Visitor access rules still apply.
     title: Service Endpoint
   WebhookProvider:
     type: string
     enum:
-      [
-        amazon-sns,
-        auth0,
-        clerk,
-        custom,
-        discord,
-        github,
-        gitlab,
-        incident-io,
-        lemon-squeezy,
-        linear,
-        loops,
-        paddle,
-        postmark,
-        resend,
-        sendgrid,
-        shopify,
-        slack,
-        stripe,
-        supabase,
-        telegram,
-        twilio,
-        vercel,
-        workos,
-      ]
+      - amazon-sns
+      - auth0
+      - clerk
+      - custom
+      - discord
+      - github
+      - gitlab
+      - incident-io
+      - lemon-squeezy
+      - linear
+      - loops
+      - paddle
+      - postmark
+      - resend
+      - sendgrid
+      - shopify
+      - slack
+      - stripe
+      - supabase
+      - telegram
+      - twilio
+      - vercel
+      - workos
     description: The webhook provider whose source policy should be used.
     title: Webhook Provider
   ResourceID:
@@ -311,12 +315,15 @@ schemas:
       - app.example.com
   VisitorAccessMode:
     type: string
-    enum: [restricted, anonymous]
+    enum:
+      - restricted
+      - anonymous
     description: Restricted access requires visitor permission. Anonymous access allows visitors without a credential, subject to any IP filter.
     title: Visitor Access Mode
   CertificateChallengeMethod:
     type: string
-    enum: [dns-01]
+    enum:
+      - dns-01
     description: The ACME challenge method approved for certificate issuance.
     title: Certificate Challenge Method
   TrafficSelection:
@@ -376,7 +383,13 @@ schemas:
     type: object
     additionalProperties: false
     description: Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
-    required: [connections, rate, rate_per_ns, burst, upload_bytes, download_bytes]
+    required:
+      - connections
+      - rate
+      - rate_per_ns
+      - burst
+      - upload_bytes
+      - download_bytes
     properties:
       connections:
         type: integer
@@ -431,17 +444,15 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        connection_slot,
-        publisher_connection_id,
-        connection_assignment_revision,
-        relay_service_id,
-        relay_address,
-        tls_server_name,
-        publisher_connection_credential,
-        publisher_connection_credential_expires_at,
-        state,
-      ]
+      - connection_slot
+      - publisher_connection_id
+      - connection_assignment_revision
+      - relay_service_id
+      - relay_address
+      - tls_server_name
+      - publisher_connection_credential
+      - publisher_connection_credential_expires_at
+      - state
     properties:
       connection_slot:
         type: integer
@@ -451,14 +462,14 @@ schemas:
       publisher_connection_id:
         $ref: "../openapi.yaml#/components/schemas/PublisherConnectionID"
       connection_assignment_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_assignment_revision,string" },
-          description: "The version of this slot's relay assignment. It changes when the assignment is replaced. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_assignment_revision,string"
+        description: "The version of this slot's relay assignment. It changes when the assignment is replaced. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/RelayServiceID"
       relay_address:
@@ -485,13 +496,21 @@ schemas:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   PublisherConnectionState:
     type: string
-    enum: [assigned, connected, ready, replacing]
+    enum:
+      - assigned
+      - connected
+      - ready
+      - replacing
     description: The current state of an assigned publisher-to-relay connection.
     title: Publisher Connection State
   CertificatePlan:
     type: object
     additionalProperties: false
-    required: [cache_key, scope, identifiers, challenge_method]
+    required:
+      - cache_key
+      - scope
+      - identifiers
+      - challenge_method
     properties:
       cache_key:
         type: string
@@ -521,51 +540,53 @@ schemas:
   CertificateIssuanceState:
     type: string
     enum:
-      [
-        pending,
-        authorizing,
-        ready_to_finalize,
-        finalizing,
-        waiting_for_install,
-        installed,
-        failed,
-        canceled,
-      ]
+      - pending
+      - authorizing
+      - ready_to_finalize
+      - finalizing
+      - waiting_for_install
+      - installed
+      - failed
+      - canceled
     description: The current step or result of a certificate issuance attempt.
     title: Certificate Issuance State
   ProblemCode:
     type: string
     enum:
-      [
-        invalid_request,
-        traffic_selection_invalid,
-        unauthenticated,
-        forbidden,
-        guest_demo_only,
-        guest_ip_changed,
-        guest_issuance_limited,
-        guest_trial_exhausted,
-        not_found,
-        conflict,
-        credential_delivery_unavailable,
-        stale_network_binding,
-        project_managed,
-        rate_limited,
-        unavailable,
-        internal,
-        name_unavailable,
-        policy_revision_stale,
-        dns_setup_pending,
-        placement_unavailable,
-        member_hostname_depth_exceeded,
-        issuance_retry,
-      ]
+      - invalid_request
+      - traffic_selection_invalid
+      - unauthenticated
+      - forbidden
+      - guest_demo_only
+      - guest_ip_changed
+      - guest_issuance_limited
+      - guest_trial_exhausted
+      - not_found
+      - conflict
+      - credential_delivery_unavailable
+      - stale_network_binding
+      - project_managed
+      - rate_limited
+      - unavailable
+      - internal
+      - name_unavailable
+      - policy_revision_stale
+      - dns_setup_pending
+      - placement_unavailable
+      - member_hostname_depth_exceeded
+      - issuance_retry
     description: A stable error code for programmatic handling.
     title: Problem Code
   Problem:
     type: object
     additionalProperties: false
-    required: [type, title, status, code, detail, request_id]
+    required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
     properties:
       type:
         type: string

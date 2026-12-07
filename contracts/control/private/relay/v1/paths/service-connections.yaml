@@ -7,34 +7,24 @@ paths:
         - name: publisher_connection_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/Identifier"
           description: The unique ID of one publisher-to-relay connection.
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionClaim" },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionClaim"
       responses:
         "200":
-          {
-            description: Current private run assignment,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnection" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Current private run assignment
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnection"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Claim a publisher connection
       tags:
         - publisher-connections
@@ -46,21 +36,24 @@ paths:
         - name: publisher_connection_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/Identifier"
           description: The unique ID of one publisher-to-relay connection.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionTransition" }
+              $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionTransition"
       responses:
         "200":
           description: Ready private slot
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnection" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnection"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Mark a publisher connection ready
       tags:
         - publisher-connections
@@ -72,17 +65,20 @@ paths:
         - name: publisher_connection_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/Identifier"
           description: The unique ID of one publisher-to-relay connection.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionTransition" }
+              $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnectionTransition"
       responses:
-        "204": { description: Private slot disconnected }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Private slot disconnected
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Disconnect a publisher connection
       tags:
         - publisher-connections

@@ -2,7 +2,9 @@ schemas:
   AllocateServiceRequest:
     type: object
     additionalProperties: false
-    required: [invocation_id, configuration]
+    required:
+      - invocation_id
+      - configuration
     description: |-
       The fixed HTTP configuration for one temporary service. Exact retries return only the original live allocation.
 

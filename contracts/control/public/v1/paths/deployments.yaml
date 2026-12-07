@@ -1,169 +1,180 @@
 paths:
   /v1/projects/{project_key}/deployments:
     parameters:
-      - {
-          name: project_key,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     post:
       operationId: createDeployment
       tags:
         - deployments
       summary: Create a deployment
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 
         The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
       parameters:
-        - {
-            name: Idempotency-Key,
-            in: header,
-            required: true,
-            schema: { type: string, minLength: 1, maxLength: 128 },
-            description: A caller-chosen key for retrying the same operation. Keep the key and request unchanged.,
-          }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CreateDeploymentRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateDeploymentRequest"
       responses:
         "201":
           description: Created or recovered deployment
           headers:
             ETag:
-              {
-                schema: { type: string },
-                description: The response version. Send it with a conditional request to detect changes.,
-              }
+              schema:
+                type: string
+              description: The response version. Send it with a conditional request to detect changes.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Deployment" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Deployment"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: listDeployments
       tags:
         - deployments
       summary: List deployments
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         List deployments in ID order. Team managers see all deployments for this project. Scoped management credentials see only approved deployments and services, with unrelated services and targets excluded before pagination.
 
         Publisher credentials and enrollment secrets are excluded.
       parameters:
-        - {
-            name: after,
-            in: query,
-            schema: { type: string },
-            description: Return entries after this cursor. Use the value from the previous page.,
-          }
-        - {
-            name: limit,
-            in: query,
-            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
-            description: Maximum number of entries to return in this page.,
-          }
+        - name: after
+          in: query
+          schema:
+            type: string
+          description: Return entries after this cursor. Use the value from the previous page.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+          description: Maximum number of entries to return in this page.
       responses:
         "200":
           description: Authorized deployment page
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/DeploymentPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/deployments/{deployment}:
     parameters:
-      - {
-          name: project_key,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      - {
-          name: deployment,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: Deployment name or ID within the selected project.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - name: deployment
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Deployment name or ID within the selected project.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     get:
       operationId: getDeployment
       tags:
         - deployments
       summary: Get a deployment
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
       responses:
         "200":
           description: Saved deployment
           headers:
             ETag:
-              {
-                schema: { type: string },
-                description: The response version. Send it with a conditional request to detect changes.,
-              }
+              schema:
+                type: string
+              description: The response version. Send it with a conditional request to detect changes.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Deployment" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Deployment"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     patch:
       operationId: updateDeployment
       tags:
         - deployments
       summary: Update deployment targets
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 
         Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
       parameters:
-        - {
-            name: If-Match,
-            in: header,
-            schema: { type: string },
-            description: Required by the operation; omission returns 428.,
-          }
+        - name: If-Match
+          in: header
+          schema:
+            type: string
+          description: Required by the operation; omission returns 428.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/UpdateDeploymentRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/UpdateDeploymentRequest"
       responses:
         "200":
           description: Updated deployment
           headers:
             ETag:
-              {
-                schema: { type: string },
-                description: The response version. Send it with a conditional request to detect changes.,
-              }
+              schema:
+                type: string
+              description: The response version. Send it with a conditional request to detect changes.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Deployment" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Deployment"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     delete:
       operationId: deleteDeployment
       tags:
         - deployments
       summary: Retire a deployment
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Retire the deployment's services, enrollments, and publishers. Requires the latest strong `ETag` and management permission for the deployment and every service being removed. Permission to read a filtered deployment is not enough to delete its other services.
 
         Other deployments and the project's service declarations are kept.
       parameters:
-        - {
-            name: If-Match,
-            in: header,
-            schema: { type: string },
-            description: Required by the operation; omission returns 428.,
-          }
+        - name: If-Match
+          in: header
+          schema:
+            type: string
+          description: Required by the operation; omission returns 428.
       responses:
-        "204": { description: Deployment retired }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Deployment retired
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

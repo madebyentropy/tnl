@@ -2,7 +2,12 @@ schemas:
   RelayTransportCertificate:
     type: object
     additionalProperties: false
-    required: [relay_service_id, tls_server_name, certificate_pem, private_key_pem, not_after]
+    required:
+      - relay_service_id
+      - tls_server_name
+      - certificate_pem
+      - private_key_pem
+      - not_after
     properties:
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"

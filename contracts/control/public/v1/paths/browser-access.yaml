@@ -11,33 +11,30 @@ paths:
 
         Signing in verifies identity. Permission to visit the service is checked separately.
       parameters:
-        - {
-            name: service_id,
-            in: query,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
-            description: The ID of the saved service.,
-          }
-        - {
-            name: preview_id,
-            in: query,
-            required: false,
-            schema: { $ref: "../openapi.yaml#/components/schemas/PreviewID" },
-            description: The preview ID.,
-          }
-        - {
-            name: return_path,
-            in: query,
-            required: true,
-            schema: { type: string, maxLength: 2048 },
-            description: The relative path to visit after browser sign-in.,
-          }
-        - {
-            name: switch_account,
-            in: query,
-            schema: { type: boolean },
-            description: Whether to ask the browser user to choose another sign-in account.,
-          }
+        - name: service_id
+          in: query
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceID"
+          description: The ID of the saved service.
+        - name: preview_id
+          in: query
+          required: false
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/PreviewID"
+          description: The preview ID.
+        - name: return_path
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 2048
+          description: The relative path to visit after browser sign-in.
+        - name: switch_account
+          in: query
+          schema:
+            type: boolean
+          description: Whether to ask the browser user to choose another sign-in account.
         - name: hostname
           in: query
           schema:
@@ -47,17 +44,21 @@ paths:
             x-go-type-skip-optional-pointer: true
           description: Select the canonical or a current exact-run HTTP hostname for the captured login and handoff.
       responses:
-        "302": { description: Redirect to the configured identity provider }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "302":
+          description: Redirect to the configured identity provider
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/http-grants:
     get:
       operationId: listServiceHTTPGrants
       tags:
         - visitor-access
       summary: List HTTP visitor credentials
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: Requires service management permission. Return the service's HTTP credentials, including expired and revoked records, without their secrets.
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       responses:
         "200":
           description: Exact managed subject credential summaries, without secrets or share URLs
@@ -65,29 +66,36 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { $ref: "../openapi.yaml#/components/schemas/ServiceHTTPGrantSummary" }
+                items:
+                  $ref: "../openapi.yaml#/components/schemas/ServiceHTTPGrantSummary"
                 description: HTTP visitor credentials for this service, without their secrets.
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: createServiceHTTPGrant
       tags:
         - visitor-access
       summary: Create an HTTP visitor credential
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: Requires both management and visitor access to the service. Each request creates a new credential and returns its secret once. The credential grants neither management nor feedback permission.
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CreateVisitorCredentialRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateVisitorCredentialRequest"
       responses:
         "201":
           description: Exact managed subject and one-time secret
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/VisitorCredential" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/VisitorCredential"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/http-grants/{grant_id}:
     delete:
       operationId: revokeServiceHTTPGrant
@@ -95,19 +103,21 @@ paths:
         - visitor-access
       summary: Revoke an HTTP visitor credential
       description: Requires service management permission. Stop this credential from obtaining new visitor access. Its summary remains available without the secret.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - {
-            name: grant_id,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The ID of the permission grant used by this credential.,
-          }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: grant_id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The ID of the permission grant used by this credential.
       responses:
-        "204": { description: Grant revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Grant revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/runs/{service_run_id}/browser/handoff:
     post:
       operationId: redeemServiceBrowserHandoff
@@ -118,28 +128,31 @@ paths:
         Authenticate the publisher with the exact service run token. Exchange the one-use handoff secret for a browser identity cookie tied to the selected service runs.
 
         Visitor access is checked separately, including any share cookies. The visitor's control session cannot replace the publisher's run token.
-      security: [{ serviceRunAuth: [] }]
+      security:
+        - serviceRunAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - {
-            name: service_run_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
-            description: The ID of one publication of the saved service.,
-          }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: service_run_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest"
       responses:
         "200":
           description: Host-bound browser credential for the exact managed subject
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/BrowserHandoffResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/BrowserHandoffResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/runs/{service_run_id}/browser/session:
     post:
       operationId: checkServiceBrowserSession
@@ -147,28 +160,31 @@ paths:
         - browser-access
       summary: Check a browser session
       description: Use the publisher's service run token to check the browser identity cookie for that run. The browser can remain signed in even when visitor access is denied. This check does not create visitor or management permission.
-      security: [{ serviceRunAuth: [] }]
+      security:
+        - serviceRunAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - {
-            name: service_run_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
-            description: The ID of one publication of the saved service.,
-          }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: service_run_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest"
       responses:
         "200":
           description: Current browser identity and visit permission, not management permission
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/BrowserAccessResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/BrowserAccessResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     delete:
       operationId: revokeServiceBrowserSession
       tags:
@@ -178,24 +194,27 @@ paths:
         Use the publisher's service run token and the browser session installed for that run. Revoke the shared session across its hostname handoffs, including pending handoffs.
 
         Other browser sessions and the person's control session remain active.
-      security: [{ serviceRunAuth: [] }]
+      security:
+        - serviceRunAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - {
-            name: service_run_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
-            description: The ID of one publication of the saved service.,
-          }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: service_run_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceBrowserRequest"
       responses:
-        "204": { description: Shared browser session revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Shared browser session revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/browser/callback:
     get:
       operationId: completePreviewBrowserLogin

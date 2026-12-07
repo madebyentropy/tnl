@@ -3,19 +3,23 @@ paths:
     post:
       operationId: readIngressServices
       summary: Get ingress routing information
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity"
       responses:
         "200":
           description: One consistent snapshot; replaces the previous snapshot rather than extending its deadline
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/IngressServices" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IngressServices"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
       tags:
         - services

@@ -1,28 +1,25 @@
 paths:
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select:
     parameters:
-      - {
-          name: project_key,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      - {
-          name: deployment,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The deployment key selected in project configuration.,
-        }
-      - {
-          name: service,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The service key used in project configuration.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - name: deployment
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The deployment key selected in project configuration.
+      - name: service
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The service key used in project configuration.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     post:
       operationId: selectDeploymentServiceRun
       tags:
@@ -39,14 +36,18 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [source]
+              required:
+                - source
               properties:
-                source: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenSource" }
+                source:
+                  $ref: "../openapi.yaml#/components/schemas/VisitorTokenSource"
               description: The visitor source authorizing selection of this deployment service.
       responses:
         "200":
           description: Current selected service publication
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServiceSelection" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceSelection"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

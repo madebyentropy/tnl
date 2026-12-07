@@ -7,42 +7,48 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadIdentityRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/WorkloadIdentityRequest"
       responses:
         "200":
           description: Control-verified execution and policy binding, without creating a session or granting visitor access
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadIdentity" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/WorkloadIdentity"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Identify a workload
       description: Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
       tags:
         - workloads
   /v1/workload-sessions/{session_id}/assertions:
     parameters:
-      - {
-          name: session_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of the session being checked or changed.,
-        }
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of the session being checked or changed.
     post:
       operationId: attachWorkloadAssertion
-      security: [{ workloadAuth: [] }]
+      security:
+        - workloadAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadAssertion" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/WorkloadAssertion"
       responses:
         "200":
           description: The same session after verifying the new assertion against its saved identity and current policy. The session's fixed deadline and service list are unchanged.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadSession" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/WorkloadSession"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Attach a workload assertion
       description: Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
       tags:
@@ -55,61 +61,69 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadExchange" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/WorkloadExchange"
       responses:
         "200":
           description: Retry-stable visitor-only key-bound session; 90 second lease, renew after 30 seconds, fixed absolute deadline
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadSession" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/WorkloadSession"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Create a workload session
       description: Exchange workload identity proofs in the request body for a workload session and its visitor credential.
       tags:
         - workloads
   /v1/workload-sessions/{session_id}/renew:
     parameters:
-      - {
-          name: session_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of the session being checked or changed.,
-        }
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of the session being checked or changed.
     post:
       operationId: renewWorkloadSession
-      security: [{ workloadAuth: [] }]
+      security:
+        - workloadAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadRenewal" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/WorkloadRenewal"
       responses:
         "200":
           description: Renewed lease within the original execution window
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/WorkloadSession" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/WorkloadSession"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Renew a workload session
       description: Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
       tags:
         - workloads
   /v1/workload-sessions/{session_id}:
     parameters:
-      - {
-          name: session_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of the session being checked or changed.,
-        }
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of the session being checked or changed.
     delete:
       operationId: revokeWorkloadSession
-      security: [{ workloadAuth: [] }]
+      security:
+        - workloadAuth: []
       responses:
-        "204": { description: Workload access revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Workload access revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Revoke a workload session
       description: End the session identified in the path. Authenticate with its workload credential.
       tags:

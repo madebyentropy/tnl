@@ -7,14 +7,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Lease" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Lease"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: lease registration
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Registration"
       summary: Acquire a service for a CLI invocation
       tags:
         - publications
@@ -26,14 +29,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: installed certificate and matching private key
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/InstalledServiceCertificate" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/InstalledServiceCertificate"
       summary: Get a publication's installed certificate
       tags:
         - publications
@@ -50,14 +56,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Invocation" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Invocation"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: invocation registration
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Registration"
       summary: Register a CLI publication
       tags:
         - publications

@@ -2,48 +2,49 @@ schemas:
   Prepare:
     type: object
     additionalProperties: false
-    required: [version, directory, framework, owner, pid]
+    required:
+      - version
+      - directory
+      - framework
+      - owner
+      - pid
     properties:
       version:
-        {
-          type: integer,
-          enum: [1],
-          description: The local publisher protocol version; currently `1`.,
-        }
+        type: integer
+        enum:
+          - 1
+        description: The local publisher protocol version; currently `1`.
       directory:
-        { type: string, maxLength: 4096, description: The application's local project directory. }
+        type: string
+        maxLength: 4096
+        description: The application's local project directory.
       service:
-        {
-          type: string,
-          maxLength: 63,
-          x-go-type-skip-optional-pointer: true,
-          description: The service key used in project configuration.,
-        }
+        type: string
+        maxLength: 63
+        x-go-type-skip-optional-pointer: true
+        description: The service key used in project configuration.
       framework:
-        {
-          type: string,
-          enum: [node, bun, vite, next, python],
-          description: The framework or runtime serving the local application.,
-        }
+        type: string
+        enum:
+          - node
+          - bun
+          - vite
+          - next
+          - python
+        description: The framework or runtime serving the local application.
       owner:
-        {
-          type: string,
-          pattern: "^[a-f0-9]{32}$",
-          description: The local owner identity used to manage this registration.,
-        }
+        type: string
+        pattern: "^[a-f0-9]{32}$"
+        description: The local owner identity used to manage this registration.
       pid:
-        {
-          type: integer,
-          minimum: 1,
-          x-go-name: PID,
-          description: The local operating-system process ID that owns the registration.,
-        }
+        type: integer
+        minimum: 1
+        x-go-name: PID
+        description: The local operating-system process ID that owns the registration.
       telemetry_disabled:
-        {
-          type: boolean,
-          x-go-type-skip-optional-pointer: true,
-          description: Whether the caller has disabled telemetry for this publication.,
-        }
+        type: boolean
+        x-go-type-skip-optional-pointer: true
+        description: Whether the caller has disabled telemetry for this publication.
     description: The app process and service for which to prepare a registration.
     title: Prepare
     example:
@@ -56,31 +57,34 @@ schemas:
   Assignment:
     type: object
     additionalProperties: false
-    required: [version, registration_id, service, hostname, public_url, project]
+    required:
+      - version
+      - registration_id
+      - service
+      - hostname
+      - public_url
+      - project
     properties:
       version:
-        {
-          type: integer,
-          enum: [1],
-          description: The local publisher protocol version; currently `1`.,
-        }
+        type: integer
+        enum:
+          - 1
+        description: The local publisher protocol version; currently `1`.
       registration_id:
-        {
-          type: string,
-          description: The ID returned when the local listener registration was prepared.,
-        }
-      service: { type: string, description: The service key used in project configuration. }
+        type: string
+        description: The ID returned when the local listener registration was prepared.
+      service:
+        type: string
+        description: The service key used in project configuration.
       hostname:
-        {
-          type: string,
-          description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-        }
-      public_url: { type: string, description: The HTTP URL visitors use to reach the service. }
+        type: string
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
+      public_url:
+        type: string
+        description: The HTTP URL visitors use to reach the service.
       project:
-        {
-          type: object,
-          additionalProperties: true,
-          description: Public project metadata prepared for the app integration.,
-        }
+        type: object
+        additionalProperties: true
+        description: Public project metadata prepared for the app integration.
     description: The registration ID and public address assigned to an app.
     title: Assignment

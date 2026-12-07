@@ -8,7 +8,8 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/StartDeviceLoginRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/StartDeviceLoginRequest"
       responses:
         "201":
           description: Private polling credential and browser approval instructions
@@ -53,12 +54,16 @@ paths:
         - name: code
           in: query
           required: true
-          schema: { type: string, minLength: 13, maxLength: 13 }
+          schema:
+            type: string
+            minLength: 13
+            maxLength: 13
           description: The user code returned when device sign-in started.
       responses:
         "302":
-          { description: "Redirect to the configured OIDC provider with state, nonce, and PKCE" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: "Redirect to the configured OIDC provider with state, nonce, and PKCE"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Use the device code to begin browser authentication. Redirects to the configured identity provider.
       tags:
         - sign-in
@@ -72,26 +77,26 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [code, binding]
+              required:
+                - code
+                - binding
               properties:
                 code:
-                  {
-                    type: string,
-                    minLength: 13,
-                    maxLength: 13,
-                    description: The device code displayed for the user to confirm.,
-                  }
+                  type: string
+                  minLength: 13
+                  maxLength: 13
+                  description: The device code displayed for the user to confirm.
                 binding:
-                  {
-                    type: string,
-                    minLength: 43,
-                    maxLength: 43,
-                    description: The confirmation binding from the authenticated browser sign-in flow.,
-                  }
+                  type: string
+                  minLength: 43
+                  maxLength: 43
+                  description: The confirmation binding from the authenticated browser sign-in flow.
               description: The displayed device code and its browser confirmation binding.
       responses:
-        "200": { description: Login approved; return to the terminal }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "200":
+          description: Login approved; return to the terminal
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
       tags:
         - sign-in
@@ -101,36 +106,36 @@ paths:
       summary: Complete the sign-in callback
       security: []
       parameters:
-        - {
-            name: state,
-            in: query,
-            required: true,
-            schema: { type: string, minLength: 43, maxLength: 43 },
-            description: The state value from the pending browser sign-in attempt.,
-          }
-        - {
-            name: code,
-            in: query,
-            schema: { type: string, maxLength: 4096 },
-            description: The authorization code returned by the identity provider.,
-          }
-        - {
-            name: error,
-            in: query,
-            schema: { type: string, maxLength: 128 },
-            description: The error returned by the identity provider instead of a code.,
-          }
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 43
+            maxLength: 43
+          description: The state value from the pending browser sign-in attempt.
+        - name: code
+          in: query
+          schema:
+            type: string
+            maxLength: 4096
+          description: The authorization code returned by the identity provider.
+        - name: error
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+          description: The error returned by the identity provider instead of a code.
       responses:
         "200":
           description: Device confirmation form bound to the authenticated browser
           content:
             text/html:
               schema:
-                {
-                  type: string,
-                  description: The browser page asking the user to confirm device sign-in.,
-                }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+                type: string
+                description: The browser page asking the user to confirm device sign-in.
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
       tags:
         - sign-in

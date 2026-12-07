@@ -74,7 +74,11 @@ schemas:
   RelayLeaseIdentity:
     type: object
     additionalProperties: false
-    required: [relay_service_id, relay_id, relay_run_id, relay_lease_revision]
+    required:
+      - relay_service_id
+      - relay_id
+      - relay_run_id
+      - relay_lease_revision
     properties:
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
@@ -94,7 +98,9 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity"
       - type: object
-        required: [reported_connections, reported_streams]
+        required:
+          - reported_connections
+          - reported_streams
         properties:
           reported_connections:
             type: integer
@@ -113,7 +119,8 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity"
       - type: object
-        required: [deadline]
+        required:
+          - deadline
         properties:
           deadline:
             type: string

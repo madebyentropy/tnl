@@ -3,6 +3,8 @@
 The HTTP contracts are also the API reference on tnl.dev. Edit the source
 `openapi.yaml`, `paths/`, and `schemas/` files, then regenerate.
 
+- Use block-style YAML mappings and sequences. Reserve `{}` and `[]` for empty
+  values so descriptions are not followed by inline-mapping commas.
 - Start each API with a short explanation of what it does and who uses it.
 - Give every operation a short action summary: “Create a service,” “List teams,”
   or “Renew a relay lease.” Use the description for behavior and requirements.

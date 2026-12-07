@@ -2,7 +2,9 @@ openapi: 3.1.0
 info:
   title: tnl browser publisher API
   version: 1.0.0
-  license: { name: BSD-3-Clause, identifier: BSD-3-Clause }
+  license:
+    name: BSD-3-Clause
+    identifier: BSD-3-Clause
   description: |-
     Check browser access and read or submit preview feedback. The local publisher serves these endpoints on the service's hostname.
 
@@ -10,8 +12,11 @@ info:
 
     Send same-origin requests with `Cache-Control: no-store`. Responses also use `no-store`.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
-servers: [{ url: / }]
-security: [{}, { shareCookie: [] }]
+servers:
+  - url: /
+security:
+  - {}
+  - shareCookie: []
 paths:
   /__tnl/access:
     $ref: "./paths/browser-access.yaml#/paths/~1__tnl~1access"

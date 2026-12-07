@@ -2,73 +2,76 @@ schemas:
   RenameDeploymentNamespaceRequest:
     type: object
     additionalProperties: false
-    required: [team_id, namespace_label, expected_revision, idempotency_key]
+    required:
+      - team_id
+      - namespace_label
+      - expected_revision
+      - idempotency_key
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       namespace_label:
-        {
-          type: string,
-          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
-          description: The new DNS-safe label for the deployment namespace.,
-        }
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: The new DNS-safe label for the deployment namespace.
       expected_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-          description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_revision,string"
+        description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       idempotency_key:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 256,
-          description: Keep this key and the request unchanged when retrying the same operation.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Keep this key and the request unchanged when retrying the same operation.
     description: The new DNS label and current revision for a deployment namespace rename.
     title: Rename Deployment Namespace Request
   RenameDeploymentRequest:
     type: object
     additionalProperties: false
-    required: [team_id, name, expected_revision]
+    required:
+      - team_id
+      - name
+      - expected_revision
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       name:
-        {
-          type: string,
-          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
-          description: The new deployment configuration key.,
-        }
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: The new deployment configuration key.
       expected_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-          description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_revision,string"
+        description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     description: The new deployment configuration key and its expected revision.
     title: Rename Deployment Request
   RedeemDeploymentPublisherEnrollmentRequest:
     type: object
     additionalProperties: false
-    required: [enrollment_key, public_key]
+    required:
+      - enrollment_key
+      - public_key
     properties:
       enrollment_key:
-        {
-          type: string,
-          maxLength: 256,
-          description: Private secret used to enroll a publisher signing key.,
-        }
+        type: string
+        maxLength: 256
+        description: Private secret used to enroll a publisher signing key.
       public_key:
-        {
-          type: string,
-          pattern: "^[A-Za-z0-9_-]{43}$",
-          description: The public signing or verification key in the encoding required by this operation.,
-        }
+        type: string
+        pattern: "^[A-Za-z0-9_-]{43}$"
+        description: The public signing or verification key in the encoding required by this operation.
       deployment_id:
         type: string
         pattern: "^dpl_[A-Za-z0-9]{22}$"
@@ -81,190 +84,226 @@ schemas:
     title: Redeem Deployment Publisher Enrollment Request
   DeploymentPublisherIdentity:
     type: object
-    required: [team_id, project_key, deployment_id, deployment_name, publisher_identity_id, key_id]
+    required:
+      - team_id
+      - project_key
+      - deployment_id
+      - deployment_name
+      - publisher_identity_id
+      - key_id
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      deployment_id: { type: string, description: The stable ID of the deployment. }
-      deployment_name: { type: string, description: The deployment's current configuration key. }
-      publisher_identity_id: { type: string, description: The enrolled publisher identity ID. }
-      key_id: { type: string, description: The identifier of the signing or verification key. }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      deployment_id:
+        type: string
+        description: The stable ID of the deployment.
+      deployment_name:
+        type: string
+        description: The deployment's current configuration key.
+      publisher_identity_id:
+        type: string
+        description: The enrolled publisher identity ID.
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
     description: The enrolled publisher's identity and its deployment membership.
     title: Deployment Publisher Identity
   DeploymentPublisherStatus:
     allOf:
-      - { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity" }
+      - $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity"
       - type: object
-        required: [observed_revision, current_revision, snapshot_at, healthy]
+        required:
+          - observed_revision
+          - current_revision
+          - snapshot_at
+          - healthy
         properties:
           observed_revision:
-            {
-              type: string,
-              pattern: "^[0-9]+$",
-              x-go-type: int64,
-              x-oapi-codegen-extra-tags: { json: "observed_revision,string" },
-              description: "The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-              examples: ["1"],
-            }
+            type: string
+            pattern: "^[0-9]+$"
+            x-go-type: int64
+            x-oapi-codegen-extra-tags:
+              json: "observed_revision,string"
+            description: "The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+            examples:
+              - "1"
           current_revision:
-            {
-              type: string,
-              pattern: "^[0-9]+$",
-              x-go-type: int64,
-              x-oapi-codegen-extra-tags: { json: "current_revision,string" },
-              description: "The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-              examples: ["1"],
-            }
+            type: string
+            pattern: "^[0-9]+$"
+            x-go-type: int64
+            x-oapi-codegen-extra-tags:
+              json: "current_revision,string"
+            description: "The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+            examples:
+              - "1"
           snapshot_at:
-            {
-              type: string,
-              format: date-time,
-              description: When this publisher configuration snapshot was recorded.,
-            }
+            type: string
+            format: date-time
+            description: When this publisher configuration snapshot was recorded.
           acknowledged_at:
-            {
-              type: string,
-              format: date-time,
-              description: When the publisher last confirmed its installed configuration.,
-            }
+            type: string
+            format: date-time
+            description: When the publisher last confirmed its installed configuration.
           healthy:
-            {
-              type: boolean,
-              description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.,
-            }
+            type: boolean
+            description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
           lease_expires_at:
-            {
-              type: string,
-              format: date-time,
-              description: When the current lease expires unless it is renewed.,
-            }
-          runtime: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeStatus" }
+            type: string
+            format: date-time
+            description: When the current lease expires unless it is renewed.
+          runtime:
+            $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeStatus"
     description: A publisher's last observed configuration revision and health.
     title: Deployment Publisher Status
   DeploymentPublisherLeaseRequest:
     type: object
     additionalProperties: false
-    required: [publisher_identity_id, deployment_id, assertion]
+    required:
+      - publisher_identity_id
+      - deployment_id
+      - assertion
     properties:
-      publisher_identity_id: { type: string, description: The enrolled publisher identity ID. }
-      deployment_id: { type: string, description: The stable ID of the deployment. }
+      publisher_identity_id:
+        type: string
+        description: The enrolled publisher identity ID.
+      deployment_id:
+        type: string
+        description: The stable ID of the deployment.
       assertion:
-        {
-          type: string,
-          maxLength: 4096,
-          description: The signed assertion required by this operation.,
-        }
+        type: string
+        maxLength: 4096
+        description: The signed assertion required by this operation.
     description: A signed assertion requesting a lease for one deployment publisher.
     title: Deployment Publisher Lease Request
   DeploymentPublisherLease:
     type: object
-    required: [access_token, expires_at]
+    required:
+      - access_token
+      - expires_at
     properties:
       access_token:
-        {
-          type: string,
-          description: Bearer credential for the returned session or lease. Keep it private.,
-        }
+        type: string
+        description: Bearer credential for the returned session or lease. Keep it private.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     description: A credential limited to the publisher's deployment lease.
     title: Deployment Publisher Lease
   DeploymentPublisherVerification:
     type: object
-    required: [member, deployment_names]
+    required:
+      - member
+      - deployment_names
     properties:
-      member: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity" }
+      member:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity"
       deployment_names:
         type: array
         minItems: 1
         uniqueItems: true
-        items: { type: string, minLength: 1, maxLength: 63 }
+        items:
+          type: string
+          minLength: 1
+          maxLength: 63
         description: Current and retained previous configuration keys for this deployment.
     description: Verified deployment membership and its current and previous names.
     title: Deployment Publisher Verification
   DeploymentPublisherAssignments:
     type: object
-    required: [member, revision, configuration_hash, services, certificate_state_plans]
+    required:
+      - member
+      - revision
+      - configuration_hash
+      - services
+      - certificate_state_plans
     properties:
       certificate_state_plans:
         type: array
         description: Every certificate plan submitted by this publisher identity. Restore each plan's private material; unrelated or older plans cannot satisfy this list.
-        items: { $ref: "../openapi.yaml#/components/schemas/CertificatePlan" }
-      member: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/CertificatePlan"
+      member:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity"
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       configuration_hash:
-        { type: string, description: Hash identifying the exact normalized configuration. }
+        type: string
+        description: Hash identifying the exact normalized configuration.
       services:
-        {
-          type: array,
-          items:
-            { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherServiceAssignment" },
-          description: The services included in this request or response.,
-        }
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherServiceAssignment"
+        description: The services included in this request or response.
     description: The current configuration and services assigned to a leased publisher.
     title: Deployment Publisher Assignments
   DeploymentPublisherServiceAssignment:
     type: object
-    required: [service, service_id, grant_id, trust_revision, configuration]
+    required:
+      - service
+      - service_id
+      - grant_id
+      - trust_revision
+      - configuration
     properties:
       preferred_regions:
         $ref: "./common.yaml#/schemas/PreferredRegions"
-      service: { type: string, description: The service key used in project configuration. }
-      service_id: { type: string, description: The ID of the saved service. }
+      service:
+        type: string
+        description: The service key used in project configuration.
+      service_id:
+        type: string
+        description: The ID of the saved service.
       grant_id:
-        { type: string, description: The ID of the permission grant used by this credential. }
+        type: string
+        description: The ID of the permission grant used by this credential.
       trust_revision:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "Current approved service target trust revision. The worker must match it before starting a service run. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      configuration: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "Current approved service target trust revision. The worker must match it before starting a service run. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
     description: A service's approved configuration and the publisher grant used to serve it.
     title: Deployment Publisher Service Assignment
   DeploymentPublisherAcknowledgement:
     type: object
     additionalProperties: false
-    required: [revision, configuration_hash, healthy]
+    required:
+      - revision
+      - configuration_hash
+      - healthy
     properties:
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       configuration_hash:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: Hash identifying the exact normalized configuration.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: Hash identifying the exact normalized configuration.
       healthy:
-        {
-          type: boolean,
-          description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.,
-        }
+        type: boolean
+        description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
     description: The configuration revision and hash installed by a publisher, with its health report.
     title: Deployment Publisher Acknowledgement

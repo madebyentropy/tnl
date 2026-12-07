@@ -3,16 +3,14 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        ingress_id,
-        region,
-        ingress_run_id,
-        protocol_version,
-        connection_capacity,
-        ingress_pool_id,
-        https,
-        service_port_ranges,
-      ]
+      - ingress_id
+      - region
+      - ingress_run_id
+      - protocol_version
+      - connection_capacity
+      - ingress_pool_id
+      - https
+      - service_port_ranges
     properties:
       region:
         $ref: "../../../../public/v1/schemas/common.yaml#/schemas/RegionID"
@@ -46,7 +44,9 @@ schemas:
   ServicePortRange:
     type: object
     additionalProperties: false
-    required: [first, last]
+    required:
+      - first
+      - last
     description: An inclusive port range. `first` must be less than or equal to `last`.
     properties:
       first:
@@ -63,7 +63,10 @@ schemas:
   IngressLeaseIdentity:
     type: object
     additionalProperties: false
-    required: [ingress_id, ingress_run_id, ingress_lease_revision]
+    required:
+      - ingress_id
+      - ingress_run_id
+      - ingress_lease_revision
     properties:
       ingress_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
@@ -81,7 +84,8 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity"
       - type: object
-        required: [reported_connections]
+        required:
+          - reported_connections
         properties:
           reported_connections:
             type: integer
@@ -95,7 +99,8 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity"
       - type: object
-        required: [deadline]
+        required:
+          - deadline
         properties:
           deadline:
             type: string

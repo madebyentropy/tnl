@@ -13,11 +13,14 @@ schemas:
   IngressProcessEnrollment:
     type: object
     additionalProperties: false
-    required: [role, registration]
+    required:
+      - role
+      - registration
     properties:
       role:
         type: string
-        enum: [ingress]
+        enum:
+          - ingress
         description: "The role being enrolled: ingress."
       registration:
         $ref: "../../../ingress/v1/openapi.yaml#/components/schemas/IngressRegistration"
@@ -26,11 +29,14 @@ schemas:
   RelayProcessEnrollment:
     type: object
     additionalProperties: false
-    required: [role, registration]
+    required:
+      - role
+      - registration
     properties:
       role:
         type: string
-        enum: [relay]
+        enum:
+          - relay
         description: "The role being enrolled: relay."
       registration:
         $ref: "../../../relay/v1/openapi.yaml#/components/schemas/RelayRegistration"
@@ -39,7 +45,9 @@ schemas:
   ProcessEnrollment:
     type: object
     additionalProperties: false
-    required: [credential, service_port_ranges]
+    required:
+      - credential
+      - service_port_ranges
     properties:
       credential:
         type: string

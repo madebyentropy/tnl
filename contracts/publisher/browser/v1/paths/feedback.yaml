@@ -31,11 +31,19 @@ paths:
       parameters:
         - name: order
           in: query
-          schema: { type: string, enum: [id, newest], default: id }
+          schema:
+            type: string
+            enum:
+              - id
+              - newest
+            default: id
           description: Sort by feedback ID, or use `newest` for newest reports first.
         - name: path
           in: query
-          schema: { type: string, maxLength: 2048, pattern: "^/" }
+          schema:
+            type: string
+            maxLength: 2048
+            pattern: "^/"
           description: Filter to one page path. Omit to include all pages on this hostname.
         - name: state
           in: query
@@ -80,7 +88,10 @@ paths:
               text: Save says it worked, but the change disappears after reload.
               page_path: /settings
               page_title: settings
-              evidence: { schema_version: 1, actions: [], failed_requests: [] }
+              evidence:
+                schema_version: 1
+                actions: []
+                failed_requests: []
       responses:
         "200":
           description: Created report or the original result of an idempotent retry
@@ -123,7 +134,10 @@ paths:
       parameters:
         - name: after_cursor
           in: query
-          schema: { type: integer, format: int64, minimum: 0 }
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
           description: Return events after this cursor. Keep it as a decimal string.
       responses:
         "200":
@@ -153,7 +167,10 @@ paths:
           application/json:
             schema:
               $ref: "../openapi.yaml#/components/schemas/BrowserFeedbackEventRequest"
-            example: { schema_version: 1, type: reply, text: Still seeing it after a reload. }
+            example:
+              schema_version: 1
+              type: reply
+              text: Still seeing it after a reload.
       responses:
         "200":
           description: Appended event or the original result of an idempotent retry

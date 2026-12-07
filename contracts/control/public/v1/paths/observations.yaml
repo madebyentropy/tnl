@@ -9,23 +9,28 @@ paths:
         Report HTTP access decisions and connector connection details for the publisher's exact run. Control derives connector identity and source address from the installed pair. HTTP decisions contain no actor identity.
 
         Reporting a connection does not authorize it.
-      security: [{ serviceRunAuth: [] }]
+      security:
+        - serviceRunAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: service_run_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
           description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunObservations" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceRunObservations"
       responses:
         "200":
           description: Accepted and duplicate observation counters
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServiceObservationResult" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceObservationResult"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

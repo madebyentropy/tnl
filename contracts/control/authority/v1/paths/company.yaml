@@ -1,68 +1,73 @@
 paths:
   /v1/service/teams/{team_id}/identity-connections:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     get:
       operationId: readCompanyConnections
       summary: List company identity connections
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       responses:
         "200":
           description: Current nonretired connection
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/CompanyConnections" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/CompanyConnections"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Return the team's active and pending identity-provider connections. Send a website credential and a signed assertion proving the user's current team ownership.
       tags:
         - company-access
     post:
       operationId: beginIdentityConnectionSetup
       summary: Set up a company identity connection
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CreateIdentityConnectionRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateIdentityConnectionRequest"
       responses:
         "201":
           description: Immutable team-bound connection and scoped provisioning credential
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSetup" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSetup"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
       tags:
         - company-access
   /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: identity_connection_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The company identity-provider connection ID.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: identity_connection_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The company identity-provider connection ID.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     delete:
       operationId: disconnectIdentityConnection
       summary: Disconnect a company identity provider
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -70,44 +75,46 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [expected_revision]
+              required:
+                - expected_revision
               properties:
                 expected_revision:
-                  {
-                    type: string,
-                    pattern: "^[0-9]+$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-                    description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-                    examples: ["1"],
-                  }
+                  type: string
+                  pattern: "^[0-9]+$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "expected_revision,string"
+                  description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
               description: The connection revision read before requesting disconnection.
       responses:
-        "204": { description: Connection revision advanced and old source work fenced }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Connection revision advanced and old source work fenced
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
       tags:
         - company-access
   /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: identity_connection_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The company identity-provider connection ID.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: identity_connection_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The company identity-provider connection ID.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     post:
       operationId: activateIdentityConnection
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -115,22 +122,23 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [expected_revision, setup_token, provisioning_token]
+              required:
+                - expected_revision
+                - setup_token
+                - provisioning_token
               properties:
                 expected_revision:
-                  {
-                    type: string,
-                    pattern: "^[0-9]+$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-                    description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-                    examples: ["1"],
-                  }
+                  type: string
+                  pattern: "^[0-9]+$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "expected_revision,string"
+                  description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
                 setup_token:
-                  {
-                    type: string,
-                    description: Private token used to complete this company connection setup.,
-                  }
+                  type: string
+                  description: Private token used to complete this company connection setup.
                 provisioning_token:
                   type: string
                   minLength: 43
@@ -143,32 +151,33 @@ paths:
           description: Consent verified; source revision advanced and provisioning token issued
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSecret" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSecret"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Activate a company identity connection
       description: Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
       tags:
         - company-access
   /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: identity_connection_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The company identity-provider connection ID.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: identity_connection_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The company identity-provider connection ID.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     post:
       operationId: rotateCompanyProvisioningToken
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -176,25 +185,28 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [expected_revision]
+              required:
+                - expected_revision
               properties:
                 expected_revision:
-                  {
-                    type: string,
-                    pattern: "^[0-9]+$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-                    description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-                    examples: ["1"],
-                  }
+                  type: string
+                  pattern: "^[0-9]+$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "expected_revision,string"
+                  description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
               description: The connection revision read before rotating its provisioning credential.
       responses:
         "200":
           description: Old provisioning credential revoked
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSecret" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IdentityConnectionSecret"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Rotate a company provisioning token
       description: Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
       tags:
@@ -207,45 +219,47 @@ paths:
         Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
 
         Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       parameters:
-        - {
-            name: X-Tnl-Provisioning-Token,
-            in: header,
-            required: true,
-            schema: { type: string },
-            description: The private provisioning token issued for this company identity connection.,
-          }
+        - name: X-Tnl-Provisioning-Token
+          in: header
+          required: true
+          schema:
+            type: string
+          description: The private provisioning token issued for this company identity connection.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CompanyEligibilityRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CompanyEligibilityRequest"
       responses:
-        "204": { description: Eligibility recorded; managed admission creates only member access }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Eligibility recorded; managed admission creates only member access
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       tags:
         - company-access
   /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: membership_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of the person's membership in this team.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: membership_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of the person's membership in this team.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     put:
       operationId: setCompanyMembershipDecision
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -253,46 +267,45 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [suspended, personal_account_exception]
+              required:
+                - suspended
+                - personal_account_exception
               properties:
                 suspended:
-                  {
-                    type: boolean,
-                    description: Whether this member is blocked from using the team.,
-                  }
+                  type: boolean
+                  description: Whether this member is blocked from using the team.
                 personal_account_exception:
-                  {
-                    type: boolean,
-                    description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.,
-                  }
+                  type: boolean
+                  description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
               description: The member's suspension and personal-account exception settings.
       responses:
-        "204": { description: Independent owner decision recorded and audited }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Independent owner decision recorded and audited
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Set a member's company access
       description: Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
       tags:
         - company-access
   /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: invitation_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of the invitation to read or revoke.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: invitation_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of the invitation to read or revoke.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     put:
       operationId: setCompanyInvitationException
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -300,34 +313,35 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [personal_account_exception]
+              required:
+                - personal_account_exception
               properties:
                 personal_account_exception:
-                  {
-                    type: boolean,
-                    description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.,
-                  }
+                  type: boolean
+                  description: Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
               description: Whether an owner permits personal-account sign-in for this invitation.
       responses:
-        "204": { description: Pending invitation owner exception recorded }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Pending invitation owner exception recorded
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Allow a personal account for an invitation
       description: Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
       tags:
         - company-access
   /v1/service/teams/{team_id}/company-admissions:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     get:
       operationId: listCompanyAdmissions
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       description: |-
         Return the complete join-request history, including decided requests and requests from earlier company connections. Results are ordered by creation time, then request ID.
 
@@ -336,37 +350,40 @@ paths:
         - name: cursor
           in: query
           description: The previous page's next_cursor, scoped to this team. Omit for the first page.
-          schema: { type: string, pattern: "^caq_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^caq_[A-Za-z0-9]{22}$"
       responses:
         "200":
           description: At most 100 control-owned admission requests and a cursor when more remain
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: List company join requests
       tags:
         - company-access
   /v1/service/teams/{team_id}/company-admissions/{request_id}:
     parameters:
-      - {
-          name: team_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The stable ID of the team.,
-        }
-      - {
-          name: request_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID used to identify this request.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/CompanyActorToken" }
+      - name: team_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The stable ID of the team.
+      - name: request_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID used to identify this request.
+      - $ref: "../openapi.yaml#/components/parameters/CompanyActorToken"
     post:
       operationId: decideCompanyAdmission
-      security: [{ webServiceAuth: [] }]
+      security:
+        - webServiceAuth: []
       requestBody:
         required: true
         content:
@@ -374,28 +391,34 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [connection_revision, decision]
+              required:
+                - connection_revision
+                - decision
               properties:
                 connection_revision:
-                  {
-                    type: string,
-                    pattern: "^[0-9]+$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-                    description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-                    examples: ["1"],
-                  }
+                  type: string
+                  pattern: "^[0-9]+$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "connection_revision,string"
+                  description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
                 decision:
-                  {
-                    type: string,
-                    enum: [approved, denied],
-                    x-enum-varnames: [AdmissionApproved, AdmissionDenied],
-                    description: Approve or deny the company join request.,
-                  }
+                  type: string
+                  enum:
+                    - approved
+                    - denied
+                  x-enum-varnames:
+                    - AdmissionApproved
+                    - AdmissionDenied
+                  description: Approve or deny the company join request.
               description: The current company connection revision and join-request decision.
       responses:
-        "204": { description: Current owner decision applied without role escalation }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Current owner decision applied without role escalation
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Approve or deny a company join request
       description: Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
       tags:
@@ -403,7 +426,8 @@ paths:
   /v1/auth/company-admissions:
     post:
       operationId: requestCompanyAdmission
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -411,33 +435,40 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [team_id, identity_connection_id, connection_revision, member_slug]
+              required:
+                - team_id
+                - identity_connection_id
+                - connection_revision
+                - member_slug
               properties:
-                team_id: { type: string, description: The stable ID of the team. }
+                team_id:
+                  type: string
+                  description: The stable ID of the team.
                 identity_connection_id:
-                  { type: string, description: The company identity-provider connection ID. }
+                  type: string
+                  description: The company identity-provider connection ID.
                 connection_revision:
-                  {
-                    type: string,
-                    pattern: "^[0-9]+$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-                    description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-                    examples: ["1"],
-                  }
+                  type: string
+                  pattern: "^[0-9]+$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "connection_revision,string"
+                  description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
                 member_slug:
-                  {
-                    type: string,
-                    description: "The member's stable, team-unique DNS label used with custom domains.",
-                  }
+                  type: string
+                  description: "The member's stable, team-unique DNS label used with custom domains."
               description: The company connection and member slug for the requested team membership.
       responses:
         "200":
           description: Eligible user request; managed admission may complete immediately
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionRequest" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionRequest"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Request to join a company team
       description: Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
       tags:
@@ -453,30 +484,34 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [team_id]
+              required:
+                - team_id
               properties:
-                team_id: { type: string, description: The stable ID of the team. }
+                team_id:
+                  type: string
+                  description: The stable ID of the team.
               description: The team whose company sign-in flow should be started.
       responses:
         "201":
           description: Exact current company selection and control-owned OIDC callback binding
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/CompanyLoginIntent" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/CompanyLoginIntent"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Start company sign-in
       description: Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
       tags:
         - company-access
   /v1/auth/company-intents/{intent_id}/resolve:
     parameters:
-      - {
-          name: intent_id,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: The ID of this company sign-in attempt.,
-        }
+      - name: intent_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The ID of this company sign-in attempt.
     post:
       operationId: resolveCompanyLoginIntent
       security: []
@@ -484,14 +519,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/CompanyIntentCredential" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CompanyIntentCredential"
       responses:
         "200":
           description: Bound selection for the issuer or control browser handler
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/CompanyLoginIntent" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/CompanyLoginIntent"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Resolve company sign-in
       description: Send the intent credential in the request body to read the sign-in intent identified in the path.
       tags:
@@ -500,7 +538,8 @@ paths:
     post:
       operationId: recoverCompanyOwner
       summary: Recover a company owner's access
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -508,16 +547,22 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [team_id, membership_id]
+              required:
+                - team_id
+                - membership_id
               properties:
-                team_id: { type: string, description: The stable ID of the team. }
+                team_id:
+                  type: string
+                  description: The stable ID of the team.
                 membership_id:
-                  { type: string, description: The ID of the person's membership in this team. }
+                  type: string
+                  description: The ID of the person's membership in this team.
               description: The team and existing owner membership to recover.
       responses:
         "204":
-          { description: Current owner or server administrator explicitly recovered this owner }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Current owner or server administrator explicitly recovered this owner
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       description: Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
       tags:
         - company-access

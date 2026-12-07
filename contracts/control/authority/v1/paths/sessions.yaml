@@ -2,7 +2,8 @@ paths:
   /v1/auth/browser-handoff:
     post:
       operationId: issueControlBrowserHandoff
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -10,11 +11,16 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [service_id, refresh_token]
+              required:
+                - service_id
+                - refresh_token
               properties:
-                service_id: { type: string, description: The ID of the saved service. }
+                service_id:
+                  type: string
+                  description: The ID of the saved service.
                 refresh_token:
-                  { type: string, description: Private token used to renew the control session. }
+                  type: string
+                  description: Private token used to renew the control session.
               description: The selected service and current control-session refresh token.
       responses:
         "201":
@@ -24,16 +30,16 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [url]
+                required:
+                  - url
                 properties:
                   url:
-                    {
-                      type: string,
-                      pattern: "^https://",
-                      description: The endpoint or browser navigation URL returned by this operation.,
-                    }
+                    type: string
+                    pattern: "^https://"
+                    description: The endpoint or browser navigation URL returned by this operation.
                 description: The browser URL that completes the service sign-in handoff.
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Open a service in a signed-in browser
       description: Use your control session and refresh token to create a browser handoff URL for the selected service.
       tags:

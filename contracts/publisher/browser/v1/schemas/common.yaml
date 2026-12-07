@@ -17,7 +17,10 @@ parameters:
     in: header
     required: true
     description: Reuse for retries of one mutation; at most 128 bytes
-    schema: { type: string, minLength: 1, maxLength: 128 }
+    schema:
+      type: string
+      minLength: 1
+      maxLength: 128
 responses:
   FeedbackError:
     description: |-
@@ -35,8 +38,6 @@ responses:
     content:
       text/plain:
         schema:
-          {
-            type: string,
-            description: A plain-text diagnostic without upstream response bodies or credentials.,
-          }
+          type: string
+          description: A plain-text diagnostic without upstream response bodies or credentials.
         example: feedback changed; reload and retry

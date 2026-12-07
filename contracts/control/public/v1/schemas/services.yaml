@@ -2,39 +2,51 @@ schemas:
   ReleaseServiceEndpointRequest:
     type: object
     additionalProperties: false
-    required: [expected_endpoint_revision, expected_port]
+    required:
+      - expected_endpoint_revision
+      - expected_port
     properties:
       expected_endpoint_revision:
         type: string
         pattern: "^[0-9]+$"
         x-go-type: int64
-        x-oapi-codegen-extra-tags: { json: "expected_endpoint_revision,string" }
+        x-oapi-codegen-extra-tags:
+          json: "expected_endpoint_revision,string"
         description: "The current `endpoint_revision` from the saved service. A stale value returns a conflict. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
         examples:
           - "1"
       expected_port:
-        {
-          type: integer,
-          minimum: 1024,
-          maximum: 65535,
-          description: The currently reserved public port to release.,
-        }
+        type: integer
+        minimum: 1024
+        maximum: 65535
+        description: The currently reserved public port to release.
     description: The current endpoint revision and reserved public port to release.
     title: Release Service Endpoint Request
   UpdateServiceRequest:
     type: object
     additionalProperties: false
-    required: [protocol, publisher_pool, expected_trust_revision]
+    required:
+      - protocol
+      - publisher_pool
+      - expected_trust_revision
     dependentRequired:
-      expected_configuration_digest: [configuration]
-      unconditional_configuration: [configuration]
+      expected_configuration_digest:
+        - configuration
+      unconditional_configuration:
+        - configuration
     dependentSchemas:
       configuration:
         oneOf:
-          - required: [expected_configuration_digest]
-            not: { required: [unconditional_configuration] }
-          - required: [unconditional_configuration]
-            not: { required: [expected_configuration_digest] }
+          - required:
+              - expected_configuration_digest
+            not:
+              required:
+                - unconditional_configuration
+          - required:
+              - unconditional_configuration
+            not:
+              required:
+                - expected_configuration_digest
     description: |-
       Replacement settings for a saved service. Conditions describe the state you read, not the settings you want.
 
@@ -45,22 +57,26 @@ schemas:
       Each condition is checked independently before writes. A supplied configuration replaces the whole standalone declaration; omitted settings return to defaults, including restricted HTTP access and no IP or request-limit overrides. Omit `configuration` to keep it. Protocol and target TLS must agree with the saved declaration. Allocated and project-managed declarations cannot be changed here.
     properties:
       expected_trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_trust_revision,string" },
-          description: "Copy the service's current `trust_revision`. A stale value is rejected even if other conditions match. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_trust_revision,string"
+        description: "Copy the service's current `trust_revision`. A stale value is rejected even if other conditions match. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
       publisher_pool:
-        { type: boolean, description: Whether this service may use multiple publishers. }
+        type: boolean
+        description: Whether this service may use multiple publishers.
       expected_publisher_pool:
         type: boolean
         description: The pool setting you read, not the new setting. A mismatch returns a conflict independently of trust and configuration checks. Omit to skip this check; `null` is invalid.
-      configuration: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" }
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
       expected_configuration_digest:
         type: string
         minLength: 71
@@ -76,54 +92,64 @@ schemas:
   ServiceInvitationCredential:
     type: object
     additionalProperties: false
-    required: [secret]
+    required:
+      - secret
     properties:
       secret:
-        {
-          type: string,
-          minLength: 32,
-          maxLength: 128,
-          description: "Private secret from the corresponding invitation, share, or browser session.",
-        }
+        type: string
+        minLength: 32
+        maxLength: 128
+        description: "Private secret from the corresponding invitation, share, or browser session."
     description: The one-use secret from a service invitation.
     title: Service Invitation Credential
   ServiceSelection:
     type: object
     additionalProperties: false
     required:
-      [service_id, service_run_id, run_number, subject, expires_at, protocol, trust_revision]
+      - service_id
+      - service_run_id
+      - run_number
+      - subject
+      - expires_at
+      - protocol
+      - trust_revision
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorSubject" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorSubject"
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
-      pair_ready: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairReady" }
-      kubernetes_auth: { $ref: "../openapi.yaml#/components/schemas/KubernetesAuth" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
+      pair_ready:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairReady"
+      kubernetes_auth:
+        $ref: "../openapi.yaml#/components/schemas/KubernetesAuth"
     description: A ready service run selected for a visitor, with connection-preparation details.
     title: Service Selection
   ServiceID:
@@ -152,10 +178,14 @@ schemas:
   CreateServiceRequest:
     type: object
     additionalProperties: false
-    required: [team_id, name]
+    required:
+      - team_id
+      - name
     properties:
-      team_id: { $ref: "../openapi.yaml#/components/schemas/TeamID" }
-      name: { $ref: "../openapi.yaml#/components/schemas/ServiceName" }
+      team_id:
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+      name:
+        $ref: "../openapi.yaml#/components/schemas/ServiceName"
       reserve:
         type: boolean
         default: false
@@ -163,15 +193,16 @@ schemas:
           Create or recover a standalone service at the selected domain and hostname. Requires service-owned configuration and no worktree placement.
 
           Members may reserve HTTP services in their namespace; shared names require team administration. Recovery keeps existing settings. This flag does not select ownership or grant visitor or publisher permission.
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS" }
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
       publisher_pool:
-        {
-          type: boolean,
-          default: false,
-          description: Whether this service may use multiple publishers.,
-        }
-      placement: { $ref: "../openapi.yaml#/components/schemas/ServicePlacement" }
+        type: boolean
+        default: false
+        description: Whether this service may use multiple publishers.
+      placement:
+        $ref: "../openapi.yaml#/components/schemas/ServicePlacement"
       configuration:
         $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
         description: Optional standalone service configuration, normalized and encrypted by control. Protocol, target trust, hostname, and domain selections must agree with it. Retries recover only the same normalized configuration; this does not make the service project- or deployment-owned.
@@ -181,29 +212,25 @@ schemas:
     type: object
     additionalProperties: false
     properties:
-      domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
+      domain_id:
+        $ref: "../openapi.yaml#/components/schemas/DomainID"
       hostname:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: The hostname selected for the saved service.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The hostname selected for the saved service.
       worktree_key:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 128,
-          description: The persistent random ID distinguishing this project worktree.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 128
+        description: The persistent random ID distinguishing this project worktree.
       worktree_label:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 63,
-          description: The DNS-safe label used in this worktree's service hostnames.,
-        }
-      preview_publisher_id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
+        type: string
+        minLength: 1
+        maxLength: 63
+        description: The DNS-safe label used in this worktree's service hostnames.
+      preview_publisher_id:
+        $ref: "../openapi.yaml#/components/schemas/ResourceID"
       use_saved_address:
         type: boolean
         description: On a named reservation, keep the saved address even if the team default has changed.
@@ -211,82 +238,98 @@ schemas:
     title: Service Placement
   ServiceProtocol:
     type: string
-    enum: [http, tcp, mysql, postgres, kubernetes]
-    x-enum-varnames: [ServiceProtocolHTTP, Tcp, Mysql, Postgres, Kubernetes]
+    enum:
+      - http
+      - tcp
+      - mysql
+      - postgres
+      - kubernetes
+    x-enum-varnames:
+      - ServiceProtocolHTTP
+      - Tcp
+      - Mysql
+      - Postgres
+      - Kubernetes
     description: The application protocol served by the service.
     title: Service Protocol
   ServiceTargetTLS:
     type: object
     additionalProperties: false
-    required: [hostname, system, digest]
+    required:
+      - hostname
+      - system
+      - digest
     description: Approved publisher-to-target trust. This never selects or disables visitor TLS.
     properties:
       hostname:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: The hostname the publisher must verify in the target's TLS certificate.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The hostname the publisher must verify in the target's TLS certificate.
       system:
-        {
-          type: boolean,
-          description: Whether to trust the publisher's system certificate authorities.,
-        }
+        type: boolean
+        description: Whether to trust the publisher's system certificate authorities.
       pem:
-        {
-          type: string,
-          maxLength: 1048576,
-          description: Additional trusted CA certificates in PEM format.,
-        }
+        type: string
+        maxLength: 1048576
+        description: Additional trusted CA certificates in PEM format.
       digest:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: SHA-256 digest identifying the approved target TLS hostname and CA material.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: SHA-256 digest identifying the approved target TLS hostname and CA material.
     title: Service Target TLS
   ServiceMetadata:
     type: object
     additionalProperties: false
-    required: [protocol, publisher_pool, trust_revision]
+    required:
+      - protocol
+      - publisher_pool
+      - trust_revision
     properties:
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS" }
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
       publisher_pool:
-        { type: boolean, description: Whether this service may use multiple publishers. }
+        type: boolean
+        description: Whether this service may use multiple publishers.
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
     description: The service's approved protocol, target TLS settings, and public endpoint.
     title: Service Metadata
   ServiceRunDeclaration:
     type: object
     additionalProperties: false
-    required: [protocol, trust_revision]
+    required:
+      - protocol
+      - trust_revision
     properties:
       preferred_regions:
         $ref: "./common.yaml#/schemas/PreferredRegions"
       traffic:
         $ref: "../openapi.yaml#/components/schemas/TrafficSelection"
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS" }
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     description: The protocol, trust settings, region preferences, and traffic limits for a new run.
     title: Service Run Declaration
   Service:
@@ -294,56 +337,60 @@ schemas:
     additionalProperties: false
     description: A saved service and its approved protocol and target TLS settings. Optional `service_run_id` and `run_number` values are readiness hints. Select a run before each new connection.
     required:
-      [
-        id,
-        name,
-        enabled,
-        created_at,
-        protocol,
-        publisher_pool,
-        trust_revision,
-        endpoint_revision,
-        service_revision,
-        ephemeral,
-        require_post_quantum,
-      ]
+      - id
+      - name
+      - enabled
+      - created_at
+      - protocol
+      - publisher_pool
+      - trust_revision
+      - endpoint_revision
+      - service_revision
+      - ephemeral
+      - require_post_quantum
     dependentRequired:
-      service_run_id: [run_number]
-      run_number: [service_run_id]
+      service_run_id:
+        - run_number
+      run_number:
+        - service_run_id
     properties:
-      id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+      id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       team_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/TeamID",
-          x-go-type-skip-optional-pointer: true,
-        }
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+        x-go-type-skip-optional-pointer: true
       guest_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/GuestID",
-          x-go-type-skip-optional-pointer: true,
-        }
-      domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
-      placement: { $ref: "../openapi.yaml#/components/schemas/ServicePlacement" }
-      source: { $ref: "../openapi.yaml#/components/schemas/LocalServiceSource" }
-      name: { $ref: "../openapi.yaml#/components/schemas/ServiceName" }
-      enabled: { type: boolean, description: Whether this setting or service is enabled. }
+        $ref: "../openapi.yaml#/components/schemas/GuestID"
+        x-go-type-skip-optional-pointer: true
+      domain_id:
+        $ref: "../openapi.yaml#/components/schemas/DomainID"
+      placement:
+        $ref: "../openapi.yaml#/components/schemas/ServicePlacement"
+      source:
+        $ref: "../openapi.yaml#/components/schemas/LocalServiceSource"
+      name:
+        $ref: "../openapi.yaml#/components/schemas/ServiceName"
+      enabled:
+        type: boolean
+        description: Whether this setting or service is enabled.
       ephemeral:
-        { type: boolean, description: Whether the service is removed when its publication ends. }
+        type: boolean
+        description: Whether the service is removed when its publication ends.
       expires_at:
         type: string
         format: date-time
         description: Fixed service expiration. Publisher renewal cannot extend it.
       require_post_quantum:
-        {
-          type: boolean,
-          description: Whether the service requires post-quantum protection for visitor connections.,
-        }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
+        type: boolean
+        description: Whether the service requires post-quantum protection for visitor connections.
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
       endpoint_revision:
         type: string
         pattern: "^[0-9]+$"
         x-go-type: int64
-        x-oapi-codegen-extra-tags: { json: "endpoint_revision,string" }
+        x-oapi-codegen-extra-tags:
+          json: "endpoint_revision,string"
         description: "Revision of the hostname, domain, ingress pool, and port reservation. Independent of target trust and connector permission. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
         examples:
           - "1"
@@ -351,7 +398,8 @@ schemas:
         type: string
         pattern: "^[1-9][0-9]*$"
         x-go-type: int64
-        x-oapi-codegen-extra-tags: { json: "service_revision,string" }
+        x-oapi-codegen-extra-tags:
+          json: "service_revision,string"
         description: "The saved-service revision used as `expected_service_revision` when deleting. It changes with metadata, configuration, availability, endpoints, and visitor grants, not run preparation or heartbeats. Trust revisions and configuration digests cannot replace it. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
         examples:
           - "1"
@@ -369,54 +417,68 @@ schemas:
       http_expose_path:
         type: boolean
         description: Whether all allowed visitors may see full response-path headers. Omit or set false to restrict full details to authenticated visitors. Takes effect when the run starts.
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      kubernetes_auth: { $ref: "../openapi.yaml#/components/schemas/KubernetesAuth" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS" }
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      kubernetes_auth:
+        $ref: "../openapi.yaml#/components/schemas/KubernetesAuth"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
       publisher_pool:
-        { type: boolean, description: Whether this service may use multiple publishers. }
+        type: boolean
+        description: Whether this service may use multiple publishers.
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      created_at: { type: string, format: date-time, description: When this record was created. }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
       service_run_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/ServiceRunID",
-          description: Present for a ready run with a live publisher grant and at least one live ready publisher connection; first readiness requires two.,
-        }
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+        description: Present for a ready run with a live publisher grant and at least one live ready publisher connection; first readiness requires two.
       run_number:
-        {
-          type: string,
-          description: "Present only alongside service_run_id. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,omitempty,string" },
-          examples: ["1"],
-        }
+        type: string
+        description: "Present only alongside service_run_id. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,omitempty,string"
+        examples:
+          - "1"
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
     title: Service
   ServiceAccessPath:
     type: string
-    enum: [connector, public_endpoint]
-    x-enum-varnames: [ServiceAccessPathConnector, ServiceAccessPathPublicEndpoint]
+    enum:
+      - connector
+      - public_endpoint
+    x-enum-varnames:
+      - ServiceAccessPathConnector
+      - ServiceAccessPathPublicEndpoint
     default: connector
     description: Whether service traffic uses a public endpoint or a local connector.
     title: Service Access Path
   SetServiceEnabledRequest:
     type: object
     additionalProperties: false
-    required: [enabled]
+    required:
+      - enabled
     properties:
       enabled:
         type: boolean
@@ -431,207 +493,235 @@ schemas:
     additionalProperties: false
     description: "Service identity, placement, and an optional run. Omits target trust, target addresses, credentials, and publisher HTTP limits."
     required:
-      [
-        id,
-        name,
-        enabled,
-        created_at,
-        protocol,
-        publisher_pool,
-        trust_revision,
-        require_post_quantum,
-      ]
+      - id
+      - name
+      - enabled
+      - created_at
+      - protocol
+      - publisher_pool
+      - trust_revision
+      - require_post_quantum
     dependentRequired:
-      service_run_id: [run_number]
-      run_number: [service_run_id]
+      service_run_id:
+        - run_number
+      run_number:
+        - service_run_id
     properties:
-      id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+      id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       team_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/TeamID",
-          x-go-type-skip-optional-pointer: true,
-        }
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+        x-go-type-skip-optional-pointer: true
       guest_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/GuestID",
-          x-go-type-skip-optional-pointer: true,
-        }
-      domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
-      placement: { $ref: "../openapi.yaml#/components/schemas/ServicePlacement" }
-      source: { $ref: "../openapi.yaml#/components/schemas/LocalServiceSource" }
-      name: { $ref: "../openapi.yaml#/components/schemas/ServiceName" }
+        $ref: "../openapi.yaml#/components/schemas/GuestID"
+        x-go-type-skip-optional-pointer: true
+      domain_id:
+        $ref: "../openapi.yaml#/components/schemas/DomainID"
+      placement:
+        $ref: "../openapi.yaml#/components/schemas/ServicePlacement"
+      source:
+        $ref: "../openapi.yaml#/components/schemas/LocalServiceSource"
+      name:
+        $ref: "../openapi.yaml#/components/schemas/ServiceName"
       team_name:
         type: string
         description: Actual stored team name. Present in signed-in visitor inventory; omitted in management inventory.
         x-go-type-skip-optional-pointer: true
       visitor_access:
         type: string
-        enum: [owner, team_grant, identity_grant, preview_team]
+        enum:
+          - owner
+          - team_grant
+          - identity_grant
+          - preview_team
         description: Current identity permission reason for the requested access path. Present in visitor inventory only; listing is not traffic authorization.
         x-go-type-skip-optional-pointer: true
-      enabled: { type: boolean, description: Whether this setting or service is enabled. }
+      enabled:
+        type: boolean
+        description: Whether this setting or service is enabled.
       require_post_quantum:
-        {
-          type: boolean,
-          description: Whether the service requires post-quantum protection for visitor connections.,
-        }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      kubernetes_auth: { $ref: "../openapi.yaml#/components/schemas/KubernetesAuth" }
+        type: boolean
+        description: Whether the service requires post-quantum protection for visitor connections.
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      kubernetes_auth:
+        $ref: "../openapi.yaml#/components/schemas/KubernetesAuth"
       publisher_pool:
-        { type: boolean, description: Whether this service may use multiple publishers. }
+        type: boolean
+        description: Whether this service may use multiple publishers.
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
-      created_at: { type: string, format: date-time, description: When this record was created. }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,omitempty,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,omitempty,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
     title: Service Summary
   ServicePage:
     type: object
     additionalProperties: false
     description: Up to 100 service summaries. Includes identity, placement, source, and run-selection hints. Publisher-only TLS settings and HTTP limits are excluded; read the exact service to obtain them.
-    required: [services]
+    required:
+      - services
     properties:
       services:
-        {
-          type: array,
-          maxItems: 100,
-          items: { $ref: "../openapi.yaml#/components/schemas/ServiceSummary" },
-          description: The services included in this request or response.,
-        }
-      next_cursor: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+        type: array
+        maxItems: 100
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ServiceSummary"
+        description: The services included in this request or response.
+      next_cursor:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
     title: Service Page
   CreateServiceGrantRequest:
     type: object
     additionalProperties: false
-    required: [kind]
+    required:
+      - kind
     properties:
       kind:
-        {
-          type: string,
-          enum: [team, identity],
-          description: Grant access to the team or to one specified identity.,
-        }
-      identity_id: { $ref: "../openapi.yaml#/components/schemas/IdentityID" }
+        type: string
+        enum:
+          - team
+          - identity
+        description: Grant access to the team or to one specified identity.
+      identity_id:
+        $ref: "../openapi.yaml#/components/schemas/IdentityID"
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     description: The team or identity to grant access to, with an optional expiry.
     title: Create Service Grant Request
   ServiceGrant:
     type: object
     additionalProperties: false
-    required: [id, service_id, kind, created_at]
+    required:
+      - id
+      - service_id
+      - kind
+      - created_at
     properties:
-      id: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" }
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+      id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceGrantID"
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       kind:
-        {
-          type: string,
-          enum: [team, identity],
-          description: Whether access is granted to the team or to one identity.,
-        }
-      identity_id: { $ref: "../openapi.yaml#/components/schemas/IdentityID" }
-      invitation_id: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
-      created_at: { type: string, format: date-time, description: When this record was created. }
+        type: string
+        enum:
+          - team
+          - identity
+        description: Whether access is granted to the team or to one identity.
+      identity_id:
+        $ref: "../openapi.yaml#/components/schemas/IdentityID"
+      invitation_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID"
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
       revoked_at:
-        {
-          type: string,
-          format: date-time,
-          description: When this credential or grant was revoked. Omitted if it has not been revoked.,
-        }
+        type: string
+        format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
     description: A service access grant for a team or identity, including its lifetime.
     title: Service Grant
   ServiceGrantPage:
     type: object
     additionalProperties: false
-    required: [grants]
+    required:
+      - grants
     properties:
       grants:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/ServiceGrant" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ServiceGrant"
         description: Permission grants associated with this service or publisher.
-      next_cursor: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" }
+      next_cursor:
+        $ref: "../openapi.yaml#/components/schemas/ServiceGrantID"
     description: A page of service access grants, including retained history.
     title: Service Grant Page
   CreateServiceInvitationRequest:
     type: object
     additionalProperties: false
-    required: [email, expires_at]
+    required:
+      - email
+      - expires_at
     properties:
       email:
-        {
-          type: string,
-          format: email,
-          description: The invited visitor's email address. They must verify it before accepting.,
-        }
+        type: string
+        format: email
+        description: The invited visitor's email address. They must verify it before accepting.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     description: The visitor's email address and invitation expiry.
     title: Create Service Invitation Request
   ServiceInvitation:
     type: object
     additionalProperties: false
-    required: [id, service_id, email, expires_at]
+    required:
+      - id
+      - service_id
+      - email
+      - expires_at
     properties:
-      id: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+      id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID"
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       email:
-        {
-          type: string,
-          format: email,
-          description: The invited visitor's email address. They must verify it before accepting.,
-        }
+        type: string
+        format: email
+        description: The invited visitor's email address. They must verify it before accepting.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
       accepted_at:
-        { type: string, format: date-time, description: When the invitation was accepted. }
+        type: string
+        format: date-time
+        description: When the invitation was accepted.
       revoked_at:
-        {
-          type: string,
-          format: date-time,
-          description: When this credential or grant was revoked. Omitted if it has not been revoked.,
-        }
+        type: string
+        format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
     description: A service invitation's recipient and acceptance or revocation state.
     title: Service Invitation
   ServiceInvitationCreation:
@@ -641,139 +731,149 @@ schemas:
       The new invitation and its one-time credential. After signing in with the invited email, send `{ "secret": credential }` to `/v1/service-invitations/accept`.
 
       An exact creation retry returns `credential_delivery_unavailable` with the invitation ID. If delivery was lost, revoke and reissue it.
-    required: [invitation, credential]
+    required:
+      - invitation
+      - credential
     properties:
-      invitation: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitation" }
+      invitation:
+        $ref: "../openapi.yaml#/components/schemas/ServiceInvitation"
       credential:
-        {
-          type: string,
-          minLength: 32,
-          maxLength: 128,
-          description: The one-time invitation secret. Deliver it to the invited visitor privately.,
-        }
+        type: string
+        minLength: 32
+        maxLength: 128
+        description: The one-time invitation secret. Deliver it to the invited visitor privately.
     title: Service Invitation Creation
   ServiceInvitationPage:
     type: object
     additionalProperties: false
-    required: [invitations]
+    required:
+      - invitations
     properties:
       invitations:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitation" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ServiceInvitation"
         description: Invitations included in this page.
-      next_cursor: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
+      next_cursor:
+        $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID"
     description: A page of service invitations without their secrets.
     title: Service Invitation Page
   ServiceRunPreparation:
     type: object
     additionalProperties: false
     required:
-      [
-        service_id,
-        service_run_id,
-        run_number,
-        run_token,
-        publisher_identity_id,
-        publisher_grant_id,
-        publisher_key_id,
-        idempotency_key,
-        expires_at,
-        hostname,
-        domain_id,
-        traffic,
-        require_post_quantum,
-      ]
+      - service_id
+      - service_run_id
+      - run_number
+      - run_token
+      - publisher_identity_id
+      - publisher_grant_id
+      - publisher_key_id
+      - idempotency_key
+      - expires_at
+      - hostname
+      - domain_id
+      - traffic
+      - require_post_quantum
     properties:
       team_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/TeamID",
-          x-go-type-skip-optional-pointer: true,
-        }
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+        x-go-type-skip-optional-pointer: true
       guest_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/GuestID",
-          x-go-type-skip-optional-pointer: true,
-        }
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+        $ref: "../openapi.yaml#/components/schemas/GuestID"
+        x-go-type-skip-optional-pointer: true
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       run_token:
         type: string
         minLength: 1
         maxLength: 4096
         description: Stable exact-run credential. Before Start, this credential permits only closing the preparation; it grants no serving authority.
-      publisher_identity_id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
-      publisher_grant_id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
-      publisher_key_id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
-      idempotency_key: { $ref: "../openapi.yaml#/components/schemas/IdempotencyKey" }
+      publisher_identity_id:
+        $ref: "../openapi.yaml#/components/schemas/ResourceID"
+      publisher_grant_id:
+        $ref: "../openapi.yaml#/components/schemas/ResourceID"
+      publisher_key_id:
+        $ref: "../openapi.yaml#/components/schemas/ResourceID"
+      idempotency_key:
+        $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
-      certificate_plan: { $ref: "../openapi.yaml#/components/schemas/CertificatePlan" }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+      certificate_plan:
+        $ref: "../openapi.yaml#/components/schemas/CertificatePlan"
       hostname:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
       run_hostname:
         type: string
         minLength: 1
         maxLength: 253
         description: Reserved exact-run HTTP hostname. It becomes usable only after public endpoint and alias readiness.
-      domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
-      traffic: { $ref: "../openapi.yaml#/components/schemas/TrafficLimits" }
+      domain_id:
+        $ref: "../openapi.yaml#/components/schemas/DomainID"
+      traffic:
+        $ref: "../openapi.yaml#/components/schemas/TrafficLimits"
       require_post_quantum:
-        {
-          type: boolean,
-          description: Whether the service requires post-quantum protection for visitor connections.,
-        }
+        type: boolean
+        description: Whether the service requires post-quantum protection for visitor connections.
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
     description: The reserved run, publisher credentials, address, and certificate plan.
     title: Service Run Preparation
   ServiceRunSetup:
     type: object
     additionalProperties: false
     required:
-      [service_id, service_run_id, run_number, run_token, visitor_source_key, publisher_connections]
+      - service_id
+      - service_run_id
+      - run_number
+      - run_token
+      - visitor_source_key
+      - publisher_connections
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       run_token:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 4096,
-          description: Private credential authorizing updates to this exact service run.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 4096
+        description: Private credential authorizing updates to this exact service run.
       visitor_source_key:
         type: string
         format: byte
@@ -781,56 +881,54 @@ schemas:
         maxLength: 44
         description: Purpose-separated key for checking ingress source proofs for this run.
       publisher_connections:
-        {
-          type: array,
-          minItems: 2,
-          maxItems: 2,
-          items: { $ref: "../openapi.yaml#/components/schemas/ConnectionAssignment" },
-          description: The relay assignments and states of this run's publisher connections.,
-        }
+        type: array
+        minItems: 2
+        maxItems: 2
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectionAssignment"
+        description: The relay assignments and states of this run's publisher connections.
     description: The started run's credentials and publisher connection assignments.
     title: Service Run Setup
   ServiceRunState:
     type: object
     additionalProperties: false
     required:
-      [
-        service_id,
-        service_run_id,
-        run_number,
-        state,
-        publisher_expires_at,
-        renew_after_ms,
-        observed_at,
-        publisher_connections,
-        endpoint_revision,
-        public_endpoint_ready,
-      ]
+      - service_id
+      - service_run_id
+      - run_number
+      - state
+      - publisher_expires_at
+      - renew_after_ms
+      - observed_at
+      - publisher_connections
+      - endpoint_revision
+      - public_endpoint_ready
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       state:
-        {
-          type: string,
-          enum: [starting, ready, closed],
-          description: "Whether the run is starting, ready for visitors, or closed.",
-        }
+        type: string
+        enum:
+          - starting
+          - ready
+          - closed
+        description: "Whether the run is starting, ready for visitors, or closed."
       endpoint_revision:
-        {
-          type: integer,
-          format: int64,
-          minimum: 1,
-          description: The version of the service's public hostname and port settings.,
-        }
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of the service's public hostname and port settings.
       public_endpoint_ready:
         type: boolean
         description: Whether this run has compatible ingress and published or explicitly unmanaged DNS. This does not grant access, extend permission, or determine connector readiness.
@@ -843,11 +941,9 @@ schemas:
         type: boolean
         description: Both the canonical endpoint and this run's exact alias have current public DNS and ingress readiness.
       publisher_expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: When the publisher's current service-run permission expires.,
-        }
+        type: string
+        format: date-time
+        description: When the publisher's current service-run permission expires.
       renew_after_ms:
         type: integer
         format: int64
@@ -864,59 +960,49 @@ schemas:
         format: date-time
         description: Control observation used with publisher_expires_at to derive the local serving deadline from the request start.
       healthy:
-        {
-          type: boolean,
-          description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.,
-        }
+        type: boolean
+        description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
       stream_capacity:
-        {
-          type: integer,
-          format: int32,
-          minimum: 1,
-          maximum: 1048576,
-          description: Maximum number of simultaneous visitor streams supported.,
-        }
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 1048576
+        description: Maximum number of simultaneous visitor streams supported.
       active_streams:
-        {
-          type: integer,
-          format: int32,
-          minimum: 0,
-          description: Number of visitor streams currently in use.,
-        }
+        type: integer
+        format: int32
+        minimum: 0
+        description: Number of visitor streams currently in use.
       publisher_connections:
-        {
-          type: array,
-          minItems: 2,
-          maxItems: 2,
-          items: { $ref: "../openapi.yaml#/components/schemas/ConnectionAssignment" },
-          description: The relay assignments and states of this run's publisher connections.,
-        }
+        type: array
+        minItems: 2
+        maxItems: 2
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectionAssignment"
+        description: The relay assignments and states of this run's publisher connections.
     description: The run's current readiness, connection assignments, and renewal timing.
     title: Service Run State
   ServiceRunHeartbeat:
     type: object
     additionalProperties: false
-    required: [healthy, stream_capacity, active_streams]
+    required:
+      - healthy
+      - stream_capacity
+      - active_streams
     properties:
       healthy:
-        {
-          type: boolean,
-          description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.,
-        }
+        type: boolean
+        description: Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
       stream_capacity:
-        {
-          type: integer,
-          format: int32,
-          minimum: 1,
-          maximum: 1048576,
-          description: Maximum number of simultaneous visitor streams supported.,
-        }
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 1048576
+        description: Maximum number of simultaneous visitor streams supported.
       active_streams:
-        {
-          type: integer,
-          format: int32,
-          minimum: 0,
-          description: Number of visitor streams currently in use.,
-        }
+        type: integer
+        format: int32
+        minimum: 0
+        description: Number of visitor streams currently in use.
     description: The publisher's health and current stream capacity and usage.
     title: Service Run Heartbeat

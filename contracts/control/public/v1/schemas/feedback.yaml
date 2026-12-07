@@ -1,14 +1,28 @@
 schemas:
   FeedbackOperation:
     type: string
-    enum: [read, report, reply, update, thread.resolved, thread.reopened, delete]
+    enum:
+      - read
+      - report
+      - reply
+      - update
+      - thread.resolved
+      - thread.reopened
+      - delete
     description: The feedback action whose permission is being checked.
     title: Feedback Operation
   FeedbackAuthorization:
     type: object
     additionalProperties: false
     required:
-      [preview_id, service_id, service_run_id, run_number, operation, actor, author, expires_at]
+      - preview_id
+      - service_id
+      - service_run_id
+      - run_number
+      - operation
+      - actor
+      - author
+      - expires_at
     properties:
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
@@ -18,14 +32,14 @@ schemas:
         type: string
         description: The ID of one publication of the saved service.
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       operation:
         $ref: "../openapi.yaml#/components/schemas/FeedbackOperation"
       actor:
@@ -46,7 +60,11 @@ schemas:
   AuthorizeReviewerFeedbackRequest:
     type: object
     additionalProperties: false
-    required: [preview_id, run_number, operation, access]
+    required:
+      - preview_id
+      - run_number
+      - operation
+      - access
     properties:
       hostname:
         type: string
@@ -57,14 +75,14 @@ schemas:
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       operation:
         $ref: "../openapi.yaml#/components/schemas/FeedbackOperation"
       access:
@@ -74,7 +92,10 @@ schemas:
   AuthorizeImplementerFeedbackRequest:
     type: object
     additionalProperties: false
-    required: [preview_id, service_id, operation]
+    required:
+      - preview_id
+      - service_id
+      - operation
     properties:
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
@@ -93,18 +114,31 @@ schemas:
     title: Review Schema Version
   FeedbackThreadState:
     type: string
-    enum: [open, resolved]
+    enum:
+      - open
+      - resolved
     description: Whether a feedback thread is open or resolved.
     title: Feedback Thread State
   FeedbackEventType:
     type: string
-    enum: [thread.created, reply, update, thread.resolved, thread.reopened]
+    enum:
+      - thread.created
+      - reply
+      - update
+      - thread.resolved
+      - thread.reopened
     description: The action recorded in a feedback thread's history.
     title: Feedback Event Type
   FeedbackScope:
     type: object
     additionalProperties: false
-    required: [preview_id, service_id, service_run_id, run_number, page_path, service]
+    required:
+      - preview_id
+      - service_id
+      - service_run_id
+      - run_number
+      - page_path
+      - service
     properties:
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
@@ -113,14 +147,14 @@ schemas:
       service_run_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       page_path:
         type: string
         minLength: 1
@@ -141,7 +175,9 @@ schemas:
   FeedbackAuthor:
     type: object
     additionalProperties: false
-    required: [display_name, verified]
+    required:
+      - display_name
+      - verified
     properties:
       identity_id:
         $ref: "../openapi.yaml#/components/schemas/IdentityID"
@@ -158,7 +194,9 @@ schemas:
   FeedbackReport:
     type: object
     additionalProperties: false
-    required: [text, created_at]
+    required:
+      - text
+      - created_at
     properties:
       text:
         type: string
@@ -176,7 +214,10 @@ schemas:
   FeedbackTextBoundary:
     type: object
     additionalProperties: false
-    required: [selectors, text_node, offset]
+    required:
+      - selectors
+      - text_node
+      - offset
     properties:
       selectors:
         $ref: "../openapi.yaml#/components/schemas/FeedbackSelectors"
@@ -206,7 +247,11 @@ schemas:
   FeedbackAnchor:
     type: object
     additionalProperties: false
-    required: [schema_version, selectors, x, y]
+    required:
+      - schema_version
+      - selectors
+      - x
+      - y
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -225,7 +270,10 @@ schemas:
       selection:
         type: object
         additionalProperties: false
-        required: [start, end, text]
+        required:
+          - start
+          - end
+          - text
         properties:
           start:
             $ref: "../openapi.yaml#/components/schemas/FeedbackTextBoundary"
@@ -264,7 +312,10 @@ schemas:
   FeedbackEvidence:
     type: object
     additionalProperties: false
-    required: [schema_version, actions, failed_requests]
+    required:
+      - schema_version
+      - actions
+      - failed_requests
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -276,11 +327,15 @@ schemas:
         items:
           type: object
           additionalProperties: false
-          required: [type]
+          required:
+            - type
           properties:
             type:
               type: string
-              enum: [navigation, click, submit]
+              enum:
+                - navigation
+                - click
+                - submit
               description: The kind of recorded user action.
             path:
               type: string
@@ -301,7 +356,11 @@ schemas:
         items:
           type: object
           additionalProperties: false
-          required: [method, path, status, duration_ms]
+          required:
+            - method
+            - path
+            - status
+            - duration_ms
           properties:
             method:
               type: string
@@ -330,7 +389,9 @@ schemas:
   SourceFileState:
     type: object
     additionalProperties: false
-    required: [path, status]
+    required:
+      - path
+      - status
     properties:
       path:
         type: string
@@ -339,7 +400,10 @@ schemas:
         description: Path relative to the selected project directory
       status:
         type: string
-        enum: [added, modified, deleted]
+        enum:
+          - added
+          - modified
+          - deleted
         description: Working-tree change from HEAD; staging does not affect this value
       blob_id:
         type: string
@@ -354,7 +418,13 @@ schemas:
   SourceState:
     type: object
     additionalProperties: false
-    required: [schema_version, head_commit, project_path, branch, changed_files, complete]
+    required:
+      - schema_version
+      - head_commit
+      - project_path
+      - branch
+      - changed_files
+      - complete
     description: |-
       Git state captured for one project directory. Compare `head_commit`, `project_path`, and `changed_files` only when both captures are complete.
 
@@ -388,36 +458,34 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        schema_version,
-        id,
-        state,
-        scope,
-        report,
-        evidence,
-        source_at_report,
-        message_count,
-        latest_event_cursor,
-      ]
+      - schema_version
+      - id
+      - state
+      - scope
+      - report
+      - evidence
+      - source_at_report
+      - message_count
+      - latest_event_cursor
     properties:
       message_count:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "message_count,string" },
-          description: "Number of messages in the thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "message_count,string"
+        description: "Number of messages in the thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       latest_event_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "latest_event_cursor,string" },
-          description: "The latest event in this thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "latest_event_cursor,string"
+        description: "The latest event in this thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
       id:
@@ -439,26 +507,33 @@ schemas:
   FeedbackThreadSummary:
     type: object
     additionalProperties: false
-    required: [schema_version, id, state, scope, report, message_count, latest_event_cursor]
+    required:
+      - schema_version
+      - id
+      - state
+      - scope
+      - report
+      - message_count
+      - latest_event_cursor
     properties:
       message_count:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "message_count,string" },
-          description: "Number of messages in the thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "message_count,string"
+        description: "Number of messages in the thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       latest_event_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "latest_event_cursor,string" },
-          description: "The latest event in this thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "latest_event_cursor,string"
+        description: "The latest event in this thread, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
       id:
@@ -476,7 +551,10 @@ schemas:
   FeedbackThreadPage:
     type: object
     additionalProperties: false
-    required: [schema_version, threads, event_cursor]
+    required:
+      - schema_version
+      - threads
+      - event_cursor
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -489,39 +567,47 @@ schemas:
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/FeedbackID"
       event_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "event_cursor,string" },
-          description: "The latest activity position, encoded as a decimal string. This is separate from the page cursor. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "event_cursor,string"
+        description: "The latest activity position, encoded as a decimal string. This is separate from the page cursor. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     description: A page of feedback threads with separate pagination and activity cursors.
     title: Feedback Thread Page
   FeedbackEvent:
     type: object
     additionalProperties: false
-    required: [schema_version, cursor, feedback_id, type, at, actor]
+    required:
+      - schema_version
+      - cursor
+      - feedback_id
+      - type
+      - at
+      - actor
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
       cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "cursor,string" },
-          description: "The position used to resume this listing or event history. Pass it unchanged. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "cursor,string"
+        description: "The position used to resume this listing or event history. Pass it unchanged. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       feedback_id:
         $ref: "../openapi.yaml#/components/schemas/FeedbackID"
       type:
         $ref: "../openapi.yaml#/components/schemas/FeedbackEventType"
       actor:
         type: string
-        enum: [implementer, reviewer]
+        enum:
+          - implementer
+          - reviewer
         description: Whether the action came from an implementer or reviewer.
       author:
         $ref: "../openapi.yaml#/components/schemas/FeedbackAuthor"
@@ -543,7 +629,10 @@ schemas:
   FeedbackEventPage:
     type: object
     additionalProperties: false
-    required: [schema_version, events, event_cursor]
+    required:
+      - schema_version
+      - events
+      - event_cursor
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -554,87 +643,87 @@ schemas:
           $ref: "../openapi.yaml#/components/schemas/FeedbackEvent"
         description: Thread events in cursor order.
       next_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "next_cursor,omitempty,string" },
-          description: "Pass this value as the cursor for the next page. Omitted when there are no more results. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "next_cursor,omitempty,string"
+        description: "Pass this value as the cursor for the next page. Omitted when there are no more results. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       event_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "event_cursor,string" },
-          description: "The latest activity position, encoded as a decimal string. This is separate from the page cursor. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "event_cursor,string"
+        description: "The latest activity position, encoded as a decimal string. This is separate from the page cursor. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
     description: A page of thread events and the latest activity cursor.
     title: Feedback Event Page
   FeedbackVisitProof:
     x-go-type: json.RawMessage
     description: Visitor proof selected by the publisher, not supplied by the browser. Invalid proof is denied without falling back to cookies or anonymous access. Browser sign-in separately verifies the author.
     oneOf:
-      - { $ref: "../openapi.yaml#/components/schemas/FeedbackBearerVisitProof" }
-      - { $ref: "../openapi.yaml#/components/schemas/FeedbackConnectorVisitProof" }
+      - $ref: "../openapi.yaml#/components/schemas/FeedbackBearerVisitProof"
+      - $ref: "../openapi.yaml#/components/schemas/FeedbackConnectorVisitProof"
     title: Feedback Visit Proof
   FeedbackBearerVisitProof:
     type: object
     additionalProperties: false
-    required: [kind, token]
+    required:
+      - kind
+      - token
     properties:
       kind:
-        {
-          type: string,
-          enum: [bearer],
-          x-enum-varnames: [FeedbackVisitBearer],
-          description: Identifies a proof based on the bearer token used for the actual HTTP request.,
-        }
+        type: string
+        enum:
+          - bearer
+        x-enum-varnames:
+          - FeedbackVisitBearer
+        description: Identifies a proof based on the bearer token used for the actual HTTP request.
       token:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 2048,
-          description: The signed visitor bearer token selected by HTTP authorization.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 2048
+        description: The signed visitor bearer token selected by HTTP authorization.
     description: The signed bearer token actually selected by HTTP authorization, including accepted renewal. Certificate tokens are not bearer proof.
     title: Feedback Bearer Visit Proof
   FeedbackConnectorVisitProof:
     type: object
     additionalProperties: false
-    required: [kind, pair_id, delivery_generation, permission_token]
+    required:
+      - kind
+      - pair_id
+      - delivery_generation
+      - permission_token
     properties:
       kind:
-        {
-          type: string,
-          enum: [connector],
-          x-enum-varnames: [FeedbackVisitConnector],
-          description: Identifies a proof from an admitted connector stream.,
-        }
+        type: string
+        enum:
+          - connector
+        x-enum-varnames:
+          - FeedbackVisitConnector
+        description: Identifies a proof from an admitted connector stream.
       pair_id:
-        {
-          type: string,
-          pattern: "^cpp_[A-Za-z0-9]{22}$",
-          description: The ID of the connector pair being read or changed.,
-        }
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The ID of the connector pair being read or changed.
       delivery_generation:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "delivery_generation,string" },
-          description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "delivery_generation,string"
+        description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       permission_token:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 2048,
-          description: The visitor token checked when the connector stream was admitted.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 2048
+        description: The visitor token checked when the connector stream was admitted.
     description: Proof taken from the actual admitted connector stream. Control checks the pair, network binding, source, current run, and signed visitor permission again. A pair ID alone is insufficient.
     title: Feedback Connector Visit Proof
   FeedbackReviewerAccess:
@@ -644,7 +733,8 @@ schemas:
       Browser identity proves who is writing; visitor permission proves access to the preview. Writes require a current `browser_cookie_secret`, including guest previews.
 
       Control also checks preview access and the team's feedback rules. `visit_allowed` is only an observation. Share, bearer, and connector proofs establish visitor permission, not authorship.
-    required: [visit_allowed]
+    required:
+      - visit_allowed
     properties:
       source_ip:
         type: string
@@ -654,12 +744,10 @@ schemas:
         type: boolean
         description: Whether current checks allow visiting the service. This observation is not itself a credential.
       share_secret:
-        {
-          type: string,
-          minLength: 43,
-          maxLength: 43,
-          description: The original secret from the reviewer's share link.,
-        }
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: The original secret from the reviewer's share link.
       share_id:
         $ref: "../openapi.yaml#/components/schemas/ShareID"
       cookie_secret:
@@ -680,19 +768,26 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [preview_id, run_number, service, page_path, report, evidence, source_at_report, access]
+      - preview_id
+      - run_number
+      - service
+      - page_path
+      - report
+      - evidence
+      - source_at_report
+      - access
     properties:
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       service:
         type: string
         description: The service key used in project configuration.
@@ -706,7 +801,8 @@ schemas:
       report:
         type: object
         additionalProperties: false
-        required: [text]
+        required:
+          - text
         properties:
           text:
             type: string
@@ -725,7 +821,8 @@ schemas:
   AppendFeedbackEventRequest:
     type: object
     additionalProperties: false
-    required: [type]
+    required:
+      - type
     properties:
       type:
         $ref: "../openapi.yaml#/components/schemas/FeedbackEventInputType"
@@ -741,17 +838,20 @@ schemas:
   AppendReviewerFeedbackEventRequest:
     type: object
     additionalProperties: false
-    required: [run_number, type, access]
+    required:
+      - run_number
+      - type
+      - access
     properties:
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       type:
         $ref: "../openapi.yaml#/components/schemas/ReviewerFeedbackEventInputType"
       text:
@@ -767,43 +867,58 @@ schemas:
     title: Append Reviewer Feedback Event Request
   FeedbackEventInputType:
     type: string
-    enum: [reply, update, thread.resolved, thread.reopened]
+    enum:
+      - reply
+      - update
+      - thread.resolved
+      - thread.reopened
     x-enum-varnames:
-      [FeedbackInputReply, FeedbackInputUpdate, FeedbackInputResolved, FeedbackInputReopened]
+      - FeedbackInputReply
+      - FeedbackInputUpdate
+      - FeedbackInputResolved
+      - FeedbackInputReopened
     description: The feedback action an implementer can append.
     title: Feedback Event Input Type
   ReviewerFeedbackEventInputType:
     type: string
-    enum: [reply, thread.resolved, thread.reopened]
+    enum:
+      - reply
+      - thread.resolved
+      - thread.reopened
     x-enum-varnames:
-      [ReviewerFeedbackInputReply, ReviewerFeedbackInputResolved, ReviewerFeedbackInputReopened]
+      - ReviewerFeedbackInputReply
+      - ReviewerFeedbackInputResolved
+      - ReviewerFeedbackInputReopened
     description: The reply or state change a reviewer can append.
     title: Reviewer Feedback Event Input Type
   ReviewerFeedbackReadRequest:
     type: object
     additionalProperties: false
-    required: [run_number, preview_id, access]
+    required:
+      - run_number
+      - preview_id
+      - access
     properties:
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
       after_cursor:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "after_cursor,omitempty,string" },
-          description: "Return events after this cursor. Keep it as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "after_cursor,omitempty,string"
+        description: "Return events after this cursor. Keep it as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       access:
         $ref: "../openapi.yaml#/components/schemas/FeedbackReviewerAccess"
     description: The preview, run, event cursor, and visitor proof for a feedback read.

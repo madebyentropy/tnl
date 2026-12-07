@@ -6,77 +6,80 @@ paths:
         - services
       summary: Find a service by hostname
       description: Requires permission to manage the service in the selected team. Look up the exact hostname without creating or claiming an address.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - {
-            name: hostname,
-            in: path,
-            required: true,
-            schema: { type: string, maxLength: 253 },
-            description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-          }
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: hostname
+          in: path
+          required: true
+          schema:
+            type: string
+            maxLength: 253
+          description: "The DNS hostname selected for this service, endpoint, or TLS check."
       responses:
         "200":
           description: Saved service
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/services/{service}:
     get:
       operationId: getProjectService
       tags:
         - projects
       summary: Get a project service
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       description: |-
         Find the service using its Git source, deployment, and service key. Requires current visitor access, rather than project management permission. Targets are excluded.
 
         The lookup does not search other deployments or adopt another service with the same name.
       parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string },
-            description: The portable project key derived from its Git origin and configuration path.,
-          }
-        - {
-            name: deployment,
-            in: query,
-            required: true,
-            schema: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" },
-            description: The deployment key selected in project configuration.,
-          }
-        - {
-            name: service,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceName" },
-            description: The service key used in project configuration.,
-          }
-        - {
-            name: team_id,
-            in: query,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/TeamID" },
-            description: The stable ID of the team.,
-          }
-        - {
-            name: source_fingerprint,
-            in: query,
-            required: true,
-            schema: { type: string, pattern: "^[0-9a-f]{64}$" },
-            description: The fingerprint control computed from the project's source identity.,
-          }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: deployment
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+          description: The deployment key selected in project configuration.
+        - name: service
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceName"
+          description: The service key used in project configuration.
+        - name: team_id
+          in: query
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/TeamID"
+          description: The stable ID of the team.
+        - name: source_fingerprint
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+          description: The fingerprint control computed from the project's source identity.
       responses:
         "200":
           description: Exact saved service from the applied configuration, including offline services
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services:
     get:
       operationId: listServices
@@ -84,23 +87,20 @@ paths:
         - services
       summary: List a team's services
       description: Requires team administration permission. Owning an individual service is not enough to list the team inventory. Results exclude target addresses and stream keys.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        [
-          { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" },
-          { $ref: "../openapi.yaml#/components/parameters/ServiceCursor" },
-        ]
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - $ref: "../openapi.yaml#/components/parameters/ServiceCursor"
       responses:
         "200":
-          {
-            description: Team inventory,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServicePage" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Team inventory
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServicePage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: createService
       tags:
@@ -112,33 +112,31 @@ paths:
         With `reserve=true`, create or recover an eligible standalone service in an authorized namespace. Control checks current membership, company sign-in, domain access, and saved ownership. Recovery keeps the saved configuration and policy; it cannot adopt project, deployment, worktree, or allocated services.
 
         An idempotency key belongs to the normalized request and service lifetime. Creation does not start a run, issue a publisher grant, or request a certificate.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IdempotencyKey"
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                { schema: { $ref: "../openapi.yaml#/components/schemas/CreateServiceRequest" } },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateServiceRequest"
       responses:
         "200":
           description: Exact existing standalone service recovered without changing its intent
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
         "201":
-          {
-            description: Saved service,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/Service" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Saved service
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/enabled:
     put:
       operationId: setServiceEnabled
@@ -149,20 +147,25 @@ paths:
         Requires service management permission. Suspending closes current runs while keeping the service, configuration, grants, endpoint reservations, and project or deployment ownership.
 
         Enabling allows new authorized runs; it does not reopen closed runs or restore revoked access. This also works for project-managed services without editing their declarations. Guest and publisher credentials cannot change this setting.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/SetServiceEnabledRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/SetServiceEnabledRequest"
       responses:
         "200":
           description: Saved service with its current availability
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}:
     put:
       operationId: configureService
@@ -181,39 +184,44 @@ paths:
         A digest mismatch fails before any write, even if the trust revision matches. Omit `configuration` to keep the saved declaration. Allocated and project-managed declarations remain protected.
 
         Endpoint changes preserve authorized connector runs. Protocol or target-trust changes invalidate old runs; later publishers must declare matching trust.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/UpdateServiceRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/UpdateServiceRequest"
       responses:
         "200":
           description: Approved protocol, publisher pool and immutable TLS trust snapshot
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: getService
       tags:
         - services
       summary: Get a service
       description: Requires current service management permission. Return saved identity, protocol, and TLS settings. Visitors should use the available-services or project-service lookup instead.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       responses:
         "200":
-          {
-            description: Saved service for an authorized team administrator,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/Service" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Saved service for an authorized team administrator
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     delete:
       operationId: deleteService
       tags:
@@ -228,9 +236,11 @@ paths:
         A stale revision fails before any state changes. The service revision covers metadata, configuration, availability, and endpoints; it is separate from trust revisions and configuration digests.
 
         A current guest trial credential may delete its own demo service without either condition after control checks the observed source address. Cleanup is allowed within the trial lifetime even after its readiness allowance is exhausted. Existing offline serving permissions are invalidated. Publisher grants, run tokens, and shares do not grant management access.
-      security: [{ bearerAuth: [] }, { guestAuth: [] }]
+      security:
+        - bearerAuth: []
+        - guestAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: expected_service_revision
           in: query
           description: Current saved service revision from getService. Mutually exclusive with unconditional_delete; not required for credential-bound guest cleanup.
@@ -241,10 +251,13 @@ paths:
         - name: unconditional_delete
           in: query
           description: Explicitly delete the currently authorized service regardless of its revision. Send true or omit; mutually exclusive with expected_service_revision.
-          schema: { type: boolean }
+          schema:
+            type: boolean
       responses:
-        "204": { description: Service deleted }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Service deleted
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/configuration:
     get:
       operationId: getServiceConfiguration
@@ -257,8 +270,10 @@ paths:
         Both responses include a strong `ETag`. Remove its quotes and pass the token as `expected_configuration_digest` when replacing configuration. The digest also represents the absence of configuration and is separate from trust, endpoint, and visitor-policy revisions.
 
         This read does not grant permission to edit allocated or project-managed services. Publisher, visitor, share, and guest credentials cannot use it. Private targets and configuration are excluded from inventory and publisher metadata.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       responses:
         "200":
           description: Canonical saved declaration for the current service manager
@@ -266,24 +281,36 @@ paths:
             ETag:
               description: The response version. Send it with a conditional request to detect changes.
               schema:
-                { type: string, minLength: 73, maxLength: 73, pattern: '^"sha256:[0-9a-f]{64}"$' }
+                type: string
+                minLength: 73
+                maxLength: 73
+                pattern: '^"sha256:[0-9a-f]{64}"$'
             Cache-Control:
-              schema: { type: string, const: no-store }
+              schema:
+                type: string
+                const: no-store
               description: Caching rules for this response. `no-store` means it must not be saved.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
         "204":
           description: Authorized service with no saved declaration
           headers:
             ETag:
               description: The response version. Send it with a conditional request to detect changes.
               schema:
-                { type: string, minLength: 73, maxLength: 73, pattern: '^"sha256:[0-9a-f]{64}"$' }
+                type: string
+                minLength: 73
+                maxLength: 73
+                pattern: '^"sha256:[0-9a-f]{64}"$'
             Cache-Control:
-              schema: { type: string, const: no-store }
+              schema:
+                type: string
+                const: no-store
               description: Caching rules for this response. `no-store` means it must not be saved.
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/endpoint/release:
     post:
       operationId: releaseServiceEndpoint
@@ -294,20 +321,25 @@ paths:
         Requires service management permission, public access already disabled, and completed managed DNS cleanup. Send the current endpoint revision and reserved port.
 
         The port stays unavailable for reuse for at least seven days and until related certificate, issuance, and authorization work is settled. Later private runs do not extend this wait. A stale request returns a conflict; enabling public access later allocates another reservation.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ReleaseServiceEndpointRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ReleaseServiceEndpointRequest"
       responses:
         "200":
           description: Surviving service with an exact zero-port private binding
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Service" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Service"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/grants:
     get:
       operationId: listServiceGrants
@@ -315,58 +347,50 @@ paths:
         - visitor-access
       summary: List service access grants
       description: Requires service management permission. Return up to 100 grants in ID order, including expired and revoked records. Follow `next_cursor` until it is absent. A listed grant does not prove current visitor access.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: cursor
           in: query
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceGrantID"
           description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
-          {
-            description: Exact service grants,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantPage" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Exact service grants
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceGrantPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: createServiceGrant
       tags:
         - visitor-access
       summary: Grant access to a service
       description: Use service management permission and an idempotency key to grant an identity or team access to this service. Service use remains subject to current policy. The grant does not allow management or publishing.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        [
-          { $ref: "../openapi.yaml#/components/parameters/ServiceID" },
-          { $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" },
-        ]
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - $ref: "../openapi.yaml#/components/parameters/IdempotencyKey"
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema: { $ref: "../openapi.yaml#/components/schemas/CreateServiceGrantRequest" },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateServiceGrantRequest"
       responses:
         "201":
-          {
-            description: Revocable team or identity grant,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrant" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Revocable team or identity grant
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceGrant"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/grants/{grant_id}:
     delete:
       operationId: revokeServiceGrant
@@ -374,21 +398,21 @@ paths:
         - visitor-access
       summary: Revoke a service access grant
       description: Requires service management permission. Stop the selected grant from authorizing future visitor access. Its history remains available in the grant list.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        [
-          { $ref: "../openapi.yaml#/components/parameters/ServiceID" },
-          {
-            name: grant_id,
-            in: path,
-            required: true,
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" },
-            description: The ID of the permission grant used by this credential.,
-          },
-        ]
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: grant_id
+          in: path
+          required: true
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceGrantID"
+          description: The ID of the permission grant used by this credential.
       responses:
-        "204": { description: Grant revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Grant revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/invitations:
     get:
       operationId: listServiceInvitations
@@ -396,20 +420,24 @@ paths:
         - visitor-access
       summary: List service invitations
       description: Requires service management permission. Return up to 100 invitations in ID order, including accepted, expired, and revoked records. Follow `next_cursor` until absent. Secrets are excluded.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: cursor
           in: query
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID"
           description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           description: Invitations for service administrators
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceInvitationPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: inviteServiceVisitor
       tags:
@@ -419,43 +447,32 @@ paths:
         Invite the person with the specified verified email address. The invitation credential is returned once.
 
         An identical authorized retry returns `credential_delivery_unavailable` with the existing invitation ID. If the response was lost, revoke that invitation and create another with a new key. Reusing a key with different input returns a conflict. The secret is not saved for later recovery.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        [
-          { $ref: "../openapi.yaml#/components/parameters/ServiceID" },
-          { $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" },
-        ]
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - $ref: "../openapi.yaml#/components/parameters/IdempotencyKey"
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "../openapi.yaml#/components/schemas/CreateServiceInvitationRequest" },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/CreateServiceInvitationRequest"
       responses:
         "409":
           description: Exact retry cannot redeliver the credential, or changed input conflicts
           content:
             application/problem+json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Problem"
         "201":
-          {
-            description: One-use verified-email invitation,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationCreation" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: One-use verified-email invitation
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceInvitationCreation"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/invitations/{invitation_id}:
     delete:
       operationId: revokeServiceInvitation
@@ -463,17 +480,21 @@ paths:
         - visitor-access
       summary: Revoke a service invitation
       description: Requires service management permission. Revoke the invitation and any identity grant created by accepting it. The invitation history is kept.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: invitation_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID"
           description: The ID of the invitation to read or revoke.
       responses:
-        "204": { description: Invitation and accepted identity grant revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Invitation and accepted identity grant revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/service-invitations/accept:
     post:
       operationId: acceptServiceInvitation
@@ -481,27 +502,20 @@ paths:
         - visitor-access
       summary: Accept a service invitation
       description: Use your control session and the one-use invitation secret. Control verifies your email address and creates an access grant for this service. The grant does not allow management or publishing.
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationCredential" },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceInvitationCredential"
       responses:
         "200":
-          {
-            description: Exact identity grant,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrant" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Exact identity grant
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceGrant"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

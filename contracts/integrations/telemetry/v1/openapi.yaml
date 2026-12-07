@@ -13,26 +13,46 @@ paths:
     $ref: paths/activity.yaml
 components:
   schemas:
-    Activity: { $ref: schemas/activity.yaml#/schemas/Activity }
-    Batch: { $ref: schemas/events.yaml#/schemas/Batch }
-    Client: { $ref: schemas/events.yaml#/schemas/Client }
-    CollectedEvent: { $ref: schemas/events.yaml#/schemas/CollectedEvent }
-    Event: { $ref: schemas/events.yaml#/schemas/Event }
-    CommandEvent: { $ref: schemas/events.yaml#/schemas/CommandEvent }
-    ReadyEvent: { $ref: schemas/events.yaml#/schemas/ReadyEvent }
-    DemoEvent: { $ref: schemas/events.yaml#/schemas/DemoEvent }
-    IntegrationEvent: { $ref: schemas/events.yaml#/schemas/IntegrationEvent }
-    TransportEvent: { $ref: schemas/events.yaml#/schemas/TransportEvent }
-    CommandOutcome: { $ref: schemas/events.yaml#/schemas/CommandOutcome }
-    PublicationReady: { $ref: schemas/events.yaml#/schemas/PublicationReady }
-    IntegrationOutcome: { $ref: schemas/events.yaml#/schemas/IntegrationOutcome }
-    TransportReport: { $ref: schemas/events.yaml#/schemas/TransportReport }
-    Measurement: { $ref: schemas/events.yaml#/schemas/Measurement }
-    Operation: { $ref: schemas/events.yaml#/schemas/Operation }
-    Path: { $ref: schemas/events.yaml#/schemas/Path }
-    Outcome: { $ref: schemas/events.yaml#/schemas/Outcome }
-    Duration: { $ref: schemas/events.yaml#/schemas/Duration }
-    EventID: { $ref: schemas/events.yaml#/schemas/EventID }
+    Activity:
+      $ref: schemas/activity.yaml#/schemas/Activity
+    Batch:
+      $ref: schemas/events.yaml#/schemas/Batch
+    Client:
+      $ref: schemas/events.yaml#/schemas/Client
+    CollectedEvent:
+      $ref: schemas/events.yaml#/schemas/CollectedEvent
+    Event:
+      $ref: schemas/events.yaml#/schemas/Event
+    CommandEvent:
+      $ref: schemas/events.yaml#/schemas/CommandEvent
+    ReadyEvent:
+      $ref: schemas/events.yaml#/schemas/ReadyEvent
+    DemoEvent:
+      $ref: schemas/events.yaml#/schemas/DemoEvent
+    IntegrationEvent:
+      $ref: schemas/events.yaml#/schemas/IntegrationEvent
+    TransportEvent:
+      $ref: schemas/events.yaml#/schemas/TransportEvent
+    CommandOutcome:
+      $ref: schemas/events.yaml#/schemas/CommandOutcome
+    PublicationReady:
+      $ref: schemas/events.yaml#/schemas/PublicationReady
+    IntegrationOutcome:
+      $ref: schemas/events.yaml#/schemas/IntegrationOutcome
+    TransportReport:
+      $ref: schemas/events.yaml#/schemas/TransportReport
+    Measurement:
+      $ref: schemas/events.yaml#/schemas/Measurement
+    Operation:
+      $ref: schemas/events.yaml#/schemas/Operation
+    Path:
+      $ref: schemas/events.yaml#/schemas/Path
+    Outcome:
+      $ref: schemas/events.yaml#/schemas/Outcome
+    Duration:
+      $ref: schemas/events.yaml#/schemas/Duration
+    EventID:
+      $ref: schemas/events.yaml#/schemas/EventID
 tags:
   - name: events
     x-displayName: Events

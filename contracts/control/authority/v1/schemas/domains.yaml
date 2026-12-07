@@ -12,12 +12,19 @@ schemas:
       - app.example.com
   DomainKind:
     type: string
-    enum: [managed, custom]
+    enum:
+      - managed
+      - custom
     description: Whether the domain is managed by the server or supplied by a team.
     title: Domain Kind
   DomainState:
     type: string
-    enum: [pending, ready, releasing, released, failed]
+    enum:
+      - pending
+      - ready
+      - releasing
+      - released
+      - failed
     description: The domain's current verification or release state.
     title: Domain State
   DomainReleaseBlocker:
@@ -37,7 +44,10 @@ schemas:
     type: object
     additionalProperties: false
     description: The domain owner's latest release observations. These are not an estimate of completion time. DNS authority release must be confirmed even after other blockers clear.
-    required: [observed_at, blockers, completion_unknown]
+    required:
+      - observed_at
+      - blockers
+      - completion_unknown
     properties:
       observed_at:
         type: string
@@ -65,7 +75,10 @@ schemas:
   DNSRecord:
     type: object
     additionalProperties: false
-    required: [name, type, value]
+    required:
+      - name
+      - type
+      - value
     properties:
       name:
         type: string
@@ -75,7 +88,12 @@ schemas:
         description: The DNS name at which to create the record.
       type:
         type: string
-        enum: [NS, TXT, CNAME, A, AAAA]
+        enum:
+          - NS
+          - TXT
+          - CNAME
+          - A
+          - AAAA
         description: The DNS record type to configure.
       value:
         type: string
@@ -90,16 +108,14 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        id,
-        kind,
-        canonical_domain,
-        state,
-        authority_revision,
-        required_records,
-        created_at,
-        updated_at,
-      ]
+      - id
+      - kind
+      - canonical_domain
+      - state
+      - authority_revision
+      - required_records
+      - created_at
+      - updated_at
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
@@ -112,14 +128,14 @@ schemas:
       state:
         $ref: "../openapi.yaml#/components/schemas/DomainState"
       authority_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "authority_revision,string" },
-          description: "The domain's DNS authority revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "authority_revision,string"
+        description: "The domain's DNS authority revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       required_records:
         type: array
         items:
@@ -127,7 +143,11 @@ schemas:
         description: DNS records the domain owner must configure.
       claim_stage:
         type: string
-        enum: [checking_nameservers, waiting_for_ownership, preparing_zone, waiting_for_delegation]
+        enum:
+          - checking_nameservers
+          - waiting_for_ownership
+          - preparing_zone
+          - waiting_for_delegation
         description: The DNS verification or delegation step currently awaiting completion.
       claim_expires_at:
         type: string
@@ -155,7 +175,8 @@ schemas:
   DomainPage:
     type: object
     additionalProperties: false
-    required: [domains]
+    required:
+      - domains
     properties:
       domains:
         type: array
@@ -169,7 +190,8 @@ schemas:
   ClaimDomainRequest:
     type: object
     additionalProperties: false
-    required: [domain]
+    required:
+      - domain
     properties:
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
@@ -182,7 +204,9 @@ schemas:
   DomainTransferRequest:
     type: object
     additionalProperties: false
-    required: [domain, destination_team_id]
+    required:
+      - domain
+      - destination_team_id
     properties:
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
@@ -197,11 +221,18 @@ schemas:
   DomainTransfer:
     type: object
     additionalProperties: false
-    required: [state, domain, source_team_id, destination_team_id]
+    required:
+      - state
+      - domain
+      - source_team_id
+      - destination_team_id
     properties:
       state:
         type: string
-        enum: [offered, blocked, transferred]
+        enum:
+          - offered
+          - blocked
+          - transferred
         description: Whether the transfer is offered, blocked by outstanding work, or complete.
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"

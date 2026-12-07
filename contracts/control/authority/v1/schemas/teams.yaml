@@ -4,43 +4,53 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [team_id, identity_connection_id, connection_revision, source_id, subject, authenticated_at]
+      - team_id
+      - identity_connection_id
+      - connection_revision
+      - source_id
+      - subject
+      - authenticated_at
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       identity_connection_id:
-        { type: string, description: The company identity-provider connection ID. }
+        type: string
+        description: The company identity-provider connection ID.
       connection_revision:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-          description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_revision,string"
+        description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       subject:
-        { type: string, description: The identity-provider subject represented by this record. }
-      source_id: { type: string, description: The saved company identity source identifier. }
+        type: string
+        description: The identity-provider subject represented by this record.
+      source_id:
+        type: string
+        description: The saved company identity source identifier.
       authenticated_at:
-        {
-          type: integer,
-          format: int64,
-          description: Unix seconds of actual company authentication; not token refresh time,
-        }
+        type: integer
+        format: int64
+        description: Unix seconds of actual company authentication; not token refresh time
     title: Verified OIDC Team Context
   TeamFeedbackPolicy:
     description: Choose who may post feedback. Authors always need to sign in and have current preview access. The team may also require membership.
     type: object
     additionalProperties: false
-    required: [authors]
+    required:
+      - authors
     properties:
       authors:
-        {
-          type: string,
-          enum: [signed_in, team_members],
-          default: signed_in,
-          description: "Use `signed_in` for any signed-in visitor with preview access, or `team_members` to require team membership too.",
-        }
+        type: string
+        enum:
+          - signed_in
+          - team_members
+        default: signed_in
+        description: "Use `signed_in` for any signed-in visitor with preview access, or `team_members` to require team membership too."
     title: Team Feedback Policy
     examples:
       - authors: team_members
@@ -48,29 +58,35 @@ schemas:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   TeamRole:
     type: string
-    enum: [member, admin, owner]
-    x-enum-varnames: [TeamRoleMember, TeamRoleAdmin, TeamRoleOwner]
+    enum:
+      - member
+      - admin
+      - owner
+    x-enum-varnames:
+      - TeamRoleMember
+      - TeamRoleAdmin
+      - TeamRoleOwner
     description: The permissions held by a member within a team.
     title: Team Role
   TeamKind:
     type: string
-    enum: [personal, organization]
+    enum:
+      - personal
+      - organization
     description: A personal team belongs to one identity; an organization team supports collaboration.
     title: Team Kind
   Team:
     type: object
     additionalProperties: false
     required:
-      [
-        id,
-        kind,
-        display_name,
-        managed_label,
-        default_domain_id,
-        policy_revision,
-        created_at,
-        updated_at,
-      ]
+      - id
+      - kind
+      - display_name
+      - managed_label
+      - default_domain_id
+      - policy_revision
+      - created_at
+      - updated_at
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/TeamID"
@@ -84,14 +100,14 @@ schemas:
       default_domain_id:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
       policy_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "policy_revision,string" },
-          description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "policy_revision,string"
+        description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       created_at:
         type: string
         format: date-time
@@ -105,7 +121,8 @@ schemas:
   TeamPage:
     type: object
     additionalProperties: false
-    required: [teams]
+    required:
+      - teams
     properties:
       teams:
         type: array
@@ -119,7 +136,8 @@ schemas:
   CreateTeamRequest:
     type: object
     additionalProperties: false
-    required: [display_name]
+    required:
+      - display_name
     properties:
       display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"

@@ -1,16 +1,25 @@
 schemas:
   ConnectorPeerLegBindingState:
     type: string
-    enum: [active, prepared]
-    x-enum-varnames: [ConnectorPeerLegBindingActive, ConnectorPeerLegBindingPrepared]
+    enum:
+      - active
+      - prepared
+    x-enum-varnames:
+      - ConnectorPeerLegBindingActive
+      - ConnectorPeerLegBindingPrepared
     description: Whether the connection is prepared for probes or active for traffic.
     title: Connector Peer Leg Binding State
   ConnectorPeerPairLegClaimRequest:
     type: object
     additionalProperties: false
-    required: [relay_lease, observed_source_ip, proof_frame, relay_signature]
+    required:
+      - relay_lease
+      - observed_source_ip
+      - proof_frame
+      - relay_signature
     properties:
-      relay_lease: { $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity" }
+      relay_lease:
+        $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity"
       observed_source_ip:
         type: string
         maxLength: 45
@@ -31,29 +40,23 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        pair_id,
-        delivery_id,
-        delivery_generation,
-        connection_slot,
-        key,
-        source_ip,
-        observed_at,
-        expires_at,
-      ]
+      - pair_id
+      - delivery_id
+      - delivery_generation
+      - connection_slot
+      - key
+      - source_ip
+      - observed_at
+      - expires_at
     properties:
       pair_id:
-        {
-          type: string,
-          pattern: "^cpp_[A-Za-z0-9]{22}$",
-          description: The ID of the connector pair being read or changed.,
-        }
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The ID of the connector pair being read or changed.
       delivery_id:
-        {
-          type: string,
-          pattern: "^[A-Za-z0-9_-]{21}[AQgw]$",
-          description: Canonical unpadded base64url of the nonzero 16-byte delivery header identifier; not an access grant.,
-        }
+        type: string
+        pattern: "^[A-Za-z0-9_-]{21}[AQgw]$"
+        description: Canonical unpadded base64url of the nonzero 16-byte delivery header identifier; not an access grant.
       delivery_generation:
         type: integer
         format: int64
@@ -63,18 +66,14 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ConnectorPeerLegBindingState"
         x-go-type-skip-optional-pointer: true
       connection_slot:
-        {
-          type: integer,
-          minimum: 0,
-          maximum: 1,
-          description: Which of the service run's two publisher connections this entry describes.,
-        }
+        type: integer
+        minimum: 0
+        maximum: 1
+        description: Which of the service run's two publisher connections this entry describes.
       key:
-        {
-          type: string,
-          minLength: 1,
-          description: Per-binding delivery credential only. The stable endpoint SessionKey is never returned to a relay.,
-        }
+        type: string
+        minLength: 1
+        description: Per-binding delivery credential only. The stable endpoint SessionKey is never returned to a relay.
       source_ip:
         type: string
         description: canonical socket-observed source IP bound to the relay signature.
@@ -83,10 +82,8 @@ schemas:
         format: date-time
         description: control observation time; convert the remaining duration using the local request start, never response arrival.
       expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: The time after which this value or permission is no longer valid.,
-        }
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     description: This relay's claim to one connector connection, with its delivery key and expiry.
     title: Connector Peer Pair Leg Claim

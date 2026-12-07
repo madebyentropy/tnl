@@ -17,7 +17,8 @@ parameters:
     name: service_id
     in: path
     required: true
-    schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ServiceID"
     description: The ID of the saved service.
   ServiceActorToken:
     name: X-Tnl-Actor-Token
@@ -35,13 +36,15 @@ parameters:
       ```
 
       Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
-    schema: { type: string }
+    schema:
+      type: string
   CompanyActorToken:
     name: X-Tnl-Actor-Token
     in: header
     required: true
     description: A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
-    schema: { type: string }
+    schema:
+      type: string
   IdempotencyKey:
     name: Idempotency-Key
     in: header
@@ -104,13 +107,18 @@ schemas:
     description: An invitation email sent to the configured mailer's `POST /api/internal/tnl/emails` endpoint. Status `204` means the email was sent or its delivery ID was already recorded.
     type: object
     additionalProperties: false
-    required: [delivery_id, type, to, data]
+    required:
+      - delivery_id
+      - type
+      - to
+      - data
     properties:
       delivery_id:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
       type:
         type: string
-        enum: [team_invitation]
+        enum:
+          - team_invitation
         description: The invitation email format to send.
       to:
         type: string
@@ -137,13 +145,18 @@ schemas:
       - acme
   CertificateChallengeMethod:
     type: string
-    enum: [dns-01]
+    enum:
+      - dns-01
     description: The ACME challenge method approved for certificate issuance.
     title: Certificate Challenge Method
   CertificatePlan:
     type: object
     additionalProperties: false
-    required: [cache_key, scope, identifiers, challenge_method]
+    required:
+      - cache_key
+      - scope
+      - identifiers
+      - challenge_method
     properties:
       cache_key:
         type: string
@@ -173,7 +186,13 @@ schemas:
   Problem:
     type: object
     additionalProperties: false
-    required: [type, title, status, code, detail, request_id]
+    required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
     properties:
       type:
         type: string
@@ -191,25 +210,23 @@ schemas:
       code:
         type: string
         enum:
-          [
-            invalid_request,
-            unauthenticated,
-            forbidden,
-            manager_required,
-            source_sign_in_required,
-            verified_email_required,
-            not_found,
-            conflict,
-            credential_delivery_unavailable,
-            project_managed,
-            rate_limited,
-            unavailable,
-            internal,
-            name_unavailable,
-            policy_revision_stale,
-            dns_setup_pending,
-            custom_domains_disabled,
-          ]
+          - invalid_request
+          - unauthenticated
+          - forbidden
+          - manager_required
+          - source_sign_in_required
+          - verified_email_required
+          - not_found
+          - conflict
+          - credential_delivery_unavailable
+          - project_managed
+          - rate_limited
+          - unavailable
+          - internal
+          - name_unavailable
+          - policy_revision_stale
+          - dns_setup_pending
+          - custom_domains_disabled
         description: Stable error code for programmatic handling.
       request_id:
         type: string

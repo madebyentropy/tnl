@@ -7,14 +7,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Prepare" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Prepare"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: saved HTTP address and browser-safe metadata
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Assignment" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Assignment"
       summary: Prepare an app registration
       tags:
         - applications
@@ -25,8 +28,10 @@ paths:
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: listener acknowledged }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: listener acknowledged
       summary: Register an app listener
       tags:
         - applications
@@ -37,8 +42,10 @@ paths:
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: lease renewed for 20 seconds }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: lease renewed for 20 seconds
       summary: Renew a registration
       tags:
         - applications
@@ -49,8 +56,10 @@ paths:
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: publication stopped and joined }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: publication stopped and joined
       summary: Stop a registration
       tags:
         - applications

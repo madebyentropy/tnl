@@ -60,7 +60,13 @@ schemas:
   Problem:
     type: object
     additionalProperties: false
-    required: [type, title, status, code, detail, request_id]
+    required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
     properties:
       type:
         type: string

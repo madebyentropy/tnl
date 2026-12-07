@@ -7,12 +7,14 @@ paths:
 
         The owner capability sees the whole project. An app capability sees only its service; an invocation capability sees only its publication.
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: snapshot with one opaque exclusive event cursor
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Snapshot" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Snapshot"
       summary: Get publication status
       tags:
         - observations
@@ -24,20 +26,22 @@ paths:
         - name: after
           in: query
           required: true
-          schema: { type: string, maxLength: 128 }
+          schema:
+            type: string
+            maxLength: 128
           description: Read events strictly after this local journal cursor. An expired cursor returns `410`.
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: bounded retained events
           content:
             application/json:
               schema:
-                {
-                  type: array,
-                  items: { $ref: "../openapi.yaml#/components/schemas/Event" },
-                  description: Local project journal events after the requested cursor.,
-                }
+                type: array
+                items:
+                  $ref: "../openapi.yaml#/components/schemas/Event"
+                description: Local project journal events after the requested cursor.
       summary: Read project events
       tags:
         - observations
@@ -49,14 +53,17 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Check" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Check"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: fresh project snapshot
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Snapshot" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Snapshot"
       summary: Check service readiness
       tags:
         - observations

@@ -3,15 +3,15 @@ schemas:
     description: The repository origin and configuration path that identify a project. They locate the source but do not prove repository ownership.
     type: object
     additionalProperties: false
-    required: [git_origin, configuration_path]
+    required:
+      - git_origin
+      - configuration_path
     properties:
       git_origin:
-        {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 4096,
-          "description": "Network Git remote URL. Do not include private credentials; transport and login details do not affect project identity.",
-        }
+        "type": "string"
+        "minLength": 1
+        "maxLength": 4096
+        "description": "Network Git remote URL. Do not include private credentials; transport and login details do not affect project identity."
       configuration_path:
         type: string
         minLength: 1
@@ -22,116 +22,140 @@ schemas:
     description: The project key and source fingerprint computed by control. Use the key to read or apply configuration.
     type: object
     additionalProperties: false
-    required: [project_key, source_fingerprint, project_label]
+    required:
+      - project_key
+      - source_fingerprint
+      - project_label
     properties:
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
       source_fingerprint:
-        {
-          type: string,
-          description: The fingerprint control computed from the project's source identity.,
-        }
-      project_label: { type: string, description: The saved label used to name this project. }
+        type: string
+        description: The fingerprint control computed from the project's source identity.
+      project_label:
+        type: string
+        description: The saved label used to name this project.
     title: Project Source Identity
   ProjectSummary:
     description: A project's saved identity and revision. Read its configuration separately to view or edit declarations.
     type: object
     additionalProperties: false
-    required: [team_id, project_key, project_label, revision, updated_at]
+    required:
+      - team_id
+      - project_key
+      - project_label
+      - revision
+      - updated_at
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      project_label: { type: string, description: The saved label used to name this project. }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      project_label:
+        type: string
+        description: The saved label used to name this project.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       updated_at:
-        { type: string, format: date-time, description: When this record was last changed. }
+        type: string
+        format: date-time
+        description: When this record was last changed.
     title: Project Summary
   PreviewSummary:
     description: A preview created by the current identity. Read its details for the included services.
     type: object
     additionalProperties: false
-    required: [id, team_id, created_at]
+    required:
+      - id
+      - team_id
+      - created_at
     properties:
-      id: { $ref: "../openapi.yaml#/components/schemas/PreviewID" }
-      team_id: { type: string, description: The stable ID of the team. }
-      created_at: { type: string, format: date-time, description: When this record was created. }
+      id:
+        $ref: "../openapi.yaml#/components/schemas/PreviewID"
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
     title: Preview Summary
   PreviewPage:
     type: object
     additionalProperties: false
-    required: [previews]
+    required:
+      - previews
     properties:
       previews:
         type: array
-        items: { $ref: "../openapi.yaml#/components/schemas/PreviewSummary" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/PreviewSummary"
         description: Previews included in this page.
       next_cursor:
-        {
-          type: string,
-          description: Pass this value as the cursor for the next page. Omitted when there are no more results.,
-        }
+        type: string
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
     description: A page of previews created by the current identity.
     title: Preview Page
   ProjectPage:
     type: object
     additionalProperties: false
-    required: [projects]
+    required:
+      - projects
     properties:
       projects:
         type: array
-        items: { $ref: "../openapi.yaml#/components/schemas/ProjectSummary" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ProjectSummary"
         description: Projects included in this page.
       next_cursor:
-        {
-          type: string,
-          description: Pass this value as the cursor for the next page. Omitted when there are no more results.,
-        }
+        type: string
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
     description: A page of active projects.
     title: Project Page
   ProjectPublicMetadata:
     type: object
     additionalProperties: false
-    required: [source_fingerprint, services]
+    required:
+      - source_fingerprint
+      - services
     properties:
       source_fingerprint:
-        {
-          type: string,
-          description: The fingerprint control computed from the project's source identity.,
-        }
+        type: string
+        description: The fingerprint control computed from the project's source identity.
       services:
         type: array
         items:
           type: object
           additionalProperties: false
-          required: [service, service_id, hostname, port]
+          required:
+            - service
+            - service_id
+            - hostname
+            - port
           properties:
-            service: { type: string, description: The service key used in project configuration. }
-            service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+            service:
+              type: string
+              description: The service key used in project configuration.
+            service_id:
+              $ref: "../openapi.yaml#/components/schemas/ServiceID"
             port:
               type: integer
               minimum: 0
               maximum: 65535
               description: Logical HTTP service port 443, independent of public reachability.
             hostname:
-              {
-                type: string,
-                description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-              }
+              type: string
+              description: "The DNS hostname selected for this service, endpoint, or TLS check."
         description: The services included in this request or response.
     description: Public service identities and hostnames for a project source.
     title: Project Public Metadata
@@ -139,93 +163,104 @@ schemas:
     type: object
     description: Service configuration for one local worktree. Native clients supply persistent random source and worktree IDs plus the app target. Directory mappings, listener selection, readiness checks, and path mounts stay local.
     additionalProperties: false
-    required: [team_id, source_fingerprint, worktree_key, configuration]
+    required:
+      - team_id
+      - source_fingerprint
+      - worktree_key
+      - configuration
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       source_fingerprint:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The fingerprint control computed from the project's source identity.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The fingerprint control computed from the project's source identity.
       worktree_key:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 128,
-          description: The persistent random ID distinguishing this project worktree.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 128
+        description: The persistent random ID distinguishing this project worktree.
       worktree_label:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 63,
-          description: The DNS-safe label used in this worktree's service hostnames.,
-        }
-      preview_publisher_id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
-      configuration: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" }
+        type: string
+        minLength: 1
+        maxLength: 63
+        description: The DNS-safe label used in this worktree's service hostnames.
+      preview_publisher_id:
+        $ref: "../openapi.yaml#/components/schemas/ResourceID"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
     title: Realize Local Project Service Request
   LocalProjectService:
     type: object
     additionalProperties: false
-    required: [service, worktree_key, service_id]
+    required:
+      - service
+      - worktree_key
+      - service_id
     properties:
-      service: { type: string, description: The service key used in project configuration. }
+      service:
+        type: string
+        description: The service key used in project configuration.
       worktree_key:
-        {
-          type: string,
-          description: The persistent random ID distinguishing this project worktree.,
-        }
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+        type: string
+        description: The persistent random ID distinguishing this project worktree.
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
       hostname:
-        {
-          type: string,
-          description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-        }
-      metadata: { $ref: "../openapi.yaml#/components/schemas/ServiceMetadata" }
+        type: string
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
+      metadata:
+        $ref: "../openapi.yaml#/components/schemas/ServiceMetadata"
     description: The saved service and visitor metadata for one project worktree.
     title: Local Project Service
   ApplyProjectConfigurationRequest:
     type: object
     additionalProperties: false
-    required: [team_id, deployment, service_declarations, expected_revision, configuration]
+    required:
+      - team_id
+      - deployment
+      - service_declarations
+      - expected_revision
+      - configuration
     properties:
-      team_id: { type: string, description: The stable ID of the team. }
+      team_id:
+        type: string
+        description: The stable ID of the team.
       source:
         $ref: "../openapi.yaml#/components/schemas/GitProjectSource"
         description: Required on first apply. Omit on updates to retain the saved source binding.
       project_label:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 63,
-          pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
-          description: "The initial DNS label, saved on first apply. Later values do not rename the project or its namespaces. Read project status or discovery for the saved label.",
-        }
+        type: string
+        minLength: 1
+        maxLength: 63
+        pattern: "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$"
+        description: "The initial DNS label, saved on first apply. Later values do not rename the project or its namespaces. Read project status or discovery for the saved label."
       expected_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-          description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_revision,string"
+        description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       deployment:
-        {
-          type: string,
-          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
-          description: The deployment key selected in project configuration.,
-        }
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: The deployment key selected in project configuration.
       service_declarations:
-        { $ref: "../openapi.yaml#/components/schemas/ProjectServiceDeclarations" }
-      configuration: { $ref: "../openapi.yaml#/components/schemas/ProjectConfiguration" }
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceDeclarations"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectConfiguration"
     description: Project source, service declarations, and the configuration of one selected deployment.
     title: Apply Project Configuration Request
   ProjectServiceDeclarations:
     type: object
-    propertyNames: { pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" }
-    additionalProperties: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
+    propertyNames:
+      pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+    additionalProperties:
+      $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
     description: Shared service declarations, keyed by their project service names.
     title: Project Service Declarations
   ProjectConfiguration:
@@ -235,11 +270,15 @@ schemas:
 
       Remote deployments include settings and encrypted publisher configuration. Local selection omits deployment settings, workloads, targets, readiness checks, mounts, and integration handlers; its services are created for individual worktrees.
     additionalProperties: false
-    required: [services, oauth, webhooks]
+    required:
+      - services
+      - oauth
+      - webhooks
     properties:
       workloads:
         type: object
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/ProjectWorkload" }
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/ProjectWorkload"
         description: Workload definitions keyed by their project names.
       oauth:
         type: boolean
@@ -247,17 +286,16 @@ schemas:
         description: Publisher-only OAuth intent is not retained in shared configuration. Native clients send false.
       webhooks:
         type: object
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/ProjectWebhook" }
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/ProjectWebhook"
         description: Publisher-only webhook handler definitions are not retained in shared configuration. Native clients send an empty object.
       settings:
         $ref: "../openapi.yaml#/components/schemas/DeploymentSettings"
       services:
-        {
-          type: object,
-          additionalProperties:
-            { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" },
-          description: The services included in this request or response.,
-        }
+        type: object
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
+        description: The services included in this request or response.
     title: Project Configuration
   DeploymentSettings:
     type: object
@@ -266,38 +304,48 @@ schemas:
       preferred_regions:
         $ref: "./common.yaml#/schemas/PreferredRegions"
       description:
-        {
-          type: string,
-          maxLength: 1024,
-          description: A short description of the deployment's purpose.,
-        }
+        type: string
+        maxLength: 1024
+        description: A short description of the deployment's purpose.
       domain_id:
-        { type: string, description: The saved domain ID selected for the service or deployment. }
+        type: string
+        description: The saved domain ID selected for the service or deployment.
     description: Deployment preferences for region selection, description, and domain.
     title: Deployment Settings
   ProjectWorkload:
     type: object
     additionalProperties: false
-    required: [deployment, provider, trust, services, max_duration_seconds]
+    required:
+      - deployment
+      - provider
+      - trust
+      - services
+      - max_duration_seconds
     properties:
       deployment:
-        {
-          type: string,
-          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
-          not: { const: local },
-          description: The deployment key selected in project configuration.,
-        }
-      provider: { $ref: "../openapi.yaml#/components/schemas/WorkloadProvider" }
-      trust: { $ref: "../openapi.yaml#/components/schemas/WorkloadTrust" }
-      github: { $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGitHub" }
-      google: { $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGoogle" }
-      kubernetes: { $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadKubernetes" }
-      gitlab: { $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGitLab" }
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        not:
+          const: local
+        description: The deployment key selected in project configuration.
+      provider:
+        $ref: "../openapi.yaml#/components/schemas/WorkloadProvider"
+      trust:
+        $ref: "../openapi.yaml#/components/schemas/WorkloadTrust"
+      github:
+        $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGitHub"
+      google:
+        $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGoogle"
+      kubernetes:
+        $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadKubernetes"
+      gitlab:
+        $ref: "../openapi.yaml#/components/schemas/ProjectWorkloadGitLab"
       services:
         type: array
         minItems: 1
         uniqueItems: true
-        items: { type: string }
+        items:
+          type: string
         description: The services included in this request or response.
       max_duration_seconds:
         type: integer
@@ -309,207 +357,201 @@ schemas:
   ProjectWorkloadGitLab:
     type: object
     additionalProperties: false
-    required: [server, project, project_id, namespace_id]
+    required:
+      - server
+      - project
+      - project_id
+      - namespace_id
     properties:
-      server: { type: string, minLength: 1, maxLength: 1024, description: The GitLab server URL. }
+      server:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        description: The GitLab server URL.
       project:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 512,
-          description: The GitLab project path selected during setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 512
+        description: The GitLab project path selected during setup.
       project_id:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32,
-          description: The GitLab project ID verified during setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 32
+        description: The GitLab project ID verified during setup.
       namespace_id:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32,
-          description: The GitLab namespace ID verified during setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 32
+        description: The GitLab namespace ID verified during setup.
       default_branch:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 512,
-          description: The repository's default branch recorded during setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 512
+        description: The repository's default branch recorded during setup.
     description: GitLab project and namespace details saved during project configuration.
     title: Project Workload Git Lab
   ProjectWorkloadKubernetes:
     type: object
     additionalProperties: false
-    required: [context, cluster_server, namespace, service_account]
+    required:
+      - context
+      - cluster_server
+      - namespace
+      - service_account
     description: Kubernetes selectors saved during trusted setup. The `sub` and `service_account_uid` claims define the approved service account identity. These setup selectors are not runtime credentials.
     properties:
       context:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 1024,
-          description: The Kubernetes context selected during trusted setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 1024
+        description: The Kubernetes context selected during trusted setup.
       cluster_server:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 4096,
-          description: The Kubernetes API server selected during setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 4096
+        description: The Kubernetes API server selected during setup.
       namespace:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 63,
-          description: The namespace selected for the resource.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 63
+        description: The namespace selected for the resource.
       service_account:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: The service account selected during trusted workload setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The service account selected during trusted workload setup.
     title: Project Workload Kubernetes
   ProjectWorkloadGoogle:
     type: object
     additionalProperties: false
-    required: [service_account]
+    required:
+      - service_account
     description: The service account chosen during trusted setup. Its verified numeric identity is the trust policy's `sub` claim. This selector is setup metadata, not an assertion credential.
     properties:
       service_account:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 280,
-          description: The service account selected during trusted workload setup.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 280
+        description: The service account selected during trusted workload setup.
     title: Project Workload Google
   ProjectWorkloadGitHub:
     type: object
     additionalProperties: false
     description: Repository details verified during trusted manager setup and reused on unchanged applies. Job assertions cannot change this saved identity.
-    required: [repository, repository_id, repository_owner_id, workflow_ref, ref, events]
+    required:
+      - repository
+      - repository_id
+      - repository_owner_id
+      - workflow_ref
+      - ref
+      - events
     properties:
       repository:
-        {
-          type: string,
-          maxLength: 256,
-          description: "The GitHub repository selected during setup, as `owner/name`.",
-        }
+        type: string
+        maxLength: 256
+        description: "The GitHub repository selected during setup, as `owner/name`."
       repository_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The immutable GitHub repository ID.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The immutable GitHub repository ID.
       repository_owner_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The immutable GitHub repository-owner ID.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The immutable GitHub repository-owner ID.
       default_branch:
         type: string
         minLength: 1
         maxLength: 512
         description: Repository default branch resolved during trusted apply; reused when the declaration omits branch and tag.
       workflow_ref:
-        {
-          type: string,
-          maxLength: 1024,
-          description: The GitHub workflow reference required by this workload.,
-        }
+        type: string
+        maxLength: 1024
+        description: The GitHub workflow reference required by this workload.
       ref:
-        { type: string, maxLength: 512, description: The Git reference required by this workload. }
+        type: string
+        maxLength: 512
+        description: The Git reference required by this workload.
       events:
-        {
-          type: array,
-          minItems: 1,
-          maxItems: 10,
-          uniqueItems: true,
-          items: { type: string },
-          description: GitHub event types allowed to run this workload.,
-        }
+        type: array
+        minItems: 1
+        maxItems: 10
+        uniqueItems: true
+        items:
+          type: string
+        description: GitHub event types allowed to run this workload.
       environment:
-        {
-          type: string,
-          maxLength: 256,
-          description: The GitHub environment required by this workload.,
-        }
+        type: string
+        maxLength: 256
+        description: The GitHub environment required by this workload.
       job_workflow_ref:
-        {
-          type: string,
-          maxLength: 1024,
-          description: The reusable GitHub workflow reference required for this job.,
-        }
+        type: string
+        maxLength: 1024
+        description: The reusable GitHub workflow reference required for this job.
     title: Project Workload Git Hub
   ProjectTargetDiscovery:
     type: object
     additionalProperties: false
-    required: [type, region]
+    required:
+      - type
+      - region
     properties:
       type:
-        {
-          type: string,
-          enum: [eks, rds],
-          description: Whether the publisher resolves an EKS cluster or an RDS database.,
-        }
+        type: string
+        enum:
+          - eks
+          - rds
+        description: Whether the publisher resolves an EKS cluster or an RDS database.
       region:
-        { type: string, maxLength: 64, description: The region in which this resource is located. }
+        type: string
+        maxLength: 64
+        description: The region in which this resource is located.
       cluster:
-        {
-          type: string,
-          maxLength: 100,
-          description: The selected Kubernetes or database cluster name.,
-        }
+        type: string
+        maxLength: 100
+        description: The selected Kubernetes or database cluster name.
       instance:
-        { type: string, maxLength: 100, description: The RDS instance identifier to resolve. }
+        type: string
+        maxLength: 100
+        description: The RDS instance identifier to resolve.
       endpoint:
-        {
-          type: string,
-          enum: [writer, reader],
-          description: Select the database writer or reader endpoint.,
-        }
+        type: string
+        enum:
+          - writer
+          - reader
+        description: Select the database writer or reader endpoint.
     description: An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
     title: Project Target Discovery
   ProjectWebhook:
     type: object
     additionalProperties: false
-    required: [service, path, provider]
+    required:
+      - service
+      - path
+      - provider
     properties:
       service:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32,
-          description: The service key used in project configuration.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 32
+        description: The service key used in project configuration.
       path:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 2048,
-          description: The exact URL path on which the webhook is accepted.,
-        }
-      provider: { $ref: "../openapi.yaml#/components/schemas/WebhookProvider" }
+        type: string
+        minLength: 1
+        maxLength: 2048
+        description: The exact URL path on which the webhook is accepted.
+      provider:
+        $ref: "../openapi.yaml#/components/schemas/WebhookProvider"
       delivery:
-        {
-          type: string,
-          pattern: "^(fanout|selected)$",
-          description: Whether a webhook is delivered to all matching publishers or the selected one.,
-        }
+        type: string
+        pattern: "^(fanout|selected)$"
+        description: Whether a webhook is delivered to all matching publishers or the selected one.
       methods:
         type: array
         maxItems: 7
         uniqueItems: true
-        items: { type: string, pattern: "^(POST|GET|PUT|PATCH|DELETE|HEAD|OPTIONS)$" }
+        items:
+          type: string
+          pattern: "^(POST|GET|PUT|PATCH|DELETE|HEAD|OPTIONS)$"
         description: HTTP methods accepted at this webhook path.
       source_ips:
         description: Replace this endpoint's provider-managed source ranges with these prefixes. Other endpoints keep their own checks, and the app must still verify webhook signatures. No provider lookup is needed for this endpoint.
@@ -517,21 +559,24 @@ schemas:
         minItems: 1
         maxItems: 256
         uniqueItems: true
-        items: { type: string, minLength: 1, maxLength: 64 }
+        items:
+          type: string
+          minLength: 1
+          maxLength: 64
     description: A webhook path, allowed methods, source policy, and delivery mode.
     title: Project Webhook
   ProjectServiceConfiguration:
     type: object
     additionalProperties: false
-    required: [target]
+    required:
+      - target
     properties:
       name:
-        {
-          type: string,
-          maxLength: 32,
-          description: The service name used in project configuration.,
-        }
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
+        type: string
+        maxLength: 32
+        description: The service name used in project configuration.
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       target:
         type: string
         maxLength: 8192
@@ -541,7 +586,8 @@ schemas:
           Local project services use `app` and choose their listener locally. Remote app targets also defer HTTP listeners to the app owner.
 
           `integration:oauth` and `integration:webhooks` select persistent in-process HTTP handlers and require explicit anonymous HTTP access. Control does not discover local listeners.
-      target_discovery: { $ref: "../openapi.yaml#/components/schemas/ProjectTargetDiscovery" }
+      target_discovery:
+        $ref: "../openapi.yaml#/components/schemas/ProjectTargetDiscovery"
       public:
         type: boolean
         description: Enable a public ingress endpoint. Omit or set false for connector-only access. Visitor authorization remains separate. Local services allocate their endpoint when an authorized worktree creates them.
@@ -550,7 +596,8 @@ schemas:
         minLength: 1
         maxLength: 253
         description: Exact authorized service hostname, not an HTTPS origin. Does not enable public endpoint access.
-      domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
+      domain_id:
+        $ref: "../openapi.yaml#/components/schemas/DomainID"
       ephemeral:
         type: boolean
         default: false
@@ -567,10 +614,14 @@ schemas:
       require_post_quantum:
         type: boolean
         description: Require hybrid post-quantum key agreement for visitor TLS, independently of target TLS.
-      traffic: { $ref: "../openapi.yaml#/components/schemas/TrafficSelection" }
-      target_tls: { $ref: "../openapi.yaml#/components/schemas/ProjectTargetTLS" }
-      access: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceAccess" }
-      http: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceHTTP" }
+      traffic:
+        $ref: "../openapi.yaml#/components/schemas/TrafficSelection"
+      target_tls:
+        $ref: "../openapi.yaml#/components/schemas/ProjectTargetTLS"
+      access:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceAccess"
+      http:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceHTTP"
     description: A service's target, public endpoint, access rules, and protocol settings.
     title: Project Service Configuration
   ProjectServiceHTTP:
@@ -583,7 +634,9 @@ schemas:
     properties:
       routing:
         type: string
-        enum: [round-robin, regional]
+        enum:
+          - round-robin
+          - regional
         default: regional
         description: |-
           Choose publishers for new public HTTP connections. `regional` (default) prefers ready publishers near ingress, falling back to other regions when needed. `round-robin` spreads connections across all eligible runs.
@@ -593,47 +646,48 @@ schemas:
         type: boolean
         default: false
         description: Show full tnl response-path headers to all allowed visitors, including anonymous visitors. Disabled by default. Access and IP rules still apply. Takes effect when a service run starts.
-      cache: { $ref: "../openapi.yaml#/components/schemas/ProjectHTTPCache" }
+      cache:
+        $ref: "../openapi.yaml#/components/schemas/ProjectHTTPCache"
       request_body_idle_timeout:
         type: string
         minLength: 1
         maxLength: 64
         default: 30s
         description: How long to wait for incoming request-body bytes, as a positive Go duration such as `30s` (the default). Body progress resets the timer. Waiting for the target does not count. It does not limit responses or WebSockets. Zero, negative, and overflowing values are invalid.
-      access: { $ref: "../openapi.yaml#/components/schemas/ProjectHTTPAccess" }
-      limits: { $ref: "../openapi.yaml#/components/schemas/ProjectHTTPApplicationLimits" }
+      access:
+        $ref: "../openapi.yaml#/components/schemas/ProjectHTTPAccess"
+      limits:
+        $ref: "../openapi.yaml#/components/schemas/ProjectHTTPApplicationLimits"
       readiness:
         type: object
         additionalProperties: false
-        required: [path]
+        required:
+          - path
         properties:
           path:
-            {
-              type: string,
-              minLength: 1,
-              maxLength: 2048,
-              description: The local HTTP path to probe for application readiness.,
-            }
+            type: string
+            minLength: 1
+            maxLength: 2048
+            description: The local HTTP path to probe for application readiness.
         description: Local application checks used to decide whether the service is ready.
       paths:
         type: object
         additionalProperties:
           type: object
           additionalProperties: false
-          required: [service]
+          required:
+            - service
           properties:
-            service: { type: string, description: The service key used in project configuration. }
+            service:
+              type: string
+              description: The service key used in project configuration.
             strip_prefix:
-              {
-                type: boolean,
-                description: Whether to remove the mount's URL prefix before forwarding to the local target.,
-              }
+              type: boolean
+              description: Whether to remove the mount's URL prefix before forwarding to the local target.
         description: Local HTTP path mounts, keyed by their URL prefixes.
       open:
-        {
-          type: boolean,
-          description: Whether the local publisher should open the service in a browser.,
-        }
+        type: boolean
+        description: Whether the local publisher should open the service in a browser.
     title: Project Service HTTP
   ProjectHTTPCache:
     type: object
@@ -679,7 +733,8 @@ schemas:
     type: object
     additionalProperties: false
     properties:
-      mode: { $ref: "../openapi.yaml#/components/schemas/VisitorAccessMode" }
+      mode:
+        $ref: "../openapi.yaml#/components/schemas/VisitorAccessMode"
       ip:
         type: array
         minItems: 1
@@ -687,7 +742,9 @@ schemas:
           Up to 256 normalized IP prefixes. Addresses become host prefixes; IPv4-mapped addresses are converted, equivalent entries are deduplicated, and results are sorted. Distinct overlapping prefixes remain separate.
 
           The request-size limit applies before normalization. Matching a prefix only narrows the visitor access setting; it does not grant access.
-        items: { type: string, maxLength: 64 }
+        items:
+          type: string
+          maxLength: 64
     description: The HTTP visitor access mode and an optional source-IP filter. An IP match only narrows access; it does not grant access by itself.
     title: Project HTTP Access
   ProjectHTTPApplicationLimits:
@@ -695,184 +752,177 @@ schemas:
     additionalProperties: false
     properties:
       total:
-        {
-          type: integer,
-          minimum: 1,
-          maximum: 9007199254740991,
-          description: Maximum total number of HTTP requests allowed.,
-        }
+        type: integer
+        minimum: 1
+        maximum: 9007199254740991
+        description: Maximum total number of HTTP requests allowed.
       concurrency:
-        {
-          type: integer,
-          minimum: 1,
-          maximum: 9007199254740991,
-          description: Maximum number of HTTP requests in progress at once.,
-        }
+        type: integer
+        minimum: 1
+        maximum: 9007199254740991
+        description: Maximum number of HTTP requests in progress at once.
       rate:
-        {
-          $ref: "../openapi.yaml#/components/schemas/ProjectApplicationRate",
-          description: The allowed HTTP request rate and burst.,
-        }
+        $ref: "../openapi.yaml#/components/schemas/ProjectApplicationRate"
+        description: The allowed HTTP request rate and burst.
     description: Limits for the number, concurrency, and rate of HTTP requests.
     title: Project HTTP Application Limits
   ProjectApplicationRate:
     type: object
     additionalProperties: false
-    required: [count, per]
+    required:
+      - count
+      - per
     properties:
       count:
-        {
-          type: integer,
-          minimum: 1,
-          maximum: 9007199254740991,
-          description: Number of requests allowed per interval.,
-        }
+        type: integer
+        minimum: 1
+        maximum: 9007199254740991
+        description: Number of requests allowed per interval.
       per:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 64,
-          description: The duration over which the request rate is measured.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 64
+        description: The duration over which the request rate is measured.
       burst:
-        {
-          type: integer,
-          minimum: 1,
-          maximum: 9007199254740991,
-          description: Maximum burst allowed by the rate limit.,
-        }
+        type: integer
+        minimum: 1
+        maximum: 9007199254740991
+        description: Maximum burst allowed by the rate limit.
     description: The number of requests allowed per interval and the permitted burst.
     title: Project Application Rate
   ProjectTargetTLS:
     type: object
     additionalProperties: false
-    required: [hostname]
+    required:
+      - hostname
     description: |-
       TLS trust for the publisher-to-target connection, separate from visitor TLS. `ca_pem` adds certificate authorities to system trust.
 
       Control computes `digest` from the hostname and exact CA bytes. Omit the digest when changing trust settings; a supplied digest must match.
     properties:
       hostname:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 253,
-          description: The hostname to verify in the target's TLS certificate.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The hostname to verify in the target's TLS certificate.
       hostname_from_target:
         type: boolean
         x-go-type-skip-optional-pointer: true
         description: Use system trust and follow the target address's hostname when it changes. Omit or set false to pin `hostname`, even if it matches today's target. Cannot be combined with `ca_pem`; an address target must match the supplied hostname.
       ca_pem:
-        {
-          "type": "string",
-          "maxLength": 1048576,
-          "description": "CA certificates in PEM format, not a file path or URL. Do not include private keys.",
-        }
+        "type": "string"
+        "maxLength": 1048576
+        "description": "CA certificates in PEM format, not a file path or URL. Do not include private keys."
       digest:
-        {
-          "type": "string",
-          "pattern": "^[0-9a-f]{64}$",
-          "x-go-type-skip-optional-pointer": true,
-          "description": "Computed by control and included in resolved configuration. Callers may omit it.",
-        }
+        "type": "string"
+        "pattern": "^[0-9a-f]{64}$"
+        "x-go-type-skip-optional-pointer": true
+        "description": "Computed by control and included in resolved configuration. Callers may omit it."
     title: Project Target TLS
   ProjectServiceAccess:
     type: object
     additionalProperties: false
-    required: [team]
+    required:
+      - team
     properties:
       team:
-        {
-          type: boolean,
-          enum: [true],
-          description: Allow current team members to connect to the service.,
-        }
+        type: boolean
+        enum:
+          - true
+        description: Allow current team members to connect to the service.
     description: Whether team members may connect to this service.
     title: Project Service Access
   AppliedProjectConfiguration:
     type: object
     additionalProperties: false
     required:
-      [
-        team_id,
-        deployment,
-        service_declarations,
-        project_key,
-        source_fingerprint,
-        revision,
-        configuration_hash,
-        configuration,
-        services,
-        members,
-      ]
+      - team_id
+      - deployment
+      - service_declarations
+      - project_key
+      - source_fingerprint
+      - revision
+      - configuration_hash
+      - configuration
+      - services
+      - members
     properties:
       retired_at:
-        {
-          type: string,
-          format: date-time,
-          description: "Present after retirement. The saved source and revision remain; an apply with this exact current revision reactivates the project.",
-        }
-      team_id: { type: string, description: The stable ID of the team. }
+        type: string
+        format: date-time
+        description: "Present after retirement. The saved source and revision remain; an apply with this exact current revision reactivates the project."
+      team_id:
+        type: string
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
       source_fingerprint:
-        {
-          type: string,
-          description: The fingerprint control computed from the project's source identity.,
-        }
+        type: string
+        description: The fingerprint control computed from the project's source identity.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       configuration_hash:
-        { type: string, description: Hash identifying the exact normalized configuration. }
+        type: string
+        description: Hash identifying the exact normalized configuration.
       deployment:
-        { type: string, description: The deployment key selected in project configuration. }
+        type: string
+        description: The deployment key selected in project configuration.
       service_declarations:
-        { $ref: "../openapi.yaml#/components/schemas/ProjectServiceDeclarations" }
-      configuration: { $ref: "../openapi.yaml#/components/schemas/ProjectConfiguration" }
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceDeclarations"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectConfiguration"
       services:
-        {
-          type: array,
-          items: { $ref: "../openapi.yaml#/components/schemas/AppliedProjectService" },
-          description: The services included in this request or response.,
-        }
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/AppliedProjectService"
+        description: The services included in this request or response.
       members:
-        {
-          type: array,
-          items: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus" },
-          description: Publisher members associated with the applied configuration.,
-        }
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus"
+        description: Publisher members associated with the applied configuration.
       deployments:
-        {
-          type: array,
-          items: { $ref: "../openapi.yaml#/components/schemas/AppliedDeployment" },
-          description: The deployments included in this response.,
-        }
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/AppliedDeployment"
+        description: The deployments included in this response.
     description: The saved project configuration and the services and publishers created from it.
     title: Applied Project Configuration
   AppliedDeployment:
     type: object
-    required: [id, name, deployment_names, namespace, domain_id, public]
+    required:
+      - id
+      - name
+      - deployment_names
+      - namespace
+      - domain_id
+      - public
     properties:
-      id: { type: string, description: The stable identifier of this record. Treat it as opaque. }
-      name: { type: string, description: The deployment's current configuration key. }
+      id:
+        type: string
+        description: The stable identifier of this record. Treat it as opaque.
+      name:
+        type: string
+        description: The deployment's current configuration key.
       deployment_names:
         type: array
         description: Authoritative current and historical selectors permanently bound to this deployment ID.
-        items: { type: string }
-      namespace: { type: string, description: The namespace selected for the resource. }
+        items:
+          type: string
+      namespace:
+        type: string
+        description: The namespace selected for the resource.
       domain_id:
-        { type: string, description: The saved domain ID selected for the service or deployment. }
+        type: string
+        description: The saved domain ID selected for the service or deployment.
       public:
         type: boolean
         description: Read-only summary indicating that at least one binding has public endpoint access configured. Not a deployment-wide default.
@@ -880,76 +930,80 @@ schemas:
     title: Applied Deployment
   AppliedProjectService:
     type: object
-    required: [service, deployment, service_kind, desired_revision, trust_revision]
+    required:
+      - service
+      - deployment
+      - service_kind
+      - desired_revision
+      - trust_revision
     properties:
-      service: { type: string, description: The service key used in project configuration. }
+      service:
+        type: string
+        description: The service key used in project configuration.
       deployment:
-        { type: string, description: The deployment key selected in project configuration. }
+        type: string
+        description: The deployment key selected in project configuration.
       service_kind:
-        {
-          type: string,
-          enum: [service, local],
-          description: Whether this record describes a saved service or a local declaration.,
-        }
-      service_id: { type: string, description: The ID of the saved service. }
+        type: string
+        enum:
+          - service
+          - local
+        description: Whether this record describes a saved service or a local declaration.
+      service_id:
+        type: string
+        description: The ID of the saved service.
       hostname:
-        {
-          type: string,
-          description: "The DNS hostname selected for this service, endpoint, or TLS check.",
-        }
+        type: string
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
       desired_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "desired_revision,string" },
-          description: "The configuration revision this service should be running. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "desired_revision,string"
+        description: "The configuration revision this service should be running. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-          description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       port:
-        {
-          type: integer,
-          minimum: 1024,
-          maximum: 65535,
-          description: The port number used by this public service endpoint.,
-        }
+        type: integer
+        minimum: 1024
+        maximum: 65535
+        description: The port number used by this public service endpoint.
       public:
-        {
-          type: boolean,
-          description: Whether visitors can reach the service through ingress. Visitor access rules still apply.,
-        }
+        type: boolean
+        description: Whether visitors can reach the service through ingress. Visitor access rules still apply.
     description: The saved service created for a project declaration and deployment.
     title: Applied Project Service
   LocalServiceSource:
     type: object
     additionalProperties: false
-    required: [project_key, source_fingerprint, service, worktree_key]
+    required:
+      - project_key
+      - source_fingerprint
+      - service
+      - worktree_key
     properties:
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
       source_fingerprint:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The fingerprint control computed from the project's source identity.,
-        }
-      service: { type: string, description: The service key used in project configuration. }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The fingerprint control computed from the project's source identity.
+      service:
+        type: string
+        description: The service key used in project configuration.
       worktree_key:
-        {
-          type: string,
-          description: The persistent random ID distinguishing this project worktree.,
-        }
+        type: string
+        description: The persistent random ID distinguishing this project worktree.
     description: The project source and worktree that own a local service.
     title: Local Service Source

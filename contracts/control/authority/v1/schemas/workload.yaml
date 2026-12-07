@@ -2,73 +2,71 @@ schemas:
   WorkloadIdentityRequest:
     type: object
     additionalProperties: false
-    required: [team_id, project_key, source_fingerprint, workload, assertion]
+    required:
+      - team_id
+      - project_key
+      - source_fingerprint
+      - workload
+      - assertion
     properties:
-      team_id: { type: string, maxLength: 128, description: The stable ID of the team. }
+      team_id:
+        type: string
+        maxLength: 128
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          maxLength: 128,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
+        type: string
+        maxLength: 128
+        description: The portable project key derived from its Git origin and configuration path.
       source_fingerprint:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The fingerprint control computed from the project's source identity.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The fingerprint control computed from the project's source identity.
       workload:
-        {
-          type: string,
-          maxLength: 32,
-          description: The workload key selected in project configuration.,
-        }
+        type: string
+        maxLength: 32
+        description: The workload key selected in project configuration.
       assertion:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32768,
-          description: The signed assertion required by this operation.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 32768
+        description: The signed assertion required by this operation.
     description: Identity-provider proof for a workload configured in a project.
     title: Workload Identity Request
   WorkloadIdentity:
     type: object
     additionalProperties: false
-    required: [binding, services, assertion_expires_at]
+    required:
+      - binding
+      - services
+      - assertion_expires_at
     properties:
       binding:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The verified identity binding for this workload.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The verified identity binding for this workload.
       services:
-        {
-          type: array,
-          items: { type: string },
-          description: The services included in this request or response.,
-        }
+        type: array
+        items:
+          type: string
+        description: The services included in this request or response.
       assertion_expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: Expiry verified by authority for the exact supplied assertion.,
-        }
+        type: string
+        format: date-time
+        description: Expiry verified by authority for the exact supplied assertion.
     description: The verified workload identity and the services it may request.
     title: Workload Identity
   WorkloadAssertion:
     type: object
     additionalProperties: false
-    required: [assertion, signature]
+    required:
+      - assertion
+      - signature
     properties:
       assertion:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32768,
-          description: The signed assertion required by this operation.,
-        }
+        type: string
+        minLength: 1
+        maxLength: 32768
+        description: The signed assertion required by this operation.
       signature:
         type: string
         description: Unpadded base64url Ed25519 signature over SHA-256 of compact JSON ["tnl-workload-attach/v1", session_id, assertion_sha256_base64url].
@@ -78,72 +76,71 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [team_id, project_key, source_fingerprint, workload, nonce, assertion, public_key, signature]
+      - team_id
+      - project_key
+      - source_fingerprint
+      - workload
+      - nonce
+      - assertion
+      - public_key
+      - signature
     properties:
       team_id:
-        {
-          type: string,
-          maxLength: 128,
-          description: Exact team ID or unique team-name selector. The response contains the canonical team ID.,
-        }
+        type: string
+        maxLength: 128
+        description: Exact team ID or unique team-name selector. The response contains the canonical team ID.
       project_key:
-        {
-          type: string,
-          maxLength: 128,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
+        type: string
+        maxLength: 128
+        description: The portable project key derived from its Git origin and configuration path.
       workload:
-        {
-          type: string,
-          maxLength: 32,
-          description: The workload key selected in project configuration.,
-        }
+        type: string
+        maxLength: 32
+        description: The workload key selected in project configuration.
       source_fingerprint:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The fingerprint control computed from the project's source identity.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The fingerprint control computed from the project's source identity.
       nonce:
-        {
-          type: string,
-          pattern: "^[A-Za-z0-9_-]{16,128}$",
-          description: A value binding the proof to this specific exchange.,
-        }
+        type: string
+        pattern: "^[A-Za-z0-9_-]{16,128}$"
+        description: A value binding the proof to this specific exchange.
       assertion:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 32768,
-          description: The signed assertion required by this operation.,
-        }
-      public_key: { type: string, description: Unpadded base64url Ed25519 public key }
+        type: string
+        minLength: 1
+        maxLength: 32768
+        description: The signed assertion required by this operation.
+      public_key:
+        type: string
+        description: Unpadded base64url Ed25519 public key
       signature:
-        { type: string, description: Unpadded base64url signature of the workload exchange digest }
+        type: string
+        description: Unpadded base64url signature of the workload exchange digest
       services:
-        {
-          type: array,
-          minItems: 1,
-          uniqueItems: true,
-          items: { type: string },
-          description: The services included in this request or response.,
-        }
+        type: array
+        minItems: 1
+        uniqueItems: true
+        items:
+          type: string
+        description: The services included in this request or response.
     description: Identity proof and a public key used to create a workload session.
     title: Workload Exchange
   WorkloadRenewal:
     type: object
     additionalProperties: false
-    required: [sequence, signature]
+    required:
+      - sequence
+      - signature
     properties:
       sequence:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "sequence,string" },
-          description: "The signed renewal sequence, encoded as a decimal string. Retrying the current sequence does not extend the lease again. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "sequence,string"
+        description: "The signed renewal sequence, encoded as a decimal string. Retrying the current sequence does not extend the lease again. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       signature:
         type: string
         description: |-
@@ -162,27 +159,36 @@ schemas:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/WorkloadSessionFields"
       - oneOf:
-          - required: [github]
+          - required:
+              - github
             properties:
               provider:
                 type: string
-                enum: [github]
-                x-enum-varnames: [WorkloadSessionGitHub]
-                description: The identity provider for this workload session.
-          - not: { required: [github] }
-            properties:
-              provider:
-                type: string
-                enum: [vercel, fly, oidc, google, kubernetes, gitlab]
+                enum:
+                  - github
                 x-enum-varnames:
-                  [
-                    WorkloadSessionVercel,
-                    WorkloadSessionFly,
-                    WorkloadSessionOIDC,
-                    WorkloadSessionGoogle,
-                    WorkloadSessionKubernetes,
-                    WorkloadSessionGitLab,
-                  ]
+                  - WorkloadSessionGitHub
+                description: The identity provider for this workload session.
+          - not:
+              required:
+                - github
+            properties:
+              provider:
+                type: string
+                enum:
+                  - vercel
+                  - fly
+                  - oidc
+                  - google
+                  - kubernetes
+                  - gitlab
+                x-enum-varnames:
+                  - WorkloadSessionVercel
+                  - WorkloadSessionFly
+                  - WorkloadSessionOIDC
+                  - WorkloadSessionGoogle
+                  - WorkloadSessionKubernetes
+                  - WorkloadSessionGitLab
                 description: The identity provider for this workload session.
     description: A workload session with its credential, service access, and expiry.
     title: Workload Session
@@ -190,84 +196,76 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        id,
-        credential,
-        team_id,
-        project_key,
-        workload,
-        provider,
-        subject,
-        lease_expires_at,
-        renew_after,
-        service_ids,
-        binding,
-        renewal_sequence,
-        identity_expires_at,
-      ]
+      - id
+      - credential
+      - team_id
+      - project_key
+      - workload
+      - provider
+      - subject
+      - lease_expires_at
+      - renew_after
+      - service_ids
+      - binding
+      - renewal_sequence
+      - identity_expires_at
     properties:
       id:
-        {
-          type: string,
-          pattern: "^wls_[A-Za-z0-9]{22}$",
-          description: The stable identifier of this record. Treat it as opaque.,
-        }
+        type: string
+        pattern: "^wls_[A-Za-z0-9]{22}$"
+        description: The stable identifier of this record. Treat it as opaque.
       credential:
-        {
-          type: string,
-          description: Private credential for this workload session. Use it only for the approved services and session lifetime.,
-        }
-      team_id: { type: string, description: The stable ID of the team. }
+        type: string
+        description: Private credential for this workload session. Use it only for the approved services and session lifetime.
+      team_id:
+        type: string
+        description: The stable ID of the team.
       project_key:
-        {
-          type: string,
-          description: The portable project key derived from its Git origin and configuration path.,
-        }
-      workload: { type: string, description: The workload key selected in project configuration. }
-      provider: { $ref: "../../../public/v1/openapi.yaml#/components/schemas/WorkloadProvider" }
-      subject: { $ref: "../../../public/v1/openapi.yaml#/components/schemas/VisitorSubject" }
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      workload:
+        type: string
+        description: The workload key selected in project configuration.
+      provider:
+        $ref: "../../../public/v1/openapi.yaml#/components/schemas/WorkloadProvider"
+      subject:
+        $ref: "../../../public/v1/openapi.yaml#/components/schemas/VisitorSubject"
       lease_expires_at:
-        {
-          type: string,
-          format: date-time,
-          description: When the current lease expires unless it is renewed.,
-        }
+        type: string
+        format: date-time
+        description: When the current lease expires unless it is renewed.
       expires_at:
         type: string
         format: date-time
         description: Absolute hard session deadline when maxDuration was configured. Omitted otherwise. Refresh and renewal cannot extend or remove an existing deadline.
       renew_after:
-        {
-          type: string,
-          format: date-time,
-          description: The time at which the client should renew the session.,
-        }
+        type: string
+        format: date-time
+        description: The time at which the client should renew the session.
       service_ids:
-        {
-          type: array,
-          items: { type: string },
-          description: The exact saved service IDs included in this scope.,
-        }
+        type: array
+        items:
+          type: string
+        description: The exact saved service IDs included in this scope.
       binding:
-        {
-          type: string,
-          pattern: "^[0-9a-f]{64}$",
-          description: The verified identity binding for this workload.,
-        }
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The verified identity binding for this workload.
       renewal_sequence:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "renewal_sequence,string" },
-          description: "The last accepted renewal sequence, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
-          examples: ["1"],
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "renewal_sequence,string"
+        description: "The last accepted renewal sequence, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       identity_expires_at:
         type: string
         format: date-time
         description: The latest verified identity-provider proof expiry. Every permission lease ends by this time. While the session is live, a fresh signed assertion for the same identity may advance it.
-      github: { $ref: "../openapi.yaml#/components/schemas/WorkloadGitHubExecution" }
+      github:
+        $ref: "../openapi.yaml#/components/schemas/WorkloadGitHubExecution"
       assertion_expires_at:
         type: string
         format: date-time
@@ -278,36 +276,31 @@ schemas:
     type: object
     description: GitHub run details verified from the provider's signed assertion. Present only for GitHub workloads and kept unchanged on renewal.
     additionalProperties: false
-    required: [repository_id, repository_owner_id, run_id, run_attempt, check_run_id]
+    required:
+      - repository_id
+      - repository_owner_id
+      - run_id
+      - run_attempt
+      - check_run_id
     properties:
       repository_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The immutable GitHub repository ID.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The immutable GitHub repository ID.
       repository_owner_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The immutable GitHub repository-owner ID.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The immutable GitHub repository-owner ID.
       run_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The GitHub workflow run ID verified from the assertion.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The GitHub workflow run ID verified from the assertion.
       run_attempt:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The GitHub workflow run attempt number.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The GitHub workflow run attempt number.
       check_run_id:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]{0,19}$",
-          description: The GitHub check run ID verified from the assertion.,
-        }
+        type: string
+        pattern: "^[1-9][0-9]{0,19}$"
+        description: The GitHub check run ID verified from the assertion.
     title: Workload Git Hub Execution

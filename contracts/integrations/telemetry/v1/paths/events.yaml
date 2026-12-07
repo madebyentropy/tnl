@@ -5,13 +5,19 @@ post:
     required: true
     content:
       application/json:
-        schema: { $ref: ../openapi.yaml#/components/schemas/Batch }
+        schema:
+          $ref: ../openapi.yaml#/components/schemas/Batch
   responses:
-    "204": { description: "Accepted, including already-received event IDs" }
-    "400": { description: Invalid telemetry batch }
-    "413": { description: Batch exceeds 64 KiB }
-    "429": { description: Retry later }
-    "500": { description: Telemetry could not be saved }
+    "204":
+      description: "Accepted, including already-received event IDs"
+    "400":
+      description: Invalid telemetry batch
+    "413":
+      description: Batch exceeds 64 KiB
+    "429":
+      description: Retry later
+    "500":
+      description: Telemetry could not be saved
   description: Send up to 25 client events in one batch. Reuse event IDs when retrying; already-received events are accepted without recording duplicates.
   tags:
     - events

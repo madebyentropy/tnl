@@ -13,6 +13,7 @@ export type {
 } from "./internal/publisher/publication.js";
 export { TnlError, type TnlErrorCode } from "./errors.js";
 export { response } from "./response.js";
+export type { IngressOptions, IngressMeasurement } from "./internal/ingress.js";
 
 /** extended by `.tnl/generated/project.d.ts` for all runtime paths. */
 export interface TnlProjectConfig {}

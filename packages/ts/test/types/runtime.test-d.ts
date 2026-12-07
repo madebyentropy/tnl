@@ -1,10 +1,19 @@
 import { deployment, connect, tnl, type TnlConnectionRegistry } from "@madebyentropy/tnl/node";
 import { assert, assertType, expectTypeOf, test } from "vitest";
+import type { IngressMeasurement } from "@madebyentropy/tnl";
+import { tnl as browser } from "@madebyentropy/tnl/browser";
+import { tnl as cloudflare } from "@madebyentropy/tnl/cloudflare";
 // @ts-expect-error there is no separate server entrypoint.
 import type * as RemovedServer from "@madebyentropy/tnl/server";
 
 declare const database: TnlConnectionRegistry["postgres"];
 declare const mysql: TnlConnectionRegistry["mysql"];
+
+test("ingress has one result shape in every runtime", () => {
+  expectTypeOf(browser.ingress).toEqualTypeOf(tnl.ingress);
+  expectTypeOf(cloudflare.ingress).toEqualTypeOf(tnl.ingress);
+  expectTypeOf<Awaited<ReturnType<typeof tnl.ingress>>>().toEqualTypeOf<IngressMeasurement>();
+});
 
 test("SQL settings compose with application-owned credentials in real drivers", () => {
   const credentials = { user: "app", database: "app", password: "application-owned" };

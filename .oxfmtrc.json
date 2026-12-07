@@ -2,6 +2,7 @@
   "ignorePatterns": [
     "connect/dist/**",
     "contracts/observability/v1/vocabulary.json",
-    "internal/publisher/toolbar/toolbar.js"
+    "internal/publisher/toolbar/toolbar.js",
+    "internal/publisher/demo/ingress.js"
   ]
 }

@@ -1,5 +1,7 @@
-import { expect, test } from "vitest";
-import { clientRTT } from "../src/edge/path.ts";
+import { expect, test, vi } from "vitest";
+import { clientRTT, ingressObserver, matchingIngressRTT } from "../src/edge/path.ts";
+import { observePath } from "../src/path.ts";
+import type { IngressMeasurement } from "@madebyentropy/tnl";
 
 function request(cf: unknown) {
   return Object.assign(new Request("https://keepalive.test"), { cf });
@@ -46,4 +48,71 @@ test("does not infer a connection estimate from headers or unknown protocols", (
     { httpProtocol: "HTTP/9", clientTcpRtt: 12, clientQuicRtt: 8 },
   ])
     expect(clientRTT(request(cf))).toBeNull();
+});
+
+const measurement = (): IngressMeasurement => ({
+  url: "https://ingress.example.test",
+  region: null,
+  rttMs: 21.25,
+  ingressId: "ingress-east",
+  ingressRunId: `ir_${"a".repeat(22)}`,
+  measuredAt: new Date().toISOString(),
+});
+
+test("attaches only a fresh matching ingress process and run", () => {
+  const sample = measurement();
+  const path = observePath(new Headers(), "", "", "");
+  const matching = { ...path, ingressId: sample.ingressId, ingressRunId: sample.ingressRunId };
+  expect(matchingIngressRTT(matching, sample)).toBe(21.25);
+  expect(matchingIngressRTT(path, sample)).toBeNull();
+  expect(matchingIngressRTT({ ...matching, ingressId: "other" }, sample)).toBeNull();
+  expect(
+    matchingIngressRTT({ ...matching, ingressRunId: `ir_${"b".repeat(22)}` }, sample),
+  ).toBeNull();
+  expect(
+    matchingIngressRTT(matching, {
+      ...sample,
+      measuredAt: new Date(Date.now() - 15_001).toISOString(),
+    }),
+  ).toBeNull();
+  expect(
+    matchingIngressRTT(matching, {
+      ...sample,
+      measuredAt: new Date(Date.now() + 5_001).toISOString(),
+    }),
+  ).toBeNull();
+});
+
+test("shares completed samples but not request-owned probes", async () => {
+  const pending = Promise.withResolvers<IngressMeasurement>();
+  const measure = vi.fn(async () => pending.promise);
+  const observe = ingressObserver(measure);
+  const first = observe(new AbortController().signal);
+  expect(await observe(new AbortController().signal)).toBeUndefined();
+  expect(measure).toHaveBeenCalledTimes(1);
+  const sample = measurement();
+  pending.resolve(sample);
+  expect(await first).toBe(sample);
+  expect(await observe(new AbortController().signal)).toBe(sample);
+  expect(measure).toHaveBeenCalledTimes(1);
+});
+
+test("joins canceled measurement cleanup before finishing its observation", async () => {
+  const pending = Promise.withResolvers<IngressMeasurement>();
+  let signal: AbortSignal | undefined;
+  const observe = ingressObserver(async (options) => {
+    signal = options.signal;
+    return pending.promise;
+  });
+  const controller = new AbortController();
+  let finished = false;
+  const work = observe(controller.signal).finally(() => {
+    finished = true;
+  });
+  controller.abort();
+  expect(signal?.aborted).toBe(true);
+  await Promise.resolve();
+  expect(finished).toBe(false);
+  pending.reject(new Error("closed"));
+  expect(await work).toBeUndefined();
 });

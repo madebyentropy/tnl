@@ -10,11 +10,17 @@ const region = (value: unknown): value is string =>
 const transport = (value: unknown): value is "quic" | "wss" => value === "quic" || value === "wss";
 const rtt = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 60_000;
+const ingressID = (value: unknown): value is string =>
+  typeof value === "string" && /^[A-Za-z0-9_.:-]{1,256}$/.test(value);
+const ingressRunID = (value: unknown): value is string =>
+  typeof value === "string" && /^ir_[A-Za-z0-9]{22}$/.test(value);
 export type PathObservation = {
   schema: 1;
   challenge: string;
   releaseID: string;
   runID: string;
+  ingressId: string | null;
+  ingressRunId: string | null;
   ingressRegion: string | null;
   relayRegion: string | null;
   ingressRelayTransport: "quic" | "wss" | null;
@@ -34,6 +40,8 @@ export function parsePathObservation(value: unknown): PathObservation | undefine
     !runIDSchema.safeParse(p.runID).success ||
     typeof p.releaseID !== "string" ||
     typeof p.runID !== "string" ||
+    !(p.ingressId == null || ingressID(p.ingressId)) ||
+    !(p.ingressRunId == null || ingressRunID(p.ingressRunId)) ||
     !(p.ingressRegion === null || region(p.ingressRegion)) ||
     !(p.relayRegion === null || region(p.relayRegion)) ||
     !(p.ingressRelayTransport === null || transport(p.ingressRelayTransport)) ||
@@ -48,6 +56,8 @@ export function parsePathObservation(value: unknown): PathObservation | undefine
     challenge: p.challenge,
     releaseID: p.releaseID,
     runID: p.runID,
+    ingressId: p.ingressId ?? null,
+    ingressRunId: p.ingressRunId ?? null,
     ingressRegion: p.ingressRegion,
     relayRegion: p.relayRegion,
     ingressRelayTransport: p.ingressRelayTransport,
@@ -112,6 +122,8 @@ export function observePath(
     challenge,
     releaseID,
     runID,
+    ingressId: hasPath ? text("Tnl-Ingress-Id", ingressID) : null,
+    ingressRunId: hasPath ? text("Tnl-Ingress-Run-Id", ingressRunID) : null,
     ingressRegion: hasPath ? text("Tnl-Ingress-Region", region) : null,
     relayRegion: hasPath ? text("Tnl-Relay-Region", region) : null,
     ingressRelayTransport: hasPath ? text("Tnl-Ingress-Relay-Transport", transport) : null,

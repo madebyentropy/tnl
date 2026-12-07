@@ -3,28 +3,31 @@ info:
   title: tnl control API
   version: 1.0.0
   description: |-
-    Manage projects, services, deployments, and preview sharing.
+    Manage projects, services, deployments, and preview sharing. A **service** is saved configuration; a **service run** is one active publication.
 
-    Use the [authority API](https://tnl.dev/docs/api/authority/v1) to sign in and manage identities, teams, and domains. Each operation below explains which credential it accepts.
+    - **Manage a deployment:** [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration), then [create a deployment](#tag/deployments/POST/v1/projects/{project_key}/deployments). See the [worked SDK example](https://tnl.dev/docs/control-api).
+    - **Share a preview:** [list previews](#tag/previews/GET/v1/previews), then [create a share](#tag/shares/POST/v1/previews/{preview_id}/shares).
+    - **Build a publisher:** [create an enrollment](#tag/publisher-identities/POST/v1/publisher-enrollments), [exchange credentials](https://tnl.dev/docs/api/authority/v1#tag/publishers/POST/v1/publisher-enrollments/redeem), then [prepare a service run](#tag/service-runs/POST/v1/services/{service_id}/runs).
+    - **Find measurement origins:** [get server capabilities](#tag/discovery/GET/v1/discovery), then use the advertised ingress or relay origins. Ingress measurement is experimental and must be enabled by the operator.
+
+    For hosted tnl, use `https://control.tnl.dev`. For self-hosted tnl, use your control URL. Start with [device sign-in](https://tnl.dev/docs/api/authority/v1#tag/sign-in/POST/v1/auth/device) to obtain a control-session access token. Publishing and server operations use the credentials named beside each operation.
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://control.example.com
+    description: Example self-hosted control URL; hosted tnl uses https://control.tnl.dev.
 tags:
-  - name: discovery
-    x-displayName: Discovery
-    description: Check server capabilities, readiness, and connection addresses.
   - name: projects
     x-displayName: Projects
     description: Save project configuration and find its services.
-  - name: deployments
-    x-displayName: Deployments
-    description: Manage deployments and the services assigned to them.
   - name: services
     x-displayName: Services
     description: Create and manage saved services.
+  - name: deployments
+    x-displayName: Deployments
+    description: Manage deployments and the services assigned to them.
   - name: previews
     x-displayName: Previews
     description: Manage a project's preview services and team access.
@@ -32,7 +35,7 @@ tags:
     x-displayName: Shares
     description: Give reviewers temporary access to preview services.
   - name: feedback
-    x-displayName: Feedback
+    x-displayName: Feedback authorization
     description: Check who can read or post preview feedback.
   - name: visitor-access
     x-displayName: Visitor access
@@ -44,11 +47,16 @@ tags:
     x-displayName: Connectors
     description: Connect visitor devices to services through relays.
   - name: workloads
-    x-displayName: Workloads
+    x-displayName: Workload service access
     description: Find and connect to services with a workload credential.
   - name: publisher-identities
     x-displayName: Publisher identities
-    description: Enroll publishers and manage their service permissions.
+    description: |-
+      1. [Create an enrollment](#tag/publisher-identities/POST/v1/publisher-enrollments) for a service or namespace.
+      2. Give its `enrollment_key` to the publisher.
+      3. The publisher [redeems the key and requests a token](https://tnl.dev/docs/api/authority/v1#tag/publishers/POST/v1/publisher-enrollments/redeem).
+
+      Keep the publisher's private signing key on the publisher. Manage its permissions here.
   - name: deployment-runtime
     x-displayName: Deployment publishers
     description: Assign deployment services to running publishers.
@@ -57,7 +65,10 @@ tags:
     description: Start, renew, and stop publisher processes.
   - name: service-runs
     x-displayName: Service runs
-    description: Start and maintain active publications of saved services.
+    description: |-
+      [Prepare](#tag/service-runs/POST/v1/services/{service_id}/runs) → [start](#tag/service-runs/POST/v1/services/{service_id}/runs/{service_run_id}/start) → [renew](#tag/service-runs/POST/v1/services/{service_id}/runs/{service_run_id}/renew) → [close](#tag/service-runs/DELETE/v1/services/{service_id}/runs/{service_run_id}).
+
+      Preparation returns the service run ID and number. Starting the run returns its token and relay assignments. Use that token to renew or close the run.
   - name: certificates
     x-displayName: Certificates
     description: Request and install certificates for service runs.
@@ -67,6 +78,9 @@ tags:
   - name: observations
     x-displayName: Observations
     description: Report connection results and service activity.
+  - name: discovery
+    x-displayName: Discovery
+    description: Check server capabilities, readiness, and connection addresses.
   - name: administration
     x-displayName: Administration
     description: Inspect server processes and control maintenance.
@@ -76,19 +90,73 @@ tags:
   - name: guest-demos
     x-displayName: Guest demos
     description: Start a limited guest demo without an account.
+x-tagGroups:
+  - name: Projects and services
+    tags:
+      - projects
+      - services
+      - deployments
+  - name: Preview sharing
+    tags:
+      - previews
+      - shares
+      - feedback
+  - name: Visitor access
+    tags:
+      - visitor-access
+      - browser-access
+      - connectors
+      - workloads
+  - name: Publishing
+    tags:
+      - publisher-identities
+      - publisher-runtime
+      - deployment-runtime
+      - service-runs
+      - certificates
+      - visitor-policy
+      - observations
+  - name: Server operations
+    tags:
+      - discovery
+      - administration
+      - service-audit
+      - guest-demos
 paths:
+  /v1/projects/resolve-source:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1resolve-source"
+  /v1/projects/{project_key}/configuration:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1configuration"
+  /v1/projects:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects"
+  /v1/projects/{project_key}/status:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1status"
+  /v1/projects/{project_key}/public-metadata:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1public-metadata"
+  /v1/projects/{project_key}/local-services/{service}:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1local-services~1{service}"
+  /v1/projects/{project_key}/retire:
+    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1retire"
+  /v1/services:
+    $ref: "./paths/services.yaml#/paths/~1v1~1services"
+  /v1/projects/{project_key}/deployments:
+    $ref: "./paths/deployments.yaml#/paths/~1v1~1projects~1{project_key}~1deployments"
+  /v1/projects/{project_key}/deployments/{deployment}:
+    $ref: "./paths/deployments.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}"
+  /v1/services/{service_id}/runs:
+    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs"
+  /v1/services/{service_id}/runs/{service_run_id}/start:
+    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1start"
+  /v1/services/{service_id}/runs/{service_run_id}/renew:
+    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1renew"
+  /v1/publisher/watch:
+    $ref: "./paths/service-runs.yaml#/paths/~1v1~1publisher~1watch"
+  /v1/services/{service_id}/runs/{service_run_id}:
+    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}"
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication:
     $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1publication"
   /v1/projects/{project_key}/deployments/{deployment}/services:
     $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services"
-  /v1/projects/{project_key}/retire:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1retire"
-  /v1/projects/{project_key}/status:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1status"
-  /v1/projects/resolve-source:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1resolve-source"
-  /v1/projects:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects"
   /v1/projects/{project_key}/deployment-credentials:
     $ref: "./paths/deployment-credentials.yaml#/paths/~1v1~1projects~1{project_key}~1deployment-credentials"
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select:
@@ -99,12 +167,6 @@ paths:
     $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers"
   /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}:
     $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers~1{publisher}"
-  /v1/projects/{project_key}/deployments:
-    $ref: "./paths/deployments.yaml#/paths/~1v1~1projects~1{project_key}~1deployments"
-  /v1/publisher/watch:
-    $ref: "./paths/service-runs.yaml#/paths/~1v1~1publisher~1watch"
-  /v1/projects/{project_key}/deployments/{deployment}:
-    $ref: "./paths/deployments.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1connector-peer-pairs"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery:
@@ -135,8 +197,6 @@ paths:
     $ref: "./paths/browser-access.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1browser~1session"
   /v1/projects/{project_key}/services/{service}:
     $ref: "./paths/services.yaml#/paths/~1v1~1projects~1{project_key}~1services~1{service}"
-  /v1/services/{service_id}/runs/{service_run_id}/start:
-    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1start"
   /v1/services/{service_id}/client-certificates:
     $ref: "./paths/connectors.yaml#/paths/~1v1~1services~1{service_id}~1client-certificates"
   /v1/services/{service_id}/runs/{service_run_id}/authorize-client-certificate:
@@ -153,12 +213,6 @@ paths:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1namespace~1rename"
   /v1/projects/{project_key}/deployments/{deployment}/rename:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1rename"
-  /v1/projects/{project_key}/public-metadata:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1public-metadata"
-  /v1/projects/{project_key}/local-services/{service}:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1local-services~1{service}"
-  /v1/projects/{project_key}/configuration:
-    $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1{project_key}~1configuration"
   /v1/publisher/deployments/enroll:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1enroll"
   /v1/publisher/deployments/verify:
@@ -187,8 +241,6 @@ paths:
     $ref: "./paths/connectors.yaml#/paths/~1v1~1visitor-devices"
   /v1/visitor-devices/{device_id}:
     $ref: "./paths/connectors.yaml#/paths/~1v1~1visitor-devices~1{device_id}"
-  /v1/services:
-    $ref: "./paths/services.yaml#/paths/~1v1~1services"
   /v1/service-addresses/{hostname}:
     $ref: "./paths/services.yaml#/paths/~1v1~1service-addresses~1{hostname}"
   /v1/services/{service_id}:
@@ -221,12 +273,6 @@ paths:
     $ref: "./paths/connectors.yaml#/paths/~1v1~1services~1{service_id}~1connector-peer-pairs~1{pair_id}~1rebind"
   /v1/services/{service_id}/connector-peer-pairs/{pair_id}/retire:
     $ref: "./paths/connectors.yaml#/paths/~1v1~1services~1{service_id}~1connector-peer-pairs~1{pair_id}~1retire"
-  /v1/services/{service_id}/runs:
-    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs"
-  /v1/services/{service_id}/runs/{service_run_id}:
-    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}"
-  /v1/services/{service_id}/runs/{service_run_id}/renew:
-    $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1renew"
   /v1/guest-demo/publisher:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1guest-demo~1publisher"
   /v1/browser/callback:
@@ -301,7 +347,7 @@ components:
       type: apiKey
       in: header
       name: X-Tnl-Actor-Token
-      description: A fresh issuer ID token bound by `ServiceActorNonce` to the exact HTTP method, escaped path, raw query, and body bytes. Each assertion and issuer `jti` is consumed once. This is separate from a control session.
+      description: A fresh issuer ID token bound to the exact HTTP method, escaped path, raw query, and body bytes. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services). Each assertion and issuer `jti` is consumed once. This is separate from a control session.
     workloadAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/workloadAuth"
       description: Use the workload session's visitor credential. It is separate from a person's control session.

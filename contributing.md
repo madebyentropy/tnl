@@ -168,6 +168,14 @@ list the full pipeline. `pkg/protocol/tunnelv1` is handwritten.
 Go embeds `internal/client/project/loader.ts` directly, so edits to the loader
 do not need generation.
 
+After editing HTTP contracts, run `mise exec -- task openapi:lint`. Redocly checks
+all eight APIs against their declared OpenAPI version, validates references, path
+parameters, security requirements, and schema consistency, and checks examples
+(including formats) and reference links. Rules live in `contracts/redocly.yaml`.
+The check assembles source fragments in memory and resolves references offline.
+CI runs this before checking generated files. Use `task generate:test` for
+generation-tooling tests.
+
 Add numbered SQL migrations and test supported upgrades with existing data.
 Rewriting an initial migration and its pinned hash requires an explicitly
 approved schema reset under [AGENTS.md](AGENTS.md#stability).

@@ -77,6 +77,11 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
     description: A deployment name and targets for existing project service declarations.
     title: Create Deployment Request
+    examples:
+      - name: staging
+        targets:
+          web:
+            address: http://web.internal:3000
   UpdateDeploymentRequest:
     type: object
     additionalProperties: false
@@ -87,6 +92,10 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
     description: Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
     title: Update Deployment Request
+    examples:
+      - targets:
+          web:
+            address: http://web.internal:3001
   DeploymentService:
     type: object
     additionalProperties: false
@@ -149,6 +158,20 @@ schemas:
         description: The services included in this request or response.
     description: A saved deployment with its target settings and service bindings.
     title: Deployment
+    examples:
+      - id: deployment-staging
+        team_id: team-acme
+        project_key: example-app
+        name: staging
+        revision: 1
+        targets:
+          web:
+            address: http://web.internal:3000
+        services:
+          web:
+            id: svc_0123456789ABCDEFGHIJKL
+            protocol: http
+            trust_revision: 1
   DeploymentPage:
     type: object
     additionalProperties: false

@@ -19,6 +19,12 @@ vars:
     contracts/observability/v1/vocabulary.json
 
 tasks:
+  openapi:lint:
+    desc: Validate and lint all HTTP contracts, examples, and reference links
+    cmds:
+      - node scripts/generate/api-lint.ts
+      - pnpm exec vitest run scripts/generate/api-documentation.test.ts
+
   generate:
     desc: Regenerate all committed artifacts
     cmds:

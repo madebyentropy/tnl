@@ -11,6 +11,18 @@ paths:
           application/json:
             schema:
               $ref: "../openapi.yaml#/components/schemas/DomainTransferRequest"
+            examples:
+              offer:
+                summary: Source owner offers the domain
+                value:
+                  domain: preview.example.com
+                  destination_team_id: team-design
+              accept:
+                summary: Destination owner accepts the offer
+                value:
+                  domain: preview.example.com
+                  destination_team_id: team-design
+                  accept: true
       responses:
         "200":
           description: Transfer outcome
@@ -18,9 +30,43 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/DomainTransfer"
+              examples:
+                offered:
+                  summary: Waiting for the destination owner
+                  value:
+                    state: offered
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                    expires_at: "2026-12-14T12:00:00Z"
+                transferred:
+                  summary: Transfer completed
+                  value:
+                    state: transferred
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                blocked:
+                  summary: Source team must clear a service first
+                  value:
+                    state: blocked
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                    blockers:
+                      - "service: web.preview.example.com"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
-      description: Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+      description: |-
+        Transfer a verified custom domain between teams.
+
+        1. A source-team owner sends the **offer** request.
+        2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+        3. The transfer is complete only when `state` is `transferred`.
+
+        If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+
+        HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
       tags:
         - domains
   /v1/teams/{team_id}/domains:

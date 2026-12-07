@@ -2,7 +2,10 @@ paths:
   /v1/prepare:
     post:
       operationId: prepare
-      description: Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+      description: |-
+        Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+
+        Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
       requestBody:
         required: true
         content:
@@ -24,7 +27,10 @@ paths:
   /v1/register:
     post:
       operationId: register
-      description: Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+      description: |-
+        Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+
+        A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:

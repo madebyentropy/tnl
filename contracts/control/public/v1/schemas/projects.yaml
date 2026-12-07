@@ -763,7 +763,6 @@ schemas:
         description: Maximum number of HTTP requests in progress at once.
       rate:
         $ref: "../openapi.yaml#/components/schemas/ProjectApplicationRate"
-        description: The allowed HTTP request rate and burst.
     description: Limits for the number, concurrency, and rate of HTTP requests.
     title: Project HTTP Application Limits
   ProjectApplicationRate:

@@ -3,16 +3,37 @@ info:
   title: tnl authority API
   version: 1.0.0
   description: |-
-    Sign in, manage teams and domains, and issue credentials for publishers and workloads.
+    Sign in and manage teams, members, and domains.
 
-    Use the [control API](https://tnl.dev/docs/api/control/v1) to manage services, deployments, and preview sharing.
+    1. [Start device sign-in](#tag/sign-in/POST/v1/auth/device) and open the returned `approval_url`.
+    2. [Poll with the device credential](#tag/sign-in/POST/v1/auth/device/poll). After approval, use `session.access_token`.
+    3. [List your teams](#tag/teams/GET/v1/teams) or [manage a deployment through control](https://tnl.dev/docs/control-api).
+
+    For hosted tnl, use `https://control.tnl.dev`. For self-hosted tnl with the built-in authority, use your control URL. A separately hosted authority uses its configured URL.
+
+    Publishers use [enrollment and signed assertions](#tag/publishers). CI workloads use [workload sessions](#tag/workloads). Website integration operations require the configured website credential and user assertions.
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://control.example
+    description: Example authority URL; hosted tnl uses https://control.tnl.dev.
 paths:
+  /v1/auth/device:
+    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device"
+  /v1/auth/device/poll:
+    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1poll"
+  /v1/identity:
+    $ref: "./paths/login.yaml#/paths/~1v1~1identity"
+  /v1/auth/refresh:
+    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1refresh"
+  /v1/auth/logout:
+    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1logout"
+  /v1/teams:
+    $ref: "./paths/teams.yaml#/paths/~1v1~1teams"
+  /v1/teams/{team_id}:
+    $ref: "./paths/teams.yaml#/paths/~1v1~1teams~1{team_id}"
   /v1/service/teams/{team_id}/services:
     $ref: "./paths/service.yaml#/paths/~1v1~1service~1teams~1{team_id}~1services"
   /v1/service/services/{service_id}:
@@ -85,26 +106,12 @@ paths:
     $ref: "./paths/invites.yaml#/paths/~1v1~1service~1invitations~1preview"
   /v1/service/invitations/accept:
     $ref: "./paths/invites.yaml#/paths/~1v1~1service~1invitations~1accept"
-  /v1/auth/device:
-    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device"
-  /v1/auth/device/poll:
-    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1poll"
   /v1/auth/device/approve:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1approve"
   /v1/auth/device/callback:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1callback"
-  /v1/auth/refresh:
-    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1refresh"
   /v1/auth/device/cancel:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1cancel"
-  /v1/auth/logout:
-    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1logout"
-  /v1/identity:
-    $ref: "./paths/login.yaml#/paths/~1v1~1identity"
-  /v1/teams:
-    $ref: "./paths/teams.yaml#/paths/~1v1~1teams"
-  /v1/teams/{team_id}:
-    $ref: "./paths/teams.yaml#/paths/~1v1~1teams~1{team_id}"
   /v1/teams/{team_id}/memberships:
     $ref: "./paths/memberships.yaml#/paths/~1v1~1teams~1{team_id}~1memberships"
   /v1/teams/{team_id}/memberships/{membership_id}:
@@ -343,13 +350,44 @@ tags:
     description: Connect a company identity provider and manage access.
   - name: website-services
     x-displayName: Website services
-    description: Manage service access on behalf of a signed-in website user.
+    description: |-
+      Manage service access on behalf of a signed-in website user. Send the website credential and an `X-Tnl-Actor-Token` issuer ID token.
+
+      Bind the token to the exact request with this nonce:
+
+      ```text
+      base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+        + escaped_path_and_raw_query + "\n"
+        + base64url(SHA256(exact_body_bytes))))
+      ```
+
+      Use unpadded base64url, an uppercase method, and an empty body for GET and DELETE. The token needs a fresh `jti` and a lifetime of at most five minutes. Each assertion is accepted once.
   - name: website-identity
     x-displayName: Website identity
     description: Read a website user's identity and accept team invitations.
   - name: publishers
-    x-displayName: Publishers
-    description: Enroll publishers and issue their credentials.
+    x-displayName: Publisher credentials
+    description: |-
+      [Create an enrollment in control](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) → [redeem its key](#tag/publishers/POST/v1/publisher-enrollments/redeem) → [get a publisher token](#tag/publishers/POST/v1/publisher-token).
+
+      Redemption returns `client_id`, `key_id`, and a grant. Sign the token request with the matching private key. Send the resulting access token to control's publishing operations.
   - name: workloads
-    x-displayName: Workloads
+    x-displayName: Workload sessions
     description: Exchange workload identity proofs for service access.
+x-tagGroups:
+  - name: Sign-in and teams
+    tags:
+      - sign-in
+      - teams
+      - memberships
+      - invitations
+      - domains
+  - name: Publisher and workload credentials
+    tags:
+      - publishers
+      - workloads
+  - name: Website integration
+    tags:
+      - website-identity
+      - website-services
+      - company-access

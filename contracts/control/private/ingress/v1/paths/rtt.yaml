@@ -2,8 +2,20 @@ paths:
   /internal/v1/ingresses/{ingress_id}/rtt-certificate:
     get:
       operationId: getIngressRTTCertificate
-      summary: Read an ingress measurement certificate
-      description: Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+      summary: Get an ingress measurement certificate
+      description: |-
+        Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+
+        For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+
+        ```http
+        GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+        Authorization: Bearer <ingress-process-credential>
+        ```
+
+        Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+
+        A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
       tags:
         - certificates
       parameters:
@@ -13,7 +25,8 @@ paths:
         - name: origin
           in: query
           required: true
-          description: Exact HTTPS measurement origin advertised by control.
+          description: The configured HTTPS measurement origin assigned to this process's ingress pool. Copy it exactly, including any explicit port.
+          example: https://ingress.example.com
           schema:
             type: string
             format: uri
@@ -27,9 +40,28 @@ paths:
               schema:
                 type: string
                 const: no-store
+              example: no-store
           content:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/IngressRTTCertificate"
+              example:
+                origin: https://ingress.example.com
+                ingress_pool_id: ingress-west
+                hostname: ingress.example.com
+                certificate_pem: "-----BEGIN CERTIFICATE-----\nEXAMPLE\n-----END CERTIFICATE-----"
+                private_key_pem: "-----BEGIN PRIVATE KEY-----\nEXAMPLE\n-----END PRIVATE KEY-----"
+                not_after: "2027-03-07T12:00:00Z"
         default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
+          description: Request failed. A missing certificate or an origin unavailable to the supplied lease returns 404.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Problem"
+              example:
+                type: https://tnl.dev/p/not-found
+                title: Not Found
+                status: 404
+                code: not_found
+                detail: ingress certificate is not available for this lease
+                request_id: request-example

@@ -32,6 +32,57 @@ test.each([320, 390, 480, 481, 768, 1440])(
       });
       await page.goto("http://demo.test/");
       await expect.poll(() => page.locator("#publisher-label").textContent()).toBe("aws:us-west-1");
+      expect(await page.locator("#browser-ingress").textContent()).toBe("https · RTT -- ms");
+      expect(
+        await page.locator("#network-diagram [title], #network-diagram [role=tooltip]").count(),
+      ).toBe(0);
+      expect(await page.locator("#network-diagram").textContent()).not.toContain("ping over HTTPS");
+      const hopStyles = await page.evaluate(() =>
+        ["browser-ingress", "ingress-relay", "relay-publisher"].map((id) => {
+          const node = document.getElementById(id);
+          if (!node) throw new Error("hop label is missing");
+          const style = getComputedStyle(node);
+          return [style.color, style.fontSize, style.lineHeight];
+        }),
+      );
+      expect(hopStyles[0]).toEqual(hopStyles[1]);
+      expect(hopStyles[1]).toEqual(hopStyles[2]);
+      const connectors = await page.locator("#network-diagram > pre").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const first = node.firstChild;
+          const last = node.lastChild;
+          if (!(first instanceof Text) || !(last instanceof Text))
+            throw new Error("connector markers are missing");
+          const left = (text: Text, index: number) => {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + 1);
+            return range.getBoundingClientRect().left;
+          };
+          const style = getComputedStyle(node);
+          return {
+            pipe: left(first, first.data.indexOf("|")),
+            arrow: left(last, last.data.lastIndexOf("v")),
+            fontSize: style.fontSize,
+            color: style.color,
+          };
+        }),
+      );
+      expect(connectors).toHaveLength(4);
+      const markers = connectors.flatMap(({ pipe, arrow }) => [pipe, arrow]);
+      expect(Math.max(...markers) - Math.min(...markers)).toBeLessThan(0.5);
+      expect(new Set(connectors.map(({ fontSize, color }) => `${fontSize}/${color}`)).size).toBe(1);
+      const nodeLefts = await page.evaluate(() => {
+        const browser = document.getElementById("browser-label");
+        const url = document.getElementById("public-url");
+        const ingress = document.getElementById("ingress-region")?.parentElement;
+        const relay = document.getElementById("relay-region")?.parentElement;
+        return [browser, url, ingress, relay].map((node) => {
+          if (!node) throw new Error("path node is missing");
+          return node.getBoundingClientRect().left;
+        });
+      });
+      expect(Math.max(...nodeLefts) - Math.min(...nodeLefts)).toBeLessThan(0.5);
       const expectFilled = async () => {
         const bounds = await page.locator(".computer").evaluate((publisher) => {
           const diagram = publisher.parentElement;
@@ -213,8 +264,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
                   connection_slot: count,
                   publisher_connection_id: "pc-" + count,
                   visitor_connection_id: "vc-" + count,
-                  publisher_transport: "wss",
-                  ingress_relay_transport: "quic",
+                  publisher_transport: count === 0 ? "wss" : "quic",
+                  ingress_relay_transport: count === 0 ? "quic" : "wss",
                   publisher_rtt_ms: 12.3,
                 },
               }),
@@ -227,6 +278,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await expect.poll(() => path.textContent()).toContain("relay (aws:us-west-1)");
     expect(await path.textContent()).toContain("ingress (aws:us-east-1)");
     expect(await path.textContent()).toContain("publisher (chase-mac.local)");
+    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 0");
+    expect(await path.textContent()).toContain("quic · RTT -- ms");
     expect(await path.textContent()).not.toContain("<->");
     expect(await path.textContent()).not.toContain("publisher computer");
     expect(await path.textContent()).not.toContain("tnl -> local demo");
@@ -244,8 +297,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await page.getByRole("button", { name: "ping", exact: true }).click();
     await expect.poll(() => page.locator("#relay-region").textContent()).toBe("aws:us-east-1");
     expect(await path.textContent()).toContain("relay (aws:us-east-1)");
-    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 1");
-    expect(await path.textContent()).toContain("quic · RTT -- ms");
+    expect(await path.textContent()).toContain("quic · RTT 12.3 ms · slot 1");
+    expect(await path.textContent()).toContain("wss · RTT -- ms");
     await page.getByRole("button", { name: "ping", exact: true }).click();
     await expect
       .poll(() => page.locator("#relay-publisher").textContent())

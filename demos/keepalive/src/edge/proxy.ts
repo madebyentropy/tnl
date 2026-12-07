@@ -11,6 +11,7 @@ import {
   observePath,
 } from "../path.ts";
 import { pagePathTiming } from "../path-display.ts";
+import { clientRTT } from "./path.ts";
 
 export function siteHeaders(type = "application/octet-stream") {
   return {
@@ -451,6 +452,7 @@ export function createProxy(release: Release, fetchHost = fetch) {
                   reportedRun.success && reportedRun.data === selected?.runID
                     ? selected?.name
                     : undefined,
+                  { clientRTTMs: clientRTT(request) },
                 ),
               );
             }

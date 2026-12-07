@@ -146,7 +146,7 @@ for (const gate of gates) {
     });
 
     for (const dependency of gate.needs) {
-      test.each(["failure", "cancelled", "skipped"])(
+      test.each(["failure", "cancelled", "skipped", "timed_out"])(
         `${dependency} result %s cannot turn the gate green`,
         (result) => {
           const checked = check({ dependency, result }, gate.id === "load");

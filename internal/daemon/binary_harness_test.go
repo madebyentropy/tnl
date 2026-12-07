@@ -19,6 +19,7 @@ import (
 	"time"
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
+	"github.com/madebyentropy/tnl/internal/testutil"
 )
 
 type synchronizedBuffer struct {
@@ -322,6 +323,9 @@ func integrationRepositoryRoot(t *testing.T) string {
 
 func buildIntegrationBinary(t *testing.T, directory, output, commandPackage string) {
 	t.Helper()
+	if testutil.CopyPrebuiltBinary(t, output, commandPackage) {
+		return
+	}
 	runBoundedIntegrationCommand(t, 2*time.Minute, directory, os.Environ(), "go", "build", "-p=2", "-o", output, commandPackage)
 }
 

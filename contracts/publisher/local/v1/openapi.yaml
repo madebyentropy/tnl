@@ -3,9 +3,15 @@ info:
   title: tnl local publisher API
   version: 1.0.0
   description: |-
-    Register local applications with the publisher and track their service runs. SDKs and the CLI use this private API.
+    SDKs and the CLI use this private API to register local apps and track their service runs.
 
-    Requests require a capability token: a credential limited to an owner, app, or invocation. Use the endpoint address supplied by the publisher.
+    - **App integration:** [prepare](#tag/applications/POST/v1/prepare) → bind your listener → [register](#tag/applications/POST/v1/register) → [renew](#tag/applications/POST/v1/renew) → [unregister](#tag/applications/POST/v1/unregister).
+    - **Configured CLI service:** use the owner capability to [acquire a lease](#tag/publications/POST/v1/leases) → [renew](#tag/applications/POST/v1/renew) → [unregister](#tag/applications/POST/v1/unregister). Acquiring the lease starts publication.
+    - **CLI HTTP invocation:** [issue an invocation capability](#tag/discovery/POST/v1/capabilities) → [register the publication](#tag/publications/POST/v1/publications/register) with the matching `invocation_id` → renew → unregister.
+
+    Poll [publication status](#tag/observations/GET/v1/status) for the service's `ready` flag and current `public_url`. Only the owner capability can run [fresh readiness checks](#tag/observations/POST/v1/check).
+
+    Use the endpoint and capability token supplied by the publisher. The token is limited to an owner, app, or invocation.
 security:
   - capability: []
 paths:
@@ -98,5 +104,5 @@ tags:
     x-displayName: Publications
     description: Publish a service for a CLI invocation.
   - name: observations
-    x-displayName: Observations
+    x-displayName: Status and readiness
     description: Read status, follow events, and check readiness.

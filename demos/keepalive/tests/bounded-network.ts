@@ -41,7 +41,7 @@ type NetworkOptions = {
 // reserve complete responses before starting work, including concurrent page,
 // dedicated-worker and independent probe requests. failed reservations are not
 // retried. this instrumented HTTP/1 fetch hop is not a native Chrome HTTP/2 test.
-export class BoundedNetwork {
+class GuardedNetwork {
   readonly lifetime = new AbortController();
   private readonly timer: ReturnType<typeof setTimeout>;
   private reserved = 0;
@@ -52,15 +52,15 @@ export class BoundedNetwork {
   private readonly options: NetworkOptions;
   private readonly pending = new Set<Promise<Response>>();
 
-  constructor(options: NetworkOptions) {
+  constructor(options: NetworkOptions, maximum: { bytes: number; milliseconds: number }) {
     this.options = options;
     if (
       !Number.isSafeInteger(options.bytes) ||
       options.bytes < 1 ||
-      options.bytes > 128 * 1024 * 1024 ||
+      options.bytes > maximum.bytes ||
       !Number.isSafeInteger(options.milliseconds) ||
       options.milliseconds < 1 ||
-      options.milliseconds > 600_000
+      options.milliseconds > maximum.milliseconds
     )
       throw new SmokeError("smoke.invalid_limits");
     this.timer = setTimeout(
@@ -201,5 +201,20 @@ export class BoundedNetwork {
 
   async join() {
     await Promise.allSettled(this.pending);
+  }
+}
+
+export class BoundedNetwork extends GuardedNetwork {
+  constructor(options: NetworkOptions) {
+    super(options, { bytes: 128 * 1024 * 1024, milliseconds: 600_000 });
+  }
+}
+
+// the publisher campaign has a separate aggregate budget. callers must still
+// pin the release, account for owned identities, and verify teardown. this does
+// not raise the restart smoke's limits or count multiplexed WSS wire overhead.
+export class PublisherLoadNetwork extends GuardedNetwork {
+  constructor(options: NetworkOptions) {
+    super(options, { bytes: 16 * 1024 ** 3, milliseconds: 20 * 60_000 });
   }
 }

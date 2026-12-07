@@ -46,7 +46,7 @@ schemas:
         x-go-type-skip-optional-pointer: true
         description: Whether the caller has disabled telemetry for this publication.
     description: The app process and service for which to prepare a registration.
-    title: Prepare
+    title: App preparation request
     example:
       version: 1
       directory: /workspace/app
@@ -87,4 +87,11 @@ schemas:
         additionalProperties: true
         description: Public project metadata prepared for the app integration.
     description: The registration ID and public address assigned to an app.
-    title: Assignment
+    title: App preparation result
+    example:
+      version: 1
+      registration_id: registration-web
+      service: web
+      hostname: web.alex.example.com
+      public_url: https://web.alex.example.com
+      project: {}

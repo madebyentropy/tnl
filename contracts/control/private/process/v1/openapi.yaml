@@ -6,12 +6,17 @@ info:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
   description: |-
-    Exchange an enrollment key for an ingress or relay process credential.
+    Ingress and relay processes use this API to exchange an enrollment key for a process credential.
 
-    After enrollment, use that credential to register the process through the ingress or relay API. Enrollment alone does not make the process ready to serve traffic.
+    1. [Enroll the process](#tag/enrollment/POST/internal/v1/processes/enroll). Choose the ingress or relay request example.
+    2. For ingress, bind the `service_port_ranges` returned by control.
+    3. Use the returned `credential` to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register), then renew its lease.
+
+    Send requests to the process's configured internal control URL. The server URL below is a placeholder. Enrollment alone does not authorize serving traffic.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://process-control.internal
+    description: Replace with the process's configured internal control URL.
 security:
   - enrollmentAuth: []
 paths:

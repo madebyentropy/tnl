@@ -1,7 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { distribution } from "./measure.ts";
+import { networkFailure } from "./connection-diagnostics.ts";
 
-export type ArrivalResult = { ok: boolean; reason: string };
+export type ArrivalResult = {
+  ok: boolean;
+  reason: string;
+  causes?: ReturnType<typeof networkFailure>;
+  request?: { target: string; runID: string; stage: string; status?: number };
+};
 export type ArrivalEvent =
   | { slot: number; outcome: "skipped"; reason: "late" | "capacity" | "canceled"; lateMs: number }
   | { slot: number; outcome: "completed"; result: ArrivalResult; ms: number; lateMs: number };
@@ -114,7 +120,8 @@ export async function runArrivals({
         .then(() => issue(slot, signal))
         .catch((error: unknown): ArrivalResult => ({
           ok: false,
-          reason: error instanceof Error ? error.name : "unknown",
+          reason: networkFailure(error)[0]?.name ?? "unknown",
+          causes: networkFailure(error),
         }))
         .then((result) => {
           const ms = clock() - started;

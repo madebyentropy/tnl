@@ -42,6 +42,7 @@ tasks:
   lint:
     desc: Run static analysis
     cmds:
+      - task: openapi:lint
       - task: go:lint
       - task: go:vulncheck
       - task: js:lint

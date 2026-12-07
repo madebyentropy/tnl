@@ -291,7 +291,10 @@ func TestConnectorPeerServingOwnsFixedCarriersAndRetainedInnerSession(t *testing
 		t.Fatal(err)
 	}
 	defer inner.Close()
-	connectorControl(t, ctx, inner, p)
+	control := connectorControl(t, ctx, inner, p)
+	// join the control reader before closing its inner session. the helper's
+	// cleanup still checks every retained operation and cleanup error.
+	defer control.Close()
 	stream, err := inner.OpenStream(ctx)
 	if err != nil {
 		t.Fatal(err)

@@ -102,6 +102,8 @@ export const listDeployments = <ThrowOnError extends boolean = false>(
  * Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
  *
  * The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+ *
+ * First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
  */
 export const createDeployment = <ThrowOnError extends boolean = false>(
   options: Options<CreateDeploymentData, ThrowOnError>,
@@ -155,7 +157,9 @@ export const deleteDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Get a deployment
  *
- * Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+ * Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+ *
+ * Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
  */
 export const getDeployment = <ThrowOnError extends boolean = false>(
   options: Options<GetDeploymentData, ThrowOnError>,
@@ -183,6 +187,19 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
  * Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
  *
  * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+ *
+ * If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+ *
+ * ```http
+ * If-Match: "7"
+ * Content-Type: application/json
+ * ```
+ *
+ * ```json
+ * {"targets":{"web":{"address":"http://web.internal:3001"}}}
+ * ```
+ *
+ * Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
  */
 export const updateDeployment = <ThrowOnError extends boolean = false>(
   options: Options<UpdateDeploymentData, ThrowOnError>,

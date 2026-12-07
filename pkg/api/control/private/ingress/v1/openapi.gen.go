@@ -158,6 +158,27 @@ type IngressLeaseIdentity struct {
 	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
+// IngressRTTCertificate Private material restricted to one configured ingress measurement origin.
+type IngressRTTCertificate struct {
+	// CertificatePem PEM-encoded leaf certificate and issuer chain.
+	CertificatePem string `json:"certificate_pem"`
+
+	// Hostname The only DNS name authorized by this certificate.
+	Hostname string `json:"hostname"`
+
+	// IngressPoolId The ingress pool authorized to serve this origin.
+	IngressPoolId Identifier `json:"ingress_pool_id"`
+
+	// NotAfter Certificate expiration time in UTC.
+	NotAfter time.Time `json:"not_after"`
+
+	// Origin Exact configured HTTPS measurement origin.
+	Origin string `json:"origin"`
+
+	// PrivateKeyPem PEM-encoded private key. Never log or persist it on ingress.
+	PrivateKeyPem string `json:"private_key_pem"`
+}
+
 // IngressRegistration An enrolled ingress process's identity, listeners, and capacity.
 //
 // Examples: {"connection_capacity":10000,"https":true,"ingress_id":"ingress-1","ingress_pool_id":"public-us-west-2","ingress_run_id":"ingress-1-start-7","protocol_version":1,"region":"aws:us-west-2","service_port_ranges":[{"first":20000,"last":20099}]}
@@ -547,6 +568,18 @@ type IngressLeaseRevision = int64
 // IngressRunID An opaque identifier or address in the format required by the field.
 type IngressRunID = Identifier
 
+// GetIngressRTTCertificateParams defines parameters for GetIngressRTTCertificate.
+type GetIngressRTTCertificateParams struct {
+	// IngressRunId The unique ID for this start of the ingress process.
+	IngressRunId IngressRunID `form:"ingress_run_id" json:"ingress_run_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision IngressLeaseRevision `form:"ingress_lease_revision" json:"ingress_lease_revision"`
+
+	// Origin Exact HTTPS measurement origin advertised by control.
+	Origin string `form:"origin" json:"origin"`
+}
+
 // ReportIngressServiceObservationsJSONBody defines parameters for ReportIngressServiceObservations.
 type ReportIngressServiceObservationsJSONBody struct {
 	// Events Up to 256 connection observations to record.
@@ -823,6 +856,13 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngress(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetIngressRTTCertificate Read an ingress measurement certificate
+	//
+	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	//
+	// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
+	GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReportIngressServiceObservationsWithBody Report ingress connection results
 	//
@@ -1194,6 +1234,23 @@ func (c *Client) RenewIngressWithBody(ctx context.Context, ingressId IngressID, 
 // Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 func (c *Client) RenewIngress(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewIngressRequest(c.Server, ingressId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetIngressRTTCertificate Read an ingress measurement certificate
+//
+// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+//
+// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
+func (c *Client) GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetIngressRTTCertificateRequest(c.Server, ingressId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1721,6 +1778,79 @@ func NewRenewIngressRequestWithBody(server string, ingressId IngressID, contentT
 	return req, nil
 }
 
+// NewGetIngressRTTCertificateRequest constructs an http.Request for the GetIngressRTTCertificate method
+func NewGetIngressRTTCertificateRequest(server string, ingressId IngressID, params *GetIngressRTTCertificateParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ingress_id", ingressId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/internal/v1/ingresses/%s/rtt-certificate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ingress_run_id", params.IngressRunId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "ingress_lease_revision", params.IngressLeaseRevision, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "origin", params.Origin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: "uri"}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewReportIngressServiceObservationsRequest calls the generic ReportIngressServiceObservations builder with application/json body
 func NewReportIngressServiceObservationsRequest(server string, ingressId IngressID, params *ReportIngressServiceObservationsParams, body ReportIngressServiceObservationsJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2100,6 +2230,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithResponse(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewIngressResponse, error)
+
+	// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+	//
+	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
+	GetIngressRTTCertificateWithResponse(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*GetIngressRTTCertificateResponse, error)
 
 	// ReportIngressServiceObservationsWithBodyWithResponse Report ingress connection results
 	//
@@ -2574,6 +2713,61 @@ func (r RenewIngressResponse) ContentType() string {
 	return ""
 }
 
+// GetIngressRTTCertificateResponse200Headers the declared response headers of an HTTP 200 response for GetIngressRTTCertificate
+type GetIngressRTTCertificateResponse200Headers struct {
+	CacheControl *string
+}
+
+type GetIngressRTTCertificateResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IngressRTTCertificate
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+	// Headers200 the parsed response headers for an HTTP 200 response
+	Headers200 *GetIngressRTTCertificateResponse200Headers
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetIngressRTTCertificateResponse) GetJSON200() *IngressRTTCertificate {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r GetIngressRTTCertificateResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetIngressRTTCertificateResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetIngressRTTCertificateResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetIngressRTTCertificateResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetIngressRTTCertificateResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ReportIngressServiceObservationsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2977,6 +3171,21 @@ func (c *ClientWithResponses) RenewIngressWithResponse(ctx context.Context, ingr
 	return ParseRenewIngressResponse(rsp)
 }
 
+// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+//
+// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
+func (c *ClientWithResponses) GetIngressRTTCertificateWithResponse(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*GetIngressRTTCertificateResponse, error) {
+	rsp, err := c.GetIngressRTTCertificate(ctx, ingressId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetIngressRTTCertificateResponse(rsp)
+}
+
 // ReportIngressServiceObservationsWithBodyWithResponse Report ingress connection results
 //
 // Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
@@ -3356,6 +3565,52 @@ func ParseRenewIngressResponse(rsp *http.Response) (*RenewIngressResponse, error
 	return response, nil
 }
 
+// ParseGetIngressRTTCertificateResponse parses an HTTP response from a GetIngressRTTCertificateWithResponse call
+func ParseGetIngressRTTCertificateResponse(rsp *http.Response) (*GetIngressRTTCertificateResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetIngressRTTCertificateResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IngressRTTCertificate
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 200:
+		var headers GetIngressRTTCertificateResponse200Headers
+		if values := rsp.Header.Values("Cache-Control"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Cache-Control", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.CacheControl = &value
+		}
+		response.Headers200 = &headers
+	}
+
+	return response, nil
+}
+
 // ParseReportIngressServiceObservationsResponse parses an HTTP response from a ReportIngressServiceObservationsWithResponse call
 func ParseReportIngressServiceObservationsResponse(rsp *http.Response) (*ReportIngressServiceObservationsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -3484,6 +3739,9 @@ type ServerInterface interface {
 	// RenewIngress Renew an ingress lease
 	// (POST /internal/v1/ingresses/{ingress_id}/renew)
 	RenewIngress(w http.ResponseWriter, r *http.Request, ingressId IngressID)
+	// GetIngressRTTCertificate Read an ingress measurement certificate
+	// (GET /internal/v1/ingresses/{ingress_id}/rtt-certificate)
+	GetIngressRTTCertificate(w http.ResponseWriter, r *http.Request, ingressId IngressID, params GetIngressRTTCertificateParams)
 	// ReportIngressServiceObservations Report ingress connection results
 	// (POST /internal/v1/ingresses/{ingress_id}/service-observations)
 	ReportIngressServiceObservations(w http.ResponseWriter, r *http.Request, ingressId IngressID, params ReportIngressServiceObservationsParams)
@@ -3717,6 +3975,74 @@ func (siw *ServerInterfaceWrapper) RenewIngress(w http.ResponseWriter, r *http.R
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenewIngress(w, r, ingressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetIngressRTTCertificate operation middleware
+func (siw *ServerInterfaceWrapper) GetIngressRTTCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ingress_id" -------------
+	var ingressId IngressID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ingress_id", r.PathValue("ingress_id"), &ingressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ingress_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetIngressRTTCertificateParams
+
+	// ------------- Required query parameter "ingress_run_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ingress_run_id", r.URL.Query(), &params.IngressRunId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ingress_run_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ingress_run_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "ingress_lease_revision" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "ingress_lease_revision", r.URL.Query(), &params.IngressLeaseRevision, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "ingress_lease_revision"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ingress_lease_revision", Err: err})
+		}
+		return
+	}
+
+	// ------------- Required query parameter "origin" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "origin", r.URL.Query(), &params.Origin, runtime.BindQueryParameterOptions{Type: "string", Format: "uri"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "origin"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "origin", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetIngressRTTCertificate(w, r, ingressId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3962,6 +4288,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/rtt-certificate", wrapper.GetIngressRTTCertificate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/ingress-pools/{pool_id}/ports", wrapper.GetIngressPoolPorts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/services", wrapper.ReadIngressServices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/public-services/admit", wrapper.AdmitPublicServiceVisitor)

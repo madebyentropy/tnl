@@ -43,6 +43,7 @@ func controlAPIConfigFrom(cfg daemonconfig.Config, httpClient *http.Client) cont
 		DNSAutomation:                     cfg.DNSAutomationEnabled(),
 		GuestDemoEnabled:                  cfg.GuestDemoEnabled,
 		RegionalRelays:                    cfg.RegionalRelays,
+		IngressEntrypoints:                cfg.IngressEntrypoints,
 	}
 }
 

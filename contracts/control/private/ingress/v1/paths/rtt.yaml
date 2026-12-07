@@ -1,0 +1,35 @@
+paths:
+  /internal/v1/ingresses/{ingress_id}/rtt-certificate:
+    get:
+      operationId: getIngressRTTCertificate
+      summary: Read an ingress measurement certificate
+      description: Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+      tags:
+        - certificates
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
+        - $ref: "../openapi.yaml#/components/parameters/IngressRunID"
+        - $ref: "../openapi.yaml#/components/parameters/IngressLeaseRevision"
+        - name: origin
+          in: query
+          required: true
+          description: Exact HTTPS measurement origin advertised by control.
+          schema:
+            type: string
+            format: uri
+            maxLength: 2048
+      responses:
+        "200":
+          description: Exact-hostname TLS certificate and private key.
+          headers:
+            Cache-Control:
+              description: Private key material must not be cached by HTTP intermediaries.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IngressRTTCertificate"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

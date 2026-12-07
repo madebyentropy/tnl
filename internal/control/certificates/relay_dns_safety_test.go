@@ -13,7 +13,7 @@ import (
 )
 
 func TestRelayWorkerRejectsUnavailableDNSManager(t *testing.T) {
-	worker, err := NewRelayWorker(&relayStoreStub{}, RelayConfig{
+	worker, err := NewRelayWorker(&relayStoreStub{}, InfrastructureConfig{
 		WorkerID: "worker_test", AccountID: "account_1", Profile: "tlsserver", HTTPClient: &http.Client{},
 	})
 	if err == nil || worker != nil {
@@ -37,7 +37,7 @@ func TestRelayWorkerDNSFailureDoesNotAdvance(t *testing.T) {
 				if unavailable {
 					dns.err = errors.New("DNS unavailable")
 				}
-				worker := &RelayWorker{config: RelayConfig{DNSChallenges: dns, PollInterval: time.Second}}
+				worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns, PollInterval: time.Second}}
 				api := &acmeStub{}
 				work := controlstate.RelayCertificateOrderWork{
 					ID: "relay_order_1", State: controlstate.RelayCertificateOrderState(phase), TLSServerName: "relay-a.example.test",
@@ -83,7 +83,7 @@ func TestRelayWorkerCleanupFailurePreservesCertificateAndRetry(t *testing.T) {
 					}
 					return errors.New("DNS cleanup unavailable")
 				}}
-				worker := &RelayWorker{store: store, config: RelayConfig{DNSChallenges: dns, FailedRetryInterval: time.Hour}, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return &acmeStub{}, nil }}
+				worker := &InfrastructureWorker{store: relayOrders{store}, config: InfrastructureConfig{DNSChallenges: dns, FailedRetryInterval: time.Hour}, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return &acmeStub{}, nil }}
 				found, err := worker.processOne(ctx)
 				if !found {
 					t.Fatal("cleanup was not claimed")
@@ -134,7 +134,7 @@ func TestRelayWorkerIssuanceRejectsInvalidRenewalCertificate(t *testing.T) {
 			}
 			api := &acmeStub{order: acme.Order{URL: "https://acme.example.test/order/1", Finalize: "https://acme.example.test/finalize/1", Certificate: "https://acme.example.test/certificate/1", Status: "valid", Identifiers: []acme.Identifier{{Type: "dns", Value: hostname}}}, certificatePEM: certificate}
 			dns := &relayDNSChallengesStub{}
-			worker := &RelayWorker{config: RelayConfig{DNSChallenges: dns}}
+			worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns}}
 			work := controlstate.RelayCertificateOrderWork{ID: "relay_order_1", State: "finalizing", TLSServerName: hostname, CSRDER: csr, OrderURL: api.order.URL, ChallengeURL: "https://acme.example.test/challenge/1"}
 			var terminal *terminalError
 			if err := worker.advance(t.Context(), api, &work, now); !errors.As(err, &terminal) {

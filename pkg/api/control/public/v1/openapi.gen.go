@@ -2911,6 +2911,9 @@ type ControlDiscovery struct {
 	// GuestDemo Whether this server accepts limited anonymous demo publishers.
 	GuestDemo bool `json:"guest_demo"`
 
+	// IngressEntrypoints Opt-in experimental ingress measurement origins. Omitted when ingress RTT is disabled; clients must not infer hostnames. Each origin may represent several processes, including one anycast service.
+	IngressEntrypoints *[]InfrastructureEntrypoint `json:"ingress_entrypoints,omitempty"`
+
 	// ManagedDomain A normalized DNS hostname.
 	//
 	// Examples: app.example.com
@@ -2922,8 +2925,8 @@ type ControlDiscovery struct {
 	// ManagedUrlMode Default public URL naming on the server's managed domain.
 	ManagedUrlMode ControlDiscoveryManagedUrlMode `json:"managed_url_mode"`
 
-	// RegionalRelays Deployed regional relay entry endpoints for bounded publisher latency probes. These are placement hints, not connection assignments.
-	RegionalRelays *[]RegionalRelay `json:"regional_relays,omitempty"`
+	// RelayEntrypoints Deployed relay origins for bounded publisher connection-establishment measurements. Each relay origin has a region. These are placement hints, not connection assignments.
+	RelayEntrypoints *[]InfrastructureEntrypoint `json:"relay_entrypoints,omitempty"`
 }
 
 // ControlDiscoveryManagedUrlMode Default public URL naming on the server's managed domain.
@@ -4039,6 +4042,15 @@ type IdempotencyKey = string
 
 // IdentityID An opaque resource identifier. Pass it unchanged between requests.
 type IdentityID = ResourceID
+
+// InfrastructureEntrypoint One independently reachable ingress or relay service. This is not an application URL.
+type InfrastructureEntrypoint struct {
+	// Region The advertised service region, or null when the origin has no single known region, such as an anycast ingress service. A probe reports the answering ingress process's region separately.
+	Region *string `json:"region"`
+
+	// Url Exact HTTPS origin without credentials, path, query, or fragment. Its hostname is the TLS server name. Ingress serves the version 1 WSS RTT protocol; relays accept QUIC and WSS publisher connections on this host and port. An omitted port means 443.
+	Url string `json:"url"`
+}
 
 // IssuanceID An opaque resource identifier. Pass it unchanged between requests.
 type IssuanceID = ResourceID
@@ -5258,22 +5270,6 @@ type RedeemServiceShareRequest struct {
 
 	// ShareId An opaque resource identifier. Pass it unchanged between requests.
 	ShareId *ShareID `json:"share_id,omitempty"`
-}
-
-// RegionalRelay A relay address advertised in a specific region.
-type RegionalRelay struct {
-	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
-	//
-	// Examples: aws:us-west-2
-	Region string `json:"region"`
-
-	// RelayAddress The relay hostname and port used by publishers or connectors.
-	RelayAddress string `json:"relay_address"`
-
-	// TlsServerName A normalized DNS hostname.
-	//
-	// Examples: app.example.com
-	TlsServerName CanonicalHostname `json:"tls_server_name"`
 }
 
 // RegisterDeploymentCredentialRequest A public signing key and separate permissions for selected deployment services.

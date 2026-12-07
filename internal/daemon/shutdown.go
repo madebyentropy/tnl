@@ -53,6 +53,9 @@ func (d *daemon) shutdown(timeout time.Duration) error {
 		}
 	}
 	for _, runtime := range d.ingresses {
+		if runtime.rtt != nil {
+			result = errors.Join(result, runtime.rtt.Close())
+		}
 		if runtime.server != nil {
 			runtime.server.StopAccepting()
 		}

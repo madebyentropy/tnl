@@ -26,10 +26,15 @@ var (
 	ErrRelayCertificateWorkInvalid = errors.New("controlstate: relay certificate work is invalid")
 )
 
-type RelayCertificateOrderWork struct {
+// InfrastructureCertificateOrderWork is the shared DNS-01 lifecycle payload.
+// ingress orders authorize one exact hostname; relay orders may also authorize
+// the same service's connector wildcard.
+type InfrastructureCertificateOrderWork struct {
 	ID                     string
 	Account                ACMEAccount
 	RelayServiceID         string
+	IngressPoolID          string
+	IngressOrigin          string
 	TLSServerName          string
 	PrivateKeyPEM          []byte
 	CSRDER                 []byte
@@ -58,6 +63,8 @@ type RelayCertificateOrderWork struct {
 	WorkEpoch              uint64
 	WorkExpiresAt          time.Time
 }
+
+type RelayCertificateOrderWork = InfrastructureCertificateOrderWork
 
 type RelayDNSChallengeContext struct {
 	OrderID               string
@@ -370,7 +377,8 @@ func validateRelayCertificateOrderWork(work RelayCertificateOrderWork) error {
 		work.PresentationReference != ""
 	challengeComplete := validStateText(work.AuthorizationURL) && validStateText(work.ChallengeURL) &&
 		validStateText(work.ChallengeToken) && work.ChallengeDigest != ([32]byte{}) && validStateText(work.PresentationReference)
-	if !validStateText(work.ID) || !validStateText(work.RelayServiceID) || !validStateText(work.TLSServerName) ||
+	if !validStateText(work.ID) || (work.RelayServiceID == "") == (work.IngressPoolID == "") ||
+		(!validStateText(work.RelayServiceID) && !validStateText(work.IngressPoolID)) || !validStateText(work.TLSServerName) ||
 		len(work.PrivateKeyPEM) == 0 || len(work.CSRDER) == 0 || work.CSRDigest == ([32]byte{}) || !validState ||
 		work.OrderRevision == 0 || work.OrderRevision > math.MaxInt64 || work.Attempts == 0 || work.Attempts > math.MaxInt64 ||
 		work.AvailableAt.IsZero() || len(work.LastError) > 1024 || !validStateText(work.WorkerID) ||

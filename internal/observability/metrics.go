@@ -199,7 +199,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 		for _, outcome := range []Outcome{Success, Error, Denied, Rejected} {
 			metrics.visitorConnections.With(OutcomeKey.Dimension(outcome)).Add(0)
 		}
-		for _, class := range []string{"client_hello", "public", "denied", "control", "relay_tcp"} {
+		for _, class := range []string{"client_hello", "public", "denied", "control", "relay_tcp", "ingress_rtt"} {
 			metrics.ingressConnections.With(connectionClass.Dimension(class)).Set(0)
 		}
 	}
@@ -376,7 +376,7 @@ func (m *Metrics) ObserveServiceRunReadiness(outcome readiness.Outcome, duration
 }
 
 func (m *Metrics) ObserveCertificateIterationContext(ctx context.Context, kind, stage string, outcome CertificateWorkOutcome, duration time.Duration) {
-	if m == nil || kind != "relay" && kind != "service" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" {
 		return
 	}
 	switch stage {

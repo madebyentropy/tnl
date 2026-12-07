@@ -369,6 +369,7 @@ func assertIngressProblemType(t *testing.T, response *httptest.ResponseRecorder,
 }
 
 type ingressStoreStub struct {
+	getCertificate func(context.Context, string, controlstate.IngressLeaseIdentity) (controlstate.IngressTransportCertificate, error)
 	publicServiceStore
 	serviceAuditStore
 	readIngressServices func(context.Context, controlstate.IngressLeaseIdentity, time.Time) (controlstate.IngressServices, error)
@@ -376,6 +377,13 @@ type ingressStoreStub struct {
 	renewIngress        func(context.Context, controlstate.IngressRenewal, time.Time, time.Duration) (controlstate.IngressLease, error)
 	beginIngressDrain   func(context.Context, controlstate.IngressLeaseIdentity, time.Time, time.Time) (controlstate.IngressLease, error)
 	observeRecovery     func(context.Context, controlstate.IngressLeaseIdentity, controlstate.ServiceRunReference, string, uint64, time.Time, []byte, time.Time) (controlstate.ServiceRecoveryObservation, error)
+}
+
+func (s *ingressStoreStub) GetIngressTransportCertificate(ctx context.Context, origin string, lease controlstate.IngressLeaseIdentity) (controlstate.IngressTransportCertificate, error) {
+	if s.getCertificate == nil {
+		return controlstate.IngressTransportCertificate{}, controlstate.ErrIngressCertificateUnavailable
+	}
+	return s.getCertificate(ctx, origin, lease)
 }
 
 func (s *ingressStoreStub) ReadIngressServices(ctx context.Context, identity controlstate.IngressLeaseIdentity, now time.Time) (controlstate.IngressServices, error) {

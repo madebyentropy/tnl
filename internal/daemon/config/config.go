@@ -98,15 +98,21 @@ type Config struct {
 	ManagedDomainMaxMemberChildLabels int                   `name:"managed-domain-max-member-child-labels" env:"TNLD_MANAGED_DOMAIN_MAX_MEMBER_CHILD_LABELS" default:"0" help:"Maximum labels beneath a member namespace on the managed domain; 0 uses DNS length limits only."`
 	CustomDomainsEnabled              bool                  `name:"custom-domains-enabled" env:"TNLD_CUSTOM_DOMAINS_ENABLED" help:"Allow teams to add custom domains; requires managed DNS automation."`
 
-	ControlTLSCertificateFile string `name:"private-control-tls-certificate-file" env:"TNLD_PRIVATE_CONTROL_TLS_CERTIFICATE_FILE" type:"path" help:"Certificate chain for authenticated internal control HTTPS."`
-	ControlTLSPrivateKeyFile  string `name:"private-control-tls-private-key-file" env:"TNLD_PRIVATE_CONTROL_TLS_PRIVATE_KEY_FILE" type:"path" help:"Private key for authenticated internal control HTTPS."`
-	RelayTLSCertificateFile   string `name:"relay-tls-certificate-file" env:"TNLD_RELAY_TLS_CERTIFICATE_FILE" type:"path" help:"Optional static relay transport certificate chain."`
-	RelayTLSPrivateKeyFile    string `name:"relay-tls-private-key-file" env:"TNLD_RELAY_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional static relay transport private key."`
-	ACMEDirectoryURL          string `name:"acme-directory-url" env:"TNLD_ACME_DIRECTORY_URL" help:"ACME directory URL for automatic public certificates."`
-	ACMEEmail                 string `name:"acme-email" env:"TNLD_ACME_EMAIL" help:"ACME account contact email."`
-	ACMEAcceptTerms           bool   `name:"acme-accept-terms" env:"TNLD_ACME_ACCEPT_TERMS" help:"Explicitly accept the ACME directory terms."`
-	ACMEProfile               string `name:"acme-profile" env:"TNLD_ACME_PROFILE" default:"tlsserver" help:"ACME certificate profile."`
-	ServiceCertificateWorkers int    `name:"service-certificate-workers" env:"TNLD_SERVICE_CERTIFICATE_WORKERS" default:"8" help:"Concurrent service certificate workers per control process (positive integer)."`
+	ControlTLSCertificateFile       string            `name:"private-control-tls-certificate-file" env:"TNLD_PRIVATE_CONTROL_TLS_CERTIFICATE_FILE" type:"path" help:"Certificate chain for authenticated internal control HTTPS."`
+	ControlTLSPrivateKeyFile        string            `name:"private-control-tls-private-key-file" env:"TNLD_PRIVATE_CONTROL_TLS_PRIVATE_KEY_FILE" type:"path" help:"Private key for authenticated internal control HTTPS."`
+	RelayTLSCertificateFile         string            `name:"relay-tls-certificate-file" env:"TNLD_RELAY_TLS_CERTIFICATE_FILE" type:"path" help:"Optional static relay transport certificate chain."`
+	RelayTLSPrivateKeyFile          string            `name:"relay-tls-private-key-file" env:"TNLD_RELAY_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional static relay transport private key."`
+	IngressRTTURL                   string            `name:"ingress-rtt-url" env:"TNLD_INGRESS_RTT_URL" help:"Opt-in experimental ingress RTT HTTPS origin served by this ingress process; must be explicitly advertised by control."`
+	IngressEntrypoints              map[string]string `name:"ingress-entrypoint" env:"TNLD_INGRESS_ENTRYPOINTS" help:"Opt-in experimental ingress RTT endpoints advertised by control (HTTPS_ORIGIN=INGRESS_POOL_ID). Repeat for independently reachable services."`
+	IngressTLSCertificateFile       string            `name:"ingress-tls-certificate-file" env:"TNLD_INGRESS_TLS_CERTIFICATE_FILE" type:"path" help:"Optional mounted certificate chain for the ingress RTT hostname only."`
+	IngressTLSPrivateKeyFile        string            `name:"ingress-tls-private-key-file" env:"TNLD_INGRESS_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional mounted private key for the ingress RTT hostname only."`
+	IngressRTTConnectionLimit       int               `name:"ingress-rtt-connection-limit" env:"TNLD_INGRESS_RTT_CONNECTION_LIMIT" default:"64" help:"Concurrent ingress RTT probes per process; excess probes are rejected without affecting visitor connections."`
+	IngressRTTSourceConnectionLimit int               `name:"ingress-rtt-source-connection-limit" env:"TNLD_INGRESS_RTT_SOURCE_CONNECTION_LIMIT" default:"4" help:"Concurrent ingress RTT probes per source IP on each process; excess probes are rejected."`
+	ACMEDirectoryURL                string            `name:"acme-directory-url" env:"TNLD_ACME_DIRECTORY_URL" help:"ACME directory URL for automatic public certificates."`
+	ACMEEmail                       string            `name:"acme-email" env:"TNLD_ACME_EMAIL" help:"ACME account contact email."`
+	ACMEAcceptTerms                 bool              `name:"acme-accept-terms" env:"TNLD_ACME_ACCEPT_TERMS" help:"Explicitly accept the ACME directory terms."`
+	ACMEProfile                     string            `name:"acme-profile" env:"TNLD_ACME_PROFILE" default:"tlsserver" help:"ACME certificate profile."`
+	ServiceCertificateWorkers       int               `name:"service-certificate-workers" env:"TNLD_SERVICE_CERTIFICATE_WORKERS" default:"8" help:"Concurrent service certificate workers per control process (positive integer)."`
 
 	OIDCIssuer              string            `name:"oidc-issuer" env:"TNLD_OIDC_ISSUER" help:"OIDC issuer used by the authority."`
 	OIDCClientID            string            `name:"oidc-client-id" env:"TNLD_OIDC_CLIENT_ID" help:"OIDC client ID used by the authority."`
@@ -214,6 +220,9 @@ func (c Config) Validate() (retErr error) {
 			}
 		}
 	}()
+	if err := c.validateIngressRTT(); err != nil {
+		return err
+	}
 	if len(c.RegionalRelays) > region.MaxPreferences {
 		return errors.New("too many regional relay probe endpoints")
 	}

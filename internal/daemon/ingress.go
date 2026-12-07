@@ -29,6 +29,7 @@ import (
 )
 
 type ingressRuntime struct {
+	rtt                *ingressRTTRuntime
 	configuredIdentity string
 	processRunID       string
 	controller         *ingress.Controller
@@ -123,6 +124,7 @@ type ingressRuntimeControl interface {
 	ingress.ControlClient
 	ingress.PublicServiceControl
 	ingressServiceObservationClient
+	GetIngressRTTCertificate(context.Context, ingressv1.IngressID, ingressv1.GetIngressRTTCertificateParams) (ingressv1.IngressRTTCertificate, error)
 }
 
 type ingressRuntimeConfig struct {
@@ -135,6 +137,11 @@ type ingressRuntimeConfig struct {
 }
 
 type ingressSettings struct {
+	rttURL                           string
+	rttCertificateFile               string
+	rttPrivateKeyFile                string
+	rttConnections                   int
+	rttSourceConnections             int
 	region                           string
 	clientHelloConnectionLimit       int
 	standaloneControlConnectionLimit int
@@ -158,6 +165,8 @@ func ingressSettingsFrom(cfg daemonconfig.Config) ingressSettings {
 	}
 	peers, _ := proxyproto.TrustedPeers(cfg.IngressTrustedProxies)
 	return ingressSettings{
+		rttURL: cfg.IngressRTTURL, rttCertificateFile: cfg.IngressTLSCertificateFile, rttPrivateKeyFile: cfg.IngressTLSPrivateKeyFile,
+		rttConnections: cfg.IngressRTTConnectionLimit, rttSourceConnections: cfg.IngressRTTSourceConnectionLimit,
 		region:                           string(cfg.ServingRegion()),
 		clientHelloConnectionLimit:       cfg.ClientHelloConnectionLimit,
 		standaloneControlConnectionLimit: cfg.StandaloneControlConnectionLimit,
@@ -188,6 +197,9 @@ func (d *daemon) startIngressRuntime(
 	owned := false
 	defer func() {
 		if !owned {
+			if runtime.rtt != nil {
+				_ = runtime.rtt.Close()
+			}
 			flush, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			_ = runtime.audit.Close(flush)
 			cancel()
@@ -315,6 +327,12 @@ func (d *daemon) startIngressRuntime(
 	if recovery != nil {
 		ingressConfig.ObserveRecovery = recovery.Observe
 	}
+	if settings.rttURL != "" {
+		runtime.rtt, err = d.newIngressRTT(ctx, settings, runtimeConfig, runID, controller, &ingressConfig)
+		if err != nil {
+			return err
+		}
+	}
 	if runtimeConfig.configure != nil {
 		runtimeConfig.configure(&ingressConfig)
 	}
@@ -342,9 +360,16 @@ func (d *daemon) startIngressRuntime(
 		} {
 			metrics.SetCapacityLimit(resource, limit)
 		}
+		if runtime.rtt != nil {
+			metrics.SetCapacityLimit("ingress_rtt_connections", int64(settings.rttConnections))
+			metrics.SetCapacityLimit("ingress_rtt_source_connections", int64(settings.rttSourceConnections))
+		}
 	}
 	d.publishIngressRuntime(runtime)
 	owned = true
+	if runtime.rtt != nil {
+		runtime.rtt.start(d, ctx, runtimeConfig.client, controller)
+	}
 	d.start("run ingress control", func() error { return controller.Run(ctx) })
 	d.start("refresh service routing", func() error { return server.RefreshServices(ctx) })
 	d.start("serve public ingress", server.Serve)

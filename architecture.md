@@ -120,6 +120,10 @@ validation, consumed by the role APIs. It depends on their public wire contracts
 not their HTTP handlers. `transport/controlauth` owns the shared HTTP bootstrap
 and in-memory credential, not process registration or lease loops. Control still
 owns relay-service certificates, including wildcard coverage for child endpoints.
+Opt-in ingress RTT endpoints use exact-hostname infrastructure certificates
+issued by that same DNS-01 worker. Ingress terminates only those measurement
+connections; service-hostname TLS still ends at the publisher. Control advertises
+measurement origins explicitly rather than asking clients to derive hostnames.
 
 ## native and portable sdks
 

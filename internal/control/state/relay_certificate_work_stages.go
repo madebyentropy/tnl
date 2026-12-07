@@ -19,7 +19,7 @@ func (work RelayCertificateOrderWork) Identifiers() ([]string, error) {
 	names := slices.Clone(csr.DNSNames)
 	slices.Sort(names)
 	exact, wildcard := []string{work.TLSServerName}, []string{"*." + work.TLSServerName, work.TLSServerName}
-	if !slices.Equal(names, exact) && !slices.Equal(names, wildcard) {
+	if !slices.Equal(names, exact) && (work.IngressPoolID != "" || !slices.Equal(names, wildcard)) {
 		return nil, ErrRelayCertificateWorkInvalid
 	}
 	return names, nil

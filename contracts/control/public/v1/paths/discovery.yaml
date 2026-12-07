@@ -61,7 +61,16 @@ paths:
       operationId: getControlDiscovery
       tags:
         - discovery
-      description: Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+      description: |-
+        Read the server's capabilities, sign-in options, and infrastructure origins. No credential is required.
+
+        - To sign in, use the advertised authentication method with the [authority API](https://tnl.dev/docs/api/authority/v1#tag/sign-in).
+        - To measure ingress, use an advertised `ingress_entrypoints` URL. This experimental feature is opt-in; when the field is absent, no ingress measurement origin is advertised. Do not guess a hostname.
+        - To compare relay latency for publisher placement, use `relay_entrypoints`. Control still assigns the relays for each service run.
+
+        Both lists use `{url, region}` entries. For an anycast ingress origin, `region` can be `null`; a measurement identifies the process and region that answered. A measurement uses a separate connection and does not time an application request.
+
+        `relay_entrypoints` replaces the prerelease `regional_relays` field. Read the hostname and port from `url`; an omitted port means 443. See the [discovery upgrade guide](https://tnl.dev/docs/upgrading#ingress-discovery-and-measurement-upgrade-unreleased).
       summary: Get server capabilities
       security: []
       responses:
@@ -71,6 +80,26 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/ControlDiscovery"
+              example:
+                managed_domain: preview.example.com
+                managed_url_mode: generated
+                managed_domain_max_member_child_labels: 0
+                custom_domains_enabled: true
+                dns_automation: true
+                guest_demo: false
+                browser_login_available: true
+                authentication:
+                  methods:
+                    - oidc
+                  oidc:
+                    issuer: https://accounts.example.com
+                    login_flow: device_code
+                ingress_entrypoints:
+                  - url: https://ingress.example.com
+                    region: null
+                relay_entrypoints:
+                  - url: https://relay-west.example.com:8443
+                    region: aws:us-west-1
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/webhook-providers/{provider}/source:

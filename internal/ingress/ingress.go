@@ -47,6 +47,9 @@ type Config struct {
 	HandleControl             func(net.Conn) bool
 	RelayHostname             string
 	HandleRelay               func(net.Conn) bool
+	RTTHostname               string
+	HandleRTT                 func(net.Conn) bool
+	MaxRTTConnections         int
 	Control                   PublicServiceControl
 	Forwarder                 ServiceForwarder
 	CurrentLease              func() ingressv1.IngressLease
@@ -142,6 +145,10 @@ func New(listener net.Listener, config Config) (*Server, error) {
 	}
 	if config.RelayHostname != "" && config.RelayHostname == config.ServerHostname {
 		return nil, errors.New("ingress: control and relay hostnames must be distinct")
+	}
+	if (config.RTTHostname == "") != (config.HandleRTT == nil) ||
+		config.RTTHostname != "" && (config.RTTHostname == config.ServerHostname || config.RTTHostname == config.RelayHostname || config.MaxRTTConnections <= 0) {
+		return nil, errors.New("ingress RTT requires a distinct infrastructure hostname, handler, and positive capacity")
 	}
 	if config.OpenTimeout <= 0 {
 		config.OpenTimeout = defaultOpenTimeout
@@ -334,6 +341,12 @@ func (s *Server) handle(ctx context.Context, public net.Conn, finishInspection f
 	canonicalSNI := strings.EqualFold(hello.ServerName, serverName)
 	hello.ServerName = serverName
 	finishInspection()
+	if hello.ServerName == s.config.RTTHostname && s.config.HandleRTT != nil {
+		if s.handoff(public, source, destination, hello, rttConnection, s.config.HandleRTT) {
+			s.transfer(public)
+		}
+		return nil
+	}
 	if hello.ServerName == s.config.ServerHostname {
 		if !s.handoff(public, source, destination, hello, controlConnection, s.config.HandleControl) {
 			return nil

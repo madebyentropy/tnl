@@ -93,7 +93,7 @@ func TestCertificateAttemptDeadlineReportsAndRetriesWithLiveParent(t *testing.T)
 				api.order.Identifiers[0].Value = "relay.example.test"
 				csr, _ := testCertificate(t, "relay.example.test", time.Now())
 				store := &retryRelayStore{relayStoreStub: relayStoreStub{work: controlstate.RelayCertificateOrderWork{Account: account, State: "pending", TLSServerName: "relay.example.test", CSRDER: csr}}, stop: stop}
-				worker, err := NewRelayWorker(store, RelayConfig{WorkerID: "review", AccountID: "account", Profile: "tlsserver", HTTPClient: &http.Client{}, DNSChallenges: &relayDNSChallengesStub{}, OperationTimeout: 20 * time.Millisecond, IdleInterval: time.Millisecond, Observer: record.Owner})
+				worker, err := NewRelayWorker(store, InfrastructureConfig{WorkerID: "review", AccountID: "account", Profile: "tlsserver", HTTPClient: &http.Client{}, DNSChallenges: &relayDNSChallengesStub{}, OperationTimeout: 20 * time.Millisecond, IdleInterval: time.Millisecond, Observer: record.Owner})
 				if err != nil {
 					t.Fatal(err)
 				}

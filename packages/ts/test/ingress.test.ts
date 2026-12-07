@@ -218,6 +218,43 @@ describe("ingress measurement", () => {
     expect(socket.readyState).toBe(3);
   });
 
+  test("a post-result transport error still waits for confirmed closure", async () => {
+    const socket = new ProbeSocket();
+    socket.holdClose = true;
+    const measure = createIngress(
+      async () => ({ socket, subprotocol: () => "tnl-ingress-v1", start: () => socket.accept() }),
+      async () => facts(origins()),
+    );
+    let finished = false;
+    const result = measure().finally(() => {
+      finished = true;
+    });
+    await vi.waitFor(() => expect(socket.closeCalls).toBe(1));
+    socket.dispatchEvent(new Event("error"));
+    await Promise.resolve();
+    expect(finished).toBe(false);
+    socket.finishClose();
+    await expect(result).resolves.toMatchObject({ rttMs: 12 });
+  });
+
+  test("a pre-result transport error remains a failed measurement", async () => {
+    const socket = new ProbeSocket();
+    socket.value = undefined;
+    const measure = createIngress(
+      async () => ({
+        socket,
+        subprotocol: () => "tnl-ingress-v1",
+        start: () => {
+          socket.accept();
+          socket.dispatchEvent(new Event("error"));
+        },
+      }),
+      async () => facts(origins()),
+    );
+    await expect(measure()).rejects.toMatchObject({ code: "sdk.ingress_unavailable" });
+    expect(socket.readyState).toBe(3);
+  });
+
   test("does not return a result when its socket fails to close within the cleanup budget", async () => {
     vi.useFakeTimers();
     try {

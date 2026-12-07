@@ -63,8 +63,10 @@ tasks:
 
   ingress-rtt:run:
     desc: Reuse the SDK build for real ingress measurements in Chrome and the Worker runtime
+    vars:
+      COUNT: '{{default "1" .COUNT}}'
     cmds:
-      - go test -race -v ./internal/ingress -run='^TestIntegrationIngressRTTBrowserAndWorker$' -count=1 -timeout=2m -args -tnl-test-tier=integration
+      - go test -race -v ./internal/ingress -run='^TestIntegrationIngressRTTBrowserAndWorker$' -count={{.COUNT}} -timeout=2m -args -tnl-test-tier=integration
 
   state:shard:
     desc: Check control state with disposable PostgreSQL (optional SHARD=1/16, COUNT=1, FLAGS, TIMEOUT=20m)

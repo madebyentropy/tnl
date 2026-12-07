@@ -192,7 +192,12 @@ async function probe(
       fail(new TnlError("sdk.ingress_unavailable"));
     }
   };
-  const error: EventListener = () => fail(new TnlError("sdk.ingress_unavailable"));
+  const error: EventListener = () => {
+    // workerd can report a transport error between a complete result and a
+    // normal close. the result remains valid, but closure must still finish.
+    if (result !== undefined) close();
+    else fail(new TnlError("sdk.ingress_unavailable"));
+  };
   const ended: EventListener = () => finish();
   const abort = () => fail(signal.reason);
   for (const [type, listener] of [

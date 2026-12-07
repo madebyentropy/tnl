@@ -83,27 +83,30 @@ export const browserIngressProbe: OpenProbe = async (url) => {
 };
 
 async function discovery(response: Response, signal: AbortSignal): Promise<unknown> {
-  if (!response.ok || response.body === null) {
-    await response.body?.cancel();
-    throw new TnlError("sdk.ingress_unavailable");
-  }
+  if (response.body === null) throw new TnlError("sdk.ingress_unavailable");
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
   let canceled: Promise<void> | undefined;
+  let failure: unknown;
+  let value: unknown;
+  let complete = false;
   const abort = () => {
-    canceled = reader.cancel().catch(() => {});
+    canceled ??= closeDiscovery(reader);
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
     signal.throwIfAborted();
+    if (response.status !== 200) throw new TnlError("sdk.ingress_unavailable");
     for (;;) {
       const chunk = await reader.read();
       signal.throwIfAborted();
-      if (chunk.done) break;
+      if (chunk.done) {
+        complete = true;
+        break;
+      }
       size += chunk.value.byteLength;
       if (size > maximumDiscoveryBytes) {
-        await reader.cancel();
         throw new TnlError("sdk.ingress_unavailable");
       }
       chunks.push(chunk.value);
@@ -114,13 +117,55 @@ async function discovery(response: Response, signal: AbortSignal): Promise<unkno
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
-  } finally {
-    signal.removeEventListener("abort", abort);
-    if (signal.aborted && canceled === undefined) abort();
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+  } catch (error) {
+    failure = signal.aborted ? signal.reason : error;
+  }
+  signal.removeEventListener("abort", abort);
+  if (!complete) abort();
+  try {
     await canceled;
+  } catch (cleanup) {
+    if (failure !== undefined) throw new TnlCleanupError(failure, cleanup);
+    throw cleanup;
+  } finally {
     reader.releaseLock();
   }
+  if (failure !== undefined) throw failure;
+  return value;
+}
+
+export async function closeIngressBody(body: ReadableStream<Uint8Array> | null): Promise<void> {
+  if (body === null) return;
+  const reader = body.getReader();
+  try {
+    await closeDiscovery(reader);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function closeDiscovery(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      reader.cancel(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new TnlError("sdk.ingress_cleanup_failed")), cleanupMs);
+      }),
+    ]);
+  } catch {
+    throw new TnlError("sdk.ingress_cleanup_failed");
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+function cleanupFailed(error: unknown): boolean {
+  return (
+    (error instanceof TnlError && error.code === "sdk.ingress_cleanup_failed") ||
+    (error instanceof TnlCleanupError && error.errors.some(cleanupFailed))
+  );
 }
 
 async function probe(
@@ -167,7 +212,7 @@ async function probe(
       connection.subprotocol() !== protocol ||
       !("data" in event) ||
       typeof event.data !== "string" ||
-      event.data.length > maximumResultBytes ||
+      new TextEncoder().encode(event.data).byteLength > maximumResultBytes ||
       result !== undefined
     ) {
       fail(new TnlError("sdk.ingress_unavailable"));
@@ -247,6 +292,9 @@ export function createIngress(
     const caller = selected.data.signal;
     caller?.throwIfAborted();
     const signal = AbortSignal.any([AbortSignal.timeout(operationMs), ...(caller ? [caller] : [])]);
+    const deadline = performance.now() + operationMs;
+    const stop = new AbortController();
+    const workSignal = AbortSignal.any([signal, stop.signal]);
     const results: IngressMeasurement[] = [];
     const failures: unknown[] = [];
     try {
@@ -261,23 +309,44 @@ export function createIngress(
       );
       const facts = discoverySchema.parse(await discovery(response, signal));
       const origins = [...new Set(facts.ingress_entrypoints?.map((entry) => entry.url) ?? [])];
+      // reserve a fair share for queued origins instead of letting the first
+      // four stalled connections consume every candidate's measurement budget.
+      const batches = Math.max(1, Math.ceil(origins.length / concurrency));
+      const candidateMs = Math.max(
+        1,
+        Math.floor((deadline - performance.now() - cleanupMs * (batches - 1)) / batches),
+      );
       let next = 0;
       await Promise.all(
         Array.from({ length: Math.min(concurrency, origins.length) }, async () => {
-          while (next < origins.length && !signal.aborted) {
+          while (next < origins.length && !workSignal.aborted) {
             const origin = origins[next++];
             if (origin === undefined) break;
             try {
-              results.push(await probe(origin, signal, open));
+              results.push(
+                await probe(
+                  origin,
+                  AbortSignal.any([workSignal, AbortSignal.timeout(candidateMs)]),
+                  open,
+                ),
+              );
             } catch (error) {
               failures.push(error);
+              // an unclosed socket still consumes capacity. stop admission and
+              // join the other active probes, rather than replacing that slot.
+              if (cleanupFailed(error)) stop.abort();
             }
           }
         }),
       );
-      const cleanupFailure = failures.find(
-        (error) => error instanceof TnlError && error.code === "sdk.ingress_cleanup_failed",
-      );
+      const cleanupFailures = failures.filter(cleanupFailed);
+      const cleanupFailure =
+        cleanupFailures.length > 1
+          ? new TnlCleanupError(
+              cleanupFailures[0],
+              new AggregateError(cleanupFailures.slice(1), "ingress measurement cleanup failed"),
+            )
+          : cleanupFailures[0];
       if (cleanupFailure !== undefined) {
         if (caller?.aborted) throw new TnlCleanupError(caller.reason, cleanupFailure);
         throw cleanupFailure;
@@ -289,6 +358,10 @@ export function createIngress(
       return best;
     } catch (error) {
       if (error instanceof TnlCleanupError) throw error;
+      if (cleanupFailed(error)) {
+        if (caller?.aborted) throw new TnlCleanupError(caller.reason, error);
+        throw error;
+      }
       caller?.throwIfAborted();
       if (error instanceof TnlError) throw error;
       throw privateTnlError("sdk.ingress_unavailable", error);

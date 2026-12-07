@@ -28,6 +28,7 @@ from ._deployments import (
     deployment,
 )
 from ._handler import handler
+from ._ingress import IngressMeasurement, ingress
 from ._management_client import ManagementError, SavedDeployment
 from ._protocol import (
     InvalidResponse,
@@ -63,6 +64,7 @@ __all__ = [
     "PostgresConnection",
     "TCPConnection",
     "InvalidResponse",
+    "IngressMeasurement",
     "Limits",
     "NativeUnavailable",
     "PreparedService",
@@ -76,6 +78,7 @@ __all__ = [
     "ServiceCertificate",
     "ServiceCertificateSource",
     "handler",
+    "ingress",
     "configure_workload",
     "client",
     "connect",

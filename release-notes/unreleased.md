@@ -34,9 +34,13 @@ v0.1.0.
 
 Upgrade discovery consumers to read each entry's `url` and `region` instead of
 `relay_address` and `tls_server_name`. The URL preserves the relay's host, port,
-and TLS identity for QUIC and WSS. The server's existing `TNLD_REGIONAL_RELAYS`
-configuration is unchanged. Older publishers lose automatic latency hints but
-can still use explicit region preferences or normal capacity placement.
+and TLS identity for QUIC and WSS. Rename `TNLD_REGIONAL_RELAYS` to
+`TNLD_RELAY_ENTRYPOINTS`, `--regional-relay` to `--relay-entrypoint`, and
+`regional_relay` to `relay_entrypoint` in server configuration. Keep the same
+`provider:region=hostname:port` values. The owner also explicitly approved
+removing these old operator names without aliases; old settings are rejected.
+Older publishers lose automatic latency hints but can still use explicit region
+preferences or normal capacity placement.
 
 ### server database upgrade
 

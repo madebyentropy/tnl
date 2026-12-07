@@ -19,7 +19,7 @@ func SettingApplies(name string, role Role) bool {
 		return role == RoleIngress || role == RoleRelay
 	case name == "process_enrollment_file":
 		return role == RoleControl
-	case name == "ingress_entrypoint":
+	case name == "ingress_entrypoint" || name == "relay_entrypoint":
 		return role.RunsControl()
 	case name == "enrollment_credential":
 		return role == RoleIngress || role == RoleRelay
@@ -55,6 +55,10 @@ func SettingApplies(name string, role Role) bool {
 // ResolveExplicit rejects ineffective settings, including file and environment
 // values explicitly equal to a default. defaults for unused roles are harmless.
 func ResolveExplicit(c Config, supplied map[string]bool) (Config, error) {
+	if _, present := os.LookupEnv("TNLD_REGIONAL_RELAYS"); present {
+		return Config{}, failure.Wrap("validate relay entrypoints", failure.ServerConfigInvalid,
+			fmt.Errorf("use TNLD_RELAY_ENTRYPOINTS instead of TNLD_REGIONAL_RELAYS"))
+	}
 	_, streamEnvironment := os.LookupEnv("TNLD_PUBLISHER_CONNECTION_STREAM_LIMIT")
 	if (supplied["publisher_connection_stream_limit"] || streamEnvironment) &&
 		c.PublisherConnectionStreamLimit != -1 && c.PublisherConnectionStreamLimit <= 0 {

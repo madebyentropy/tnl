@@ -107,13 +107,13 @@ func measuredPublicationRegions(ctx context.Context, cfg *RunConfig, options Con
 			// capacity. they do not turn a latency hint into a startup requirement.
 			return nil, nil
 		}
-		return rankRegionalRelays(ctx, *facts.RelayEntrypoints, func(ctx context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
-			return measureRegionalRelay(ctx, r, options)
+		return rankRelayEntrypoints(ctx, *facts.RelayEntrypoints, func(ctx context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
+			return measureRelayEntrypoint(ctx, r, options)
 		})
 	})
 }
 
-func rankRegionalRelays(ctx context.Context, relays []controlv1.InfrastructureEntrypoint, probe func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error)) ([]string, error) {
+func rankRelayEntrypoints(ctx context.Context, relays []controlv1.InfrastructureEntrypoint, probe func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error)) ([]string, error) {
 	if len(relays) > region.MaxPreferences {
 		return nil, nil
 	}
@@ -182,7 +182,7 @@ dispatch:
 	return regions, cleanup
 }
 
-func measureRegionalRelay(ctx context.Context, r controlv1.InfrastructureEntrypoint, options ConnectOptions) (time.Duration, error) {
+func measureRelayEntrypoint(ctx context.Context, r controlv1.InfrastructureEntrypoint, options ConnectOptions) (time.Duration, error) {
 	origin, err := naming.ParseInfrastructureOrigin(r.Url)
 	if err != nil {
 		return 0, err

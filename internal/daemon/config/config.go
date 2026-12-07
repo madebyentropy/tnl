@@ -186,7 +186,7 @@ type Config struct {
 
 	IngressID             string            `name:"ingress-id" env:"TNLD_INGRESS_ID" help:"Stable ingress process identity."`
 	Region                region.ID         `name:"region" env:"TNLD_REGION" default:"local" help:"Provider-qualified region, such as fly:sjc or aws:us-west-2; local makes no geographic claim."`
-	RegionalRelays        map[string]string `name:"regional-relay" env:"TNLD_REGIONAL_RELAYS" help:"Deployed provider:region=hostname:port relay entry endpoints advertised for automatic publisher latency probes."`
+	RelayEntrypoints      map[string]string `name:"relay-entrypoint" env:"TNLD_RELAY_ENTRYPOINTS" help:"Deployed provider:region=hostname:port relay entrypoints advertised for automatic publisher latency probes."`
 	IngressPoolID         ingresspool.ID    `name:"ingress-pool-id" env:"TNLD_INGRESS_POOL_ID" default:"ingress-a" help:"Ingress pool served by this ingress process."`
 	ServicePortRanges     []string          `name:"service-port-ranges" env:"TNLD_SERVICE_PORT_RANGES" help:"Primary pool allocation ranges on control (default: 20000-20015). Ingress learns them from control; an explicit ingress value asserts equality."`
 	RelayServiceID        string            `name:"relay-service-id" env:"TNLD_RELAY_SERVICE_ID" help:"Stable relay service identity for this relay process."`
@@ -223,12 +223,12 @@ func (c Config) Validate() (retErr error) {
 	if err := c.validateIngressRTT(); err != nil {
 		return err
 	}
-	if len(c.RegionalRelays) > region.MaxPreferences {
-		return errors.New("too many regional relay probe endpoints")
+	if len(c.RelayEntrypoints) > region.MaxPreferences {
+		return errors.New("too many relay entrypoints")
 	}
-	for id, address := range c.RegionalRelays {
+	for id, address := range c.RelayEntrypoints {
 		if !region.ID(id).Valid() {
-			return errors.New("regional relay probe needs a canonical provider:region ID")
+			return errors.New("relay entrypoint needs a canonical provider:region ID")
 		}
 		if err := validateRelayAddress(address); err != nil {
 			return err

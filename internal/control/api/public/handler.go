@@ -49,7 +49,7 @@ type Config struct {
 	WebhookCatalog                    *webhooks.Catalog
 	DNSAutomation                     bool
 	GuestDemoEnabled                  bool
-	RegionalRelays                    map[string]string
+	RelayEntrypoints                  map[string]string
 	IngressEntrypoints                map[string]string
 	Metrics                           *observability.Metrics
 	PublisherWatch                    *PublisherWatch
@@ -294,9 +294,9 @@ func controlDiscovery(cfg Config) controlv1.ControlDiscovery {
 		slices.SortFunc(endpoints, func(a, b controlv1.InfrastructureEntrypoint) int { return strings.Compare(a.Url, b.Url) })
 		result.IngressEntrypoints = &endpoints
 	}
-	if len(cfg.RegionalRelays) != 0 {
-		relays := make([]controlv1.InfrastructureEntrypoint, 0, len(cfg.RegionalRelays))
-		for id, address := range cfg.RegionalRelays {
+	if len(cfg.RelayEntrypoints) != 0 {
+		relays := make([]controlv1.InfrastructureEntrypoint, 0, len(cfg.RelayEntrypoints))
+		for id, address := range cfg.RelayEntrypoints {
 			host, port, _ := net.SplitHostPort(address)
 			if port == "443" {
 				address = host

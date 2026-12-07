@@ -8,8 +8,8 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-func TestRegionalDiscoveryIsDeploymentDriven(t *testing.T) {
-	facts := controlDiscovery(Config{RegionalRelays: map[string]string{
+func TestRelayEntrypointDiscoveryIsDeploymentDriven(t *testing.T) {
+	facts := controlDiscovery(Config{RelayEntrypoints: map[string]string{
 		"aws:us-west-1": "relay-west.example.test:443",
 		"aws:us-east-1": "relay-east.example.test:8443",
 	}})

@@ -35,7 +35,7 @@ func TestRegionalRankingBeyondEightRegions(t *testing.T) {
 		relays = append(relays, controlv1.InfrastructureEntrypoint{Region: new(string(r.ID)), Url: "https://" + host})
 	}
 	var active, peak atomic.Int32
-	ranked, err := rankRegionalRelays(t.Context(), relays, func(_ context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
+	ranked, err := rankRelayEntrypoints(t.Context(), relays, func(_ context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 		current := active.Add(1)
 		defer active.Add(-1)
 		for {
@@ -62,7 +62,7 @@ func TestRegionalRankingJoinsCanceledWorkersAndPreservesCleanup(t *testing.T) {
 			done := make(chan error, 1)
 			sentinel := errors.New("close failed")
 			go func() {
-				_, err := rankRegionalRelays(ctx, []controlv1.InfrastructureEntrypoint{r}, func(ctx context.Context, _ controlv1.InfrastructureEntrypoint) (time.Duration, error) {
+				_, err := rankRelayEntrypoints(ctx, []controlv1.InfrastructureEntrypoint{r}, func(ctx context.Context, _ controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 					close(started)
 					<-ctx.Done()
 					defer close(exited)
@@ -143,11 +143,11 @@ func TestRegionProbeUsesWSSFallbackWithoutSendingPublisherAuthority(t *testing.T
 			return &regionProbeSession{closed: &closed}, nil
 		}),
 	}
-	if elapsed, err := measureRegionalRelay(t.Context(), r, options); err != nil || elapsed <= 0 || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
+	if elapsed, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || elapsed <= 0 || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
 		t.Fatal("probe lost fallback or cleanup", elapsed, quic.Load(), wss.Load(), closed.Load(), err)
 	}
 	options.PreferWebSocket = true
-	if _, err := measureRegionalRelay(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
+	if _, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
 		t.Fatal("WSS-only publication attempted QUIC", err)
 	}
 }
@@ -161,7 +161,7 @@ func TestRelayDiscoveryRejectsInvalidOriginsAndUnknownRegions(t *testing.T) {
 		{Url: "https://user:secret@relay.example.test", Region: new("local")},
 		{Url: "https://relay.example.test:0", Region: new("local")},
 	} {
-		ranked, err := rankRegionalRelays(t.Context(), []controlv1.InfrastructureEntrypoint{relay}, func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error) {
+		ranked, err := rankRelayEntrypoints(t.Context(), []controlv1.InfrastructureEntrypoint{relay}, func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 			t.Fatal("probed an invalid discovery endpoint")
 			return 0, nil
 		})
@@ -181,7 +181,7 @@ func TestRelayOriginRetainsNonDefaultPortForBothTransports(t *testing.T) {
 		return &regionProbeSession{closed: &closed}, nil
 	})
 	for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
-		if measured, err := measureRegionalRelay(t.Context(), relay, options); err != nil || measured <= 0 {
+		if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured <= 0 {
 			t.Fatal("could not measure the configured origin", measured, err)
 		}
 	}

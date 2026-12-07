@@ -1,6 +1,7 @@
 """exercise the installed public binding against the shared TLS ingress fixture."""
 
 import asyncio
+import os
 import ssl
 import sys
 
@@ -10,6 +11,8 @@ import tnl
 
 
 async def main() -> None:
+    # fixture trust belongs to the probe, never the dependency installer.
+    os.environ["SSL_CERT_FILE"] = sys.argv[2]
     result = await tnl.ingress(control_url=sys.argv[1])
     assert result.url == sys.argv[1]
     assert result.ingress_id == "ingress-fixture"

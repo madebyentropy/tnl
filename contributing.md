@@ -57,8 +57,9 @@ Browser tests need Chrome. Hosted Worker tests also need a Wrangler login:
 than a minute idle on real QUIC and WSS sessions.
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
-builds the SDK and needs no PostgreSQL, publisher enrollment, or deployed server.
-Use `task go:test:integration:ingress-rtt:run` to reuse an existing SDK build.
+builds the SDK and prepares the locked Python environment. No PostgreSQL,
+publisher enrollment, or deployed server is needed. Use
+`task go:test:integration:ingress-rtt:run` to reuse both.
 
 Check first-run setup against real Vite and Next.js development servers with
 `mise exec -- task go:test:integration:cli:init`.

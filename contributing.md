@@ -37,6 +37,20 @@ mise exec -- task go:test:focused PACKAGES=./internal/publisher/target RUN=Test
 For a race-sensitive test, add `FLAGS='-race -shuffle=on' COUNT=10`.
 Keep tests beside the code they check.
 
+Integration targets build their SDK dependencies by default. Their `:run`
+variants reuse an existing SDK build and Python environment. For example:
+
+```sh
+mise exec -- task js:build py:sync
+mise exec -- task go:test:integration:runtime:shard:run SHARD=1/16
+```
+
+To reuse a compiled native test group, commit source changes first, run
+`task ci:tests:build GROUP=state`, then add
+`BUILD_DIRECTORY="$PWD/dist/ci/go-state"` to `task go:test:integration:state:shard`.
+Reuse rejects a different checkout, toolchain, build flags, or modified artifact;
+omit `BUILD_DIRECTORY` to compile normally.
+
 Inspect server configuration without starting it:
 
 ```sh

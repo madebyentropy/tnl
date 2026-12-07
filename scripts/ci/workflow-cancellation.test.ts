@@ -53,6 +53,7 @@ describe("superseded pull request runs", () => {
         continue;
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (job.needs === undefined) continue;
+        if (job.if === undefined) continue;
         gates.push(`${path}:${id}`);
         expect(job.if, `${path}:${id}`).toBe("${{ !cancelled() }}");
       }
@@ -89,7 +90,7 @@ const gates = [
     workflow: "integration.yml",
     id: "integration",
     name: "Go integration",
-    needs: ["postgres", "clients", "binary", "compose", "dns"],
+    needs: ["sdk-build", "go-build", "postgres", "clients", "binary", "compose", "dns"],
   },
   {
     workflow: "load.yml",

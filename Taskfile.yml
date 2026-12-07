@@ -18,6 +18,9 @@ includes:
   py:
     taskfile: ./tasks/python.yml
     dir: "{{.ROOT_DIR}}"
+  ci:
+    taskfile: ./tasks/ci.yml
+    dir: "{{.ROOT_DIR}}"
   connect:
     taskfile: ./tasks/connect.yml
     dir: "{{.ROOT_DIR}}"

@@ -6,9 +6,13 @@ info:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
   description: |-
-    Check browser access and read or submit preview feedback. The local publisher serves these endpoints on the service's hostname.
+    The feedback toolbar uses these endpoints on the service's hostname.
 
-    Sign in to read feedback. Posting also requires permission under the team's feedback policy. Each request checks your current access.
+    1. [Check browser access](#tag/access/GET/__tnl/access) and [feedback permissions](#tag/access/GET/__tnl/feedback/session).
+    2. [List feedback](#tag/feedback/GET/__tnl/feedback) or [post a report](#tag/feedback/POST/__tnl/feedback).
+    3. [Reply, resolve, or reopen](#tag/feedback/POST/__tnl/feedback/{feedback_id}/events) a thread.
+
+    Complete browser sign-in on the service hostname. Same-origin requests send the HttpOnly `__Host-tnl-browser` identity cookie automatically. A share grants visitor access but does not identify a feedback author. Posting also requires the team's feedback permission.
 
     Send same-origin requests with `Cache-Control: no-store`. Responses also use `no-store`.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
@@ -17,6 +21,7 @@ servers:
 security:
   - {}
   - shareCookie: []
+  - browserIdentity: []
 paths:
   /__tnl/access:
     $ref: "./paths/browser-access.yaml#/paths/~1__tnl~1access"
@@ -32,6 +37,11 @@ paths:
     $ref: "./paths/feedback.yaml#/paths/~1__tnl~1feedback~1evidence"
 components:
   securitySchemes:
+    browserIdentity:
+      type: apiKey
+      in: cookie
+      name: __Host-tnl-browser
+      description: Set by browser sign-in on this service hostname. The browser sends this HttpOnly cookie on same-origin requests. Feedback requires this identity and current preview access; a share cookie alone is not enough.
     shareCookie:
       $ref: "./schemas/common.yaml#/securitySchemes/shareCookie"
       description: The cookie from a redeemed share. A share proves visitor access; feedback also requires browser sign-in and current feedback permission.

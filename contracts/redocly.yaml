@@ -1,0 +1,27 @@
+# correctness rules for the assembled OpenAPI documents.
+# naming, prose, examples, and navigation have additional checks in api-documentation.test.ts.
+rules:
+  struct: error
+  no-unresolved-refs: error
+  spec-components-invalid-map-name: error
+  spec-example-values: error
+  spec-no-invalid-parameter-combinations: error
+  spec-ref-siblings: error
+  path-declaration-must-exist: error
+  path-not-include-query: error
+  path-parameters-defined: error
+  no-identical-paths: error
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-parameters-unique: error
+  operation-2xx-response: error
+  operation-tag-defined: error
+  operation-singular-tag: error
+  no-duplicated-tag-names: error
+  security-defined: error
+  security-scopes-defined: error
+  no-undefined-server-variable: error
+  no-duplicated-enum-values: error
+  no-enum-type-mismatch: error
+  no-schema-type-mismatch: error
+  nullable-type-sibling: error

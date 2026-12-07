@@ -171,74 +171,80 @@ func (d stunBorrowedQUICDialer) DialQUIC(ctx context.Context, addr net.Addr, tru
 }
 
 func TestSTUNSharesSourcePinnedQUICSocket(t *testing.T) {
-	for _, basic := range []bool{false, true} {
-		t.Run(map[bool]string{false: "metadata", true: "basic"}[basic], func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			serverTLS, clientTLS := stunTLSConfigs(t)
-			reserved, err := net.ListenPacket("udp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if basic {
-				reserved = struct{ net.PacketConn }{reserved}
-			}
-			listener, err := muxsession.ListenQUICPacket(reserved, serverTLS, muxsession.QUICConfig{PinnedRemoteIPLimit: 4})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer listener.Close()
-			stunCtx, stopSTUN := context.WithCancel(ctx)
-			serverPackets := listener.NonQUICPackets(stunCtx)
-			done := make(chan error, 1)
-			go func() { done <- ServeSTUN(stunCtx, serverPackets, nil) }()
-			defer func() {
-				stopSTUN()
-				if err := <-done; err != nil {
-					t.Error(err)
-				}
-			}()
-			packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer packet.Close()
-			transport := &quic.Transport{Conn: packet}
-			defer transport.Close()
-			client, err := (muxsession.QUICConnector{TLSConfig: clientTLS, Dialer: stunBorrowedQUICDialer{transport}}).Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: "example.com"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer client.Close()
-			server, err := listener.Accept(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer server.Close()
-			child := muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr())
-			defer child.Close()
-			_ = child.SetReadDeadline(time.Now().Add(-time.Second))
-			if _, _, err := child.ReadFrom(make([]byte, 64)); !errors.Is(err, os.ErrDeadlineExceeded) {
-				t.Fatal(err)
-			}
-			_ = child.SetReadDeadline(time.Now().Add(time.Second))
-			for range 5 {
-				request := stunTestRequest()
-				if _, err := child.WriteTo(request, listener.Addr()); err != nil {
-					t.Fatal(err)
-				}
-				buffer := make([]byte, 512)
-				n, _, err := child.ReadFrom(buffer)
+	for _, family := range []struct{ name, network, ip string }{
+		{"ipv4", "udp4", "127.0.0.1"},
+		{"ipv6", "udp6", "::1"},
+	} {
+		for _, basic := range []bool{false, true} {
+			t.Run(family.name+"/"+map[bool]string{false: "metadata", true: "basic"}[basic], func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				serverTLS, clientTLS := stunTLSConfigs(t)
+				reserved, err := net.ListenPacket("udp", ":0")
 				if err != nil {
 					t.Fatal(err)
 				}
-				assertSTUNTestResponse(t, request, buffer[:n], packet.LocalAddr().(*net.UDPAddr))
+				if basic {
+					reserved = struct{ net.PacketConn }{reserved}
+				}
+				listener, err := muxsession.ListenQUICPacket(reserved, serverTLS, muxsession.QUICConfig{PinnedRemoteIPLimit: 4})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer listener.Close()
+				stunCtx, stopSTUN := context.WithCancel(ctx)
+				serverPackets := listener.NonQUICPackets(stunCtx)
+				done := make(chan error, 1)
+				go func() { done <- ServeSTUN(stunCtx, serverPackets, nil) }()
+				defer func() {
+					stopSTUN()
+					if err := <-done; err != nil {
+						t.Error(err)
+					}
+				}()
+				packet, err := net.ListenPacket(family.network, net.JoinHostPort(family.ip, "0"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer packet.Close()
+				transport := &quic.Transport{Conn: packet}
+				defer transport.Close()
+				destination := &net.UDPAddr{IP: net.ParseIP(family.ip), Port: listener.Addr().(*net.UDPAddr).Port}
+				client, err := (muxsession.QUICConnector{TLSConfig: clientTLS, Dialer: stunBorrowedQUICDialer{transport}}).Connect(ctx, muxsession.Endpoint{Address: destination.String(), ServerName: "example.com"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer client.Close()
+				server, err := listener.Accept(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer server.Close()
+				child := muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr())
+				defer child.Close()
+				_ = child.SetReadDeadline(time.Now().Add(-time.Second))
+				if _, _, err := child.ReadFrom(make([]byte, 64)); !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal(err)
+				}
+				_ = child.SetReadDeadline(time.Now().Add(time.Second))
+				for range 5 {
+					request := stunTestRequest()
+					if _, err := child.WriteTo(request, destination); err != nil {
+						t.Fatal(err)
+					}
+					buffer := make([]byte, 512)
+					n, _, err := child.ReadFrom(buffer)
+					if err != nil {
+						t.Fatal(err)
+					}
+					assertSTUNTestResponse(t, request, buffer[:n], packet.LocalAddr().(*net.UDPAddr))
+					assertSTUNSharedStream(t, ctx, client, server)
+				}
+				stopSTUN()
+				// stopping discovery closes only its view, not the live QUIC session.
 				assertSTUNSharedStream(t, ctx, client, server)
-			}
-			stopSTUN()
-			// stopping discovery closes only its view, not the live QUIC session.
-			assertSTUNSharedStream(t, ctx, client, server)
-		})
+			})
+		}
 	}
 }
 

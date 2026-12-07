@@ -92,13 +92,13 @@ type IngressDrainRequest struct {
 	// Deadline When draining must finish and remaining connections must stop.
 	Deadline time.Time `json:"deadline"`
 
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured ingress process ID from registration.
 	IngressId Identifier `json:"ingress_id"`
 
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
 	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
@@ -113,13 +113,13 @@ type IngressLease struct {
 	// Draining Whether this process is refusing new work while existing connections finish.
 	Draining bool `json:"draining"`
 
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured ingress process ID from registration.
 	IngressId Identifier `json:"ingress_id"`
 
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
 	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// LeaseExpiresAt Control's deadline for process availability and replacement.
@@ -148,31 +148,31 @@ type IngressLease struct {
 
 // IngressLeaseIdentity The process run and revision identifying the current ingress lease.
 type IngressLeaseIdentity struct {
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured ingress process ID from registration.
 	IngressId Identifier `json:"ingress_id"`
 
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
 	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
-// IngressRTTCertificate Private material restricted to one configured ingress measurement origin.
+// IngressRTTCertificate The certificate chain and private key for one ingress measurement hostname. Only a currently leased process in the origin's ingress pool can retrieve them.
 type IngressRTTCertificate struct {
 	// CertificatePem PEM-encoded leaf certificate and issuer chain.
 	CertificatePem string `json:"certificate_pem"`
 
-	// Hostname The only DNS name authorized by this certificate.
+	// Hostname The exact DNS hostname covered by the certificate, without a port.
 	Hostname string `json:"hostname"`
 
 	// IngressPoolId The ingress pool authorized to serve this origin.
 	IngressPoolId Identifier `json:"ingress_pool_id"`
 
-	// NotAfter Certificate expiration time in UTC.
+	// NotAfter When this certificate expires, as an RFC 3339 UTC timestamp. Install a renewed certificate before this time.
 	NotAfter time.Time `json:"not_after"`
 
-	// Origin Exact configured HTTPS measurement origin.
+	// Origin The HTTPS measurement origin requested by this process, including any explicit port.
 	Origin string `json:"origin"`
 
 	// PrivateKeyPem PEM-encoded private key. Never log or persist it on ingress.
@@ -180,6 +180,8 @@ type IngressRTTCertificate struct {
 }
 
 // IngressRegistration An enrolled ingress process's identity, listeners, and capacity.
+//
+// Examples: {"connection_capacity":10000,"https":true,"ingress_id":"ingress-1","ingress_pool_id":"public-us-west-2","ingress_run_id":"ingress-1-start-7","protocol_version":1,"region":"aws:us-west-2","service_port_ranges":[{"first":20000,"last":20099}]}
 type IngressRegistration struct {
 	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
 	ConnectionCapacity int64 `json:"connection_capacity"`
@@ -187,13 +189,13 @@ type IngressRegistration struct {
 	// Https This process serves the shared HTTPS listener on public port 443, independently of allocated non-HTTP service ports.
 	Https bool `json:"https"`
 
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured identity of this ingress process, such as `ingress-1`.
 	IngressId Identifier `json:"ingress_id"`
 
-	// IngressPoolId An opaque identifier or address in the format required by the field.
+	// IngressPoolId Configured pool that owns this process's public listeners, such as `public-us-west-2`.
 	IngressPoolId Identifier `json:"ingress_pool_id"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
 	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// ProtocolVersion The process coordination protocol version supported by this process.
@@ -210,13 +212,13 @@ type IngressRegistration struct {
 
 // IngressRenewal The current ingress lease and reported connection count.
 type IngressRenewal struct {
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured ingress process ID from registration.
 	IngressId Identifier `json:"ingress_id"`
 
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
 	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// ReportedConnections Number of connections reported by the process.
@@ -443,13 +445,13 @@ type ServiceRecoveryObservation struct {
 
 // ServiceRecoveryObservationRequest The ingress lease and recovered service run being observed.
 type ServiceRecoveryObservationRequest struct {
-	// IngressId An opaque identifier or address in the format required by the field.
+	// IngressId Configured ingress process ID from registration.
 	IngressId Identifier `json:"ingress_id"`
 
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
 
-	// IngressRunId An opaque identifier or address in the format required by the field.
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
 	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// ObservedAt When the server observed this state.
@@ -574,7 +576,7 @@ type GetIngressRTTCertificateParams struct {
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision IngressLeaseRevision `form:"ingress_lease_revision" json:"ingress_lease_revision"`
 
-	// Origin Exact HTTPS measurement origin advertised by control.
+	// Origin The configured HTTPS measurement origin assigned to this process's ingress pool. Copy it exactly, including any explicit port.
 	Origin string `form:"origin" json:"origin"`
 }
 
@@ -711,6 +713,8 @@ type ClientInterface interface {
 	//
 	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
 	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
@@ -719,6 +723,8 @@ type ClientInterface interface {
 	// RegisterIngress Register an ingress process
 	//
 	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -745,7 +751,7 @@ type ClientInterface interface {
 
 	// AdmitPublicServiceVisitorWithBody Admit a visitor connection
 	//
-	// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -754,7 +760,7 @@ type ClientInterface interface {
 
 	// AdmitPublicServiceVisitor Admit a visitor connection
 	//
-	// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -851,9 +857,20 @@ type ClientInterface interface {
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngress(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetIngressRTTCertificate Read an ingress measurement certificate
+	// GetIngressRTTCertificate Get an ingress measurement certificate
 	//
-	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+	//
+	// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+	//
+	// ```http
+	// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+	// Authorization: Bearer <ingress-process-credential>
+	// ```
+	//
+	// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+	//
+	// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 	//
 	// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
 	GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -934,6 +951,8 @@ func (c *Client) GetIngressPoolPorts(ctx context.Context, poolId string, reqEdit
 //
 // Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
 //
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
@@ -952,6 +971,8 @@ func (c *Client) RegisterIngressWithBody(ctx context.Context, contentType string
 // RegisterIngress Register an ingress process
 //
 // Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1008,7 +1029,7 @@ func (c *Client) DrainIngress(ctx context.Context, ingressId IngressID, body Dra
 
 // AdmitPublicServiceVisitorWithBody Admit a visitor connection
 //
-// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1027,7 +1048,7 @@ func (c *Client) AdmitPublicServiceVisitorWithBody(ctx context.Context, ingressI
 
 // AdmitPublicServiceVisitor Admit a visitor connection
 //
-// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1234,9 +1255,20 @@ func (c *Client) RenewIngress(ctx context.Context, ingressId IngressID, body Ren
 	return c.Client.Do(req)
 }
 
-// GetIngressRTTCertificate Read an ingress measurement certificate
+// GetIngressRTTCertificate Get an ingress measurement certificate
 //
-// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+//
+// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+//
+// ```http
+// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+// Authorization: Bearer <ingress-process-credential>
+// ```
+//
+// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+//
+// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 //
 // Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
 func (c *Client) GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2077,6 +2109,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
 	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
@@ -2085,6 +2119,8 @@ type ClientWithResponsesInterface interface {
 	// RegisterIngressWithResponse Register an ingress process
 	//
 	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2111,7 +2147,7 @@ type ClientWithResponsesInterface interface {
 
 	// AdmitPublicServiceVisitorWithBodyWithResponse Admit a visitor connection
 	//
-	// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2120,7 +2156,7 @@ type ClientWithResponsesInterface interface {
 
 	// AdmitPublicServiceVisitorWithResponse Admit a visitor connection
 	//
-	// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2217,9 +2253,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithResponse(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewIngressResponse, error)
 
-	// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+	// GetIngressRTTCertificateWithResponse Get an ingress measurement certificate
 	//
-	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+	//
+	// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+	//
+	// ```http
+	// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+	// Authorization: Bearer <ingress-process-credential>
+	// ```
+	//
+	// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+	//
+	// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -2917,6 +2964,8 @@ func (c *ClientWithResponses) GetIngressPoolPortsWithResponse(ctx context.Contex
 //
 // Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
 //
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
@@ -2931,6 +2980,8 @@ func (c *ClientWithResponses) RegisterIngressWithBodyWithResponse(ctx context.Co
 // RegisterIngressWithResponse Register an ingress process
 //
 // Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2975,7 +3026,7 @@ func (c *ClientWithResponses) DrainIngressWithResponse(ctx context.Context, ingr
 
 // AdmitPublicServiceVisitorWithBodyWithResponse Admit a visitor connection
 //
-// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2990,7 +3041,7 @@ func (c *ClientWithResponses) AdmitPublicServiceVisitorWithBodyWithResponse(ctx 
 
 // AdmitPublicServiceVisitorWithResponse Admit a visitor connection
 //
-// Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -3153,9 +3204,20 @@ func (c *ClientWithResponses) RenewIngressWithResponse(ctx context.Context, ingr
 	return ParseRenewIngressResponse(rsp)
 }
 
-// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+// GetIngressRTTCertificateWithResponse Get an ingress measurement certificate
 //
-// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+//
+// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+//
+// ```http
+// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+// Authorization: Bearer <ingress-process-credential>
+// ```
+//
+// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+//
+// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -3721,7 +3783,7 @@ type ServerInterface interface {
 	// RenewIngress Renew an ingress lease
 	// (POST /internal/v1/ingresses/{ingress_id}/renew)
 	RenewIngress(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-	// GetIngressRTTCertificate Read an ingress measurement certificate
+	// GetIngressRTTCertificate Get an ingress measurement certificate
 	// (GET /internal/v1/ingresses/{ingress_id}/rtt-certificate)
 	GetIngressRTTCertificate(w http.ResponseWriter, r *http.Request, ingressId IngressID, params GetIngressRTTCertificateParams)
 	// ReportIngressServiceObservations Report ingress connection results

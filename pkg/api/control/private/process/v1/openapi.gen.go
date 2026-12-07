@@ -54,6 +54,8 @@ func (e RelayProcessEnrollmentRole) Valid() bool {
 // IngressProcessEnrollment Enroll one ingress process with its intended registration.
 type IngressProcessEnrollment struct {
 	// Registration An enrolled ingress process's identity, listeners, and capacity.
+	//
+	// Examples: {"connection_capacity":10000,"https":true,"ingress_id":"ingress-1","ingress_pool_id":"public-us-west-2","ingress_run_id":"ingress-1-start-7","protocol_version":1,"region":"aws:us-west-2","service_port_ranges":[{"first":20000,"last":20099}]}
 	Registration externalRef0.IngressRegistration `json:"registration"`
 
 	// Role The role being enrolled: ingress.
@@ -75,14 +77,16 @@ type ProcessEnrollment struct {
 	ServicePortRanges []externalRef0.ServicePortRange `json:"service_port_ranges"`
 }
 
-// ProcessEnrollmentRequest The role and exact registration for the process being enrolled.
+// ProcessEnrollmentRequest Choose `role`, then send that role's registration fields. The ingress and relay examples show complete requests.
 type ProcessEnrollmentRequest struct {
 	union json.RawMessage
 }
 
 // RelayProcessEnrollment Enroll one relay process with its intended registration.
 type RelayProcessEnrollment struct {
-	// Registration An enrolled relay process's addresses, signing key, and capacity.
+	// Registration The relay's registration, including its process-run `peer_signing_public_key`. Enrollment requires that key.
+	//
+	// Examples: {"connection_capacity":10000,"connector_address":"relay-1.relay-west.example.com:443","connector_tls_server_name":"relay-1.relay-west.example.com","internal_networks":["10.0.0.0/16"],"internal_relay_address":"10.0.1.10:8443","peer_signing_public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","protocol_version":1,"region":"aws:us-west-2","relay_address":"relay-west.example.com:443","relay_id":"relay-1","relay_run_id":"relay-1-start-3","relay_service_id":"relay-west","stream_capacity":50000,"tls_server_name":"relay-west.example.com"}
 	Registration externalRef1.RelayRegistration `json:"registration"`
 
 	// Role The role being enrolled: relay.
@@ -279,6 +283,8 @@ type ClientInterface interface {
 	//
 	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
 	//
+	// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
+	//
 	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes any type of body and a specified content type.
@@ -291,6 +297,8 @@ type ClientInterface interface {
 	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
 	//
 	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
 	//
 	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
@@ -305,6 +313,8 @@ type ClientInterface interface {
 // Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
 //
 // For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
 //
 // Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
@@ -328,6 +338,8 @@ func (c *Client) EnrollProcessWithBody(ctx context.Context, contentType string, 
 // Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
 //
 // For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
 //
 // Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
@@ -436,6 +448,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
 	//
+	// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
+	//
 	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -448,6 +462,8 @@ type ClientWithResponsesInterface interface {
 	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
 	//
 	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
 	//
 	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
@@ -511,6 +527,8 @@ func (r EnrollProcessResponse) ContentType() string {
 //
 // For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
 //
+// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
+//
 // Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
@@ -529,6 +547,8 @@ func (c *ClientWithResponses) EnrollProcessWithBodyWithResponse(ctx context.Cont
 // Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
 //
 // For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// The examples show both roles. Send the returned `credential` as a bearer token to [register ingress](https://tnl.dev/docs/api/ingress/v1#tag/processes/POST/internal/v1/ingresses/register) or [register a relay](https://tnl.dev/docs/api/relay/v1#tag/processes/POST/internal/v1/relays/register). Keep the registration fields unchanged, except for ingress's port ranges from the response.
 //
 // Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //

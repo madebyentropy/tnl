@@ -44,7 +44,7 @@ paths:
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Admit a visitor connection
-      description: Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+      description: Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
       tags:
         - visitors
   /internal/v1/ingresses/{ingress_id}/public-services/status:

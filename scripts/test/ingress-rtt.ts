@@ -96,17 +96,18 @@ try {
     [
       "run",
       "--frozen",
+      "--no-sync",
       "--project",
       join(root, "packages/py"),
       "python",
       join(root, "packages/py/tests/ingress_fixture.py"),
       input.origin,
+      join(directory, "fixture.pem"),
     ],
     {
       timeout: 15_000,
       killSignal: "SIGKILL",
       maxBuffer: 1024 * 1024,
-      env: { ...process.env, SSL_CERT_FILE: join(directory, "fixture.pem") },
     },
   );
   await build({

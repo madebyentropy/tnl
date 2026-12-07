@@ -30,7 +30,7 @@ func TestCertificateCleanupRequiresIssuedPayloadBeforeDNS(t *testing.T) {
 				t.Fatal("malformed issued service certificate reached DNS cleanup", err)
 			}
 			relayDNS := &relayDNSChallengesStub{}
-			relay := &RelayWorker{config: RelayConfig{DNSChallenges: relayDNS}}
+			relay := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: relayDNS}}
 			relayWork := controlstate.RelayCertificateOrderWork{State: controlstate.RelayCertificateCleaning, CertificatePEM: work.CertificatePEM, NotBefore: work.NotBefore, NotAfter: work.NotAfter, RenewAt: work.RenewAt}
 			if err := relay.advance(t.Context(), api, &relayWork, now); err == nil || len(relayDNS.cleanupCalls) != 0 || relayWork.State != controlstate.RelayCertificateCleaning {
 				t.Fatal("malformed issued relay reached DNS cleanup", err)
@@ -44,7 +44,7 @@ func TestRelayWorkerRecoversDeadlineBeforeChallengeView(t *testing.T) {
 	const authorizationURL = "https://acme.example/authz"
 	api := &acmeStub{authorization: acme.Authorization{URL: authorizationURL, Identifier: acme.Identifier{Type: "dns", Value: "relay-a.example.test"}}}
 	dns := &relayDNSChallengesStub{}
-	worker := &RelayWorker{config: RelayConfig{DNSChallenges: dns}}
+	worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns}}
 	csr, _ := testCertificate(t, "relay-a.example.test", now)
 	work := controlstate.RelayCertificateOrderWork{
 		ID: "order", State: controlstate.RelayCertificatePresenting, TLSServerName: "relay-a.example.test", CSRDER: csr,

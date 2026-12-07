@@ -28,6 +28,41 @@ const inventory = `[{"role":"ingress","region":"local","pool_id":"ingress-a","cr
 type ingressStore struct {
 	ingressapi.Store
 	registrations, renewals int
+	certificatePool         string
+}
+
+func (s *ingressStore) GetIngressTransportCertificate(_ context.Context, origin string, _ state.IngressLeaseIdentity) (state.IngressTransportCertificate, error) {
+	return state.IngressTransportCertificate{Origin: origin, IngressPoolID: s.certificatePool, Hostname: "ingress.example.test",
+		CertificatePEM: []byte("test-certificate"), PrivateKeyPEM: []byte("test-private-key"), NotAfter: time.Now().Add(time.Hour)}, nil
+}
+
+func TestIngressCertificateDeliveryRequiresExactProcessAndPool(t *testing.T) {
+	registry, err := process.Parse([]byte(inventory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &ingressStore{certificatePool: "ingress-a"}
+	enrollment, err := process.NewHandler(registry, store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := ingressapi.NewHandler(ingressapi.Config{Store: store, Processes: registry, LeaseDuration: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registration := ingressv1.IngressRegistration{IngressId: "ingress-a", IngressRunId: "run-a", Region: "local",
+		IngressPoolId: "ingress-a", ProtocolVersion: 1, ConnectionCapacity: 10, Https: true, ServicePortRanges: []ingressv1.ServicePortRange{}}
+	credential := enroll(t, enrollment, ingressKey, processv1.IngressProcessEnrollment{Role: processv1.Ingress, Registration: registration})
+	endpoint := "/internal/v1/ingresses/ingress-a/rtt-certificate?origin=https%3A%2F%2Fingress.example.test&ingress_run_id=run-a&ingress_lease_revision=1"
+	call(t, handler, credential.Credential, http.MethodGet, endpoint, nil, http.StatusOK)
+	call(t, handler, credential.Credential, http.MethodGet, strings.Replace(endpoint, "ingresses/ingress-a/", "ingresses/other/", 1), nil, http.StatusForbidden)
+	call(t, handler, credential.Credential, http.MethodGet, strings.Replace(endpoint, "ingress_run_id=run-a", "ingress_run_id=other", 1), nil, http.StatusForbidden)
+	store.certificatePool = "other"
+	body := call(t, handler, credential.Credential, http.MethodGet, endpoint, nil, http.StatusForbidden)
+	if bytes.Contains(body, []byte("test-private-key")) {
+		t.Fatal("cross-pool denial exposed the certificate key")
+	}
+	call(t, handler, ingressKey, http.MethodGet, endpoint, nil, http.StatusUnauthorized)
 }
 
 func (s *ingressStore) ReadIngressServicePorts(context.Context, string) ([]tcpport.Range, error) {

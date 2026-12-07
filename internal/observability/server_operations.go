@@ -68,7 +68,7 @@ func AuthenticatedServerScope(ctx context.Context, identity Identity, fields Fie
 type certificateKindKey struct{}
 
 func WithCertificateKind(ctx context.Context, kind string) context.Context {
-	if kind != "service" && kind != "relay" {
+	if kind != "service" && kind != "relay" && kind != "ingress" {
 		return ctx
 	}
 	trace.SpanFromContext(ctx).SetAttributes(CertificateKind.String(kind))

@@ -753,8 +753,8 @@ components:
       $ref: "./schemas/discovery.yaml#/schemas/ClientIPResponse"
     ControlDiscovery:
       $ref: "./schemas/discovery.yaml#/schemas/ControlDiscovery"
-    RegionalRelay:
-      $ref: "./schemas/discovery.yaml#/schemas/RegionalRelay"
+    InfrastructureEntrypoint:
+      $ref: "./schemas/discovery.yaml#/schemas/InfrastructureEntrypoint"
     GuestDemoSession:
       $ref: "./schemas/guests.yaml#/schemas/GuestDemoSession"
     AuthenticationFacts:

@@ -154,33 +154,40 @@ schemas:
         pattern: "^https://"
       authentication:
         $ref: "../openapi.yaml#/components/schemas/AuthenticationFacts"
-      regional_relays:
+      relay_entrypoints:
         type: array
         maxItems: 512
-        description: Deployed regional relay entry endpoints for bounded publisher latency probes. These are placement hints, not connection assignments.
+        description: Deployed relay origins for bounded publisher connection-establishment measurements. Each relay origin has a region. These are placement hints, not connection assignments.
         items:
-          $ref: "../openapi.yaml#/components/schemas/RegionalRelay"
+          $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
+      ingress_entrypoints:
+        type: array
+        maxItems: 16
+        description: Opt-in experimental ingress measurement origins. Omitted when ingress RTT is disabled; clients must not infer hostnames. Each origin may represent several processes, including one anycast service.
+        items:
+          $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
     description: Public server capabilities and authentication options.
     title: Control Discovery
-  RegionalRelay:
+  InfrastructureEntrypoint:
     type: object
     additionalProperties: false
+    description: One independently reachable ingress or relay service. This is not an application URL.
     required:
+      - url
       - region
-      - relay_address
-      - tls_server_name
     properties:
-      region:
-        $ref: "./common.yaml#/schemas/RegionID"
-      relay_address:
+      url:
         type: string
-        minLength: 1
-        maxLength: 256
-        description: The relay hostname and port used by publishers or connectors.
-      tls_server_name:
-        $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
-    description: A relay address advertised in a specific region.
-    title: Regional Relay
+        format: uri
+        maxLength: 2048
+        pattern: "^https://"
+        description: Exact HTTPS origin without credentials, path, query, or fragment. Its hostname is the TLS server name. Ingress serves the version 1 WSS RTT protocol; relays accept QUIC and WSS publisher connections on this host and port. An omitted port means 443.
+      region:
+        oneOf:
+          - $ref: "./common.yaml#/schemas/RegionID"
+          - type: "null"
+        description: The advertised service region, or null when the origin has no single known region, such as an anycast ingress service. A probe reports the answering ingress process's region separately.
+    title: Infrastructure Entrypoint
   AuthenticationFacts:
     type: object
     additionalProperties: false

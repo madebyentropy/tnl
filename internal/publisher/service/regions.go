@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -101,28 +102,30 @@ func measuredPublicationRegions(ctx context.Context, cfg *RunConfig, options Con
 			cfg.Discovery = &observed
 			facts = cfg.Discovery
 		}
-		if facts.RegionalRelays == nil {
+		if facts.RelayEntrypoints == nil {
 			// discovery and probe failures leave control free to use available
 			// capacity. they do not turn a latency hint into a startup requirement.
 			return nil, nil
 		}
-		return rankRegionalRelays(ctx, *facts.RegionalRelays, func(ctx context.Context, r controlv1.RegionalRelay) (time.Duration, error) {
+		return rankRegionalRelays(ctx, *facts.RelayEntrypoints, func(ctx context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 			return measureRegionalRelay(ctx, r, options)
 		})
 	})
 }
 
-func rankRegionalRelays(ctx context.Context, relays []controlv1.RegionalRelay, probe func(context.Context, controlv1.RegionalRelay) (time.Duration, error)) ([]string, error) {
+func rankRegionalRelays(ctx context.Context, relays []controlv1.InfrastructureEntrypoint, probe func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error)) ([]string, error) {
 	if len(relays) > region.MaxPreferences {
 		return nil, nil
 	}
 	seen := make(map[string]bool, len(relays))
 	for _, r := range relays {
-		if !region.ID(r.Region).Valid() || seen[r.Region] ||
-			naming.ValidateRelayConnectorEndpoint(r.RelayAddress, r.TlsServerName, r.TlsServerName) != nil {
+		if r.Region == nil || !region.ID(*r.Region).Valid() || seen[*r.Region] {
 			return nil, nil
 		}
-		seen[r.Region] = true
+		if _, err := naming.ParseInfrastructureOrigin(r.Url); err != nil {
+			return nil, nil
+		}
+		seen[*r.Region] = true
 	}
 	type measurement struct {
 		id       string
@@ -139,7 +142,7 @@ func rankRegionalRelays(ctx context.Context, relays []controlv1.RegionalRelay, p
 					continue
 				}
 				duration, err := probe(ctx, relays[i])
-				results[i] = measurement{id: relays[i].Region, duration: duration, err: err}
+				results[i] = measurement{id: *relays[i].Region, duration: duration, err: err}
 			}
 		})
 	}
@@ -179,8 +182,16 @@ dispatch:
 	return regions, cleanup
 }
 
-func measureRegionalRelay(ctx context.Context, r controlv1.RegionalRelay, options ConnectOptions) (time.Duration, error) {
-	endpoint := muxsession.Endpoint{Address: r.RelayAddress, ServerName: r.TlsServerName}
+func measureRegionalRelay(ctx context.Context, r controlv1.InfrastructureEntrypoint, options ConnectOptions) (time.Duration, error) {
+	origin, err := naming.ParseInfrastructureOrigin(r.Url)
+	if err != nil {
+		return 0, err
+	}
+	port := origin.Port()
+	if port == "" {
+		port = "443"
+	}
+	endpoint := muxsession.Endpoint{Address: net.JoinHostPort(origin.Hostname(), port), ServerName: origin.Hostname()}
 	candidates := []muxsession.Connector{options.QUIC, options.WebSocket}
 	if options.PreferWebSocket {
 		candidates = []muxsession.Connector{options.WebSocket}

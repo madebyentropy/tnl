@@ -21,6 +21,7 @@ const (
 	controlConnection
 	relayConnection
 	serviceConnection
+	rttConnection
 	connectionKinds
 )
 
@@ -65,6 +66,8 @@ func (s *Server) admitClass(kind connectionKind) (release func(), rejected strin
 		limit, resource = s.config.MaxRelayConnections, "relay_tcp_connections"
 	case serviceConnection:
 		limit, resource = s.config.MaxServiceConnections, "public_service_connections"
+	case rttConnection:
+		limit, resource = s.config.MaxRTTConnections, "ingress_rtt_connections"
 	}
 	if s.admitted[kind] >= limit {
 		return nil, resource
@@ -90,7 +93,7 @@ func (s *Server) reportAdmittedLocked() {
 	if s.config.Metrics == nil {
 		return
 	}
-	for kind, class := range []string{"public", "denied", "control", "relay_tcp", "connector"} {
+	for kind, class := range []string{"public", "denied", "control", "relay_tcp", "connector", "ingress_rtt"} {
 		s.config.Metrics.SetIngressConnections(class, s.admitted[kind])
 	}
 }

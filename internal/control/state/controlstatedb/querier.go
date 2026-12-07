@@ -40,6 +40,8 @@ type Querier interface {
 	CancelOpenServiceRecoveryEpisode(ctx context.Context, arg CancelOpenServiceRecoveryEpisodeParams) error
 	ClaimACMEOrderWork(ctx context.Context, arg ClaimACMEOrderWorkParams) (ControlAcmeOrder, error)
 	ClaimDNSAuthorityWork(ctx context.Context, arg ClaimDNSAuthorityWorkParams) (ControlDnsAuthority, error)
+	ClaimIngressCertificate(ctx context.Context, arg ClaimIngressCertificateParams) (ControlIngressCertificate, error)
+	ClaimIngressCertificateOrder(ctx context.Context, arg ClaimIngressCertificateOrderParams) (ControlIngressCertificateOrder, error)
 	ClaimInvitationEmail(ctx context.Context, arg ClaimInvitationEmailParams) (ControlTeamInvitationEmailDelivery, error)
 	ClaimPublisherAssertion(ctx context.Context, arg ClaimPublisherAssertionParams) (int64, error)
 	ClaimRelayCertificateOrderWork(ctx context.Context, arg ClaimRelayCertificateOrderWorkParams) (ControlRelayCertificateOrder, error)
@@ -78,6 +80,7 @@ type Querier interface {
 	CompanySubjectDeadline(ctx context.Context, arg CompanySubjectDeadlineParams) (pgtype.Timestamptz, error)
 	CompanySubjectSessionAuthorized(ctx context.Context, arg CompanySubjectSessionAuthorizedParams) (bool, error)
 	CompleteServiceConnectivityCollection(ctx context.Context, observedAt pgtype.Timestamptz) error
+	ConfigureIngressCertificate(ctx context.Context, arg ConfigureIngressCertificateParams) (ControlIngressCertificate, error)
 	// only a checked publisher report can advance this startup barrier. a retry
 	// retains a newer report, capped by the currently checked delivery authority.
 	ConfirmConnectorPeerPairPrepared(ctx context.Context, arg ConfirmConnectorPeerPairPreparedParams) (int64, error)
@@ -194,6 +197,8 @@ type Querier interface {
 	GetIdentityContextIdentity(ctx context.Context, identityID string) (GetIdentityContextIdentityRow, error)
 	GetIdentityTeam(ctx context.Context, arg GetIdentityTeamParams) (GetIdentityTeamRow, error)
 	GetIdentityTeamDomainRelease(ctx context.Context, arg GetIdentityTeamDomainReleaseParams) (GetIdentityTeamDomainReleaseRow, error)
+	GetIngressCertificate(ctx context.Context, arg GetIngressCertificateParams) (ControlIngressCertificate, error)
+	GetIngressCertificateScope(ctx context.Context, origin string) (string, error)
 	GetIngressLease(ctx context.Context, arg GetIngressLeaseParams) (ControlIngressLease, error)
 	GetIngressPool(ctx context.Context, id string) (ControlIngressPool, error)
 	GetIngressServingLease(ctx context.Context, arg GetIngressServingLeaseParams) (ControlIngressLease, error)
@@ -265,6 +270,7 @@ type Querier interface {
 	InsertConnectorPeerPendingBinding(ctx context.Context, arg InsertConnectorPeerPendingBindingParams) (ControlConnectorPeerPendingBinding, error)
 	InsertDeviceLogin(ctx context.Context, arg InsertDeviceLoginParams) (int64, error)
 	InsertGuestTrial(ctx context.Context, arg InsertGuestTrialParams) (ControlGuestTrial, error)
+	InsertIngressCertificateOrder(ctx context.Context, arg InsertIngressCertificateOrderParams) error
 	InsertPublisherAccess(ctx context.Context, arg InsertPublisherAccessParams) error
 	InsertPublisherAllocation(ctx context.Context, arg InsertPublisherAllocationParams) error
 	InsertPublisherEnrollment(ctx context.Context, arg InsertPublisherEnrollmentParams) (ControlPublisherEnrollment, error)
@@ -288,6 +294,7 @@ type Querier interface {
 	InsertServiceInvitation(ctx context.Context, arg InsertServiceInvitationParams) (ControlServiceInvitation, error)
 	InsertShareCookie(ctx context.Context, arg InsertShareCookieParams) ([]byte, error)
 	InsertShareHandoff(ctx context.Context, arg InsertShareHandoffParams) ([]byte, error)
+	InstallIngressCertificate(ctx context.Context, arg InstallIngressCertificateParams) (string, error)
 	InvalidateDeploymentPublisherRuntimeHealth(ctx context.Context, publisherIdentityID string) error
 	// an uncertain delivery retry may only shorten the existing deadline.
 	LimitConnectorPeerPair(ctx context.Context, arg LimitConnectorPeerPairParams) (ControlConnectorPeerPair, error)
@@ -321,6 +328,7 @@ type Querier interface {
 	ListIdentityMembershipContexts(ctx context.Context, identityID string) ([]ListIdentityMembershipContextsRow, error)
 	ListIdentityTeamDomains(ctx context.Context, arg ListIdentityTeamDomainsParams) ([]ListIdentityTeamDomainsRow, error)
 	ListIdentityTeams(ctx context.Context, identityID string) ([]ListIdentityTeamsRow, error)
+	ListIngressCertificateChallenges(ctx context.Context, origin string) ([]ListIngressCertificateChallengesRow, error)
 	ListIngressServiceRelays(ctx context.Context, arg ListIngressServiceRelaysParams) ([]ListIngressServiceRelaysRow, error)
 	// only recompute permission and DNS for runs with changed inputs. membership
 	// eligibility may expire without changing a row or the grant's own deadline.
@@ -395,6 +403,7 @@ type Querier interface {
 	LockGuestTrialByID(ctx context.Context, id string) (ControlGuestTrial, error)
 	LockIdentityConnection(ctx context.Context, arg LockIdentityConnectionParams) (ControlIdentityConnection, error)
 	LockIdentityForTeamCreation(ctx context.Context, identityID string) (LockIdentityForTeamCreationRow, error)
+	LockIngressCertificate(ctx context.Context, origin string) (ControlIngressCertificate, error)
 	LockIngressLease(ctx context.Context, arg LockIngressLeaseParams) (ControlIngressLease, error)
 	LockIngressPoolForProvision(ctx context.Context, id string) (ControlIngressPool, error)
 	// registration and the final ready transition serialize membership, without
@@ -502,6 +511,7 @@ type Querier interface {
 	ReadConnectorPeerObservationRelayBounds(ctx context.Context, arg ReadConnectorPeerObservationRelayBoundsParams) ([]ReadConnectorPeerObservationRelayBoundsRow, error)
 	// called only for scopes whose change records differ, in the same snapshot.
 	ReadConnectorPeerWatchVersions(ctx context.Context, runIds []string) ([]ReadConnectorPeerWatchVersionsRow, error)
+	ReadIngressCertificateChallenge(ctx context.Context, id string) (ControlIngressCertificateOrder, error)
 	ReadPlacementAssignmentTotals(ctx context.Context, ids []string) ([]ReadPlacementAssignmentTotalsRow, error)
 	ReadPublisherGrant(ctx context.Context, arg ReadPublisherGrantParams) (ControlPublisherGrant, error)
 	ReadPublisherIdentity(ctx context.Context, id string) (ControlPublisherIdentity, error)
@@ -581,6 +591,8 @@ type Querier interface {
 	RotateACMEAccountKey(ctx context.Context, arg RotateACMEAccountKeyParams) error
 	RotateControlSessionCredentials(ctx context.Context, arg RotateControlSessionCredentialsParams) (int64, error)
 	RotateControlSessionRetrySecret(ctx context.Context, arg RotateControlSessionRetrySecretParams) error
+	RotateIngressCertificateKey(ctx context.Context, arg RotateIngressCertificateKeyParams) error
+	RotateIngressOrderKey(ctx context.Context, arg RotateIngressOrderKeyParams) error
 	RotateRelayCertificateOrderPrivateKey(ctx context.Context, arg RotateRelayCertificateOrderPrivateKeyParams) error
 	RotateRelayServicePrivateKey(ctx context.Context, arg RotateRelayServicePrivateKeyParams) error
 	RotateServiceHTTPBrowserSession(ctx context.Context, arg RotateServiceHTTPBrowserSessionParams) error
@@ -593,6 +605,7 @@ type Querier interface {
 	SaveConnectorPeerPendingPublisherProof(ctx context.Context, arg SaveConnectorPeerPendingPublisherProofParams) (int64, error)
 	SaveConnectorPeerPublisherProof(ctx context.Context, arg SaveConnectorPeerPublisherProofParams) (int64, error)
 	SaveDNSAuthorityWork(ctx context.Context, arg SaveDNSAuthorityWorkParams) (ControlDnsAuthority, error)
+	SaveIngressCertificateOrder(ctx context.Context, arg SaveIngressCertificateOrderParams) (ControlIngressCertificateOrder, error)
 	SaveProjectServiceDeclaration(ctx context.Context, arg SaveProjectServiceDeclarationParams) error
 	SaveRelayCertificateOrderWork(ctx context.Context, arg SaveRelayCertificateOrderWorkParams) (ControlRelayCertificateOrder, error)
 	SaveServiceConnectivityObservations(ctx context.Context, arg SaveServiceConnectivityObservationsParams) error

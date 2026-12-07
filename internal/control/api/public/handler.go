@@ -50,6 +50,7 @@ type Config struct {
 	DNSAutomation                     bool
 	GuestDemoEnabled                  bool
 	RegionalRelays                    map[string]string
+	IngressEntrypoints                map[string]string
 	Metrics                           *observability.Metrics
 	PublisherWatch                    *PublisherWatch
 	Route53CredentialsReadiness       func(context.Context) error
@@ -285,16 +286,27 @@ func controlDiscovery(cfg Config) controlv1.ControlDiscovery {
 		BrowserLoginAvailable:             new(cfg.OIDCClientID != ""),
 		Authentication:                    controlv1.AuthenticationFacts{Methods: []controlv1.AuthenticationFactsMethods{}},
 	}
-	if len(cfg.RegionalRelays) != 0 {
-		relays := make([]controlv1.RegionalRelay, 0, len(cfg.RegionalRelays))
-		for id, address := range cfg.RegionalRelays {
-			host, _, _ := net.SplitHostPort(address)
-			relays = append(relays, controlv1.RegionalRelay{Region: id, RelayAddress: address, TlsServerName: host})
+	if len(cfg.IngressEntrypoints) != 0 {
+		endpoints := make([]controlv1.InfrastructureEntrypoint, 0, len(cfg.IngressEntrypoints))
+		for origin := range cfg.IngressEntrypoints {
+			endpoints = append(endpoints, controlv1.InfrastructureEntrypoint{Url: origin})
 		}
-		slices.SortFunc(relays, func(a, b controlv1.RegionalRelay) int {
-			return strings.Compare(a.Region, b.Region)
+		slices.SortFunc(endpoints, func(a, b controlv1.InfrastructureEntrypoint) int { return strings.Compare(a.Url, b.Url) })
+		result.IngressEntrypoints = &endpoints
+	}
+	if len(cfg.RegionalRelays) != 0 {
+		relays := make([]controlv1.InfrastructureEntrypoint, 0, len(cfg.RegionalRelays))
+		for id, address := range cfg.RegionalRelays {
+			host, port, _ := net.SplitHostPort(address)
+			if port == "443" {
+				address = host
+			}
+			relays = append(relays, controlv1.InfrastructureEntrypoint{Region: new(id), Url: "https://" + address})
+		}
+		slices.SortFunc(relays, func(a, b controlv1.InfrastructureEntrypoint) int {
+			return strings.Compare(*a.Region, *b.Region)
 		})
-		result.RegionalRelays = &relays
+		result.RelayEntrypoints = &relays
 	}
 	if cfg.OIDCIssuer != "" {
 		result.Authentication.Methods = append(result.Authentication.Methods, controlv1.Oidc)

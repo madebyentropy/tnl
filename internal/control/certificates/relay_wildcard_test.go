@@ -28,7 +28,7 @@ func TestRelayWildcardOrderAuthorizesAndCleansBothNames(t *testing.T) {
 			Challenges: []acme.Challenge{{Type: "dns-01", URL: url + "/challenge", Token: url + "/token"}}}
 	}
 	dns := &relayDNSChallengesStub{verified: true}
-	worker := &RelayWorker{config: RelayConfig{DNSChallenges: dns, PollInterval: time.Second, Profile: "tlsserver"}}
+	worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns, PollInterval: time.Second, Profile: "tlsserver"}}
 	work := controlstate.RelayCertificateOrderWork{ID: "wildcard-order", TLSServerName: host, CSRDER: csr, State: "pending"}
 	step := func() {
 		t.Helper()
@@ -87,7 +87,7 @@ func TestRelayWildcardOrderRejectsChangedScope(t *testing.T) {
 		for _, name := range names {
 			order.Identifiers = append(order.Identifiers, acme.Identifier{Type: "dns", Value: name})
 		}
-		if err := validateRelayOrder(order, work); err == nil {
+		if err := validateInfrastructureOrder(order, work); err == nil {
 			t.Fatal("changed certificate scope accepted", names)
 		}
 	}

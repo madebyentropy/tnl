@@ -65,7 +65,7 @@ func (m *Metrics) SetIngressConnections(class string, count int) {
 		return
 	}
 	switch class {
-	case "client_hello", "public", "denied", "challenge", "control", "relay_tcp":
+	case "client_hello", "public", "denied", "challenge", "control", "relay_tcp", "ingress_rtt":
 		m.ingressConnections.With(connectionClass.Dimension(class)).Set(float64(count))
 	}
 }
@@ -137,7 +137,7 @@ func (m *Metrics) ObserveRecoveryAttempt(outcome RecoveryAttemptOutcome) {
 }
 
 func (m *Metrics) ObserveCertificateClaim(kind string, outcome CertificateClaimOutcome) {
-	if m == nil || kind != "relay" && kind != "service" && kind != "service_queue" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" && kind != "service_queue" {
 		return
 	}
 	if outcome != CertificateClaimed && outcome != CertificateEmpty && outcome != CertificateError {
@@ -154,7 +154,7 @@ func (m *Metrics) ObserveCertificateOrder(kind, domain, plan string) {
 }
 
 func (m *Metrics) ObserveCertificateTransition(kind, state string) {
-	if m == nil || kind != "relay" && kind != "service" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" {
 		return
 	}
 	switch state {
@@ -174,7 +174,7 @@ func (m *Metrics) ObserveDNSWorkContext(ctx context.Context, kind, phase string,
 		return
 	}
 	switch kind {
-	case "authority", "service", "service_challenge", "relay_challenge":
+	case "authority", "service", "service_challenge", "relay_challenge", "ingress_challenge":
 	default:
 		return
 	}

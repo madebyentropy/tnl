@@ -28,7 +28,6 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/testutil"
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	quic "github.com/quic-go/quic-go"
 )
@@ -301,7 +300,7 @@ func planFixtureRelay(t *testing.T, owner *runtimeTopology, config daemonconfig.
 
 func fixtureRelaySockets(t *testing.T, owner *runtimeTopology) (net.Listener, net.PacketConn) {
 	t.Helper()
-	listener, packet, err := transporttest.ListenTCPUDP()
+	listener, packet, err := muxsession.ListenTCPUDP()
 	if err != nil {
 		t.Fatal(err)
 	}

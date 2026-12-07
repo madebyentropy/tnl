@@ -97,6 +97,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -238,6 +242,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -379,6 +387,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -520,6 +532,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -649,6 +665,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -778,6 +798,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {
@@ -907,6 +931,10 @@ export interface TnlConfig {
                     uploadBytes?: number;
                   };
                   http?: {
+                    /**
+                     * Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.
+                     */
+                    routing?: "round-robin" | "regional";
                     access?:
                       | ("restricted" | "anonymous")
                       | {

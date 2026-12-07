@@ -246,244 +246,466 @@ func (e SnapshotSchemaVersion) Valid() bool {
 	}
 }
 
-// Assignment defines model for Assignment.
+// Assignment The registration ID and public address assigned to an app.
+//
+// Example: {"hostname":"web.alex.example.com","project":{},"public_url":"https://web.alex.example.com","registration_id":"registration-web","service":"web","version":1}
 type Assignment struct {
-	Hostname       string                 `json:"hostname"`
-	Project        map[string]interface{} `json:"project"`
-	PublicUrl      string                 `json:"public_url"`
-	RegistrationId string                 `json:"registration_id"`
-	Service        string                 `json:"service"`
-	Version        AssignmentVersion      `json:"version"`
+	// Hostname The DNS hostname selected for this service, endpoint, or TLS check.
+	Hostname string `json:"hostname"`
+
+	// Project Public project metadata prepared for the app integration.
+	Project map[string]interface{} `json:"project"`
+
+	// PublicUrl The HTTP URL visitors use to reach the service.
+	PublicUrl string `json:"public_url"`
+
+	// RegistrationId The ID returned when the local listener registration was prepared.
+	RegistrationId string `json:"registration_id"`
+
+	// Service The service key used in project configuration.
+	Service string `json:"service"`
+
+	// Version The local publisher protocol version; currently `1`.
+	Version AssignmentVersion `json:"version"`
 }
 
-// AssignmentVersion defines model for Assignment.Version.
+// AssignmentVersion The local publisher protocol version; currently `1`.
 type AssignmentVersion int
 
-// CapabilityRequest defines model for CapabilityRequest.
+// CapabilityRequest The app service or invocation to authorize with a new capability token.
+//
+// Example: {"scope":"app","service":"web"}
 type CapabilityRequest struct {
-	InvocationId *string                `json:"invocation_id,omitempty"`
-	Scope        CapabilityRequestScope `json:"scope"`
-	Service      *string                `json:"service,omitempty"`
+	// InvocationId The ID of the CLI invocation that owns this publication.
+	InvocationId *string `json:"invocation_id,omitempty"`
+
+	// Scope Create a capability for one app service or one invocation.
+	Scope CapabilityRequestScope `json:"scope"`
+
+	// Service The service key used in project configuration.
+	Service *string `json:"service,omitempty"`
 }
 
-// CapabilityRequestScope defines model for CapabilityRequest.Scope.
+// CapabilityRequestScope Create a capability for one app service or one invocation.
 type CapabilityRequestScope string
 
-// Check defines model for Check.
+// Check The local services to check for public readiness.
 type Check struct {
+	// Services The services included in this request or response.
 	Services *[]string `json:"services,omitempty"`
 }
 
-// Endpoint defines model for Endpoint.
+// Endpoint The local publisher address and a credential limited to the indicated scope.
 type Endpoint struct {
-	Capability   string          `json:"capability"`
-	InvocationId *string         `json:"invocation_id,omitempty"`
-	OwnerId      string          `json:"owner_id"`
-	Scope        EndpointScope   `json:"scope"`
-	Service      *string         `json:"service,omitempty"`
-	Url          string          `json:"url"`
-	Version      EndpointVersion `json:"version"`
+	// Capability Private bearer token limited to this endpoint's owner, app, or invocation scope.
+	Capability string `json:"capability"`
+
+	// InvocationId The ID of the CLI invocation that owns this publication.
+	InvocationId *string `json:"invocation_id,omitempty"`
+
+	// OwnerId The local publisher owner ID.
+	OwnerId string `json:"owner_id"`
+
+	// Scope Whether this credential controls the owner, one app, or one invocation.
+	Scope EndpointScope `json:"scope"`
+
+	// Service The service key used in project configuration.
+	Service *string `json:"service,omitempty"`
+
+	// Url The endpoint or browser navigation URL returned by this operation.
+	Url string `json:"url"`
+
+	// Version The local publisher protocol version; currently `1`.
+	Version EndpointVersion `json:"version"`
 }
 
-// EndpointScope defines model for Endpoint.Scope.
+// EndpointScope Whether this credential controls the owner, one app, or one invocation.
 type EndpointScope string
 
-// EndpointVersion defines model for Endpoint.Version.
+// EndpointVersion The local publisher protocol version; currently `1`.
 type EndpointVersion int
 
-// Event defines model for Event.
+// Event A recorded event and the data associated with it.
 type Event struct {
-	At          time.Time    `json:"at"`
-	Cursor      string       `json:"cursor"`
+	// At When the event occurred.
+	At time.Time `json:"at"`
+
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
+	Cursor string `json:"cursor"`
+
+	// Publication The local state of a publication owned by a CLI invocation.
 	Publication *Publication `json:"publication,omitempty"`
-	Service     *Service     `json:"service,omitempty"`
-	Snapshot    *Snapshot    `json:"snapshot,omitempty"`
-	Type        string       `json:"type"`
+
+	// Service The local app's registration, public address, and latest readiness state.
+	Service *Service `json:"service,omitempty"`
+
+	// Snapshot The local publisher's latest project, service, and publication state.
+	Snapshot *Snapshot `json:"snapshot,omitempty"`
+
+	// Type The local journal event type.
+	Type string `json:"type"`
 }
 
-// InstalledServiceCertificate defines model for InstalledServiceCertificate.
+// InstalledServiceCertificate The certificate material installed for the current publication.
 type InstalledServiceCertificate struct {
+	// Certificate A PEM certificate chain and matching private key supplied by the caller.
 	Certificate SuppliedServiceCertificateMaterial `json:"certificate"`
 
 	// ExpiresAt Installed certificate validity deadline in Unix milliseconds.
 	ExpiresAt int64 `json:"expires_at"`
 }
 
-// Invocation defines model for Invocation.
+// Invocation The listener and credentials for a CLI-owned HTTP publication.
 type Invocation struct {
-	AccessMode  *InvocationAccessMode               `json:"access_mode,omitempty"`
+	// AccessMode Whether HTTP visitors need a credential or may visit anonymously.
+	AccessMode *InvocationAccessMode `json:"access_mode,omitempty"`
+
+	// Certificate A PEM certificate chain and matching private key supplied by the caller.
 	Certificate *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
 
 	// Deployment Private captured selection. Omit service for a temporary service; named publication retains saved visitor policy and limits.
 	Deployment *struct {
+		// Credential The private credential required by this operation.
 		Credential string `json:"credential"`
-		Name       string `json:"name"`
-		Project    string `json:"project"`
-		Service    string `json:"service,omitempty"`
+
+		// Name The deployment configuration key.
+		Name string `json:"name"`
+
+		// Project The project key selected by the captured deployment credential.
+		Project string `json:"project"`
+
+		// Service The service key used in project configuration.
+		Service string `json:"service,omitempty"`
 	} `json:"deployment,omitempty"`
 
 	// EnrolledService Named app assignment on an SDK-enrolled publisher owner. Cannot be combined with any credential or authority selection.
-	EnrolledService string                                     `json:"enrolled_service,omitempty"`
-	InvocationId    string                                     `json:"invocation_id"`
-	Ip              *[]string                                  `json:"ip,omitempty"`
-	Limits          *externalRef0.ProjectHTTPApplicationLimits `json:"limits,omitempty"`
-	Owner           string                                     `json:"owner"`
-	Pid             int                                        `json:"pid"`
+	EnrolledService string `json:"enrolled_service,omitempty"`
+
+	// InvocationId The ID of the CLI invocation that owns this publication.
+	InvocationId string `json:"invocation_id"`
+
+	// Ip Optional visitor source-IP ranges, in addition to the access mode.
+	Ip *[]string `json:"ip,omitempty"`
+
+	// Limits Limits for the number, concurrency, and rate of HTTP requests.
+	Limits *externalRef0.ProjectHTTPApplicationLimits `json:"limits,omitempty"`
+
+	// Owner The local owner identity used to manage this registration.
+	Owner string `json:"owner"`
+
+	// Pid The local operating-system process ID that owns the registration.
+	Pid int `json:"pid"`
 
 	// Public Defaults to true for a temporary service. False enables connector access only. Omit for a saved named binding.
-	Public                  *bool             `json:"public,omitempty"`
-	PublisherCredentialFile string            `json:"publisher_credential_file,omitempty"`
-	PublisherIdentityId     string            `json:"publisher_identity_id,omitempty"`
-	RequirePostQuantum      *bool             `json:"require_post_quantum,omitempty"`
-	ServerUrl               *string           `json:"server_url,omitempty"`
-	Target                  string            `json:"target"`
-	TelemetryDisabled       bool              `json:"telemetry_disabled,omitempty"`
-	Version                 InvocationVersion `json:"version"`
+	Public *bool `json:"public,omitempty"`
+
+	// PublisherCredentialFile Path to the private publisher credential file.
+	PublisherCredentialFile string `json:"publisher_credential_file,omitempty"`
+
+	// PublisherIdentityId The enrolled publisher identity ID.
+	PublisherIdentityId string `json:"publisher_identity_id,omitempty"`
+
+	// RequirePostQuantum Whether the service requires post-quantum protection for visitor connections.
+	RequirePostQuantum *bool `json:"require_post_quantum,omitempty"`
+
+	// ServerUrl The control server URL selected for this publication.
+	ServerUrl *string `json:"server_url,omitempty"`
+
+	// Target The local application address to which the publisher forwards traffic.
+	Target string `json:"target"`
+
+	// TelemetryDisabled Whether the caller has disabled telemetry for this publication.
+	TelemetryDisabled bool `json:"telemetry_disabled,omitempty"`
+
+	// Version The local publisher protocol version; currently `1`.
+	Version InvocationVersion `json:"version"`
 }
 
-// InvocationAccessMode defines model for Invocation.AccessMode.
+// InvocationAccessMode Whether HTTP visitors need a credential or may visit anonymously.
 type InvocationAccessMode string
 
-// InvocationVersion defines model for Invocation.Version.
+// InvocationVersion The local publisher protocol version; currently `1`.
 type InvocationVersion int
 
-// Lease defines model for Lease.
+// Lease The configured service a CLI invocation wants to acquire.
 type Lease struct {
-	// ConfigurationDigest Digest of the complete selected native project snapshot, including configuration provenance and resolved server/team selection. The owner rejects another snapshot before reserving a service.
+	// ConfigurationDigest Digest of the selected project configuration, its source, and resolved server and team. The owner rejects a different snapshot before reserving the service.
 	ConfigurationDigest string `json:"configuration_digest"`
-	Owner               string `json:"owner"`
-	Pid                 int    `json:"pid"`
-	Service             string `json:"service"`
-	TelemetryDisabled   bool   `json:"telemetry_disabled,omitempty"`
+
+	// Owner The local owner identity used to manage this registration.
+	Owner string `json:"owner"`
+
+	// Pid The local operating-system process ID that owns the registration.
+	Pid int `json:"pid"`
+
+	// Service The service key used in project configuration.
+	Service string `json:"service"`
+
+	// TelemetryDisabled Whether the caller has disabled telemetry for this publication.
+	TelemetryDisabled bool `json:"telemetry_disabled,omitempty"`
 }
 
-// Observation defines model for Observation.
+// Observation The result of a readiness check for one registration and service run.
 type Observation struct {
-	CheckedAt      time.Time `json:"checked_at"`
-	Readiness      Readiness `json:"readiness"`
-	Ready          bool      `json:"ready"`
-	Reason         *string   `json:"reason,omitempty"`
-	RegistrationId string    `json:"registration_id"`
-	RunNumber      int64     `json:"run_number"`
-	Status         *int      `json:"status,omitempty"`
+	// CheckedAt When the readiness check ran.
+	CheckedAt time.Time `json:"checked_at"`
+
+	// Readiness The application path used to check whether a service is ready.
+	Readiness Readiness `json:"readiness"`
+
+	// Ready Whether the latest observation considers the service ready.
+	Ready bool `json:"ready"`
+
+	// Reason The reason given by the readiness check.
+	Reason *string `json:"reason,omitempty"`
+
+	// RegistrationId The ID returned when the local listener registration was prepared.
+	RegistrationId string `json:"registration_id"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// Status The HTTP status observed by the readiness check.
+	Status *int `json:"status,omitempty"`
 }
 
-// Prepare defines model for Prepare.
+// Prepare The app process and service for which to prepare a registration.
+//
+// Example: {"directory":"/workspace/app","framework":"node","owner":"a1b2c3d4e5f60718293a4b5c6d7e8f90","pid":1234,"service":"web","version":1}
 type Prepare struct {
-	Directory         string           `json:"directory"`
-	Framework         PrepareFramework `json:"framework"`
-	Owner             string           `json:"owner"`
-	PID               int              `json:"pid"`
-	Service           string           `json:"service,omitempty"`
-	TelemetryDisabled bool             `json:"telemetry_disabled,omitempty"`
-	Version           PrepareVersion   `json:"version"`
+	// Directory The application's local project directory.
+	Directory string `json:"directory"`
+
+	// Framework The framework or runtime serving the local application.
+	Framework PrepareFramework `json:"framework"`
+
+	// Owner The local owner identity used to manage this registration.
+	Owner string `json:"owner"`
+
+	// PID The local operating-system process ID that owns the registration.
+	PID int `json:"pid"`
+
+	// Service The service key used in project configuration.
+	Service string `json:"service,omitempty"`
+
+	// TelemetryDisabled Whether the caller has disabled telemetry for this publication.
+	TelemetryDisabled bool `json:"telemetry_disabled,omitempty"`
+
+	// Version The local publisher protocol version; currently `1`.
+	Version PrepareVersion `json:"version"`
 }
 
-// PrepareFramework defines model for Prepare.Framework.
+// PrepareFramework The framework or runtime serving the local application.
 type PrepareFramework string
 
-// PrepareVersion defines model for Prepare.Version.
+// PrepareVersion The local publisher protocol version; currently `1`.
 type PrepareVersion int
 
-// Problem defines model for Problem.
+// Problem An error response with a stable code and a human-readable explanation.
 type Problem struct {
-	Code    string `json:"code"`
+	// Code Stable local publisher error code.
+	Code string `json:"code"`
+
+	// Message A human-readable explanation of the failed local operation.
 	Message string `json:"message"`
 }
 
-// Publication defines model for Publication.
+// Publication The local state of a publication owned by a CLI invocation.
 type Publication struct {
-	Command         PublicationCommand            `json:"command"`
-	Failure         *string                       `json:"failure,omitempty"`
-	Framework       *string                       `json:"framework,omitempty"`
-	HeartbeatAt     time.Time                     `json:"heartbeat_at"`
-	Hostname        *string                       `json:"hostname,omitempty"`
-	LeaseExpiresAt  time.Time                     `json:"lease_expires_at"`
-	ProcessId       int                           `json:"process_id"`
-	Project         string                        `json:"project"`
-	PublicUrl       *string                       `json:"public_url,omitempty"`
-	RunHostname     *string                       `json:"run_hostname,omitempty"`
-	RunNumber       *int64                        `json:"run_number,omitempty"`
-	Server          string                        `json:"server"`
-	Service         *string                       `json:"service,omitempty"`
-	ServiceId       *string                       `json:"service_id,omitempty"`
+	// Command The CLI command that owns this publication.
+	Command PublicationCommand `json:"command"`
+
+	// Failure The latest failure reported for this publication.
+	Failure *string `json:"failure,omitempty"`
+
+	// Framework The framework or runtime serving the local application.
+	Framework *string `json:"framework,omitempty"`
+
+	// HeartbeatAt When the local publication last reported that it was alive.
+	HeartbeatAt time.Time `json:"heartbeat_at"`
+
+	// Hostname The DNS hostname selected for this service, endpoint, or TLS check.
+	Hostname *string `json:"hostname,omitempty"`
+
+	// LeaseExpiresAt When the current lease expires unless it is renewed.
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+
+	// ProcessId The local operating-system process ID.
+	ProcessId int `json:"process_id"`
+
+	// Project The local project associated with this publication.
+	Project string `json:"project"`
+
+	// PublicUrl The HTTP URL visitors use to reach the service.
+	PublicUrl *string `json:"public_url,omitempty"`
+
+	// RunHostname A hostname selecting this exact service run rather than another run in the pool.
+	RunHostname *string `json:"run_hostname,omitempty"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber *int64 `json:"run_number,omitempty"`
+
+	// Server The selected control server.
+	Server string `json:"server"`
+
+	// Service The service key used in project configuration.
+	Service *string `json:"service,omitempty"`
+
+	// ServiceId The ID of the saved service.
+	ServiceId *string `json:"service_id,omitempty"`
+
+	// ServiceProtocol The application protocol served by the service.
 	ServiceProtocol *externalRef0.ServiceProtocol `json:"service_protocol,omitempty"`
-	ServiceRunId    *string                       `json:"service_run_id,omitempty"`
-	StartedAt       time.Time                     `json:"started_at"`
-	State           PublicationState              `json:"state"`
-	Target          *string                       `json:"target,omitempty"`
-	TunnelId        string                        `json:"tunnel_id"`
-	UpdatedAt       time.Time                     `json:"updated_at"`
+
+	// ServiceRunId The ID of one publication of the saved service.
+	ServiceRunId *string `json:"service_run_id,omitempty"`
+
+	// StartedAt When this process or publication started.
+	StartedAt time.Time `json:"started_at"`
+
+	// State The local publication's lifecycle state.
+	State PublicationState `json:"state"`
+
+	// Target The local application address to which the publisher forwards traffic.
+	Target *string `json:"target,omitempty"`
+
+	// TunnelId The local identifier tracking this publication's lifetime.
+	TunnelId string `json:"tunnel_id"`
+
+	// UpdatedAt When this record was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// PublicationCommand defines model for Publication.Command.
+// PublicationCommand The CLI command that owns this publication.
 type PublicationCommand string
 
-// PublicationState defines model for Publication.State.
+// PublicationState The local publication's lifecycle state.
 type PublicationState string
 
-// Readiness defines model for Readiness.
+// Readiness The application path used to check whether a service is ready.
 type Readiness struct {
+	// Path The HTTP path used for the app's readiness check.
 	Path string `json:"path"`
 }
 
-// Registration defines model for Registration.
+// Registration The registration owner and bound listener to register, renew, or stop.
+//
+// `certificate` is private replacement material, accepted only on renewal of an invocation that selected supplied certificates at registration.
+//
+// Example: {"owner":"a1b2c3d4e5f60718293a4b5c6d7e8f90","registration_id":"registration-web","target":"http://127.0.0.1:3000","version":1}
 type Registration struct {
-	Certificate    *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
-	Owner          string                              `json:"owner"`
-	RegistrationID string                              `json:"registration_id"`
+	// Certificate A PEM certificate chain and matching private key supplied by the caller.
+	Certificate *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
+
+	// Owner The local owner identity used to manage this registration.
+	Owner string `json:"owner"`
+
+	// RegistrationID The ID returned when the local listener registration was prepared.
+	RegistrationID string `json:"registration_id"`
 
 	// ShutdownDeadline Original caller shutdown deadline. Valid only for unregister; the native owner may shorten it but never grants more than ten seconds.
-	ShutdownDeadline *time.Time          `json:"shutdown_deadline,omitempty"`
-	Target           string              `json:"target,omitempty"`
-	Version          RegistrationVersion `json:"version"`
+	ShutdownDeadline *time.Time `json:"shutdown_deadline,omitempty"`
+
+	// Target The local application address to which the publisher forwards traffic.
+	Target string `json:"target,omitempty"`
+
+	// Version The local publisher protocol version; currently `1`.
+	Version RegistrationVersion `json:"version"`
 }
 
-// RegistrationVersion defines model for Registration.Version.
+// RegistrationVersion The local publisher protocol version; currently `1`.
 type RegistrationVersion int
 
-// Service defines model for Service.
+// Service The local app's registration, public address, and latest readiness state.
 type Service struct {
-	Directory         string                        `json:"directory"`
-	Failure           *string                       `json:"failure,omitempty"`
-	Framework         *string                       `json:"framework,omitempty"`
-	Observation       *Observation                  `json:"observation,omitempty"`
-	Project           *string                       `json:"project,omitempty"`
-	ProvisioningStage *string                       `json:"provisioning_stage,omitempty"`
-	PublicUrl         *string                       `json:"public_url,omitempty"`
-	Readiness         Readiness                     `json:"readiness"`
-	Ready             bool                          `json:"ready"`
-	Registered        bool                          `json:"registered"`
-	RegistrationId    *string                       `json:"registration_id,omitempty"`
-	Routable          bool                          `json:"routable"`
-	RunNumber         *int64                        `json:"run_number,omitempty"`
-	Service           string                        `json:"service"`
-	ServiceProtocol   *externalRef0.ServiceProtocol `json:"service_protocol,omitempty"`
-	Target            *string                       `json:"target,omitempty"`
-	TunnelId          *string                       `json:"tunnel_id,omitempty"`
+	// Directory The application's local project directory.
+	Directory string `json:"directory"`
+
+	// Failure The latest failure reported for this publication.
+	Failure *string `json:"failure,omitempty"`
+
+	// Framework The framework or runtime serving the local application.
+	Framework *string `json:"framework,omitempty"`
+
+	// Observation The result of a readiness check for one registration and service run.
+	Observation *Observation `json:"observation,omitempty"`
+
+	// Project The local project associated with this app registration.
+	Project *string `json:"project,omitempty"`
+
+	// ProvisioningStage The current step while preparing the service for visitors.
+	ProvisioningStage *string `json:"provisioning_stage,omitempty"`
+
+	// PublicUrl The HTTP URL visitors use to reach the service.
+	PublicUrl *string `json:"public_url,omitempty"`
+
+	// Readiness The application path used to check whether a service is ready.
+	Readiness Readiness `json:"readiness"`
+
+	// Ready Whether the latest observation considers the service ready.
+	Ready bool `json:"ready"`
+
+	// Registered Whether the local app listener has a current registration.
+	Registered bool `json:"registered"`
+
+	// RegistrationId The ID returned when the local listener registration was prepared.
+	RegistrationId *string `json:"registration_id,omitempty"`
+
+	// Routable Whether the service run can receive visitor traffic.
+	Routable bool `json:"routable"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber *int64 `json:"run_number,omitempty"`
+
+	// Service The service key used in project configuration.
+	Service string `json:"service"`
+
+	// ServiceProtocol The application protocol served by the service.
+	ServiceProtocol *externalRef0.ServiceProtocol `json:"service_protocol,omitempty"`
+
+	// Target The local application address to which the publisher forwards traffic.
+	Target *string `json:"target,omitempty"`
+
+	// TunnelId The local identifier tracking this publication's lifetime.
+	TunnelId *string `json:"tunnel_id,omitempty"`
 }
 
-// Snapshot defines model for Snapshot.
+// Snapshot The local publisher's latest project, service, and publication state.
 type Snapshot struct {
-	Cursor        string                `json:"cursor"`
-	ObservedAt    time.Time             `json:"observed_at"`
-	Project       string                `json:"project"`
-	Publications  *[]Publication        `json:"publications,omitempty"`
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
+	Cursor string `json:"cursor"`
+
+	// ObservedAt When the server observed this state.
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Project The local project whose state is captured by this snapshot.
+	Project string `json:"project"`
+
+	// Publications Local or remote publications included in this snapshot.
+	Publications *[]Publication `json:"publications,omitempty"`
+
+	// SchemaVersion The data format version. Send the supported value shown by the schema.
 	SchemaVersion SnapshotSchemaVersion `json:"schema_version"`
-	Services      []Service             `json:"services"`
+
+	// Services The services included in this request or response.
+	Services []Service `json:"services"`
 }
 
-// SnapshotSchemaVersion defines model for Snapshot.SchemaVersion.
+// SnapshotSchemaVersion The data format version. Send the supported value shown by the schema.
 type SnapshotSchemaVersion int
 
-// SuppliedServiceCertificateMaterial defines model for SuppliedServiceCertificateMaterial.
+// SuppliedServiceCertificateMaterial A PEM certificate chain and matching private key supplied by the caller.
 type SuppliedServiceCertificateMaterial struct {
+	// CertificatePem The certificate chain in PEM format.
 	CertificatePem string `json:"certificate_pem"`
-	PrivateKeyPem  string `json:"private_key_pem"`
+
+	// PrivateKeyPem The matching private key in PEM format. Keep it private.
+	PrivateKeyPem string `json:"private_key_pem"`
 }
 
 // EventsParams defines parameters for Events.
 type EventsParams struct {
+	// After Read events strictly after this local journal cursor. An expired cursor returns `410`.
 	After string `form:"after" json:"after"`
 }
 
@@ -594,132 +816,215 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// IssueCapabilityWithBody performs a POST /v1/capabilities (the `IssueCapability` operationId) request,
-	// with any type of body and a specified content type.
+	// IssueCapabilityWithBody Issue an app or invocation credential
 	//
-	// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+	// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 	IssueCapabilityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// IssueCapability performs a POST /v1/capabilities (the `IssueCapability` operationId) request.
+	// IssueCapability Issue an app or invocation credential
+	//
+	// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+	// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 	IssueCapability(ctx context.Context, body IssueCapabilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CheckWithBody performs a POST /v1/check (the `Check` operationId) request,
-	// with any type of body and a specified content type.
+	// CheckWithBody Check service readiness
 	//
-	// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+	// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/check (the `Check` operationId).
 	CheckWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Check performs a POST /v1/check (the `Check` operationId) request.
+	// Check Check service readiness
+	//
+	// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+	// Corresponds with POST /v1/check (the `Check` operationId).
 	Check(ctx context.Context, body CheckJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Events performs a GET /v1/events (the `Events` operationId) request.
+	// Events Read project events
 	//
-	// Owner only. Exclusively resume the native project journal, including direct and named publications. Expired cursors return 410.
+	// Requires the owner capability. Read journal events after the supplied cursor, including direct and named publications. An expired cursor returns `410`.
+	//
+	// Corresponds with GET /v1/events (the `Events` operationId).
 	Events(ctx context.Context, params *EventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Health performs a GET /v1/health (the `Health` operationId) request.
+	// Health Check the local publisher
+	//
+	// Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
+	//
+	// Corresponds with GET /v1/health (the `Health` operationId).
 	Health(ctx context.Context, params *HealthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcquireLeaseWithBody performs a POST /v1/leases (the `AcquireLease` operationId) request,
-	// with any type of body and a specified content type.
+	// AcquireLeaseWithBody Acquire a service for a CLI invocation
 	//
-	// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+	// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 	AcquireLeaseWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcquireLease performs a POST /v1/leases (the `AcquireLease` operationId) request.
+	// AcquireLease Acquire a service for a CLI invocation
+	//
+	// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+	// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 	AcquireLease(ctx context.Context, body AcquireLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PrepareWithBody performs a POST /v1/prepare (the `Prepare` operationId) request,
-	// with any type of body and a specified content type.
+	// PrepareWithBody Prepare an app registration
 	//
-	// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 	PrepareWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Prepare performs a POST /v1/prepare (the `Prepare` operationId) request.
+	// Prepare Prepare an app registration
+	//
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+	// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 	Prepare(ctx context.Context, body PrepareJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExportInvocationCertificateWithBody performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request,
-	// with any type of body and a specified content type.
+	// ExportInvocationCertificateWithBody Get a publication's installed certificate
 	//
-	// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+	// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 	ExportInvocationCertificateWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExportInvocationCertificate performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request.
+	// ExportInvocationCertificate Get a publication's installed certificate
+	//
+	// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+	// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 	ExportInvocationCertificate(ctx context.Context, body ExportInvocationCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterInvocationWithBody performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request,
-	// with any type of body and a specified content type.
+	// RegisterInvocationWithBody Register a CLI publication
 	//
-	// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	//
+	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	//
+	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 	RegisterInvocationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterInvocation performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request.
+	// RegisterInvocation Register a CLI publication
+	//
+	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	//
+	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	//
+	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+	// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 	RegisterInvocation(ctx context.Context, body RegisterInvocationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterWithBody performs a POST /v1/register (the `Register` operationId) request,
-	// with any type of body and a specified content type.
+	// RegisterWithBody Register an app listener
 	//
-	// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/register (the `Register` operationId).
 	RegisterWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Register performs a POST /v1/register (the `Register` operationId) request.
+	// Register Register an app listener
+	//
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+	// Corresponds with POST /v1/register (the `Register` operationId).
 	Register(ctx context.Context, body RegisterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewWithBody performs a POST /v1/renew (the `Renew` operationId) request,
-	// with any type of body and a specified content type.
+	// RenewWithBody Renew a registration
 	//
-	// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+	// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/renew (the `Renew` operationId).
 	RenewWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Renew performs a POST /v1/renew (the `Renew` operationId) request.
+	// Renew Renew a registration
+	//
+	// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+	// Corresponds with POST /v1/renew (the `Renew` operationId).
 	Renew(ctx context.Context, body RenewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Status performs a GET /v1/status (the `Status` operationId) request.
+	// Status Get publication status
 	//
-	// Owner sees the transactional project snapshot; app sees only its service; invocation sees only its publication. Does not probe.
+	// Return the latest saved status without probing services.
+	//
+	// The owner capability sees the whole project. An app capability sees only its service; an invocation capability sees only its publication.
+	//
+	// Corresponds with GET /v1/status (the `Status` operationId).
 	Status(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UnregisterWithBody performs a POST /v1/unregister (the `Unregister` operationId) request,
-	// with any type of body and a specified content type.
+	// UnregisterWithBody Stop a registration
 	//
-	// Stop and join the exact registration and bound target. Target is required after register.
+	// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 	UnregisterWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// Unregister performs a POST /v1/unregister (the `Unregister` operationId) request.
+	// Unregister Stop a registration
+	//
+	// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Stop and join the exact registration and bound target. Target is required after register.
+	// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 	Unregister(ctx context.Context, body UnregisterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// IssueCapabilityWithBody performs a POST /v1/capabilities (the `IssueCapability` operationId) request,
-// with any type of body and a specified content type.
+// IssueCapabilityWithBody Issue an app or invocation credential
 //
-// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 func (c *Client) IssueCapabilityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIssueCapabilityRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -732,10 +1037,13 @@ func (c *Client) IssueCapabilityWithBody(ctx context.Context, contentType string
 	return c.Client.Do(req)
 }
 
-// IssueCapability performs a POST /v1/capabilities (the `IssueCapability` operationId) request.
+// IssueCapability Issue an app or invocation credential
+//
+// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+//
 // Takes a body of the `application/json` content type.
 //
-// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 func (c *Client) IssueCapability(ctx context.Context, body IssueCapabilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIssueCapabilityRequest(c.Server, body)
 	if err != nil {
@@ -748,10 +1056,13 @@ func (c *Client) IssueCapability(ctx context.Context, body IssueCapabilityJSONRe
 	return c.Client.Do(req)
 }
 
-// CheckWithBody performs a POST /v1/check (the `Check` operationId) request,
-// with any type of body and a specified content type.
+// CheckWithBody Check service readiness
 //
-// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/check (the `Check` operationId).
 func (c *Client) CheckWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -764,10 +1075,13 @@ func (c *Client) CheckWithBody(ctx context.Context, contentType string, body io.
 	return c.Client.Do(req)
 }
 
-// Check performs a POST /v1/check (the `Check` operationId) request.
+// Check Check service readiness
+//
+// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+//
 // Takes a body of the `application/json` content type.
 //
-// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+// Corresponds with POST /v1/check (the `Check` operationId).
 func (c *Client) Check(ctx context.Context, body CheckJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCheckRequest(c.Server, body)
 	if err != nil {
@@ -780,9 +1094,11 @@ func (c *Client) Check(ctx context.Context, body CheckJSONRequestBody, reqEditor
 	return c.Client.Do(req)
 }
 
-// Events performs a GET /v1/events (the `Events` operationId) request.
+// Events Read project events
 //
-// Owner only. Exclusively resume the native project journal, including direct and named publications. Expired cursors return 410.
+// Requires the owner capability. Read journal events after the supplied cursor, including direct and named publications. An expired cursor returns `410`.
+//
+// Corresponds with GET /v1/events (the `Events` operationId).
 func (c *Client) Events(ctx context.Context, params *EventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewEventsRequest(c.Server, params)
 	if err != nil {
@@ -795,7 +1111,11 @@ func (c *Client) Events(ctx context.Context, params *EventsParams, reqEditors ..
 	return c.Client.Do(req)
 }
 
-// Health performs a GET /v1/health (the `Health` operationId) request.
+// Health Check the local publisher
+//
+// Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
+//
+// Corresponds with GET /v1/health (the `Health` operationId).
 func (c *Client) Health(ctx context.Context, params *HealthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewHealthRequest(c.Server, params)
 	if err != nil {
@@ -808,10 +1128,13 @@ func (c *Client) Health(ctx context.Context, params *HealthParams, reqEditors ..
 	return c.Client.Do(req)
 }
 
-// AcquireLeaseWithBody performs a POST /v1/leases (the `AcquireLease` operationId) request,
-// with any type of body and a specified content type.
+// AcquireLeaseWithBody Acquire a service for a CLI invocation
 //
-// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 func (c *Client) AcquireLeaseWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAcquireLeaseRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -824,10 +1147,13 @@ func (c *Client) AcquireLeaseWithBody(ctx context.Context, contentType string, b
 	return c.Client.Do(req)
 }
 
-// AcquireLease performs a POST /v1/leases (the `AcquireLease` operationId) request.
+// AcquireLease Acquire a service for a CLI invocation
+//
+// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+//
 // Takes a body of the `application/json` content type.
 //
-// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 func (c *Client) AcquireLease(ctx context.Context, body AcquireLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAcquireLeaseRequest(c.Server, body)
 	if err != nil {
@@ -840,10 +1166,15 @@ func (c *Client) AcquireLease(ctx context.Context, body AcquireLeaseJSONRequestB
 	return c.Client.Do(req)
 }
 
-// PrepareWithBody performs a POST /v1/prepare (the `Prepare` operationId) request,
-// with any type of body and a specified content type.
+// PrepareWithBody Prepare an app registration
 //
-// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 func (c *Client) PrepareWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPrepareRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -856,10 +1187,15 @@ func (c *Client) PrepareWithBody(ctx context.Context, contentType string, body i
 	return c.Client.Do(req)
 }
 
-// Prepare performs a POST /v1/prepare (the `Prepare` operationId) request.
+// Prepare Prepare an app registration
+//
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+//
 // Takes a body of the `application/json` content type.
 //
-// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 func (c *Client) Prepare(ctx context.Context, body PrepareJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPrepareRequest(c.Server, body)
 	if err != nil {
@@ -872,10 +1208,13 @@ func (c *Client) Prepare(ctx context.Context, body PrepareJSONRequestBody, reqEd
 	return c.Client.Do(req)
 }
 
-// ExportInvocationCertificateWithBody performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request,
-// with any type of body and a specified content type.
+// ExportInvocationCertificateWithBody Get a publication's installed certificate
 //
-// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 func (c *Client) ExportInvocationCertificateWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportInvocationCertificateRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -888,10 +1227,13 @@ func (c *Client) ExportInvocationCertificateWithBody(ctx context.Context, conten
 	return c.Client.Do(req)
 }
 
-// ExportInvocationCertificate performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request.
+// ExportInvocationCertificate Get a publication's installed certificate
+//
+// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+//
 // Takes a body of the `application/json` content type.
 //
-// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 func (c *Client) ExportInvocationCertificate(ctx context.Context, body ExportInvocationCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExportInvocationCertificateRequest(c.Server, body)
 	if err != nil {
@@ -904,10 +1246,17 @@ func (c *Client) ExportInvocationCertificate(ctx context.Context, body ExportInv
 	return c.Client.Do(req)
 }
 
-// RegisterInvocationWithBody performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request,
-// with any type of body and a specified content type.
+// RegisterInvocationWithBody Register a CLI publication
 //
-// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+//
+// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+//
+// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 func (c *Client) RegisterInvocationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRegisterInvocationRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -920,10 +1269,17 @@ func (c *Client) RegisterInvocationWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// RegisterInvocation performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request.
+// RegisterInvocation Register a CLI publication
+//
+// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+//
+// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+//
+// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+//
 // Takes a body of the `application/json` content type.
 //
-// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 func (c *Client) RegisterInvocation(ctx context.Context, body RegisterInvocationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRegisterInvocationRequest(c.Server, body)
 	if err != nil {
@@ -936,10 +1292,15 @@ func (c *Client) RegisterInvocation(ctx context.Context, body RegisterInvocation
 	return c.Client.Do(req)
 }
 
-// RegisterWithBody performs a POST /v1/register (the `Register` operationId) request,
-// with any type of body and a specified content type.
+// RegisterWithBody Register an app listener
 //
-// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/register (the `Register` operationId).
 func (c *Client) RegisterWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRegisterRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -952,10 +1313,15 @@ func (c *Client) RegisterWithBody(ctx context.Context, contentType string, body 
 	return c.Client.Do(req)
 }
 
-// Register performs a POST /v1/register (the `Register` operationId) request.
+// Register Register an app listener
+//
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+//
 // Takes a body of the `application/json` content type.
 //
-// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+// Corresponds with POST /v1/register (the `Register` operationId).
 func (c *Client) Register(ctx context.Context, body RegisterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRegisterRequest(c.Server, body)
 	if err != nil {
@@ -968,10 +1334,13 @@ func (c *Client) Register(ctx context.Context, body RegisterJSONRequestBody, req
 	return c.Client.Do(req)
 }
 
-// RenewWithBody performs a POST /v1/renew (the `Renew` operationId) request,
-// with any type of body and a specified content type.
+// RenewWithBody Renew a registration
 //
-// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/renew (the `Renew` operationId).
 func (c *Client) RenewWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -984,10 +1353,13 @@ func (c *Client) RenewWithBody(ctx context.Context, contentType string, body io.
 	return c.Client.Do(req)
 }
 
-// Renew performs a POST /v1/renew (the `Renew` operationId) request.
+// Renew Renew a registration
+//
+// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+//
 // Takes a body of the `application/json` content type.
 //
-// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+// Corresponds with POST /v1/renew (the `Renew` operationId).
 func (c *Client) Renew(ctx context.Context, body RenewJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewRequest(c.Server, body)
 	if err != nil {
@@ -1000,9 +1372,13 @@ func (c *Client) Renew(ctx context.Context, body RenewJSONRequestBody, reqEditor
 	return c.Client.Do(req)
 }
 
-// Status performs a GET /v1/status (the `Status` operationId) request.
+// Status Get publication status
 //
-// Owner sees the transactional project snapshot; app sees only its service; invocation sees only its publication. Does not probe.
+// Return the latest saved status without probing services.
+//
+// The owner capability sees the whole project. An app capability sees only its service; an invocation capability sees only its publication.
+//
+// Corresponds with GET /v1/status (the `Status` operationId).
 func (c *Client) Status(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStatusRequest(c.Server)
 	if err != nil {
@@ -1015,10 +1391,13 @@ func (c *Client) Status(ctx context.Context, reqEditors ...RequestEditorFn) (*ht
 	return c.Client.Do(req)
 }
 
-// UnregisterWithBody performs a POST /v1/unregister (the `Unregister` operationId) request,
-// with any type of body and a specified content type.
+// UnregisterWithBody Stop a registration
 //
-// Stop and join the exact registration and bound target. Target is required after register.
+// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 func (c *Client) UnregisterWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUnregisterRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -1031,10 +1410,13 @@ func (c *Client) UnregisterWithBody(ctx context.Context, contentType string, bod
 	return c.Client.Do(req)
 }
 
-// Unregister performs a POST /v1/unregister (the `Unregister` operationId) request.
+// Unregister Stop a registration
+//
+// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+//
 // Takes a body of the `application/json` content type.
 //
-// Stop and join the exact registration and bound target. Target is required after register.
+// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 func (c *Client) Unregister(ctx context.Context, body UnregisterJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUnregisterRequest(c.Server, body)
 	if err != nil {
@@ -1582,149 +1964,211 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// IssueCapabilityWithBodyWithResponse performs a POST /v1/capabilities (the `IssueCapability` operationId) request,
-	// with any type of body and a specified content type.
+	// IssueCapabilityWithBodyWithResponse Issue an app or invocation credential
 	//
-	// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+	// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 	IssueCapabilityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueCapabilityResponse, error)
 
-	// IssueCapabilityWithResponse performs a POST /v1/capabilities (the `IssueCapability` operationId) request.
+	// IssueCapabilityWithResponse Issue an app or invocation credential
+	//
+	// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+	// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 	IssueCapabilityWithResponse(ctx context.Context, body IssueCapabilityJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueCapabilityResponse, error)
 
-	// CheckWithBodyWithResponse performs a POST /v1/check (the `Check` operationId) request,
-	// with any type of body and a specified content type.
+	// CheckWithBodyWithResponse Check service readiness
 	//
-	// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+	// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/check (the `Check` operationId).
 	CheckWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckResponse, error)
 
-	// CheckWithResponse performs a POST /v1/check (the `Check` operationId) request.
+	// CheckWithResponse Check service readiness
+	//
+	// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+	// Corresponds with POST /v1/check (the `Check` operationId).
 	CheckWithResponse(ctx context.Context, body CheckJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckResponse, error)
 
-	// EventsWithResponse performs a GET /v1/events (the `Events` operationId) request.
+	// EventsWithResponse Read project events
 	//
-	// Owner only. Exclusively resume the native project journal, including direct and named publications. Expired cursors return 410.
+	// Requires the owner capability. Read journal events after the supplied cursor, including direct and named publications. An expired cursor returns `410`.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/events (the `Events` operationId).
 	EventsWithResponse(ctx context.Context, params *EventsParams, reqEditors ...RequestEditorFn) (*EventsResponse, error)
 
-	// HealthWithResponse performs a GET /v1/health (the `Health` operationId) request.
+	// HealthWithResponse Check the local publisher
+	//
+	// Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/health (the `Health` operationId).
 	HealthWithResponse(ctx context.Context, params *HealthParams, reqEditors ...RequestEditorFn) (*HealthResponse, error)
 
-	// AcquireLeaseWithBodyWithResponse performs a POST /v1/leases (the `AcquireLease` operationId) request,
-	// with any type of body and a specified content type.
+	// AcquireLeaseWithBodyWithResponse Acquire a service for a CLI invocation
 	//
-	// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+	// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 	AcquireLeaseWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcquireLeaseResponse, error)
 
-	// AcquireLeaseWithResponse performs a POST /v1/leases (the `AcquireLease` operationId) request.
+	// AcquireLeaseWithResponse Acquire a service for a CLI invocation
+	//
+	// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+	// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 	AcquireLeaseWithResponse(ctx context.Context, body AcquireLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*AcquireLeaseResponse, error)
 
-	// PrepareWithBodyWithResponse performs a POST /v1/prepare (the `Prepare` operationId) request,
-	// with any type of body and a specified content type.
+	// PrepareWithBodyWithResponse Prepare an app registration
 	//
-	// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 	PrepareWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareResponse, error)
 
-	// PrepareWithResponse performs a POST /v1/prepare (the `Prepare` operationId) request.
+	// PrepareWithResponse Prepare an app registration
+	//
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+	// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 	PrepareWithResponse(ctx context.Context, body PrepareJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareResponse, error)
 
-	// ExportInvocationCertificateWithBodyWithResponse performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request,
-	// with any type of body and a specified content type.
+	// ExportInvocationCertificateWithBodyWithResponse Get a publication's installed certificate
 	//
-	// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+	// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 	ExportInvocationCertificateWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExportInvocationCertificateResponse, error)
 
-	// ExportInvocationCertificateWithResponse performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request.
+	// ExportInvocationCertificateWithResponse Get a publication's installed certificate
+	//
+	// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+	// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 	ExportInvocationCertificateWithResponse(ctx context.Context, body ExportInvocationCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*ExportInvocationCertificateResponse, error)
 
-	// RegisterInvocationWithBodyWithResponse performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request,
-	// with any type of body and a specified content type.
+	// RegisterInvocationWithBodyWithResponse Register a CLI publication
 	//
-	// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	//
+	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 	RegisterInvocationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterInvocationResponse, error)
 
-	// RegisterInvocationWithResponse performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request.
+	// RegisterInvocationWithResponse Register a CLI publication
+	//
+	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	//
+	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	//
+	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+	// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 	RegisterInvocationWithResponse(ctx context.Context, body RegisterInvocationJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterInvocationResponse, error)
 
-	// RegisterWithBodyWithResponse performs a POST /v1/register (the `Register` operationId) request,
-	// with any type of body and a specified content type.
+	// RegisterWithBodyWithResponse Register an app listener
 	//
-	// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/register (the `Register` operationId).
 	RegisterWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterResponse, error)
 
-	// RegisterWithResponse performs a POST /v1/register (the `Register` operationId) request.
+	// RegisterWithResponse Register an app listener
+	//
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+	// Corresponds with POST /v1/register (the `Register` operationId).
 	RegisterWithResponse(ctx context.Context, body RegisterJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterResponse, error)
 
-	// RenewWithBodyWithResponse performs a POST /v1/renew (the `Renew` operationId) request,
-	// with any type of body and a specified content type.
+	// RenewWithBodyWithResponse Renew a registration
 	//
-	// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+	// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/renew (the `Renew` operationId).
 	RenewWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewResponse, error)
 
-	// RenewWithResponse performs a POST /v1/renew (the `Renew` operationId) request.
+	// RenewWithResponse Renew a registration
+	//
+	// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+	// Corresponds with POST /v1/renew (the `Renew` operationId).
 	RenewWithResponse(ctx context.Context, body RenewJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewResponse, error)
 
-	// StatusWithResponse performs a GET /v1/status (the `Status` operationId) request.
+	// StatusWithResponse Get publication status
 	//
-	// Owner sees the transactional project snapshot; app sees only its service; invocation sees only its publication. Does not probe.
+	// Return the latest saved status without probing services.
+	//
+	// The owner capability sees the whole project. An app capability sees only its service; an invocation capability sees only its publication.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/status (the `Status` operationId).
 	StatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*StatusResponse, error)
 
-	// UnregisterWithBodyWithResponse performs a POST /v1/unregister (the `Unregister` operationId) request,
-	// with any type of body and a specified content type.
+	// UnregisterWithBodyWithResponse Stop a registration
 	//
-	// Stop and join the exact registration and bound target. Target is required after register.
+	// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 	UnregisterWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UnregisterResponse, error)
 
-	// UnregisterWithResponse performs a POST /v1/unregister (the `Unregister` operationId) request.
+	// UnregisterWithResponse Stop a registration
+	//
+	// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Stop and join the exact registration and bound target. Target is required after register.
+	// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 	UnregisterWithResponse(ctx context.Context, body UnregisterJSONRequestBody, reqEditors ...RequestEditorFn) (*UnregisterResponse, error)
 }
 
@@ -2276,12 +2720,13 @@ func (r UnregisterResponse) ContentType() string {
 	return ""
 }
 
-// IssueCapabilityWithBodyWithResponse performs a POST /v1/capabilities (the `IssueCapability` operationId) request,
-// with any type of body and a specified content type.
+// IssueCapabilityWithBodyWithResponse Issue an app or invocation credential
 //
-// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 func (c *ClientWithResponses) IssueCapabilityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueCapabilityResponse, error) {
 	rsp, err := c.IssueCapabilityWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2290,10 +2735,13 @@ func (c *ClientWithResponses) IssueCapabilityWithBodyWithResponse(ctx context.Co
 	return ParseIssueCapabilityResponse(rsp)
 }
 
-// IssueCapabilityWithResponse performs a POST /v1/capabilities (the `IssueCapability` operationId) request.
+// IssueCapabilityWithResponse Issue an app or invocation credential
+//
+// Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+// Corresponds with POST /v1/capabilities (the `IssueCapability` operationId).
 func (c *ClientWithResponses) IssueCapabilityWithResponse(ctx context.Context, body IssueCapabilityJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueCapabilityResponse, error) {
 	rsp, err := c.IssueCapability(ctx, body, reqEditors...)
 	if err != nil {
@@ -2302,12 +2750,13 @@ func (c *ClientWithResponses) IssueCapabilityWithResponse(ctx context.Context, b
 	return ParseIssueCapabilityResponse(rsp)
 }
 
-// CheckWithBodyWithResponse performs a POST /v1/check (the `Check` operationId) request,
-// with any type of body and a specified content type.
+// CheckWithBodyWithResponse Check service readiness
 //
-// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/check (the `Check` operationId).
 func (c *ClientWithResponses) CheckWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckResponse, error) {
 	rsp, err := c.CheckWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2316,10 +2765,13 @@ func (c *ClientWithResponses) CheckWithBodyWithResponse(ctx context.Context, con
 	return ParseCheckResponse(rsp)
 }
 
-// CheckWithResponse performs a POST /v1/check (the `Check` operationId) request.
+// CheckWithResponse Check service readiness
+//
+// Requires the owner capability. Run fresh checks against public endpoints for the current lease, target, and service run. Readiness proofs stay in the owner's memory.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Owner only. Perform fresh public readiness checks, fenced by lease, target and exact publish run. Proofs stay in owner memory.
+// Corresponds with POST /v1/check (the `Check` operationId).
 func (c *ClientWithResponses) CheckWithResponse(ctx context.Context, body CheckJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckResponse, error) {
 	rsp, err := c.Check(ctx, body, reqEditors...)
 	if err != nil {
@@ -2328,11 +2780,13 @@ func (c *ClientWithResponses) CheckWithResponse(ctx context.Context, body CheckJ
 	return ParseCheckResponse(rsp)
 }
 
-// EventsWithResponse performs a GET /v1/events (the `Events` operationId) request.
+// EventsWithResponse Read project events
 //
-// Owner only. Exclusively resume the native project journal, including direct and named publications. Expired cursors return 410.
+// Requires the owner capability. Read journal events after the supplied cursor, including direct and named publications. An expired cursor returns `410`.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/events (the `Events` operationId).
 func (c *ClientWithResponses) EventsWithResponse(ctx context.Context, params *EventsParams, reqEditors ...RequestEditorFn) (*EventsResponse, error) {
 	rsp, err := c.Events(ctx, params, reqEditors...)
 	if err != nil {
@@ -2341,9 +2795,13 @@ func (c *ClientWithResponses) EventsWithResponse(ctx context.Context, params *Ev
 	return ParseEventsResponse(rsp)
 }
 
-// HealthWithResponse performs a GET /v1/health (the `Health` operationId) request.
+// HealthWithResponse Check the local publisher
+//
+// Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/health (the `Health` operationId).
 func (c *ClientWithResponses) HealthWithResponse(ctx context.Context, params *HealthParams, reqEditors ...RequestEditorFn) (*HealthResponse, error) {
 	rsp, err := c.Health(ctx, params, reqEditors...)
 	if err != nil {
@@ -2352,12 +2810,13 @@ func (c *ClientWithResponses) HealthWithResponse(ctx context.Context, params *He
 	return ParseHealthResponse(rsp)
 }
 
-// AcquireLeaseWithBodyWithResponse performs a POST /v1/leases (the `AcquireLease` operationId) request,
-// with any type of body and a specified content type.
+// AcquireLeaseWithBodyWithResponse Acquire a service for a CLI invocation
 //
-// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 func (c *ClientWithResponses) AcquireLeaseWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcquireLeaseResponse, error) {
 	rsp, err := c.AcquireLeaseWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2366,10 +2825,13 @@ func (c *ClientWithResponses) AcquireLeaseWithBodyWithResponse(ctx context.Conte
 	return ParseAcquireLeaseResponse(rsp)
 }
 
-// AcquireLeaseWithResponse performs a POST /v1/leases (the `AcquireLease` operationId) request.
+// AcquireLeaseWithResponse Acquire a service for a CLI invocation
+//
+// Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+// Corresponds with POST /v1/leases (the `AcquireLease` operationId).
 func (c *ClientWithResponses) AcquireLeaseWithResponse(ctx context.Context, body AcquireLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*AcquireLeaseResponse, error) {
 	rsp, err := c.AcquireLease(ctx, body, reqEditors...)
 	if err != nil {
@@ -2378,12 +2840,15 @@ func (c *ClientWithResponses) AcquireLeaseWithResponse(ctx context.Context, body
 	return ParseAcquireLeaseResponse(rsp)
 }
 
-// PrepareWithBodyWithResponse performs a POST /v1/prepare (the `Prepare` operationId) request,
-// with any type of body and a specified content type.
+// PrepareWithBodyWithResponse Prepare an app registration
 //
-// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
 //
-// Returns a wrapper object for the known response body format(s).
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 func (c *ClientWithResponses) PrepareWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PrepareResponse, error) {
 	rsp, err := c.PrepareWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2392,10 +2857,15 @@ func (c *ClientWithResponses) PrepareWithBodyWithResponse(ctx context.Context, c
 	return ParsePrepareResponse(rsp)
 }
 
-// PrepareWithResponse performs a POST /v1/prepare (the `Prepare` operationId) request.
+// PrepareWithResponse Prepare an app registration
+//
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+// Corresponds with POST /v1/prepare (the `Prepare` operationId).
 func (c *ClientWithResponses) PrepareWithResponse(ctx context.Context, body PrepareJSONRequestBody, reqEditors ...RequestEditorFn) (*PrepareResponse, error) {
 	rsp, err := c.Prepare(ctx, body, reqEditors...)
 	if err != nil {
@@ -2404,12 +2874,13 @@ func (c *ClientWithResponses) PrepareWithResponse(ctx context.Context, body Prep
 	return ParsePrepareResponse(rsp)
 }
 
-// ExportInvocationCertificateWithBodyWithResponse performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request,
-// with any type of body and a specified content type.
+// ExportInvocationCertificateWithBodyWithResponse Get a publication's installed certificate
 //
-// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 func (c *ClientWithResponses) ExportInvocationCertificateWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExportInvocationCertificateResponse, error) {
 	rsp, err := c.ExportInvocationCertificateWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2418,10 +2889,13 @@ func (c *ClientWithResponses) ExportInvocationCertificateWithBodyWithResponse(ct
 	return ParseExportInvocationCertificateResponse(rsp)
 }
 
-// ExportInvocationCertificateWithResponse performs a POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId) request.
+// ExportInvocationCertificateWithResponse Get a publication's installed certificate
+//
+// Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+// Corresponds with POST /v1/publications/certificate (the `ExportInvocationCertificate` operationId).
 func (c *ClientWithResponses) ExportInvocationCertificateWithResponse(ctx context.Context, body ExportInvocationCertificateJSONRequestBody, reqEditors ...RequestEditorFn) (*ExportInvocationCertificateResponse, error) {
 	rsp, err := c.ExportInvocationCertificate(ctx, body, reqEditors...)
 	if err != nil {
@@ -2430,12 +2904,17 @@ func (c *ClientWithResponses) ExportInvocationCertificateWithResponse(ctx contex
 	return ParseExportInvocationCertificateResponse(rsp)
 }
 
-// RegisterInvocationWithBodyWithResponse performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request,
-// with any type of body and a specified content type.
+// RegisterInvocationWithBodyWithResponse Register a CLI publication
 //
-// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
 //
-// Returns a wrapper object for the known response body format(s).
+// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+//
+// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 func (c *ClientWithResponses) RegisterInvocationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterInvocationResponse, error) {
 	rsp, err := c.RegisterInvocationWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2444,10 +2923,17 @@ func (c *ClientWithResponses) RegisterInvocationWithBodyWithResponse(ctx context
 	return ParseRegisterInvocationResponse(rsp)
 }
 
-// RegisterInvocationWithResponse performs a POST /v1/publications/register (the `RegisterInvocation` operationId) request.
+// RegisterInvocationWithResponse Register a CLI publication
+//
+// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+//
+// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+//
+// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+// Corresponds with POST /v1/publications/register (the `RegisterInvocation` operationId).
 func (c *ClientWithResponses) RegisterInvocationWithResponse(ctx context.Context, body RegisterInvocationJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterInvocationResponse, error) {
 	rsp, err := c.RegisterInvocation(ctx, body, reqEditors...)
 	if err != nil {
@@ -2456,12 +2942,15 @@ func (c *ClientWithResponses) RegisterInvocationWithResponse(ctx context.Context
 	return ParseRegisterInvocationResponse(rsp)
 }
 
-// RegisterWithBodyWithResponse performs a POST /v1/register (the `Register` operationId) request,
-// with any type of body and a specified content type.
+// RegisterWithBodyWithResponse Register an app listener
 //
-// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
 //
-// Returns a wrapper object for the known response body format(s).
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/register (the `Register` operationId).
 func (c *ClientWithResponses) RegisterWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterResponse, error) {
 	rsp, err := c.RegisterWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2470,10 +2959,15 @@ func (c *ClientWithResponses) RegisterWithBodyWithResponse(ctx context.Context, 
 	return ParseRegisterResponse(rsp)
 }
 
-// RegisterWithResponse performs a POST /v1/register (the `Register` operationId) request.
+// RegisterWithResponse Register an app listener
+//
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+// Corresponds with POST /v1/register (the `Register` operationId).
 func (c *ClientWithResponses) RegisterWithResponse(ctx context.Context, body RegisterJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterResponse, error) {
 	rsp, err := c.Register(ctx, body, reqEditors...)
 	if err != nil {
@@ -2482,12 +2976,13 @@ func (c *ClientWithResponses) RegisterWithResponse(ctx context.Context, body Reg
 	return ParseRegisterResponse(rsp)
 }
 
-// RenewWithBodyWithResponse performs a POST /v1/renew (the `Renew` operationId) request,
-// with any type of body and a specified content type.
+// RenewWithBodyWithResponse Renew a registration
 //
-// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/renew (the `Renew` operationId).
 func (c *ClientWithResponses) RenewWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewResponse, error) {
 	rsp, err := c.RenewWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2496,10 +2991,13 @@ func (c *ClientWithResponses) RenewWithBodyWithResponse(ctx context.Context, con
 	return ParseRenewResponse(rsp)
 }
 
-// RenewWithResponse performs a POST /v1/renew (the `Renew` operationId) request.
+// RenewWithResponse Renew a registration
+//
+// Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+// Corresponds with POST /v1/renew (the `Renew` operationId).
 func (c *ClientWithResponses) RenewWithResponse(ctx context.Context, body RenewJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewResponse, error) {
 	rsp, err := c.Renew(ctx, body, reqEditors...)
 	if err != nil {
@@ -2508,11 +3006,15 @@ func (c *ClientWithResponses) RenewWithResponse(ctx context.Context, body RenewJ
 	return ParseRenewResponse(rsp)
 }
 
-// StatusWithResponse performs a GET /v1/status (the `Status` operationId) request.
+// StatusWithResponse Get publication status
 //
-// Owner sees the transactional project snapshot; app sees only its service; invocation sees only its publication. Does not probe.
+// Return the latest saved status without probing services.
+//
+// The owner capability sees the whole project. An app capability sees only its service; an invocation capability sees only its publication.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/status (the `Status` operationId).
 func (c *ClientWithResponses) StatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*StatusResponse, error) {
 	rsp, err := c.Status(ctx, reqEditors...)
 	if err != nil {
@@ -2521,12 +3023,13 @@ func (c *ClientWithResponses) StatusWithResponse(ctx context.Context, reqEditors
 	return ParseStatusResponse(rsp)
 }
 
-// UnregisterWithBodyWithResponse performs a POST /v1/unregister (the `Unregister` operationId) request,
-// with any type of body and a specified content type.
+// UnregisterWithBodyWithResponse Stop a registration
 //
-// Stop and join the exact registration and bound target. Target is required after register.
+// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 func (c *ClientWithResponses) UnregisterWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UnregisterResponse, error) {
 	rsp, err := c.UnregisterWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -2535,10 +3038,13 @@ func (c *ClientWithResponses) UnregisterWithBodyWithResponse(ctx context.Context
 	return ParseUnregisterResponse(rsp)
 }
 
-// UnregisterWithResponse performs a POST /v1/unregister (the `Unregister` operationId) request.
+// UnregisterWithResponse Stop a registration
+//
+// Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Stop and join the exact registration and bound target. Target is required after register.
+// Corresponds with POST /v1/unregister (the `Unregister` operationId).
 func (c *ClientWithResponses) UnregisterWithResponse(ctx context.Context, body UnregisterJSONRequestBody, reqEditors ...RequestEditorFn) (*UnregisterResponse, error) {
 	rsp, err := c.Unregister(ctx, body, reqEditors...)
 	if err != nil {
@@ -2929,40 +3435,40 @@ func ParseUnregisterResponse(rsp *http.Response) (*UnregisterResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-
+	// IssueCapability Issue an app or invocation credential
 	// (POST /v1/capabilities)
 	IssueCapability(w http.ResponseWriter, r *http.Request)
-
+	// Check Check service readiness
 	// (POST /v1/check)
 	Check(w http.ResponseWriter, r *http.Request)
-
+	// Events Read project events
 	// (GET /v1/events)
 	Events(w http.ResponseWriter, r *http.Request, params EventsParams)
-
+	// Health Check the local publisher
 	// (GET /v1/health)
 	Health(w http.ResponseWriter, r *http.Request, params HealthParams)
-
+	// AcquireLease Acquire a service for a CLI invocation
 	// (POST /v1/leases)
 	AcquireLease(w http.ResponseWriter, r *http.Request)
-
+	// Prepare Prepare an app registration
 	// (POST /v1/prepare)
 	Prepare(w http.ResponseWriter, r *http.Request)
-
+	// ExportInvocationCertificate Get a publication's installed certificate
 	// (POST /v1/publications/certificate)
 	ExportInvocationCertificate(w http.ResponseWriter, r *http.Request)
-
+	// RegisterInvocation Register a CLI publication
 	// (POST /v1/publications/register)
 	RegisterInvocation(w http.ResponseWriter, r *http.Request)
-
+	// Register Register an app listener
 	// (POST /v1/register)
 	Register(w http.ResponseWriter, r *http.Request)
-
+	// Renew Renew a registration
 	// (POST /v1/renew)
 	Renew(w http.ResponseWriter, r *http.Request)
-
+	// Status Get publication status
 	// (GET /v1/status)
 	Status(w http.ResponseWriter, r *http.Request)
-
+	// Unregister Stop a registration
 	// (POST /v1/unregister)
 	Unregister(w http.ResponseWriter, r *http.Request)
 }

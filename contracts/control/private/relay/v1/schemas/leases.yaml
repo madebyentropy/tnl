@@ -22,28 +22,35 @@ schemas:
       peer_signing_public_key:
         type: string
         pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
-        description: Optional process-run Ed25519 public key. A missing key cannot authorize connector pair claims; retries must retain the exact key.
+        description: Process-run Ed25519 public key, encoded as unpadded base64url. Required for process enrollment and connector pair claims; retain the exact key on retries.
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured relay service shared by interchangeable relay processes, such as `relay-west`.
       relay_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured identity of this process within the relay service, such as `relay-1`.
       relay_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
       protocol_version:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Stable public host:port that publishers dial for this relay service, such as `relay-west.example.com:443`.
       tls_server_name:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
       internal_relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Internal host:port that ingress dials to forward visitor connections to this process, such as `10.0.1.10:8443`.
       connector_address:
         type: string
         minLength: 1
         maxLength: 256
-        description: Exact process hostname and port for connector access.
+        description: Exact process host:port for connector access. The hostname must equal `tls_server_name` or be one label beneath it, such as `relay-1.relay-west.example.com`.
       connector_tls_server_name:
         type: string
         minLength: 1
@@ -57,54 +64,95 @@ schemas:
           type: string
           minLength: 3
           maxLength: 43
+        description: Network ranges allowed for internal relay connections.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       stream_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of simultaneous visitor streams supported.
+    description: An enrolled relay process's addresses, signing key, and capacity.
+    title: Relay Registration
+    examples:
+      - relay_service_id: relay-west
+        relay_id: relay-1
+        relay_run_id: relay-1-start-3
+        region: aws:us-west-2
+        protocol_version: 1
+        peer_signing_public_key: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
+        relay_address: relay-west.example.com:443
+        tls_server_name: relay-west.example.com
+        internal_relay_address: 10.0.1.10:8443
+        connector_address: relay-1.relay-west.example.com:443
+        connector_tls_server_name: relay-1.relay-west.example.com
+        internal_networks:
+          - 10.0.0.0/16
+        connection_capacity: 10000
+        stream_capacity: 50000
   RelayLeaseIdentity:
     type: object
     additionalProperties: false
-    required: [relay_service_id, relay_id, relay_run_id, relay_lease_revision]
+    required:
+      - relay_service_id
+      - relay_id
+      - relay_run_id
+      - relay_lease_revision
     properties:
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Relay service ID from registration.
       relay_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured relay process ID from registration.
       relay_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Process-start ID from registration. A restarted process has a different ID.
       relay_lease_revision:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the relay process's current lease.
+    description: The process run and revision identifying the current relay lease.
+    title: Relay Lease Identity
   RelayRenewal:
     unevaluatedProperties: false
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity"
       - type: object
-        required: [reported_connections, reported_streams]
+        required:
+          - reported_connections
+          - reported_streams
         properties:
           reported_connections:
             type: integer
             format: int64
             minimum: 0
+            description: Number of connections reported by the process.
           reported_streams:
             type: integer
             format: int64
             minimum: 0
+            description: Number of visitor streams reported by the relay process.
+    description: The current relay lease and reported connection and stream counts.
+    title: Relay Renewal
   RelayDrainRequest:
     unevaluatedProperties: false
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/RelayLeaseIdentity"
       - type: object
-        required: [deadline]
+        required:
+          - deadline
         properties:
           deadline:
             type: string
             format: date-time
+            description: When draining must finish and remaining connections must stop.
+    description: The relay lease to drain and the deadline for existing connections.
+    title: Relay Drain Request
   RelayLease:
     type: object
     additionalProperties: false
@@ -139,24 +187,32 @@ schemas:
         description: Process-run key when registered. Missing-key leases cannot authorize connector pair claims.
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Relay service ID from registration.
       relay_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured relay process ID from registration.
       relay_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Process-start ID from registration. A restarted process has a different ID.
       relay_lease_revision:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the relay process's current lease.
       protocol_version:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Stable public host:port that publishers dial for this relay service.
       tls_server_name:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
       internal_relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Internal host:port that ingress dials to reach this relay process.
       connector_address:
         type: string
         minLength: 1
@@ -169,37 +225,47 @@ schemas:
         description: TLS hostname for the exact process endpoint.
       observed_address:
         type: string
+        description: The process address observed by control.
       internal_networks:
         type: array
         items:
           type: string
+        description: Network ranges allowed for internal relay connections.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       stream_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of simultaneous visitor streams supported.
       reported_connections:
         type: integer
         format: int64
         minimum: 0
+        description: Number of connections reported by the process.
       reported_streams:
         type: integer
         format: int64
         minimum: 0
+        description: Number of visitor streams reported by the relay process.
       draining:
         type: boolean
+        description: Whether this process is refusing new work while existing connections finish.
       drain_deadline:
         type: string
         format: date-time
+        description: The deadline for existing connections to finish draining.
       registered_at:
         type: string
         format: date-time
+        description: When the process registered its serving lease.
       renewed_at:
         type: string
         format: date-time
+        description: When control last renewed this process lease.
       lease_expires_at:
         type: string
         format: date-time
@@ -208,3 +274,5 @@ schemas:
         type: string
         format: date-time
         description: Serving authorization issued at renewed_at; response latency spends this allowance.
+    description: A relay process's current registration, capacity, and serving deadlines.
+    title: Relay Lease

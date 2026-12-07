@@ -87,7 +87,7 @@ func TestNativePublisherRelayChild(t *testing.T) {
 		Directory: ".", StateDir: os.Getenv("TNL_STATE_DIR"),
 		AttachPublication: func(_ context.Context, _ publisherapp.Service, config *publisherservice.RunConfig) error {
 			config.TransportTLS = transport.TLSClientConfig.Clone()
-			config.DrainTime = time.Second
+			// retain the SDK's shutdown budget for streaming and remote cleanup.
 			return nil
 		},
 	}, values["--instance"], values["--control-url"], os.Stdin, os.Stdout)
@@ -316,6 +316,10 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			req.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
 			resp, err := visitor.Do(req)
 			if err != nil {
+				var timeout net.Error
+				if want == "" && (ctx.Err() != nil || errors.As(err, &timeout) && timeout.Timeout()) {
+					t.Fatal("native drain admission timed out instead of observing denial", err)
+				}
 				return want == "", nil
 			}
 			body, err := io.ReadAll(io.LimitReader(resp.Body, 2048))

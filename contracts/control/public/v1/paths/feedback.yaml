@@ -2,9 +2,10 @@ paths:
   /v1/feedback/authorization:
     post:
       operationId: authorizeImplementerFeedback
-      tags: [feedback]
-      summary: Check current management access for one local feedback operation
-      description: Returns a short-lived decision and verified author. Feedback content is stored only on the publishing machine.
+      tags:
+        - feedback
+      summary: Check an implementer's feedback access
+      description: Check management permission for one local feedback operation. Return a short-lived decision and verified author. Feedback content stays on the publishing machine.
       security:
         - bearerAuth: []
       requestBody:
@@ -25,9 +26,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/feedback/authorization:
     post:
       operationId: authorizeReviewerFeedback
-      tags: [feedback]
-      summary: Check current visitor access and feedback author policy
-      description: Accepts the publisher's current visit proof, not a visitor assertion. Never receives or stores feedback content.
+      tags:
+        - feedback
+      summary: Check a reviewer's feedback access
+      description: Check current visitor access and the team's feedback-author policy using the publisher's visit proof. A visitor assertion alone is insufficient. This endpoint does not receive or store feedback content.
       security:
         - serviceRunAuth: []
       parameters:
@@ -37,6 +39,7 @@ paths:
           required: true
           schema:
             $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:

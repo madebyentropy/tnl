@@ -8,6 +8,23 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 )
 
+func TestHTTPRegionalRoutingIsExplicitAndValidated(t *testing.T) {
+	for _, policy := range []string{"round-robin", "regional"} {
+		settings := &HTTPService{Routing: new(policy)}
+		if err := ValidateRemoteHTTP(settings); err != nil {
+			t.Fatal(err)
+		}
+		if projected := HTTPRequestPolicy(settings); projected == nil || projected.Routing == nil || *projected.Routing != policy {
+			t.Fatal("routing-only policy was discarded", projected)
+		}
+	}
+	for _, policy := range []string{"", "REGIONAL", "nearest", " regional"} {
+		if ValidateServiceHTTP(&HTTPService{Routing: new(policy)}) == nil {
+			t.Fatal("invalid routing policy accepted", policy)
+		}
+	}
+}
+
 func TestHTTPCachePolicyAndValidation(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		settings := &HTTPService{Cache: &applicationlimits.HTTPCache{Enabled: enabled, MaxBytes: new(int64(64 << 20)), MaxEntryBytes: new(int64(2 << 20)), MaxEntries: new(2000)}}

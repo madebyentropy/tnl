@@ -544,666 +544,1243 @@ func (e DecideCompanyAdmissionJSONBodyDecision) Valid() bool {
 	}
 }
 
-// AcceptInvitationRequest defines model for AcceptInvitationRequest.
+// AcceptInvitationRequest The secret from the invitation being accepted.
 type AcceptInvitationRequest struct {
+	// Secret Private secret from the corresponding invitation, share, or browser session.
 	Secret string `json:"secret"`
 }
 
-// CanonicalHostname defines model for CanonicalHostname.
+// CanonicalHostname A normalized DNS hostname.
+//
+// Examples: app.example.com
 type CanonicalHostname = string
 
-// CanonicalLabel defines model for CanonicalLabel.
+// CanonicalLabel A lowercase DNS label used for a stable name.
+//
+// Examples: acme
 type CanonicalLabel = string
 
-// CertificateChallengeMethod defines model for CertificateChallengeMethod.
+// CertificateChallengeMethod The ACME challenge method approved for certificate issuance.
 type CertificateChallengeMethod string
 
-// CertificatePlan defines model for CertificatePlan.
+// CertificatePlan The hostnames and validation method approved for a certificate.
 type CertificatePlan struct {
-	CacheKey        string                     `json:"cache_key"`
+	// CacheKey The key used to reuse certificates for this approved plan.
+	CacheKey string `json:"cache_key"`
+
+	// ChallengeMethod The ACME challenge method approved for certificate issuance.
 	ChallengeMethod CertificateChallengeMethod `json:"challenge_method"`
-	Identifiers     []string                   `json:"identifiers"`
-	Scope           string                     `json:"scope"`
+
+	// Identifiers The hostnames included in the approved certificate.
+	Identifiers []string `json:"identifiers"`
+
+	// Scope The certificate cache scope approved for these hostnames.
+	Scope string `json:"scope"`
 }
 
-// ClaimDomainRequest defines model for ClaimDomainRequest.
+// ClaimDomainRequest The domain to claim and whether to make it the team's default.
 type ClaimDomainRequest struct {
-	Domain      CanonicalHostname `json:"domain"`
-	MakeDefault *bool             `json:"make_default,omitempty"`
+	// Domain A normalized DNS hostname.
+	//
+	// Examples: app.example.com
+	Domain CanonicalHostname `json:"domain"`
+
+	// MakeDefault Whether to select this domain as the team's default when it is ready.
+	MakeDefault *bool `json:"make_default,omitempty"`
 }
 
-// CompanyAdmissionPage defines model for CompanyAdmissionPage.
+// CompanyAdmissionPage A page of requests to join a company team.
 type CompanyAdmissionPage struct {
-	NextCursor *string                   `json:"next_cursor,omitempty"`
-	Requests   []CompanyAdmissionRequest `json:"requests"`
+	// NextCursor Pass this value as the cursor for the next page. Omitted when there are no more results.
+	NextCursor *string `json:"next_cursor,omitempty"`
+
+	// Requests Company join requests included in this page.
+	Requests []CompanyAdmissionRequest `json:"requests"`
 }
 
-// CompanyAdmissionRequest defines model for CompanyAdmissionRequest.
+// CompanyAdmissionRequest A person's request to join a team through its company identity provider.
 type CompanyAdmissionRequest struct {
-	ConnectionRevision   int64     `json:"connection_revision,string"`
-	CreatedAt            time.Time `json:"created_at"`
-	IdentityConnectionId string    `json:"identity_connection_id"`
-	IdentityId           string    `json:"identity_id"`
-	MemberSlug           string    `json:"member_slug"`
-	RequestId            string    `json:"request_id"`
-	State                string    `json:"state"`
-	Subject              string    `json:"subject"`
-	TeamId               string    `json:"team_id"`
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// IdentityId The ID of the person represented by this record.
+	IdentityId string `json:"identity_id"`
+
+	// MemberSlug The member's stable, team-unique DNS label used with custom domains.
+	MemberSlug string `json:"member_slug"`
+
+	// RequestId The ID used to identify this request.
+	RequestId string `json:"request_id"`
+
+	// State Whether the join request is waiting for a decision, approved, or denied.
+	State string `json:"state"`
+
+	// Subject The identity-provider subject represented by this record.
+	Subject string `json:"subject"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// CompanyConnections defines model for CompanyConnections.
+// CompanyConnections The team's active identity connection and any pending setup.
 type CompanyConnections struct {
+	// Active A team's connection to a company identity provider.
 	Active *IdentityConnection `json:"active,omitempty"`
-	Setup  *IdentityConnection `json:"setup,omitempty"`
+
+	// Setup A team's connection to a company identity provider.
+	Setup *IdentityConnection `json:"setup,omitempty"`
 }
 
-// CompanyEligibilityRequest defines model for CompanyEligibilityRequest.
+// CompanyEligibilityRequest An eligibility update for one company identity. Omitted identities keep their current eligibility.
 type CompanyEligibilityRequest struct {
 	// AccountSubject Website OIDC sub under the configured issuer; never a directory subject or email
-	AccountSubject       string    `json:"account_subject"`
-	ConnectionRevision   int64     `json:"connection_revision,string"`
-	Eligible             bool      `json:"eligible"`
-	IdentityConnectionId string    `json:"identity_connection_id"`
-	MemberSlug           string    `json:"member_slug"`
-	Revision             int64     `json:"revision,string"`
-	Subject              string    `json:"subject"`
-	TeamId               string    `json:"team_id"`
-	ValidUntil           time.Time `json:"valid_until"`
+	AccountSubject string `json:"account_subject"`
+
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// Eligible Whether this company identity is eligible for team access.
+	Eligible bool `json:"eligible"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// MemberSlug The member's stable, team-unique DNS label used with custom domains.
+	MemberSlug string `json:"member_slug"`
+
+	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	Revision int64 `json:"revision,string"`
+
+	// Subject The identity-provider subject represented by this record.
+	Subject string `json:"subject"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
+
+	// ValidUntil The deadline after which this observation or permission must no longer be used.
+	ValidUntil time.Time `json:"valid_until"`
 }
 
-// CompanyIntentCredential defines model for CompanyIntentCredential.
+// CompanyIntentCredential The secret used to continue a company sign-in attempt.
 type CompanyIntentCredential struct {
+	// BindingToken Private token used to continue this company sign-in attempt.
 	BindingToken string `json:"binding_token"`
 }
 
-// CompanyLoginIntent defines model for CompanyLoginIntent.
+// CompanyLoginIntent The company provider and credentials for one sign-in attempt.
 type CompanyLoginIntent struct {
-	BindingToken         *string   `json:"binding_token,omitempty"`
-	ClientId             string    `json:"client_id"`
-	ConnectionRevision   int64     `json:"connection_revision,string"`
-	ExpiresAt            time.Time `json:"expires_at"`
-	IdentityConnectionId string    `json:"identity_connection_id"`
-	IntentId             string    `json:"intent_id"`
-	Issuer               string    `json:"issuer"`
-	Nonce                string    `json:"nonce"`
-	RedirectUri          string    `json:"redirect_uri"`
-	SourceId             string    `json:"source_id"`
-	TeamId               string    `json:"team_id"`
+	// BindingToken Private token used to continue this company sign-in attempt.
+	BindingToken *string `json:"binding_token,omitempty"`
+
+	// ClientId The client identifier used in the corresponding token exchange.
+	ClientId string `json:"client_id"`
+
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// IntentId The ID of this company sign-in attempt.
+	IntentId string `json:"intent_id"`
+
+	// Issuer The trusted issuer of the identity or visitor token.
+	Issuer string `json:"issuer"`
+
+	// Nonce A value binding the proof to this specific exchange.
+	Nonce string `json:"nonce"`
+
+	// RedirectUri The callback URL used to complete company sign-in.
+	RedirectUri string `json:"redirect_uri"`
+
+	// SourceId The saved company identity source identifier.
+	SourceId string `json:"source_id"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// ControlSessionResponse defines model for ControlSessionResponse.
+// ControlSessionResponse Access and refresh tokens for a signed-in identity. Save the returned replacement tokens after each refresh.
 type ControlSessionResponse struct {
+	// AccessExpiresAt When the access token expires.
 	AccessExpiresAt time.Time `json:"access_expires_at"`
-	AccessToken     string    `json:"access_token"`
 
-	// CompanyAuthenticationExpiresAt Fixed company authentication deadline, bounded by original authentication age and control refresh expiry; refreshing never advances it. Expired or revoked company context rejects refresh and requires a new company login intent.
-	CompanyAuthenticationExpiresAt *time.Time      `json:"company_authentication_expires_at,omitempty"`
-	Identity                       IdentityContext `json:"identity"`
-	RefreshExpiresAt               time.Time       `json:"refresh_expires_at"`
-	RefreshToken                   string          `json:"refresh_token"`
-	SessionId                      ResourceID      `json:"session_id"`
+	// AccessToken Bearer credential for the returned session or lease. Keep it private.
+	AccessToken string `json:"access_token"`
+
+	// CompanyAuthenticationExpiresAt The fixed deadline for company sign-in, limited by the original authentication time and refresh-token expiry. Refreshing does not move it. After expiry or revocation, start a new company sign-in flow.
+	CompanyAuthenticationExpiresAt *time.Time `json:"company_authentication_expires_at,omitempty"`
+
+	// Identity The signed-in identity, team defaults, and current memberships.
+	Identity IdentityContext `json:"identity"`
+
+	// RefreshExpiresAt When the refresh token can no longer renew the session.
+	RefreshExpiresAt time.Time `json:"refresh_expires_at"`
+
+	// RefreshToken Private token used to renew the control session.
+	RefreshToken string `json:"refresh_token"`
+
+	// SessionId An opaque resource identifier. Pass it unchanged between requests.
+	SessionId ResourceID `json:"session_id"`
 }
 
-// CreateIdentityConnectionRequest defines model for CreateIdentityConnectionRequest.
+// CreateIdentityConnectionRequest The company source to connect and how new members are admitted.
 type CreateIdentityConnectionRequest struct {
-	Admission        CreateIdentityConnectionRequestAdmission `json:"admission"`
-	ExpectedRevision *int64                                   `json:"expected_revision,omitempty,string"`
-	ReplaceId        *string                                  `json:"replace_id,omitempty"`
+	// Admission How company members join: owner approval or managed provisioning.
+	Admission CreateIdentityConnectionRequestAdmission `json:"admission"`
+
+	// ExpectedRevision The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ExpectedRevision *int64 `json:"expected_revision,omitempty,string"`
+
+	// ReplaceId The existing identity connection to replace.
+	ReplaceId *string `json:"replace_id,omitempty"`
 
 	// SourceId Opaque immutable source fingerprint; provider configuration stays at the issuer
 	SourceId string `json:"source_id"`
 }
 
-// CreateIdentityConnectionRequestAdmission defines model for CreateIdentityConnectionRequest.Admission.
+// CreateIdentityConnectionRequestAdmission How company members join: owner approval or managed provisioning.
 type CreateIdentityConnectionRequestAdmission string
 
-// CreateInvitationRequest defines model for CreateInvitationRequest.
+// CreateInvitationRequest The invited member's slug, role, expiry, and optional email restriction.
 type CreateInvitationRequest struct {
+	// EmailRestriction Only the person with this verified email address may accept the invitation.
 	EmailRestriction *openapi_types.Email `json:"email_restriction,omitempty"`
-	ExpiresAt        time.Time            `json:"expires_at"`
-	InitialRole      TeamRole             `json:"initial_role"`
-	MemberSlug       CanonicalLabel       `json:"member_slug"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// InitialRole The permissions held by a member within a team.
+	InitialRole TeamRole `json:"initial_role"`
+
+	// MemberSlug A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	MemberSlug CanonicalLabel `json:"member_slug"`
 
 	// PersonalAccountException Only a current team owner may explicitly allow personal-account sign-in
 	PersonalAccountException *bool `json:"personal_account_exception,omitempty"`
 }
 
-// CreateTeamRequest defines model for CreateTeamRequest.
+// CreateTeamRequest The new team's name and the creator's member slug.
+//
+// Examples: {"display_name":"acme","member_slug":"alex"}
 type CreateTeamRequest struct {
-	DisplayName CanonicalLabel  `json:"display_name"`
-	MemberSlug  *CanonicalLabel `json:"member_slug,omitempty"`
+	// DisplayName The name to show for the new team.
+	//
+	// Examples: acme
+	DisplayName CanonicalLabel `json:"display_name"`
+
+	// MemberSlug A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	MemberSlug *CanonicalLabel `json:"member_slug,omitempty"`
 }
 
-// DNSRecord defines model for DNSRecord.
+// DNSRecord A DNS record needed to verify or configure a domain.
+//
+// Examples: {"name":"_tnl.example.com","type":"TXT","value":"verification-token"}
 type DNSRecord struct {
-	Name  string        `json:"name"`
-	Type  DNSRecordType `json:"type"`
-	Value string        `json:"value"`
+	// Name The DNS name at which to create the record.
+	Name string `json:"name"`
+
+	// Type The DNS record type to configure.
+	Type DNSRecordType `json:"type"`
+
+	// Value The DNS record value to configure.
+	Value string `json:"value"`
 }
 
-// DNSRecordType defines model for DNSRecord.Type.
+// DNSRecordType The DNS record type to configure.
 type DNSRecordType string
 
-// DeviceLoginChallenge defines model for DeviceLoginChallenge.
+// DeviceLoginChallenge The browser URL, user code, and polling details for device sign-in.
+//
+// Examples: {"approval_url":"https://control.tnl.dev/v1/auth/device/approve?code=ABCDEFGHJKLM2","expires_at":"2026-12-07T12:10:00Z","interval_seconds":2,"polling_credential":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","user_code":"ABCDEFGHJKLM2"}
 type DeviceLoginChallenge struct {
-	ApprovalUrl       string    `json:"approval_url"`
-	ExpiresAt         time.Time `json:"expires_at"`
-	IntervalSeconds   int       `json:"interval_seconds"`
-	PollingCredential string    `json:"polling_credential"`
-	UserCode          string    `json:"user_code"`
+	// ApprovalUrl Open this URL in a browser to approve device sign-in.
+	ApprovalUrl string `json:"approval_url"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// IntervalSeconds Minimum delay in seconds between device sign-in polls.
+	IntervalSeconds int `json:"interval_seconds"`
+
+	// PollingCredential Private credential used to poll or cancel this device sign-in attempt.
+	PollingCredential string `json:"polling_credential"`
+
+	// UserCode The short code the user must confirm in the browser.
+	UserCode string `json:"user_code"`
 }
 
-// DeviceLoginCredential defines model for DeviceLoginCredential.
+// DeviceLoginCredential The private polling credential returned when device sign-in starts.
+//
+// Examples: {"polling_credential":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
 type DeviceLoginCredential struct {
+	// PollingCredential Private credential used to poll or cancel this device sign-in attempt.
 	PollingCredential string `json:"polling_credential"`
 }
 
-// DeviceLoginResult defines model for DeviceLoginResult.
+// DeviceLoginResult The sign-in attempt's current state and session when approved.
+//
+// Examples: {"status":"pending"}, {"session":{"access_expires_at":"2026-12-07T12:15:00Z","access_token":"example-access-token","identity":{"identity":{"administrator":false,"created_at":"2026-12-01T12:00:00Z","display_name":"Alex","id":"identity-alex"},"memberships":[],"personal_team_id":"team-alex"},"refresh_expires_at":"2026-12-14T12:00:00Z","refresh_token":"example-refresh-token","session_id":"session-example"},"status":"approved"}
 type DeviceLoginResult struct {
+	// Session Access and refresh tokens for a signed-in identity. Save the returned replacement tokens after each refresh.
 	Session *ControlSessionResponse `json:"session,omitempty"`
-	Status  DeviceLoginResultStatus `json:"status"`
+
+	// Status Whether sign-in is still pending, approved, canceled, or denied.
+	Status DeviceLoginResultStatus `json:"status"`
 }
 
-// DeviceLoginResultStatus defines model for DeviceLoginResult.Status.
+// DeviceLoginResultStatus Whether sign-in is still pending, approved, canceled, or denied.
 type DeviceLoginResultStatus string
 
-// Domain defines model for Domain.
+// Domain A team's domain, required DNS records, and verification or release progress.
 type Domain struct {
-	AuthorityRevision int64             `json:"authority_revision,string"`
-	CanonicalDomain   CanonicalHostname `json:"canonical_domain"`
-	ClaimExpiresAt    *time.Time        `json:"claim_expires_at,omitempty"`
-	ClaimStage        *DomainClaimStage `json:"claim_stage,omitempty"`
-	CreatedAt         time.Time         `json:"created_at"`
+	// AuthorityRevision The domain's DNS authority revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	AuthorityRevision int64 `json:"authority_revision,string"`
+
+	// CanonicalDomain A normalized DNS hostname.
+	//
+	// Examples: app.example.com
+	CanonicalDomain CanonicalHostname `json:"canonical_domain"`
+
+	// ClaimExpiresAt When this domain verification attempt expires.
+	ClaimExpiresAt *time.Time `json:"claim_expires_at,omitempty"`
+
+	// ClaimStage The DNS verification or delegation step currently awaiting completion.
+	ClaimStage *DomainClaimStage `json:"claim_stage,omitempty"`
+
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
 
 	// DelegationTarget Where to set the delegation, either the parent DNS name or `registrar` for a registered domain.
-	DelegationTarget *string    `json:"delegation_target,omitempty"`
-	Id               DomainID   `json:"id"`
-	Kind             DomainKind `json:"kind"`
+	DelegationTarget *string `json:"delegation_target,omitempty"`
 
-	// Release Current owner observations, not a release estimate. DNS authority release must be confirmed even after other blockers clear. Facts may change after observed_at.
-	Release         *DomainRelease `json:"release,omitempty"`
-	RequiredRecords []DNSRecord    `json:"required_records"`
-	State           DomainState    `json:"state"`
-	TeamId          *TeamID        `json:"team_id,omitempty"`
-	UpdatedAt       time.Time      `json:"updated_at"`
-	VerifiedAt      *time.Time     `json:"verified_at,omitempty"`
+	// Id An opaque resource identifier. Pass it unchanged between requests.
+	Id DomainID `json:"id"`
+
+	// Kind Whether the domain is managed by the server or supplied by a team.
+	Kind DomainKind `json:"kind"`
+
+	// Release The domain owner's latest release observations. These are not an estimate of completion time. DNS authority release must be confirmed even after other blockers clear.
+	Release *DomainRelease `json:"release,omitempty"`
+
+	// RequiredRecords DNS records the domain owner must configure.
+	RequiredRecords []DNSRecord `json:"required_records"`
+
+	// State The domain's current verification or release state.
+	State DomainState `json:"state"`
+
+	// TeamId An opaque resource identifier. Pass it unchanged between requests.
+	TeamId *TeamID `json:"team_id,omitempty"`
+
+	// UpdatedAt When this record was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
+
+	// VerifiedAt When domain ownership was verified.
+	VerifiedAt *time.Time `json:"verified_at,omitempty"`
 }
 
-// DomainClaimStage defines model for Domain.ClaimStage.
+// DomainClaimStage The DNS verification or delegation step currently awaiting completion.
 type DomainClaimStage string
 
-// DomainID defines model for DomainID.
+// DomainID An opaque resource identifier. Pass it unchanged between requests.
 type DomainID = ResourceID
 
-// DomainKind defines model for DomainKind.
+// DomainKind Whether the domain is managed by the server or supplied by a team.
 type DomainKind string
 
-// DomainPage defines model for DomainPage.
+// DomainPage A page of managed and custom team domains.
 type DomainPage struct {
-	Domains    []Domain  `json:"domains"`
+	// Domains Domains included in this page.
+	Domains []Domain `json:"domains"`
+
+	// NextCursor An opaque resource identifier. Pass it unchanged between requests.
 	NextCursor *DomainID `json:"next_cursor,omitempty"`
 }
 
-// DomainRelease Current owner observations, not a release estimate. DNS authority release must be confirmed even after other blockers clear. Facts may change after observed_at.
+// DomainRelease The domain owner's latest release observations. These are not an estimate of completion time. DNS authority release must be confirmed even after other blockers clear.
 type DomainRelease struct {
+	// Blockers Conditions that currently prevent completion.
 	Blockers []DomainReleaseBlocker `json:"blockers"`
 
-	// CertificateExpiresAt Latest actual retained certificate expiry, including expired evidence. This is not the release completion time; unresolved work can block release beyond this date.
+	// CertificateExpiresAt The latest retained certificate expiry, including expired certificates. Other unfinished work may still block domain release after this date.
 	CertificateExpiresAt *time.Time `json:"certificate_expires_at,omitempty"`
 
 	// CompletionUnknown True until the DNS authority owner has durably confirmed final release. No universal quarantine duration or completion date is promised.
-	CompletionUnknown bool      `json:"completion_unknown"`
-	ObservedAt        time.Time `json:"observed_at"`
+	CompletionUnknown bool `json:"completion_unknown"`
+
+	// ObservedAt When the server observed this state.
+	ObservedAt time.Time `json:"observed_at"`
 
 	// ReleasedAt Present only after the DNS authority owner confirms final release.
 	ReleasedAt *time.Time `json:"released_at,omitempty"`
 }
 
-// DomainReleaseBlocker defines model for DomainReleaseBlocker.
+// DomainReleaseBlocker A condition that must clear before the domain can be released.
 type DomainReleaseBlocker string
 
-// DomainState defines model for DomainState.
+// DomainState The domain's current verification or release state.
 type DomainState string
 
-// DomainTransfer defines model for DomainTransfer.
+// DomainTransfer The current transfer step and any conditions preventing completion.
 type DomainTransfer struct {
-	Blockers          *[]string           `json:"blockers,omitempty"`
-	DestinationTeamId TeamID              `json:"destination_team_id"`
-	Domain            CanonicalHostname   `json:"domain"`
-	ExpiresAt         *time.Time          `json:"expires_at,omitempty"`
-	SourceTeamId      TeamID              `json:"source_team_id"`
-	State             DomainTransferState `json:"state"`
+	// Blockers Conditions that currently prevent completion.
+	Blockers *[]string `json:"blockers,omitempty"`
+
+	// DestinationTeamId An opaque resource identifier. Pass it unchanged between requests.
+	DestinationTeamId TeamID `json:"destination_team_id"`
+
+	// Domain A normalized DNS hostname.
+	//
+	// Examples: app.example.com
+	Domain CanonicalHostname `json:"domain"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// SourceTeamId An opaque resource identifier. Pass it unchanged between requests.
+	SourceTeamId TeamID `json:"source_team_id"`
+
+	// State Whether the transfer is offered, blocked by outstanding work, or complete.
+	State DomainTransferState `json:"state"`
 }
 
-// DomainTransferState defines model for DomainTransfer.State.
+// DomainTransferState Whether the transfer is offered, blocked by outstanding work, or complete.
 type DomainTransferState string
 
-// DomainTransferRequest defines model for DomainTransferRequest.
+// DomainTransferRequest The domain, destination team, and transfer acceptance decision.
 type DomainTransferRequest struct {
-	Accept            *bool             `json:"accept,omitempty"`
-	DestinationTeamId TeamID            `json:"destination_team_id"`
-	Domain            CanonicalHostname `json:"domain"`
+	// Accept Omit or use false as the source-team owner to initiate a transfer. Use true as the destination-team owner to accept an unexpired offer. An initiating owner of both teams can complete the transfer immediately.
+	Accept *bool `json:"accept,omitempty"`
+
+	// DestinationTeamId An opaque resource identifier. Pass it unchanged between requests.
+	DestinationTeamId TeamID `json:"destination_team_id"`
+
+	// Domain A normalized DNS hostname.
+	//
+	// Examples: app.example.com
+	Domain CanonicalHostname `json:"domain"`
 }
 
-// EmailDeliveryRequest Invitation email sent by control to POST /api/internal/tnl/emails on the configured mailer. HTTP 204 means the mailer sent it or already recorded that delivery_id.
+// EmailDeliveryRequest An invitation email sent to the configured mailer's `POST /api/internal/tnl/emails` endpoint. Status `204` means the email was sent or its delivery ID was already recorded.
 type EmailDeliveryRequest struct {
-	Data       TeamInvitationEmail      `json:"data"`
-	DeliveryId ResourceID               `json:"delivery_id"`
-	To         openapi_types.Email      `json:"to"`
-	Type       EmailDeliveryRequestType `json:"type"`
+	// Data The team name, invitation secret, and expiry included in an invitation email.
+	Data TeamInvitationEmail `json:"data"`
+
+	// DeliveryId An opaque resource identifier. Pass it unchanged between requests.
+	DeliveryId ResourceID `json:"delivery_id"`
+
+	// To The email address to which the invitation should be delivered.
+	To openapi_types.Email `json:"to"`
+
+	// Type The invitation email format to send.
+	Type EmailDeliveryRequestType `json:"type"`
 }
 
-// EmailDeliveryRequestType defines model for EmailDeliveryRequest.Type.
+// EmailDeliveryRequestType The invitation email format to send.
 type EmailDeliveryRequestType string
 
-// Identity defines model for Identity.
+// Identity A person or administrator known to this tnl server.
 type Identity struct {
-	Administrator   bool                 `json:"administrator"`
-	CreatedAt       time.Time            `json:"created_at"`
-	DisplayName     string               `json:"display_name"`
-	EmailVerified   *bool                `json:"email_verified,omitempty"`
-	Id              IdentityID           `json:"id"`
+	// Administrator Whether this identity is a server administrator.
+	Administrator bool `json:"administrator"`
+
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// DisplayName The person's name shown in the interface.
+	DisplayName string `json:"display_name"`
+
+	// EmailVerified Whether the identity provider verified this email address.
+	EmailVerified *bool `json:"email_verified,omitempty"`
+
+	// Id An opaque resource identifier. Pass it unchanged between requests.
+	Id IdentityID `json:"id"`
+
+	// NormalizedEmail The identity's normalized email address.
 	NormalizedEmail *openapi_types.Email `json:"normalized_email,omitempty"`
 }
 
-// IdentityConnection defines model for IdentityConnection.
+// IdentityConnection A team's connection to a company identity provider.
 type IdentityConnection struct {
-	Admission            IdentityConnectionAdmission `json:"admission"`
-	IdentityConnectionId string                      `json:"identity_connection_id"`
-	Issuer               string                      `json:"issuer"`
-	Revision             int64                       `json:"revision,string"`
-	SourceId             string                      `json:"source_id"`
-	State                IdentityConnectionState     `json:"state"`
-	TeamId               string                      `json:"team_id"`
+	// Admission How company members join: owner approval or managed provisioning.
+	Admission IdentityConnectionAdmission `json:"admission"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// Issuer The trusted issuer of the identity or visitor token.
+	Issuer string `json:"issuer"`
+
+	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	Revision int64 `json:"revision,string"`
+
+	// SourceId The saved company identity source identifier.
+	SourceId string `json:"source_id"`
+
+	// State Whether the company connection is pending setup, active, or retired.
+	State IdentityConnectionState `json:"state"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// IdentityConnectionAdmission defines model for IdentityConnection.Admission.
+// IdentityConnectionAdmission How company members join: owner approval or managed provisioning.
 type IdentityConnectionAdmission string
 
-// IdentityConnectionState defines model for IdentityConnection.State.
+// IdentityConnectionState Whether the company connection is pending setup, active, or retired.
 type IdentityConnectionState string
 
-// IdentityConnectionSecret defines model for IdentityConnectionSecret.
+// IdentityConnectionSecret An active company connection and its newly issued provisioning token.
 type IdentityConnectionSecret struct {
-	Admission            IdentityConnectionSecretAdmission `json:"admission"`
-	IdentityConnectionId string                            `json:"identity_connection_id"`
-	Issuer               string                            `json:"issuer"`
+	// Admission How company members join: owner approval or managed provisioning.
+	Admission IdentityConnectionSecretAdmission `json:"admission"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// Issuer The trusted issuer of the identity or visitor token.
+	Issuer string `json:"issuer"`
 
 	// ProvisioningToken One-time scoped provisioning credential; control stores only its digest
-	ProvisioningToken string                        `json:"provisioning_token"`
-	Revision          int64                         `json:"revision,string"`
-	SourceId          string                        `json:"source_id"`
-	State             IdentityConnectionSecretState `json:"state"`
-	TeamId            string                        `json:"team_id"`
+	ProvisioningToken string `json:"provisioning_token"`
+
+	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	Revision int64 `json:"revision,string"`
+
+	// SourceId The saved company identity source identifier.
+	SourceId string `json:"source_id"`
+
+	// State The connection is active when this secret is issued.
+	State IdentityConnectionSecretState `json:"state"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// IdentityConnectionSecretAdmission defines model for IdentityConnectionSecret.Admission.
+// IdentityConnectionSecretAdmission How company members join: owner approval or managed provisioning.
 type IdentityConnectionSecretAdmission string
 
-// IdentityConnectionSecretState defines model for IdentityConnectionSecret.State.
+// IdentityConnectionSecretState The connection is active when this secret is issued.
 type IdentityConnectionSecretState string
 
-// IdentityConnectionSetup defines model for IdentityConnectionSetup.
+// IdentityConnectionSetup A pending company identity connection and its setup secret.
 type IdentityConnectionSetup struct {
-	Admission            string    `json:"admission"`
-	ExpiresAt            time.Time `json:"expires_at"`
-	IdentityConnectionId string    `json:"identity_connection_id"`
-	Issuer               string    `json:"issuer"`
-	Revision             int64     `json:"revision,string"`
-	SetupToken           string    `json:"setup_token"`
-	SourceId             string    `json:"source_id"`
-	State                string    `json:"state"`
-	TeamId               string    `json:"team_id"`
+	// Admission How company members join: owner approval or managed provisioning.
+	Admission string `json:"admission"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
+	IdentityConnectionId string `json:"identity_connection_id"`
+
+	// Issuer The trusted issuer of the identity or visitor token.
+	Issuer string `json:"issuer"`
+
+	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	Revision int64 `json:"revision,string"`
+
+	// SetupToken Private token used to complete this company connection setup.
+	SetupToken string `json:"setup_token"`
+
+	// SourceId The saved company identity source identifier.
+	SourceId string `json:"source_id"`
+
+	// State The current step of the pending company connection setup.
+	State string `json:"state"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// IdentityContext defines model for IdentityContext.
+// IdentityContext The signed-in identity, team defaults, and current memberships.
 type IdentityContext struct {
-	DefaultTeamId  *TeamID      `json:"default_team_id,omitempty"`
-	Identity       Identity     `json:"identity"`
-	Memberships    []Membership `json:"memberships"`
-	PersonalTeamId TeamID       `json:"personal_team_id"`
+	// DefaultTeamId An opaque resource identifier. Pass it unchanged between requests.
+	DefaultTeamId *TeamID `json:"default_team_id,omitempty"`
+
+	// Identity A person or administrator known to this tnl server.
+	Identity Identity `json:"identity"`
+
+	// Memberships Memberships included in this response.
+	Memberships []Membership `json:"memberships"`
+
+	// PersonalTeamId An opaque resource identifier. Pass it unchanged between requests.
+	PersonalTeamId TeamID `json:"personal_team_id"`
 }
 
-// IdentityID defines model for IdentityID.
+// IdentityID An opaque resource identifier. Pass it unchanged between requests.
 type IdentityID = ResourceID
 
-// Invitation defines model for Invitation.
+// Invitation A team invitation's membership settings and lifetime.
 type Invitation struct {
-	CreatedAt                  time.Time            `json:"created_at"`
-	ExpiresAt                  time.Time            `json:"expires_at"`
-	Id                         InvitationID         `json:"id"`
-	InitialRole                TeamRole             `json:"initial_role"`
-	MemberSlug                 CanonicalLabel       `json:"member_slug"`
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id An opaque resource identifier. Pass it unchanged between requests.
+	Id InvitationID `json:"id"`
+
+	// InitialRole The permissions held by a member within a team.
+	InitialRole TeamRole `json:"initial_role"`
+
+	// MemberSlug A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	MemberSlug CanonicalLabel `json:"member_slug"`
+
+	// NormalizedEmailRestriction The normalized verified email address required to accept this invitation.
 	NormalizedEmailRestriction *openapi_types.Email `json:"normalized_email_restriction,omitempty"`
 
 	// PersonalAccountException Explicit owner-approved personal-account sign-in exception
-	PersonalAccountException *bool           `json:"personal_account_exception,omitempty"`
-	State                    InvitationState `json:"state"`
-	TeamId                   TeamID          `json:"team_id"`
+	PersonalAccountException *bool `json:"personal_account_exception,omitempty"`
+
+	// State Whether an invitation is pending, accepted, expired, or revoked.
+	State InvitationState `json:"state"`
+
+	// TeamId An opaque resource identifier. Pass it unchanged between requests.
+	TeamId TeamID `json:"team_id"`
 }
 
-// InvitationID defines model for InvitationID.
+// InvitationID An opaque resource identifier. Pass it unchanged between requests.
 type InvitationID = ResourceID
 
-// InvitationPage defines model for InvitationPage.
+// InvitationPage A page of team invitations.
 type InvitationPage struct {
-	Invitations []Invitation  `json:"invitations"`
-	NextCursor  *InvitationID `json:"next_cursor,omitempty"`
+	// Invitations Invitations included in this page.
+	Invitations []Invitation `json:"invitations"`
+
+	// NextCursor An opaque resource identifier. Pass it unchanged between requests.
+	NextCursor *InvitationID `json:"next_cursor,omitempty"`
 }
 
-// InvitationPreview defines model for InvitationPreview.
+// InvitationPreview The team, starting role, and expiry shown before joining.
 type InvitationPreview struct {
-	ExpiresAt       time.Time      `json:"expires_at"`
-	InitialRole     TeamRole       `json:"initial_role"`
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// InitialRole The permissions held by a member within a team.
+	InitialRole TeamRole `json:"initial_role"`
+
+	// TeamDisplayName A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
 	TeamDisplayName CanonicalLabel `json:"team_display_name"`
 }
 
-// InvitationSecret defines model for InvitationSecret.
+// InvitationSecret An invitation and the secret its recipient needs to accept it.
 type InvitationSecret struct {
+	// Invitation A team invitation's membership settings and lifetime.
 	Invitation Invitation `json:"invitation"`
-	Secret     string     `json:"secret"`
+
+	// Secret Private secret from the corresponding invitation, share, or browser session.
+	Secret string `json:"secret"`
 }
 
-// InvitationState defines model for InvitationState.
+// InvitationState Whether an invitation is pending, accepted, expired, or revoked.
 type InvitationState string
 
-// Membership defines model for Membership.
+// Membership An identity's membership, role, and access state within a team.
 type Membership struct {
-	Active                *bool        `json:"active,omitempty"`
-	CompanySignInRequired *bool        `json:"company_sign_in_required,omitempty"`
-	CreatedAt             time.Time    `json:"created_at"`
-	Id                    MembershipID `json:"id"`
+	// Active Whether this membership currently permits team access.
+	Active *bool `json:"active,omitempty"`
+
+	// CompanySignInRequired Whether this membership currently requires company sign-in.
+	CompanySignInRequired *bool `json:"company_sign_in_required,omitempty"`
+
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id An opaque resource identifier. Pass it unchanged between requests.
+	Id MembershipID `json:"id"`
 
 	// IdentityConnectionId Immutable managed admission source; absent for manually admitted members
-	IdentityConnectionId     *string        `json:"identity_connection_id,omitempty"`
-	IdentityId               IdentityID     `json:"identity_id"`
-	ManagedLabel             CanonicalLabel `json:"managed_label"`
-	ManualSuspendedAt        *time.Time     `json:"manual_suspended_at,omitempty"`
-	MemberSlug               CanonicalLabel `json:"member_slug"`
-	PersonalAccountException *bool          `json:"personal_account_exception,omitempty"`
-	PolicyRevision           int64          `json:"policy_revision,string"`
-	Role                     TeamRole       `json:"role"`
-	TeamDisplayName          CanonicalLabel `json:"team_display_name"`
-	TeamId                   TeamID         `json:"team_id"`
-	TeamKind                 TeamKind       `json:"team_kind"`
-	UpdatedAt                time.Time      `json:"updated_at"`
+	IdentityConnectionId *string `json:"identity_connection_id,omitempty"`
+
+	// IdentityId An opaque resource identifier. Pass it unchanged between requests.
+	IdentityId IdentityID `json:"identity_id"`
+
+	// ManagedLabel A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	ManagedLabel CanonicalLabel `json:"managed_label"`
+
+	// ManualSuspendedAt When an owner manually suspended this membership.
+	ManualSuspendedAt *time.Time `json:"manual_suspended_at,omitempty"`
+
+	// MemberSlug A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	MemberSlug CanonicalLabel `json:"member_slug"`
+
+	// PersonalAccountException Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
+	PersonalAccountException *bool `json:"personal_account_exception,omitempty"`
+
+	// PolicyRevision The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	PolicyRevision int64 `json:"policy_revision,string"`
+
+	// Role The permissions held by a member within a team.
+	Role TeamRole `json:"role"`
+
+	// TeamDisplayName A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	TeamDisplayName CanonicalLabel `json:"team_display_name"`
+
+	// TeamId An opaque resource identifier. Pass it unchanged between requests.
+	TeamId TeamID `json:"team_id"`
+
+	// TeamKind A personal team belongs to one identity; an organization team supports collaboration.
+	TeamKind TeamKind `json:"team_kind"`
+
+	// UpdatedAt When this record was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// MembershipID defines model for MembershipID.
+// MembershipID An opaque resource identifier. Pass it unchanged between requests.
 type MembershipID = ResourceID
 
-// MembershipPage defines model for MembershipPage.
+// MembershipPage A page of team memberships.
 type MembershipPage struct {
-	Memberships []Membership  `json:"memberships"`
-	NextCursor  *MembershipID `json:"next_cursor,omitempty"`
+	// Memberships Memberships included in this response.
+	Memberships []Membership `json:"memberships"`
+
+	// NextCursor An opaque resource identifier. Pass it unchanged between requests.
+	NextCursor *MembershipID `json:"next_cursor,omitempty"`
 }
 
-// Problem defines model for Problem.
+// Problem An error response with a stable code and a human-readable explanation.
 type Problem struct {
-	Code      ProblemCode             `json:"code"`
-	Detail    string                  `json:"detail"`
-	Details   *map[string]interface{} `json:"details,omitempty"`
-	RequestId string                  `json:"request_id"`
-	RetryAt   *time.Time              `json:"retry_at,omitempty"`
-	Status    int                     `json:"status"`
-	Title     string                  `json:"title"`
-	Type      string                  `json:"type"`
+	// Code Stable error code for programmatic handling.
+	Code ProblemCode `json:"code"`
+
+	// Detail A human-readable explanation of this failure.
+	Detail string `json:"detail"`
+
+	// Details Additional fields approved for this error code.
+	Details *map[string]interface{} `json:"details,omitempty"`
+
+	// RequestId The ID used to identify this request.
+	RequestId string `json:"request_id"`
+
+	// RetryAt The earliest time to retry the failed operation, when supplied.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+
+	// Status The HTTP status code for this error.
+	Status int `json:"status"`
+
+	// Title A short human-readable name for this error.
+	Title string `json:"title"`
+
+	// Type A URI identifying this kind of problem.
+	Type string `json:"type"`
 }
 
-// ProblemCode defines model for Problem.Code.
+// ProblemCode Stable error code for programmatic handling.
 type ProblemCode string
 
-// PublisherEnrollmentResult Enrolled publisher key and its exact grant. Exactly one of team_id or guest_id identifies its owner. A guest receives only an exact service grant, bounded by the trial's fixed expiry; enrollment grants no service management or connector permission.
+// PublisherEnrollmentResult The enrolled publisher key and its grant. Exactly one of `team_id` or `guest_id` identifies the owner.
+//
+// Guest grants cover only the trial's service and fixed expiry. They do not allow service management or connector access.
+//
+// Examples: {"client_id":"publisher-web","grant_id":"grant-web","key_id":"key-1","kind":"namespace","namespace":"alex.example.com","team_id":"team-acme"}
 type PublisherEnrollmentResult struct {
-	ClientId  string                        `json:"client_id"`
-	DomainId  *string                       `json:"domain_id,omitempty"`
-	ExpiresAt *time.Time                    `json:"expires_at,omitempty"`
-	GrantId   string                        `json:"grant_id"`
-	GuestId   externalRef0.GuestID          `json:"guest_id,omitempty"`
-	KeyId     string                        `json:"key_id"`
-	Kind      PublisherEnrollmentResultKind `json:"kind"`
-	Namespace *string                       `json:"namespace,omitempty"`
-	ServiceId *externalRef0.ServiceID       `json:"service_id,omitempty"`
-	TeamId    string                        `json:"team_id,omitempty"`
+	// ClientId The client identifier used in the corresponding token exchange.
+	ClientId string `json:"client_id"`
+
+	// DomainId The saved domain ID selected for the service or deployment.
+	DomainId *string `json:"domain_id,omitempty"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// GrantId The ID of the permission grant used by this credential.
+	GrantId string `json:"grant_id"`
+
+	// GuestId The unique ID of a guest trial.
+	GuestId externalRef0.GuestID `json:"guest_id,omitempty"`
+
+	// KeyId The identifier of the signing or verification key.
+	KeyId string `json:"key_id"`
+
+	// Kind Whether the enrolled grant covers a namespace or one service.
+	Kind PublisherEnrollmentResultKind `json:"kind"`
+
+	// Namespace The namespace selected for the resource.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId *externalRef0.ServiceID `json:"service_id,omitempty"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id,omitempty"`
 }
 
-// PublisherEnrollmentResultKind defines model for PublisherEnrollmentResult.Kind.
+// PublisherEnrollmentResultKind Whether the enrolled grant covers a namespace or one service.
 type PublisherEnrollmentResultKind string
 
-// PublisherTokenRequest defines model for PublisherTokenRequest.
+// PublisherTokenRequest A signed publisher assertion exchanged for a short-lived access token.
 type PublisherTokenRequest struct {
-	ClientAssertion     string                                   `json:"client_assertion"`
+	// ClientAssertion An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+	//
+	// ```json
+	// {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+	// ```
+	//
+	// Decoded payload:
+	//
+	// ```json
+	// {
+	//   "iss": "publisher-web",
+	//   "sub": "publisher-web",
+	//   "aud": "https://control.tnl.dev/v1/publisher-token",
+	//   "grant_id": "grant-web",
+	//   "jti": "7yQm2Rk9vT4pLs8nB6wD3hXa5cF1uZ0e",
+	//   "iat": 1796601600,
+	//   "exp": 1796601660
+	// }
+	// ```
+	//
+	// Replace the example IDs and times. `iss` and `sub` must equal the request's `client_id`; `grant_id` must match too. Use the exact token endpoint URL as `aud`. `iat` and `exp` are Unix seconds: `iat` may be at most 60 seconds old or 5 seconds ahead, and `exp` must be in the future and at most 60 seconds after `iat`.
+	//
+	// Generate a fresh random `jti` of 24–128 characters without spaces or control characters. An accepted assertion cannot be replayed.
+	//
+	// Encode the header and payload as unpadded base64url. Sign `encoded_header + "." + encoded_payload` with the enrolled private key, then append `"." + base64url(signature)`.
+	ClientAssertion string `json:"client_assertion"`
+
+	// ClientAssertionType The JWT bearer assertion type required by this exchange.
 	ClientAssertionType PublisherTokenRequestClientAssertionType `json:"client_assertion_type"`
-	ClientId            string                                   `json:"client_id"`
-	GrantId             string                                   `json:"grant_id"`
-	GrantType           PublisherTokenRequestGrantType           `json:"grant_type"`
+
+	// ClientId The client identifier used in the corresponding token exchange.
+	ClientId string `json:"client_id"`
+
+	// GrantId The ID of the permission grant used by this credential.
+	GrantId string `json:"grant_id"`
+
+	// GrantType The OAuth grant type for this token exchange.
+	GrantType PublisherTokenRequestGrantType `json:"grant_type"`
 }
 
-// PublisherTokenRequestClientAssertionType defines model for PublisherTokenRequest.ClientAssertionType.
+// PublisherTokenRequestClientAssertionType The JWT bearer assertion type required by this exchange.
 type PublisherTokenRequestClientAssertionType string
 
-// PublisherTokenRequestGrantType defines model for PublisherTokenRequest.GrantType.
+// PublisherTokenRequestGrantType The OAuth grant type for this token exchange.
 type PublisherTokenRequestGrantType string
 
-// PublisherTokenResponse defines model for PublisherTokenResponse.
+// PublisherTokenResponse A publisher access token for the selected grant.
+//
+// Examples: {"access_token":"example-publisher-access-token","expires_in":300,"grant_id":"grant-web","token_type":"Bearer"}
 type PublisherTokenResponse struct {
-	AccessToken string                          `json:"access_token"`
-	ExpiresIn   int                             `json:"expires_in"`
-	GrantId     string                          `json:"grant_id"`
-	TokenType   PublisherTokenResponseTokenType `json:"token_type"`
+	// AccessToken Bearer credential for the returned session or lease. Keep it private.
+	AccessToken string `json:"access_token"`
+
+	// ExpiresIn Requested or returned lifetime in seconds.
+	ExpiresIn int `json:"expires_in"`
+
+	// GrantId The ID of the permission grant used by this credential.
+	GrantId string `json:"grant_id"`
+
+	// TokenType The authorization scheme used with the access token.
+	TokenType PublisherTokenResponseTokenType `json:"token_type"`
 }
 
-// PublisherTokenResponseTokenType defines model for PublisherTokenResponse.TokenType.
+// PublisherTokenResponseTokenType The authorization scheme used with the access token.
 type PublisherTokenResponseTokenType string
 
-// RedeemPublisherEnrollmentRequest defines model for RedeemPublisherEnrollmentRequest.
+// RedeemPublisherEnrollmentRequest A one-use enrollment key and the publisher's public signing key.
+//
+// Examples: {"enrollment_key":"example-one-use-enrollment-key","public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}
 type RedeemPublisherEnrollmentRequest struct {
+	// EnrollmentKey Private secret used to enroll a publisher signing key.
 	EnrollmentKey string `json:"enrollment_key"`
 
 	// PublicKey Base64url unpadded Ed25519 public key
 	PublicKey string `json:"public_key"`
 }
 
-// RefreshControlSessionRequest defines model for RefreshControlSessionRequest.
+// RefreshControlSessionRequest The current refresh token to exchange for replacement session tokens.
 type RefreshControlSessionRequest struct {
+	// RefreshToken Private token used to renew the control session.
 	RefreshToken string `json:"refresh_token"`
 }
 
-// ResourceID defines model for ResourceID.
+// ResourceID An opaque resource identifier. Pass it unchanged between requests.
 type ResourceID = string
 
-// RotatePublisherKeyRequest defines model for RotatePublisherKeyRequest.
+// RotatePublisherKeyRequest Replacement signing key material and proofs authorizing the change.
 type RotatePublisherKeyRequest struct {
 	// CurrentProof Current-key assertion whose audience binds the replacement key ID and public key
 	CurrentProof string `json:"current_proof"`
-	KeyId        string `json:"key_id"`
-	Proof        string `json:"proof"`
-	PublicKey    string `json:"public_key"`
+
+	// KeyId The identifier of the signing or verification key.
+	KeyId string `json:"key_id"`
+
+	// Proof The signed proof required to authorize the key replacement.
+	Proof string `json:"proof"`
+
+	// PublicKey The public signing or verification key in the encoding required by this operation.
+	PublicKey string `json:"public_key"`
 }
 
-// ServiceID defines model for ServiceID.
+// ServiceID The unique ID of a saved service. It stays the same across service runs.
 type ServiceID = externalRef0.ServiceID
 
-// ServiceIdentity defines model for ServiceIdentity.
+// ServiceIdentity Website identity details verified through the configured sign-in issuer.
 type ServiceIdentity struct {
-	DisplayName   string               `json:"display_name"`
-	Subject       string               `json:"subject"`
+	// DisplayName The person's name shown in the interface.
+	DisplayName string `json:"display_name"`
+
+	// Subject The identity-provider subject represented by this record.
+	Subject string `json:"subject"`
+
+	// VerifiedEmail The email address verified by the website's identity issuer.
 	VerifiedEmail *openapi_types.Email `json:"verified_email,omitempty"`
 }
 
-// ServiceInvitationCredential defines model for ServiceInvitationCredential.
+// ServiceInvitationCredential The one-use secret from a service invitation.
 type ServiceInvitationCredential = externalRef0.ServiceInvitationCredential
 
-// ServiceInvitationPreview defines model for ServiceInvitationPreview.
+// ServiceInvitationPreview The service and expiry shown before accepting an invitation.
 type ServiceInvitationPreview struct {
+	// ExpiresAt The time after which this value or permission is no longer valid.
 	ExpiresAt time.Time `json:"expires_at"`
-	Name      string    `json:"name"`
-	Protocol  string    `json:"protocol"`
+
+	// Name The name of the service the recipient is invited to visit.
+	Name string `json:"name"`
+
+	// Protocol The application protocol served by the service.
+	Protocol string `json:"protocol"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
 	ServiceId ServiceID `json:"service_id"`
-	TeamId    TeamID    `json:"team_id"`
+
+	// TeamId An opaque resource identifier. Pass it unchanged between requests.
+	TeamId TeamID `json:"team_id"`
 }
 
-// ServiceInvitationRequest defines model for ServiceInvitationRequest.
+// ServiceInvitationRequest A website user's identity proof and a team invitation secret.
 type ServiceInvitationRequest struct {
+	// Identity Website identity details verified through the configured sign-in issuer.
 	Identity ServiceIdentity `json:"identity"`
-	Secret   string          `json:"secret"`
+
+	// Secret Private secret from the corresponding invitation, share, or browser session.
+	Secret string `json:"secret"`
 }
 
-// SetMembershipRoleRequest defines model for SetMembershipRoleRequest.
+// SetMembershipRoleRequest The role to assign to an existing team member.
 type SetMembershipRoleRequest struct {
+	// Role The permissions held by a member within a team.
 	Role TeamRole `json:"role"`
 }
 
-// StartDeviceLoginRequest defines model for StartDeviceLoginRequest.
+// StartDeviceLoginRequest Optional team selection and an existing refresh token for device sign-in.
+//
+// Examples: {"team":"acme"}
 type StartDeviceLoginRequest struct {
+	// RefreshToken Private token used to renew the control session.
 	RefreshToken *string `json:"refresh_token,omitempty"`
-	Team         *string `json:"team,omitempty"`
+
+	// Team The team name to select after sign-in.
+	Team *string `json:"team,omitempty"`
 }
 
-// Team defines model for Team.
+// Team A team that owns services and domains.
 type Team struct {
-	CreatedAt       time.Time      `json:"created_at"`
-	DefaultDomainId DomainID       `json:"default_domain_id"`
-	DisplayName     CanonicalLabel `json:"display_name"`
-	Id              TeamID         `json:"id"`
-	Kind            TeamKind       `json:"kind"`
-	ManagedLabel    CanonicalLabel `json:"managed_label"`
-	PolicyRevision  int64          `json:"policy_revision,string"`
-	UpdatedAt       time.Time      `json:"updated_at"`
+	// CreatedAt When this record was created.
+	CreatedAt time.Time `json:"created_at"`
+
+	// DefaultDomainId An opaque resource identifier. Pass it unchanged between requests.
+	DefaultDomainId DomainID `json:"default_domain_id"`
+
+	// DisplayName The team's name shown in the interface.
+	//
+	// Examples: acme
+	DisplayName CanonicalLabel `json:"display_name"`
+
+	// Id An opaque resource identifier. Pass it unchanged between requests.
+	Id TeamID `json:"id"`
+
+	// Kind A personal team belongs to one identity; an organization team supports collaboration.
+	Kind TeamKind `json:"kind"`
+
+	// ManagedLabel A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
+	ManagedLabel CanonicalLabel `json:"managed_label"`
+
+	// PolicyRevision The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	PolicyRevision int64 `json:"policy_revision,string"`
+
+	// UpdatedAt When this record was last changed.
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// TeamFeedbackPolicy Feedback always requires a signed-in identity and current preview access. A team may additionally require current team membership.
+// TeamFeedbackPolicy Choose who may post feedback. Authors always need to sign in and have current preview access. The team may also require membership.
+//
+// Examples: {"authors":"team_members"}
 type TeamFeedbackPolicy struct {
+	// Authors Use `signed_in` for any signed-in visitor with preview access, or `team_members` to require team membership too.
 	Authors TeamFeedbackPolicyAuthors `json:"authors"`
 }
 
-// TeamFeedbackPolicyAuthors defines model for TeamFeedbackPolicy.Authors.
+// TeamFeedbackPolicyAuthors Use `signed_in` for any signed-in visitor with preview access, or `team_members` to require team membership too.
 type TeamFeedbackPolicyAuthors string
 
-// TeamID defines model for TeamID.
+// TeamID An opaque resource identifier. Pass it unchanged between requests.
 type TeamID = ResourceID
 
-// TeamInvitationEmail defines model for TeamInvitationEmail.
+// TeamInvitationEmail The team name, invitation secret, and expiry included in an invitation email.
 type TeamInvitationEmail struct {
-	ExpiresAt       time.Time      `json:"expires_at"`
-	Secret          string         `json:"secret"`
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Secret Private secret from the corresponding invitation, share, or browser session.
+	Secret string `json:"secret"`
+
+	// TeamDisplayName A lowercase DNS label used for a stable name.
+	//
+	// Examples: acme
 	TeamDisplayName CanonicalLabel `json:"team_display_name"`
 }
 
-// TeamKind defines model for TeamKind.
+// TeamKind A personal team belongs to one identity; an organization team supports collaboration.
 type TeamKind string
 
-// TeamPage defines model for TeamPage.
+// TeamPage A page of teams available to the signed-in identity.
 type TeamPage struct {
+	// NextCursor An opaque resource identifier. Pass it unchanged between requests.
 	NextCursor *TeamID `json:"next_cursor,omitempty"`
-	Teams      []Team  `json:"teams"`
+
+	// Teams Teams included in this page.
+	Teams []Team `json:"teams"`
 }
 
-// TeamRole defines model for TeamRole.
+// TeamRole The permissions held by a member within a team.
 type TeamRole string
 
-// VerifiedOIDCTeamContext The configured issuer signs this value in the tnl_team_contexts ID-token claim. Control binds it to the identity and newly created session after verifying the token and consuming its assertion. This schema is documentation, never a client authentication input.
+// VerifiedOIDCTeamContext Company sign-in details from the issuer's signed `tnl_team_contexts` claim. Control verifies the token and attaches these details to the new session. Clients cannot supply this object as an authentication credential.
 type VerifiedOIDCTeamContext struct {
 	// AuthenticatedAt Unix seconds of actual company authentication; not token refresh time
-	AuthenticatedAt      int64  `json:"authenticated_at"`
-	ConnectionRevision   int64  `json:"connection_revision,string"`
+	AuthenticatedAt int64 `json:"authenticated_at"`
+
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
 	IdentityConnectionId string `json:"identity_connection_id"`
-	SourceId             string `json:"source_id"`
-	Subject              string `json:"subject"`
-	TeamId               string `json:"team_id"`
+
+	// SourceId The saved company identity source identifier.
+	SourceId string `json:"source_id"`
+
+	// Subject The identity-provider subject represented by this record.
+	Subject string `json:"subject"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
-// WorkloadAssertion defines model for WorkloadAssertion.
+// WorkloadAssertion A new identity-provider assertion signed by the workload session's key.
 type WorkloadAssertion struct {
+	// Assertion The signed assertion required by this operation.
 	Assertion string `json:"assertion"`
 
 	// Signature Unpadded base64url Ed25519 signature over SHA-256 of compact JSON ["tnl-workload-attach/v1", session_id, assertion_sha256_base64url].
 	Signature string `json:"signature"`
 }
 
-// WorkloadExchange defines model for WorkloadExchange.
+// WorkloadExchange Identity proof and a public key used to create a workload session.
 type WorkloadExchange struct {
-	Assertion  string `json:"assertion"`
-	Nonce      string `json:"nonce"`
+	// Assertion The signed assertion required by this operation.
+	Assertion string `json:"assertion"`
+
+	// Nonce A value binding the proof to this specific exchange.
+	Nonce string `json:"nonce"`
+
+	// ProjectKey The portable project key derived from its Git origin and configuration path.
 	ProjectKey string `json:"project_key"`
 
 	// PublicKey Unpadded base64url Ed25519 public key
-	PublicKey string    `json:"public_key"`
-	Services  *[]string `json:"services,omitempty"`
+	PublicKey string `json:"public_key"`
+
+	// Services The services included in this request or response.
+	Services *[]string `json:"services,omitempty"`
 
 	// Signature Unpadded base64url signature of the workload exchange digest
-	Signature         string `json:"signature"`
+	Signature string `json:"signature"`
+
+	// SourceFingerprint The fingerprint control computed from the project's source identity.
 	SourceFingerprint string `json:"source_fingerprint"`
 
 	// TeamId Exact team ID or unique team-name selector. The response contains the canonical team ID.
-	TeamId   string `json:"team_id"`
+	TeamId string `json:"team_id"`
+
+	// Workload The workload key selected in project configuration.
 	Workload string `json:"workload"`
 }
 
-// WorkloadGitHubExecution Immutable GitHub execution metadata verified from the signed provider assertion. Present only for the github provider and unchanged during renewal.
+// WorkloadGitHubExecution GitHub run details verified from the provider's signed assertion. Present only for GitHub workloads and kept unchanged on renewal.
 type WorkloadGitHubExecution struct {
-	CheckRunId        string `json:"check_run_id"`
-	RepositoryId      string `json:"repository_id"`
+	// CheckRunId The GitHub check run ID verified from the assertion.
+	CheckRunId string `json:"check_run_id"`
+
+	// RepositoryId The immutable GitHub repository ID.
+	RepositoryId string `json:"repository_id"`
+
+	// RepositoryOwnerId The immutable GitHub repository-owner ID.
 	RepositoryOwnerId string `json:"repository_owner_id"`
-	RunAttempt        string `json:"run_attempt"`
-	RunId             string `json:"run_id"`
+
+	// RunAttempt The GitHub workflow run attempt number.
+	RunAttempt string `json:"run_attempt"`
+
+	// RunId The GitHub workflow run ID verified from the assertion.
+	RunId string `json:"run_id"`
 }
 
-// WorkloadIdentity defines model for WorkloadIdentity.
+// WorkloadIdentity The verified workload identity and the services it may request.
 type WorkloadIdentity struct {
 	// AssertionExpiresAt Expiry verified by authority for the exact supplied assertion.
 	AssertionExpiresAt time.Time `json:"assertion_expires_at"`
-	Binding            string    `json:"binding"`
-	Services           []string  `json:"services"`
+
+	// Binding The verified identity binding for this workload.
+	Binding string `json:"binding"`
+
+	// Services The services included in this request or response.
+	Services []string `json:"services"`
 }
 
-// WorkloadIdentityRequest defines model for WorkloadIdentityRequest.
+// WorkloadIdentityRequest Identity-provider proof for a workload configured in a project.
 type WorkloadIdentityRequest struct {
-	Assertion         string `json:"assertion"`
-	ProjectKey        string `json:"project_key"`
+	// Assertion The signed assertion required by this operation.
+	Assertion string `json:"assertion"`
+
+	// ProjectKey The portable project key derived from its Git origin and configuration path.
+	ProjectKey string `json:"project_key"`
+
+	// SourceFingerprint The fingerprint control computed from the project's source identity.
 	SourceFingerprint string `json:"source_fingerprint"`
-	TeamId            string `json:"team_id"`
-	Workload          string `json:"workload"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
+
+	// Workload The workload key selected in project configuration.
+	Workload string `json:"workload"`
 }
 
-// WorkloadRenewal defines model for WorkloadRenewal.
+// WorkloadRenewal The next renewal sequence and a signature from the workload session's key.
 type WorkloadRenewal struct {
+	// Sequence The signed renewal sequence, encoded as a decimal string. Retrying the current sequence does not extend the lease again. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
 	Sequence int64 `json:"sequence,string"`
 
-	// Signature Unpadded base64url Ed25519 signature over SHA-256 of compact JSON ["tnl-workload-renew/v1", session_id, sequence]. Retrying the current sequence does not extend the lease again.
+	// Signature An unpadded base64url Ed25519 signature over the SHA-256 digest of compact JSON:
+	//
+	// ```json
+	// ["tnl-workload-renew/v1", "<session_id>", "<sequence>"]
+	// ```
+	//
+	// Use the actual session ID and sequence. Retrying the current sequence does not extend the lease again.
 	Signature string `json:"signature"`
 }
 
-// WorkloadSession defines model for WorkloadSession.
+// WorkloadSession A workload session with its credential, service access, and expiry.
 type WorkloadSession = WorkloadSessionFields
 
-// WorkloadSessionFields defines model for WorkloadSessionFields.
+// WorkloadSessionFields Session identity, authorized services, and renewal deadlines.
 type WorkloadSessionFields struct {
 	// AssertionExpiresAt Verified expiry of the supplied assertion on exchange or attachment. Omitted on renewal; never extends the session window.
 	AssertionExpiresAt *time.Time `json:"assertion_expires_at,omitempty"`
-	Binding            string     `json:"binding"`
-	Credential         string     `json:"credential"`
+
+	// Binding The verified identity binding for this workload.
+	Binding string `json:"binding"`
+
+	// Credential Private credential for this workload session. Use it only for the approved services and session lifetime.
+	Credential string `json:"credential"`
 
 	// ExpiresAt Absolute hard session deadline when maxDuration was configured. Omitted otherwise. Refresh and renewal cannot extend or remove an existing deadline.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 
-	// Github Immutable GitHub execution metadata verified from the signed provider assertion. Present only for the github provider and unchanged during renewal.
+	// Github GitHub run details verified from the provider's signed assertion. Present only for GitHub workloads and kept unchanged on renewal.
 	Github *WorkloadGitHubExecution `json:"github,omitempty"`
-	Id     string                   `json:"id"`
 
-	// IdentityExpiresAt Latest verified platform-proof expiry for this identity. Every permission lease is capped here; a signed same-identity assertion may advance this deadline while the session is live.
-	IdentityExpiresAt time.Time                     `json:"identity_expires_at"`
-	LeaseExpiresAt    time.Time                     `json:"lease_expires_at"`
-	ProjectKey        string                        `json:"project_key"`
-	Provider          externalRef0.WorkloadProvider `json:"provider"`
-	RenewAfter        time.Time                     `json:"renew_after"`
-	RenewalSequence   int64                         `json:"renewal_sequence,string"`
-	ServiceIds        []string                      `json:"service_ids"`
+	// Id The stable identifier of this record. Treat it as opaque.
+	Id string `json:"id"`
 
-	// Subject Exactly identity_id and device_id for human_device; workload_session_id for workload_session; grant_id and key_id for registered_key. A machine never borrows a human device or provider identity.
-	Subject  externalRef0.VisitorSubject `json:"subject"`
-	TeamId   string                      `json:"team_id"`
-	Workload string                      `json:"workload"`
+	// IdentityExpiresAt The latest verified identity-provider proof expiry. Every permission lease ends by this time. While the session is live, a fresh signed assertion for the same identity may advance it.
+	IdentityExpiresAt time.Time `json:"identity_expires_at"`
+
+	// LeaseExpiresAt When the current lease expires unless it is renewed.
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+
+	// ProjectKey The portable project key derived from its Git origin and configuration path.
+	ProjectKey string `json:"project_key"`
+
+	// Provider The identity provider whose signed assertions identify the workload.
+	Provider externalRef0.WorkloadProvider `json:"provider"`
+
+	// RenewAfter The time at which the client should renew the session.
+	RenewAfter time.Time `json:"renew_after"`
+
+	// RenewalSequence The last accepted renewal sequence, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	RenewalSequence int64 `json:"renewal_sequence,string"`
+
+	// ServiceIds The exact saved service IDs included in this scope.
+	ServiceIds []string `json:"service_ids"`
+
+	// Subject The identity represented by a visitor credential.
+	//
+	// - `human_device`: requires `identity_id` and `device_id`.
+	// - `workload_session`: requires `workload_session_id`.
+	// - `registered_key`: requires `grant_id` and `key_id`.
+	//
+	// Machine credentials do not act as human devices.
+	Subject externalRef0.VisitorSubject `json:"subject"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
+
+	// Workload The workload key selected in project configuration.
+	Workload string `json:"workload"`
 }
 
 // CompanyActorToken defines model for CompanyActorToken.
@@ -1215,126 +1792,265 @@ type IdempotencyKey = string
 // ServiceActorToken defines model for ServiceActorToken.
 type ServiceActorToken = string
 
-// BearerProblem defines model for BearerProblem.
+// BearerProblem An error response with a stable code and a human-readable explanation.
 type BearerProblem = Problem
 
 // IssueControlBrowserHandoffJSONBody defines parameters for IssueControlBrowserHandoff.
 type IssueControlBrowserHandoffJSONBody struct {
+	// RefreshToken Private token used to renew the control session.
 	RefreshToken string `json:"refresh_token"`
-	ServiceId    string `json:"service_id"`
+
+	// ServiceId The ID of the saved service.
+	ServiceId string `json:"service_id"`
 }
 
 // RequestCompanyAdmissionJSONBody defines parameters for RequestCompanyAdmission.
 type RequestCompanyAdmissionJSONBody struct {
-	ConnectionRevision   int64  `json:"connection_revision,string"`
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// IdentityConnectionId The company identity-provider connection ID.
 	IdentityConnectionId string `json:"identity_connection_id"`
-	MemberSlug           string `json:"member_slug"`
-	TeamId               string `json:"team_id"`
+
+	// MemberSlug The member's stable, team-unique DNS label used with custom domains.
+	MemberSlug string `json:"member_slug"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
 // CreateCompanyLoginIntentJSONBody defines parameters for CreateCompanyLoginIntent.
 type CreateCompanyLoginIntentJSONBody struct {
+	// TeamId The stable ID of the team.
 	TeamId string `json:"team_id"`
 }
 
 // BeginDeviceBrowserParams defines parameters for BeginDeviceBrowser.
 type BeginDeviceBrowserParams struct {
+	// Code The user code returned when device sign-in started.
 	Code string `form:"code" json:"code"`
 }
 
 // ApproveDeviceBrowserFormdataBody defines parameters for ApproveDeviceBrowser.
 type ApproveDeviceBrowserFormdataBody struct {
+	// Binding The confirmation binding from the authenticated browser sign-in flow.
 	Binding string `form:"binding" json:"binding"`
-	Code    string `form:"code" json:"code"`
+
+	// Code The device code displayed for the user to confirm.
+	Code string `form:"code" json:"code"`
 }
 
 // CompleteDeviceBrowserParams defines parameters for CompleteDeviceBrowser.
 type CompleteDeviceBrowserParams struct {
-	State string  `form:"state" json:"state"`
-	Code  *string `form:"code,omitempty" json:"code,omitempty"`
+	// State The state value from the pending browser sign-in attempt.
+	State string `form:"state" json:"state"`
+
+	// Code The authorization code returned by the identity provider.
+	Code *string `form:"code,omitempty" json:"code,omitempty"`
+
+	// Error The error returned by the identity provider instead of a code.
 	Error *string `form:"error,omitempty" json:"error,omitempty"`
 }
 
 // RecoverCompanyOwnerJSONBody defines parameters for RecoverCompanyOwner.
 type RecoverCompanyOwnerJSONBody struct {
+	// MembershipId The ID of the person's membership in this team.
 	MembershipId string `json:"membership_id"`
-	TeamId       string `json:"team_id"`
+
+	// TeamId The stable ID of the team.
+	TeamId string `json:"team_id"`
 }
 
 // ProvisionCompanyEligibilityParams defines parameters for ProvisionCompanyEligibility.
 type ProvisionCompanyEligibilityParams struct {
+	// XTnlProvisioningToken The private provisioning token issued for this company identity connection.
 	XTnlProvisioningToken string `json:"X-Tnl-Provisioning-Token"`
 }
 
 // AcceptWebsiteServiceInvitationParams defines parameters for AcceptWebsiteServiceInvitation.
 type AcceptWebsiteServiceInvitationParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // PreviewWebsiteServiceInvitationParams defines parameters for PreviewWebsiteServiceInvitation.
 type PreviewWebsiteServiceInvitationParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // GetWebsiteServiceParams defines parameters for GetWebsiteService.
 type GetWebsiteServiceParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // ListWebsiteServiceGrantsParams defines parameters for ListWebsiteServiceGrants.
 type ListWebsiteServiceGrantsParams struct {
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
 	Cursor *externalRef0.ServiceGrantID `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // RevokeWebsiteServiceGrantParams defines parameters for RevokeWebsiteServiceGrant.
 type RevokeWebsiteServiceGrantParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // ListWebsiteServiceHTTPGrantsParams defines parameters for ListWebsiteServiceHTTPGrants.
 type ListWebsiteServiceHTTPGrantsParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // CreateWebsiteServiceVisitorCredentialParams defines parameters for CreateWebsiteServiceVisitorCredential.
 type CreateWebsiteServiceVisitorCredentialParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // RevokeWebsiteServiceHTTPGrantParams defines parameters for RevokeWebsiteServiceHTTPGrant.
 type RevokeWebsiteServiceHTTPGrantParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // ListWebsiteServiceInvitationsParams defines parameters for ListWebsiteServiceInvitations.
 type ListWebsiteServiceInvitationsParams struct {
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
 	Cursor *externalRef0.ServiceInvitationID `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // InviteWebsiteServiceVisitorParams defines parameters for InviteWebsiteServiceVisitor.
 type InviteWebsiteServiceVisitorParams struct {
+	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // RevokeWebsiteServiceInvitationParams defines parameters for RevokeWebsiteServiceInvitation.
 type RevokeWebsiteServiceInvitationParams struct {
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
@@ -1343,19 +2059,24 @@ type ListCompanyAdmissionsParams struct {
 	// Cursor The previous page's next_cursor, scoped to this team. Omit for the first page.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // DecideCompanyAdmissionJSONBody defines parameters for DecideCompanyAdmission.
 type DecideCompanyAdmissionJSONBody struct {
-	ConnectionRevision int64                                  `json:"connection_revision,string"`
-	Decision           DecideCompanyAdmissionJSONBodyDecision `json:"decision"`
+	// ConnectionRevision The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	ConnectionRevision int64 `json:"connection_revision,string"`
+
+	// Decision Approve or deny the company join request.
+	Decision DecideCompanyAdmissionJSONBodyDecision `json:"decision"`
 }
 
 // DecideCompanyAdmissionParams defines parameters for DecideCompanyAdmission.
 type DecideCompanyAdmissionParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
@@ -1364,96 +2085,125 @@ type DecideCompanyAdmissionJSONBodyDecision string
 
 // ReadCompanyConnectionsParams defines parameters for ReadCompanyConnections.
 type ReadCompanyConnectionsParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // BeginIdentityConnectionSetupParams defines parameters for BeginIdentityConnectionSetup.
 type BeginIdentityConnectionSetupParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // DisconnectIdentityConnectionJSONBody defines parameters for DisconnectIdentityConnection.
 type DisconnectIdentityConnectionJSONBody struct {
+	// ExpectedRevision The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
 	ExpectedRevision int64 `json:"expected_revision,string"`
 }
 
 // DisconnectIdentityConnectionParams defines parameters for DisconnectIdentityConnection.
 type DisconnectIdentityConnectionParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // ActivateIdentityConnectionJSONBody defines parameters for ActivateIdentityConnection.
 type ActivateIdentityConnectionJSONBody struct {
+	// ExpectedRevision The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
 	ExpectedRevision int64 `json:"expected_revision,string"`
 
-	// ProvisioningToken Random 256-bit credential durably chosen by the owner before activation. Exact retries return this credential only while its digest remains current; they never rotate it. Requires the same setup capability and fresh current owner/source authorization.
+	// ProvisioningToken A random 256-bit credential saved by the owner before activation. Exact retries return it only while its digest is current; they do not rotate it. Use the same setup token and fresh owner and company-source proof.
 	ProvisioningToken string `json:"provisioning_token"`
-	SetupToken        string `json:"setup_token"`
+
+	// SetupToken Private token used to complete this company connection setup.
+	SetupToken string `json:"setup_token"`
 }
 
 // ActivateIdentityConnectionParams defines parameters for ActivateIdentityConnection.
 type ActivateIdentityConnectionParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // RotateCompanyProvisioningTokenJSONBody defines parameters for RotateCompanyProvisioningToken.
 type RotateCompanyProvisioningTokenJSONBody struct {
+	// ExpectedRevision The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
 	ExpectedRevision int64 `json:"expected_revision,string"`
 }
 
 // RotateCompanyProvisioningTokenParams defines parameters for RotateCompanyProvisioningToken.
 type RotateCompanyProvisioningTokenParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // SetCompanyInvitationExceptionJSONBody defines parameters for SetCompanyInvitationException.
 type SetCompanyInvitationExceptionJSONBody struct {
+	// PersonalAccountException Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
 	PersonalAccountException bool `json:"personal_account_exception"`
 }
 
 // SetCompanyInvitationExceptionParams defines parameters for SetCompanyInvitationException.
 type SetCompanyInvitationExceptionParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // SetCompanyMembershipDecisionJSONBody defines parameters for SetCompanyMembershipDecision.
 type SetCompanyMembershipDecisionJSONBody struct {
+	// PersonalAccountException Whether an owner explicitly allows personal-account sign-in for this membership or invitation.
 	PersonalAccountException bool `json:"personal_account_exception"`
-	Suspended                bool `json:"suspended"`
+
+	// Suspended Whether this member is blocked from using the team.
+	Suspended bool `json:"suspended"`
 }
 
 // SetCompanyMembershipDecisionParams defines parameters for SetCompanyMembershipDecision.
 type SetCompanyMembershipDecisionParams struct {
-	// XTnlActorToken Fresh configured-issuer ID token; nonce is the operation-bound digest specified by company access. Its OIDC sub resolves the actor. The website credential alone grants no owner authority.
+	// XTnlActorToken A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
 	XTnlActorToken CompanyActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // ListWebsiteServicesParams defines parameters for ListWebsiteServices.
 type ListWebsiteServicesParams struct {
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// XTnlActorToken Configured-issuer, configured-client signed human assertion with unique jti and at most five-minute lifetime. Nonce is base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n" + escaped path and raw query + "\n" + base64url(SHA256(exact body bytes)))); base64url has no padding. GET and DELETE use an empty body. Only these service bridge operations accept this purpose. Current control identity, roles, eligibility and signed company source contexts are checked transactionally; website credentials and token roles alone grant nothing.
+	// XTnlActorToken A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+	//
+	// Compute the nonce as unpadded base64url of:
+	//
+	// ```text
+	// SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+	//   + escaped_path_and_raw_query + "\n"
+	//   + base64url(SHA256(exact_body_bytes)))
+	// ```
+	//
+	// Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
 	XTnlActorToken ServiceActorToken `json:"X-Tnl-Actor-Token"`
 }
 
 // CreateTeamParams defines parameters for CreateTeam.
 type CreateTeamParams struct {
+	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ClaimTeamDomainParams defines parameters for ClaimTeamDomain.
 type ClaimTeamDomainParams struct {
+	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // CreateTeamInvitationParams defines parameters for CreateTeamInvitation.
 type CreateTeamInvitationParams struct {
+	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -1648,559 +2398,980 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// IssueControlBrowserHandoffWithBody performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request,
-	// with any type of body and a specified content type.
+	// IssueControlBrowserHandoffWithBody Open a service in a signed-in browser
+	//
+	// Use your control session and refresh token to create a browser handoff URL for the selected service.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 	IssueControlBrowserHandoffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// IssueControlBrowserHandoff performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request.
+	// IssueControlBrowserHandoff Open a service in a signed-in browser
+	//
+	// Use your control session and refresh token to create a browser handoff URL for the selected service.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 	IssueControlBrowserHandoff(ctx context.Context, body IssueControlBrowserHandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RequestCompanyAdmissionWithBody performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request,
-	// with any type of body and a specified content type.
+	// RequestCompanyAdmissionWithBody Request to join a company team
+	//
+	// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 	RequestCompanyAdmissionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RequestCompanyAdmission performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request.
+	// RequestCompanyAdmission Request to join a company team
+	//
+	// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 	RequestCompanyAdmission(ctx context.Context, body RequestCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateCompanyLoginIntentWithBody performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request,
-	// with any type of body and a specified content type.
+	// CreateCompanyLoginIntentWithBody Start company sign-in
+	//
+	// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 	CreateCompanyLoginIntentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateCompanyLoginIntent performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request.
+	// CreateCompanyLoginIntent Start company sign-in
+	//
+	// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 	CreateCompanyLoginIntent(ctx context.Context, body CreateCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResolveCompanyLoginIntentWithBody performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request,
-	// with any type of body and a specified content type.
+	// ResolveCompanyLoginIntentWithBody Resolve company sign-in
+	//
+	// Send the intent credential in the request body to read the sign-in intent identified in the path.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 	ResolveCompanyLoginIntentWithBody(ctx context.Context, intentId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResolveCompanyLoginIntent performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request.
+	// ResolveCompanyLoginIntent Resolve company sign-in
+	//
+	// Send the intent credential in the request body to read the sign-in intent identified in the path.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 	ResolveCompanyLoginIntent(ctx context.Context, intentId string, body ResolveCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// StartDeviceLoginWithBody Start a control-owned device login
+	// StartDeviceLoginWithBody Start device sign-in
+	//
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/auth/device (the `StartDeviceLogin` operationId).
 	StartDeviceLoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// StartDeviceLogin Start a control-owned device login
+	// StartDeviceLogin Start device sign-in
+	//
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/auth/device (the `StartDeviceLogin` operationId).
 	StartDeviceLogin(ctx context.Context, body StartDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// BeginDeviceBrowser Begin browser authentication for a control-issued device code
+	// BeginDeviceBrowser Open device sign-in in a browser
+	//
+	// Use the device code to begin browser authentication. Redirects to the configured identity provider.
 	//
 	// Corresponds with GET /v1/auth/device/approve (the `BeginDeviceBrowser` operationId).
 	BeginDeviceBrowser(ctx context.Context, params *BeginDeviceBrowserParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ApproveDeviceBrowserWithBody Confirm the displayed device code after browser OIDC authentication
+	// ApproveDeviceBrowserWithBody Approve device sign-in
+	//
+	// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/auth/device/approve (the `ApproveDeviceBrowser` operationId).
 	ApproveDeviceBrowserWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ApproveDeviceBrowserWithFormdataBody Confirm the displayed device code after browser OIDC authentication
+	// ApproveDeviceBrowserWithFormdataBody Approve device sign-in
+	//
+	// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type.
 	//
 	// Corresponds with POST /v1/auth/device/approve (the `ApproveDeviceBrowser` operationId).
 	ApproveDeviceBrowserWithFormdataBody(ctx context.Context, body ApproveDeviceBrowserFormdataRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CompleteDeviceBrowser Redeem one state-bound authorization code and show explicit device confirmation
+	// CompleteDeviceBrowser Complete the sign-in callback
+	//
+	// Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
 	//
 	// Corresponds with GET /v1/auth/device/callback (the `CompleteDeviceBrowser` operationId).
 	CompleteDeviceBrowser(ctx context.Context, params *CompleteDeviceBrowserParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CancelDeviceLoginWithBody Cancel an attempt and revoke any session it issued
+	// CancelDeviceLoginWithBody Cancel device sign-in
+	//
+	// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/auth/device/cancel (the `CancelDeviceLogin` operationId).
 	CancelDeviceLoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CancelDeviceLogin Cancel an attempt and revoke any session it issued
+	// CancelDeviceLogin Cancel device sign-in
+	//
+	// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/auth/device/cancel (the `CancelDeviceLogin` operationId).
 	CancelDeviceLogin(ctx context.Context, body CancelDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PollDeviceLoginWithBody Read a device login result; safe to retry until expiration
+	// PollDeviceLoginWithBody Check device sign-in
+	//
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/auth/device/poll (the `PollDeviceLogin` operationId).
 	PollDeviceLoginWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PollDeviceLogin Read a device login result; safe to retry until expiration
+	// PollDeviceLogin Check device sign-in
+	//
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/auth/device/poll (the `PollDeviceLogin` operationId).
 	PollDeviceLogin(ctx context.Context, body PollDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// LogoutControlSession Revoke the authenticated control session
+	// LogoutControlSession Sign out
+	//
+	// Revoke the control session used to authenticate this request.
 	//
 	// Corresponds with POST /v1/auth/logout (the `LogoutControlSession` operationId).
 	LogoutControlSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshControlSessionWithBody Rotate a control session's access and refresh tokens
+	// RefreshControlSessionWithBody Refresh a control session
+	//
+	// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/auth/refresh (the `RefreshControlSession` operationId).
 	RefreshControlSessionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RefreshControlSession Rotate a control session's access and refresh tokens
+	// RefreshControlSession Refresh a control session
+	//
+	// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/auth/refresh (the `RefreshControlSession` operationId).
 	RefreshControlSession(ctx context.Context, body RefreshControlSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RecoverCompanyOwnerWithBody Explicit audited recovery grants a personal-account exception to a nonremoved owner
+	// RecoverCompanyOwnerWithBody Recover a company owner's access
+	//
+	// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/company-access/recovery (the `RecoverCompanyOwner` operationId).
 	RecoverCompanyOwnerWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RecoverCompanyOwner Explicit audited recovery grants a personal-account exception to a nonremoved owner
+	// RecoverCompanyOwner Recover a company owner's access
+	//
+	// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/company-access/recovery (the `RecoverCompanyOwner` operationId).
 	RecoverCompanyOwner(ctx context.Context, body RecoverCompanyOwnerJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// TransferDomainWithBody Offer, accept, or complete a verified custom domain transfer
+	// TransferDomainWithBody Transfer a custom domain
+	//
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/domain-transfers (the `TransferDomain` operationId).
 	TransferDomainWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// TransferDomain Offer, accept, or complete a verified custom domain transfer
+	// TransferDomain Transfer a custom domain
+	//
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/domain-transfers (the `TransferDomain` operationId).
 	TransferDomain(ctx context.Context, body TransferDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetIdentityContext Read the authenticated identity and memberships
+	// GetIdentityContext Get your identity
+	//
+	// Return the signed-in identity and its current team memberships.
 	//
 	// Corresponds with GET /v1/identity (the `GetIdentityContext` operationId).
 	GetIdentityContext(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptInvitationWithBody Accept an invitation with its secret
+	// AcceptInvitationWithBody Accept a team invitation
+	//
+	// Send the invitation secret to join the team as the signed-in identity.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/invitations/accept (the `AcceptInvitation` operationId).
 	AcceptInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptInvitation Accept an invitation with its secret
+	// AcceptInvitation Accept a team invitation
+	//
+	// Send the invitation secret to join the team as the signed-in identity.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/invitations/accept (the `AcceptInvitation` operationId).
 	AcceptInvitation(ctx context.Context, body AcceptInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RedeemPublisherEnrollmentWithBody performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request,
-	// with any type of body and a specified content type.
+	// RedeemPublisherEnrollmentWithBody Enroll a publisher
+	//
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 	RedeemPublisherEnrollmentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RedeemPublisherEnrollment performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request.
+	// RedeemPublisherEnrollment Enroll a publisher
+	//
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 	RedeemPublisherEnrollment(ctx context.Context, body RedeemPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RotatePublisherKeyWithBody performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request,
-	// with any type of body and a specified content type.
+	// RotatePublisherKeyWithBody Rotate a publisher signing key
+	//
+	// Replace a publisher's signing key using an authorized control session and the key material in the request.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 	RotatePublisherKeyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RotatePublisherKey performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request.
+	// RotatePublisherKey Rotate a publisher signing key
+	//
+	// Replace a publisher's signing key using an authorized control session and the key material in the request.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 	RotatePublisherKey(ctx context.Context, body RotatePublisherKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExchangePublisherAssertionWithBody performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request,
-	// with any type of body and a specified content type.
+	// ExchangePublisherAssertionWithBody Get a publisher token
+	//
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 	ExchangePublisherAssertionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExchangePublisherAssertion performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request.
+	// ExchangePublisherAssertion Get a publisher token
+	//
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 	ExchangePublisherAssertion(ctx context.Context, body ExchangePublisherAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ProvisionCompanyEligibilityWithBody Apply one revision-fenced eligibility delta without granting roles
+	// ProvisionCompanyEligibilityWithBody Update company eligibility
 	//
-	// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+	// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+	//
+	// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/service/company-eligibility (the `ProvisionCompanyEligibility` operationId).
 	ProvisionCompanyEligibilityWithBody(ctx context.Context, params *ProvisionCompanyEligibilityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ProvisionCompanyEligibility Apply one revision-fenced eligibility delta without granting roles
+	// ProvisionCompanyEligibility Update company eligibility
 	//
-	// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+	// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+	//
+	// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/service/company-eligibility (the `ProvisionCompanyEligibility` operationId).
 	ProvisionCompanyEligibility(ctx context.Context, params *ProvisionCompanyEligibilityParams, body ProvisionCompanyEligibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResolveServiceIdentityWithBody Read current memberships for the signed-in website identity
+	// ResolveServiceIdentityWithBody Get a website user's identity
+	//
+	// Return current identity and membership details for the website user identified by the signed identity proof.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/service/identity-context (the `ResolveServiceIdentity` operationId).
 	ResolveServiceIdentityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ResolveServiceIdentity Read current memberships for the signed-in website identity
+	// ResolveServiceIdentity Get a website user's identity
+	//
+	// Return current identity and membership details for the website user identified by the signed identity proof.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/service/identity-context (the `ResolveServiceIdentity` operationId).
 	ResolveServiceIdentity(ctx context.Context, body ResolveServiceIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptServiceInvitationWithBody Accept an invitation for the signed-in website identity
+	// AcceptServiceInvitationWithBody Accept a team invitation for a website user
+	//
+	// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/service/invitations/accept (the `AcceptServiceInvitation` operationId).
 	AcceptServiceInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptServiceInvitation Accept an invitation for the signed-in website identity
+	// AcceptServiceInvitation Accept a team invitation for a website user
+	//
+	// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/service/invitations/accept (the `AcceptServiceInvitation` operationId).
 	AcceptServiceInvitation(ctx context.Context, body AcceptServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewServiceInvitationWithBody Preview an invitation for the signed-in website identity
+	// PreviewServiceInvitationWithBody Preview a team invitation for a website user
+	//
+	// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/service/invitations/preview (the `PreviewServiceInvitation` operationId).
 	PreviewServiceInvitationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewServiceInvitation Preview an invitation for the signed-in website identity
+	// PreviewServiceInvitation Preview a team invitation for a website user
+	//
+	// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/service/invitations/preview (the `PreviewServiceInvitation` operationId).
 	PreviewServiceInvitation(ctx context.Context, body PreviewServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptWebsiteServiceInvitationWithBody performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request,
-	// with any type of body and a specified content type.
+	// AcceptWebsiteServiceInvitationWithBody Accept a service invitation
+	//
+	// Exchange an invitation secret for a service access grant for the signed-in website user.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 	AcceptWebsiteServiceInvitationWithBody(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AcceptWebsiteServiceInvitation performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request.
+	// AcceptWebsiteServiceInvitation Accept a service invitation
+	//
+	// Exchange an invitation secret for a service access grant for the signed-in website user.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 	AcceptWebsiteServiceInvitation(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, body AcceptWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewWebsiteServiceInvitationWithBody performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request,
-	// with any type of body and a specified content type.
+	// PreviewWebsiteServiceInvitationWithBody Preview a service invitation
+	//
+	// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 	PreviewWebsiteServiceInvitationWithBody(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PreviewWebsiteServiceInvitation performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request.
+	// PreviewWebsiteServiceInvitation Preview a service invitation
+	//
+	// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 	PreviewWebsiteServiceInvitation(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, body PreviewWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetWebsiteService performs a GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId) request.
+	// GetWebsiteService Get a service
+	//
+	// Return a saved service on behalf of the website user. Send a website credential and a signed actor assertion; the user must currently have permission to manage the service.
+	//
+	// Corresponds with GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId).
 	GetWebsiteService(ctx context.Context, serviceId ServiceID, params *GetWebsiteServiceParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListWebsiteServiceGrants performs a GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId) request.
+	// ListWebsiteServiceGrants List service access grants
 	//
-	// Up to 100 records ordered by ID, including expired and revoked history. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization. Inventory is not proof of visitor access.
+	// Return up to 100 grants, ordered by ID, including expired and revoked grants. Pass `next_cursor` as `cursor` to continue.
+	//
+	// Sign each request's full path and query with a fresh actor assertion. The user's management and company access are checked on every page. A listed grant does not by itself prove current visitor access.
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId).
 	ListWebsiteServiceGrants(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeWebsiteServiceGrant performs a DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId) request.
+	// RevokeWebsiteServiceGrant Revoke a service access grant
+	//
+	// Remove a visitor's grant for this service on behalf of the website user. The user must currently have permission to manage the service.
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId).
 	RevokeWebsiteServiceGrant(ctx context.Context, serviceId ServiceID, grantId externalRef0.ServiceGrantID, params *RevokeWebsiteServiceGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListWebsiteServiceHTTPGrants performs a GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId) request.
+	// ListWebsiteServiceHTTPGrants List HTTP access grants
+	//
+	// Return the service's HTTP access grants on behalf of a website user who can manage it.
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId).
 	ListWebsiteServiceHTTPGrants(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceHTTPGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateWebsiteServiceVisitorCredentialWithBody performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request,
-	// with any type of body and a specified content type.
+	// CreateWebsiteServiceVisitorCredentialWithBody Create an HTTP visitor credential
 	//
-	// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+	// Issue a visitor credential for a website user who can both manage and visit this service.
+	//
+	// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 	CreateWebsiteServiceVisitorCredentialWithBody(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateWebsiteServiceVisitorCredential performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request.
+	// CreateWebsiteServiceVisitorCredential Create an HTTP visitor credential
+	//
+	// Issue a visitor credential for a website user who can both manage and visit this service.
+	//
+	// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+	// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 	CreateWebsiteServiceVisitorCredential(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, body CreateWebsiteServiceVisitorCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeWebsiteServiceHTTPGrant performs a DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId) request.
+	// RevokeWebsiteServiceHTTPGrant Revoke an HTTP access grant
+	//
+	// Revoke the selected HTTP grant on behalf of a website user who can manage the service.
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId).
 	RevokeWebsiteServiceHTTPGrant(ctx context.Context, serviceId ServiceID, grantId string, params *RevokeWebsiteServiceHTTPGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListWebsiteServiceInvitations performs a GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId) request.
+	// ListWebsiteServiceInvitations List service invitations
 	//
-	// Up to 100 records ordered by ID, including accepted, expired and revoked history, without secrets. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization.
+	// Return up to 100 invitations, ordered by ID, including accepted, expired, and revoked invitations. Invitation secrets are excluded. Pass `next_cursor` as `cursor` to continue.
+	//
+	// Each page needs a fresh actor assertion for the full path and query. The user's management and company access are checked again.
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId).
 	ListWebsiteServiceInvitations(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceInvitationsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// InviteWebsiteServiceVisitorWithBody performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// InviteWebsiteServiceVisitorWithBody Invite a service visitor
 	//
-	// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+	// Create an invitation on behalf of the website user. The invitation secret is returned once.
+	//
+	// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+	//
+	// Changing the service, email, or expiry while reusing the same key returns a conflict.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 	InviteWebsiteServiceVisitorWithBody(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// InviteWebsiteServiceVisitor performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request.
+	// InviteWebsiteServiceVisitor Invite a service visitor
+	//
+	// Create an invitation on behalf of the website user. The invitation secret is returned once.
+	//
+	// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+	//
+	// Changing the service, email, or expiry while reusing the same key returns a conflict.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+	// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 	InviteWebsiteServiceVisitor(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, body InviteWebsiteServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeWebsiteServiceInvitation performs a DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId) request.
+	// RevokeWebsiteServiceInvitation Revoke a service invitation
+	//
+	// Cancel a service invitation on behalf of a website user who can manage the service.
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId).
 	RevokeWebsiteServiceInvitation(ctx context.Context, serviceId ServiceID, invitationId externalRef0.ServiceInvitationID, params *RevokeWebsiteServiceInvitationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListCompanyAdmissions performs a GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId) request.
+	// ListCompanyAdmissions List company join requests
 	//
-	// Complete admission history, including decided requests and previous company sources. Pages are ordered by created_at then bytewise request_id. Bind the signed actor assertion to the complete path and cursor query on every page.
+	// Return the complete join-request history, including decided requests and requests from earlier company connections. Results are ordered by creation time, then request ID.
+	//
+	// For each page, sign the full request path, including the cursor query.
+	//
+	// Corresponds with GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId).
 	ListCompanyAdmissions(ctx context.Context, teamId string, params *ListCompanyAdmissionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DecideCompanyAdmissionWithBody performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request,
-	// with any type of body and a specified content type.
+	// DecideCompanyAdmissionWithBody Approve or deny a company join request
+	//
+	// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 	DecideCompanyAdmissionWithBody(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DecideCompanyAdmission performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request.
+	// DecideCompanyAdmission Approve or deny a company join request
+	//
+	// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 	DecideCompanyAdmission(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, body DecideCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReadCompanyConnections Read active and pending connections with current owner proof
+	// ReadCompanyConnections List company identity connections
+	//
+	// Return the team's active and pending identity-provider connections. Send a website credential and a signed assertion proving the user's current team ownership.
 	//
 	// Corresponds with GET /v1/service/teams/{team_id}/identity-connections (the `ReadCompanyConnections` operationId).
 	ReadCompanyConnections(ctx context.Context, teamId string, params *ReadCompanyConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// BeginIdentityConnectionSetupWithBody Begin consent setup without changing current enforcement
+	// BeginIdentityConnectionSetupWithBody Set up a company identity connection
+	//
+	// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections (the `BeginIdentityConnectionSetup` operationId).
 	BeginIdentityConnectionSetupWithBody(ctx context.Context, teamId string, params *BeginIdentityConnectionSetupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// BeginIdentityConnectionSetup Begin consent setup without changing current enforcement
+	// BeginIdentityConnectionSetup Set up a company identity connection
+	//
+	// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections (the `BeginIdentityConnectionSetup` operationId).
 	BeginIdentityConnectionSetup(ctx context.Context, teamId string, params *BeginIdentityConnectionSetupParams, body BeginIdentityConnectionSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisconnectIdentityConnectionWithBody Abort pending consent or retire an active connection
+	// DisconnectIdentityConnectionWithBody Disconnect a company identity provider
+	//
+	// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with DELETE /v1/service/teams/{team_id}/identity-connections/{identity_connection_id} (the `DisconnectIdentityConnection` operationId).
 	DisconnectIdentityConnectionWithBody(ctx context.Context, teamId string, identityConnectionId string, params *DisconnectIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisconnectIdentityConnection Abort pending consent or retire an active connection
+	// DisconnectIdentityConnection Disconnect a company identity provider
+	//
+	// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with DELETE /v1/service/teams/{team_id}/identity-connections/{identity_connection_id} (the `DisconnectIdentityConnection` operationId).
 	DisconnectIdentityConnection(ctx context.Context, teamId string, identityConnectionId string, params *DisconnectIdentityConnectionParams, body DisconnectIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ActivateIdentityConnectionWithBody performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ActivateIdentityConnectionWithBody Activate a company identity connection
+	//
+	// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 	ActivateIdentityConnectionWithBody(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ActivateIdentityConnection performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request.
+	// ActivateIdentityConnection Activate a company identity connection
+	//
+	// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 	ActivateIdentityConnection(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, body ActivateIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RotateCompanyProvisioningTokenWithBody performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request,
-	// with any type of body and a specified content type.
+	// RotateCompanyProvisioningTokenWithBody Rotate a company provisioning token
+	//
+	// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 	RotateCompanyProvisioningTokenWithBody(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RotateCompanyProvisioningToken performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request.
+	// RotateCompanyProvisioningToken Rotate a company provisioning token
+	//
+	// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 	RotateCompanyProvisioningToken(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, body RotateCompanyProvisioningTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetCompanyInvitationExceptionWithBody performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request,
-	// with any type of body and a specified content type.
+	// SetCompanyInvitationExceptionWithBody Allow a personal account for an invitation
+	//
+	// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 	SetCompanyInvitationExceptionWithBody(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetCompanyInvitationException performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request.
+	// SetCompanyInvitationException Allow a personal account for an invitation
+	//
+	// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 	SetCompanyInvitationException(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, body SetCompanyInvitationExceptionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetCompanyMembershipDecisionWithBody performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request,
-	// with any type of body and a specified content type.
+	// SetCompanyMembershipDecisionWithBody Set a member's company access
+	//
+	// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 	SetCompanyMembershipDecisionWithBody(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetCompanyMembershipDecision performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request.
+	// SetCompanyMembershipDecision Set a member's company access
+	//
+	// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 	SetCompanyMembershipDecision(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, body SetCompanyMembershipDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListWebsiteServices performs a GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId) request.
+	// ListWebsiteServices List a team's services
 	//
-	// Current owner/admin inventory for this exact team, with current company source checks. Cursor is included in the signed request target.
+	// Return services the website user can manage as a team owner or administrator. Send a signed actor assertion for the full request path, including the cursor. Company access is checked on each request.
+	//
+	// Corresponds with GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId).
 	ListWebsiteServices(ctx context.Context, teamId TeamID, params *ListWebsiteServicesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListTeams List teams for the authenticated identity
+	// ListTeams List your teams
+	//
+	// Return the teams available to the signed-in identity.
 	//
 	// Corresponds with GET /v1/teams (the `ListTeams` operationId).
 	ListTeams(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateTeamWithBody Create an organization team
+	// CreateTeamWithBody Create a team
+	//
+	// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/teams (the `CreateTeam` operationId).
 	CreateTeamWithBody(ctx context.Context, params *CreateTeamParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateTeam Create an organization team
+	// CreateTeam Create a team
+	//
+	// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/teams (the `CreateTeam` operationId).
 	CreateTeam(ctx context.Context, params *CreateTeamParams, body CreateTeamJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetTeam Read one team
+	// GetTeam Get a team
+	//
+	// Return the selected team's details using your current control session.
 	//
 	// Corresponds with GET /v1/teams/{team_id} (the `GetTeam` operationId).
 	GetTeam(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListTeamDomains List domains available to the team
+	// ListTeamDomains List team domains
+	//
+	// Return managed and custom domains available to the selected team.
 	//
 	// Corresponds with GET /v1/teams/{team_id}/domains (the `ListTeamDomains` operationId).
 	ListTeamDomains(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClaimTeamDomainWithBody Begin claiming one domain
+	// ClaimTeamDomainWithBody Add a custom domain
+	//
+	// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains (the `ClaimTeamDomain` operationId).
 	ClaimTeamDomainWithBody(ctx context.Context, teamId TeamID, params *ClaimTeamDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClaimTeamDomain Begin claiming one domain
+	// ClaimTeamDomain Add a custom domain
+	//
+	// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains (the `ClaimTeamDomain` operationId).
 	ClaimTeamDomain(ctx context.Context, teamId TeamID, params *ClaimTeamDomainParams, body ClaimTeamDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReleaseTeamDomain Begin releasing one custom domain
+	// ReleaseTeamDomain Release a custom domain
+	//
+	// Begin removing the team's claim to a custom domain. Read the domain afterward to check release progress.
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/domains/{domain_id} (the `ReleaseTeamDomain` operationId).
 	ReleaseTeamDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetTeamDomain Read one team domain and its current release observations
+	// GetTeamDomain Get a team domain
 	//
-	// Requires current team access. Includes a released custom domain's final owner confirmation without making it available for domain selection. A missing domain is not proof of completed release.
+	// Read the domain and its current release status. Requires current team access.
+	//
+	// A released custom domain can still report its final ownership confirmation, but cannot be selected for new services. A missing domain does not prove that release has finished.
 	//
 	// Corresponds with GET /v1/teams/{team_id}/domains/{domain_id} (the `GetTeamDomain` operationId).
 	GetTeamDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetTeamDefaultDomain Select a ready default domain
+	// SetTeamDefaultDomain Set the default domain
+	//
+	// Choose a ready domain for commands that do not specify one. Return the updated team.
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains/{domain_id}/default (the `SetTeamDefaultDomain` operationId).
 	SetTeamDefaultDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetTeamFeedbackPolicy performs a GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId) request.
+	// GetTeamFeedbackPolicy Get the team's feedback policy
+	//
+	// Read who is allowed to post feedback on the team's previews.
+	//
+	// Corresponds with GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId).
 	GetTeamFeedbackPolicy(ctx context.Context, teamId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetTeamFeedbackPolicyWithBody performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request,
-	// with any type of body and a specified content type.
+	// SetTeamFeedbackPolicyWithBody Set the team's feedback policy
+	//
+	// Change who may post feedback. The new policy applies to subsequent feedback writes.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 	SetTeamFeedbackPolicyWithBody(ctx context.Context, teamId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetTeamFeedbackPolicy performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request.
+	// SetTeamFeedbackPolicy Set the team's feedback policy
+	//
+	// Change who may post feedback. The new policy applies to subsequent feedback writes.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 	SetTeamFeedbackPolicy(ctx context.Context, teamId string, body SetTeamFeedbackPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListTeamInvitations List team invitations
 	//
+	// Return invitations for the selected team.
+	//
 	// Corresponds with GET /v1/teams/{team_id}/invitations (the `ListTeamInvitations` operationId).
 	ListTeamInvitations(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateTeamInvitationWithBody Create an expiring invitation
+	// CreateTeamInvitationWithBody Invite a team member
+	//
+	// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/teams/{team_id}/invitations (the `CreateTeamInvitation` operationId).
 	CreateTeamInvitationWithBody(ctx context.Context, teamId TeamID, params *CreateTeamInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateTeamInvitation Create an expiring invitation
+	// CreateTeamInvitation Invite a team member
+	//
+	// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /v1/teams/{team_id}/invitations (the `CreateTeamInvitation` operationId).
 	CreateTeamInvitation(ctx context.Context, teamId TeamID, params *CreateTeamInvitationParams, body CreateTeamInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeTeamInvitation Revoke one pending invitation
+	// RevokeTeamInvitation Revoke a team invitation
+	//
+	// Cancel a pending invitation so it can no longer be accepted.
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/invitations/{invitation_id} (the `RevokeTeamInvitation` operationId).
 	RevokeTeamInvitation(ctx context.Context, teamId TeamID, invitationId InvitationID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListTeamMemberships List team memberships
+	// ListTeamMemberships List team members
+	//
+	// Return the team's memberships, including each member's role and slug.
 	//
 	// Corresponds with GET /v1/teams/{team_id}/memberships (the `ListTeamMemberships` operationId).
 	ListTeamMemberships(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RemoveMembership Remove one membership
+	// RemoveMembership Remove a team member
+	//
+	// Remove the selected membership from the team.
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/memberships/{membership_id} (the `RemoveMembership` operationId).
 	RemoveMembership(ctx context.Context, teamId TeamID, membershipId MembershipID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMembershipRoleWithBody Change one membership's team role
+	// SetMembershipRoleWithBody Change a member's role
+	//
+	// Assign the selected membership a new team role. The response contains the updated membership.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PATCH /v1/teams/{team_id}/memberships/{membership_id} (the `SetMembershipRole` operationId).
 	SetMembershipRoleWithBody(ctx context.Context, teamId TeamID, membershipId MembershipID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// SetMembershipRole Change one membership's team role
+	// SetMembershipRole Change a member's role
+	//
+	// Assign the selected membership a new team role. The response contains the updated membership.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with PATCH /v1/teams/{team_id}/memberships/{membership_id} (the `SetMembershipRole` operationId).
 	SetMembershipRole(ctx context.Context, teamId TeamID, membershipId MembershipID, body SetMembershipRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExchangeWorkloadWithBody performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request,
-	// with any type of body and a specified content type.
+	// ExchangeWorkloadWithBody Create a workload session
+	//
+	// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 	ExchangeWorkloadWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ExchangeWorkload performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request.
+	// ExchangeWorkload Create a workload session
+	//
+	// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 	ExchangeWorkload(ctx context.Context, body ExchangeWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// IdentifyWorkloadWithBody performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request,
-	// with any type of body and a specified content type.
+	// IdentifyWorkloadWithBody Identify a workload
+	//
+	// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 	IdentifyWorkloadWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// IdentifyWorkload performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request.
+	// IdentifyWorkload Identify a workload
+	//
+	// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 	IdentifyWorkload(ctx context.Context, body IdentifyWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RevokeWorkloadSession performs a DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId) request.
+	// RevokeWorkloadSession Revoke a workload session
+	//
+	// End the session identified in the path. Authenticate with its workload credential.
+	//
+	// Corresponds with DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId).
 	RevokeWorkloadSession(ctx context.Context, sessionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AttachWorkloadAssertionWithBody performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request,
-	// with any type of body and a specified content type.
+	// AttachWorkloadAssertionWithBody Attach a workload assertion
+	//
+	// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 	AttachWorkloadAssertionWithBody(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AttachWorkloadAssertion performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request.
+	// AttachWorkloadAssertion Attach a workload assertion
+	//
+	// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 	AttachWorkloadAssertion(ctx context.Context, sessionId string, body AttachWorkloadAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewWorkloadSessionWithBody performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request,
-	// with any type of body and a specified content type.
+	// RenewWorkloadSessionWithBody Renew a workload session
+	//
+	// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 	RenewWorkloadSessionWithBody(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewWorkloadSession performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request.
+	// RenewWorkloadSession Renew a workload session
+	//
+	// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 	RenewWorkloadSession(ctx context.Context, sessionId string, body RenewWorkloadSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// IssueControlBrowserHandoffWithBody performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request,
-// with any type of body and a specified content type.
+// IssueControlBrowserHandoffWithBody Open a service in a signed-in browser
+//
+// Use your control session and refresh token to create a browser handoff URL for the selected service.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 func (c *Client) IssueControlBrowserHandoffWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIssueControlBrowserHandoffRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2213,8 +3384,13 @@ func (c *Client) IssueControlBrowserHandoffWithBody(ctx context.Context, content
 	return c.Client.Do(req)
 }
 
-// IssueControlBrowserHandoff performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request.
+// IssueControlBrowserHandoff Open a service in a signed-in browser
+//
+// Use your control session and refresh token to create a browser handoff URL for the selected service.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 func (c *Client) IssueControlBrowserHandoff(ctx context.Context, body IssueControlBrowserHandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIssueControlBrowserHandoffRequest(c.Server, body)
 	if err != nil {
@@ -2227,8 +3403,13 @@ func (c *Client) IssueControlBrowserHandoff(ctx context.Context, body IssueContr
 	return c.Client.Do(req)
 }
 
-// RequestCompanyAdmissionWithBody performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request,
-// with any type of body and a specified content type.
+// RequestCompanyAdmissionWithBody Request to join a company team
+//
+// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 func (c *Client) RequestCompanyAdmissionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRequestCompanyAdmissionRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2241,8 +3422,13 @@ func (c *Client) RequestCompanyAdmissionWithBody(ctx context.Context, contentTyp
 	return c.Client.Do(req)
 }
 
-// RequestCompanyAdmission performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request.
+// RequestCompanyAdmission Request to join a company team
+//
+// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 func (c *Client) RequestCompanyAdmission(ctx context.Context, body RequestCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRequestCompanyAdmissionRequest(c.Server, body)
 	if err != nil {
@@ -2255,8 +3441,13 @@ func (c *Client) RequestCompanyAdmission(ctx context.Context, body RequestCompan
 	return c.Client.Do(req)
 }
 
-// CreateCompanyLoginIntentWithBody performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request,
-// with any type of body and a specified content type.
+// CreateCompanyLoginIntentWithBody Start company sign-in
+//
+// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 func (c *Client) CreateCompanyLoginIntentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateCompanyLoginIntentRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2269,8 +3460,13 @@ func (c *Client) CreateCompanyLoginIntentWithBody(ctx context.Context, contentTy
 	return c.Client.Do(req)
 }
 
-// CreateCompanyLoginIntent performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request.
+// CreateCompanyLoginIntent Start company sign-in
+//
+// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 func (c *Client) CreateCompanyLoginIntent(ctx context.Context, body CreateCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateCompanyLoginIntentRequest(c.Server, body)
 	if err != nil {
@@ -2283,8 +3479,13 @@ func (c *Client) CreateCompanyLoginIntent(ctx context.Context, body CreateCompan
 	return c.Client.Do(req)
 }
 
-// ResolveCompanyLoginIntentWithBody performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request,
-// with any type of body and a specified content type.
+// ResolveCompanyLoginIntentWithBody Resolve company sign-in
+//
+// Send the intent credential in the request body to read the sign-in intent identified in the path.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 func (c *Client) ResolveCompanyLoginIntentWithBody(ctx context.Context, intentId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResolveCompanyLoginIntentRequestWithBody(c.Server, intentId, contentType, body)
 	if err != nil {
@@ -2297,8 +3498,13 @@ func (c *Client) ResolveCompanyLoginIntentWithBody(ctx context.Context, intentId
 	return c.Client.Do(req)
 }
 
-// ResolveCompanyLoginIntent performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request.
+// ResolveCompanyLoginIntent Resolve company sign-in
+//
+// Send the intent credential in the request body to read the sign-in intent identified in the path.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 func (c *Client) ResolveCompanyLoginIntent(ctx context.Context, intentId string, body ResolveCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewResolveCompanyLoginIntentRequest(c.Server, intentId, body)
 	if err != nil {
@@ -2311,7 +3517,11 @@ func (c *Client) ResolveCompanyLoginIntent(ctx context.Context, intentId string,
 	return c.Client.Do(req)
 }
 
-// StartDeviceLoginWithBody Start a control-owned device login
+// StartDeviceLoginWithBody Start device sign-in
+//
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes any type of body and a specified content type.
 //
@@ -2328,7 +3538,11 @@ func (c *Client) StartDeviceLoginWithBody(ctx context.Context, contentType strin
 	return c.Client.Do(req)
 }
 
-// StartDeviceLogin Start a control-owned device login
+// StartDeviceLogin Start device sign-in
+//
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2345,7 +3559,9 @@ func (c *Client) StartDeviceLogin(ctx context.Context, body StartDeviceLoginJSON
 	return c.Client.Do(req)
 }
 
-// BeginDeviceBrowser Begin browser authentication for a control-issued device code
+// BeginDeviceBrowser Open device sign-in in a browser
+//
+// Use the device code to begin browser authentication. Redirects to the configured identity provider.
 //
 // Corresponds with GET /v1/auth/device/approve (the `BeginDeviceBrowser` operationId).
 func (c *Client) BeginDeviceBrowser(ctx context.Context, params *BeginDeviceBrowserParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2360,7 +3576,9 @@ func (c *Client) BeginDeviceBrowser(ctx context.Context, params *BeginDeviceBrow
 	return c.Client.Do(req)
 }
 
-// ApproveDeviceBrowserWithBody Confirm the displayed device code after browser OIDC authentication
+// ApproveDeviceBrowserWithBody Approve device sign-in
+//
+// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2377,7 +3595,9 @@ func (c *Client) ApproveDeviceBrowserWithBody(ctx context.Context, contentType s
 	return c.Client.Do(req)
 }
 
-// ApproveDeviceBrowserWithFormdataBody Confirm the displayed device code after browser OIDC authentication
+// ApproveDeviceBrowserWithFormdataBody Approve device sign-in
+//
+// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type.
 //
@@ -2394,7 +3614,9 @@ func (c *Client) ApproveDeviceBrowserWithFormdataBody(ctx context.Context, body 
 	return c.Client.Do(req)
 }
 
-// CompleteDeviceBrowser Redeem one state-bound authorization code and show explicit device confirmation
+// CompleteDeviceBrowser Complete the sign-in callback
+//
+// Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
 //
 // Corresponds with GET /v1/auth/device/callback (the `CompleteDeviceBrowser` operationId).
 func (c *Client) CompleteDeviceBrowser(ctx context.Context, params *CompleteDeviceBrowserParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2409,7 +3631,9 @@ func (c *Client) CompleteDeviceBrowser(ctx context.Context, params *CompleteDevi
 	return c.Client.Do(req)
 }
 
-// CancelDeviceLoginWithBody Cancel an attempt and revoke any session it issued
+// CancelDeviceLoginWithBody Cancel device sign-in
+//
+// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2426,7 +3650,9 @@ func (c *Client) CancelDeviceLoginWithBody(ctx context.Context, contentType stri
 	return c.Client.Do(req)
 }
 
-// CancelDeviceLogin Cancel an attempt and revoke any session it issued
+// CancelDeviceLogin Cancel device sign-in
+//
+// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2443,7 +3669,11 @@ func (c *Client) CancelDeviceLogin(ctx context.Context, body CancelDeviceLoginJS
 	return c.Client.Do(req)
 }
 
-// PollDeviceLoginWithBody Read a device login result; safe to retry until expiration
+// PollDeviceLoginWithBody Check device sign-in
+//
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2460,7 +3690,11 @@ func (c *Client) PollDeviceLoginWithBody(ctx context.Context, contentType string
 	return c.Client.Do(req)
 }
 
-// PollDeviceLogin Read a device login result; safe to retry until expiration
+// PollDeviceLogin Check device sign-in
+//
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2477,7 +3711,9 @@ func (c *Client) PollDeviceLogin(ctx context.Context, body PollDeviceLoginJSONRe
 	return c.Client.Do(req)
 }
 
-// LogoutControlSession Revoke the authenticated control session
+// LogoutControlSession Sign out
+//
+// Revoke the control session used to authenticate this request.
 //
 // Corresponds with POST /v1/auth/logout (the `LogoutControlSession` operationId).
 func (c *Client) LogoutControlSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2492,7 +3728,9 @@ func (c *Client) LogoutControlSession(ctx context.Context, reqEditors ...Request
 	return c.Client.Do(req)
 }
 
-// RefreshControlSessionWithBody Rotate a control session's access and refresh tokens
+// RefreshControlSessionWithBody Refresh a control session
+//
+// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2509,7 +3747,9 @@ func (c *Client) RefreshControlSessionWithBody(ctx context.Context, contentType 
 	return c.Client.Do(req)
 }
 
-// RefreshControlSession Rotate a control session's access and refresh tokens
+// RefreshControlSession Refresh a control session
+//
+// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2526,7 +3766,9 @@ func (c *Client) RefreshControlSession(ctx context.Context, body RefreshControlS
 	return c.Client.Do(req)
 }
 
-// RecoverCompanyOwnerWithBody Explicit audited recovery grants a personal-account exception to a nonremoved owner
+// RecoverCompanyOwnerWithBody Recover a company owner's access
+//
+// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2543,7 +3785,9 @@ func (c *Client) RecoverCompanyOwnerWithBody(ctx context.Context, contentType st
 	return c.Client.Do(req)
 }
 
-// RecoverCompanyOwner Explicit audited recovery grants a personal-account exception to a nonremoved owner
+// RecoverCompanyOwner Recover a company owner's access
+//
+// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2560,7 +3804,17 @@ func (c *Client) RecoverCompanyOwner(ctx context.Context, body RecoverCompanyOwn
 	return c.Client.Do(req)
 }
 
-// TransferDomainWithBody Offer, accept, or complete a verified custom domain transfer
+// TransferDomainWithBody Transfer a custom domain
+//
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2577,7 +3831,17 @@ func (c *Client) TransferDomainWithBody(ctx context.Context, contentType string,
 	return c.Client.Do(req)
 }
 
-// TransferDomain Offer, accept, or complete a verified custom domain transfer
+// TransferDomain Transfer a custom domain
+//
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2594,7 +3858,9 @@ func (c *Client) TransferDomain(ctx context.Context, body TransferDomainJSONRequ
 	return c.Client.Do(req)
 }
 
-// GetIdentityContext Read the authenticated identity and memberships
+// GetIdentityContext Get your identity
+//
+// Return the signed-in identity and its current team memberships.
 //
 // Corresponds with GET /v1/identity (the `GetIdentityContext` operationId).
 func (c *Client) GetIdentityContext(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2609,7 +3875,9 @@ func (c *Client) GetIdentityContext(ctx context.Context, reqEditors ...RequestEd
 	return c.Client.Do(req)
 }
 
-// AcceptInvitationWithBody Accept an invitation with its secret
+// AcceptInvitationWithBody Accept a team invitation
+//
+// Send the invitation secret to join the team as the signed-in identity.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2626,7 +3894,9 @@ func (c *Client) AcceptInvitationWithBody(ctx context.Context, contentType strin
 	return c.Client.Do(req)
 }
 
-// AcceptInvitation Accept an invitation with its secret
+// AcceptInvitation Accept a team invitation
+//
+// Send the invitation secret to join the team as the signed-in identity.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2643,8 +3913,15 @@ func (c *Client) AcceptInvitation(ctx context.Context, body AcceptInvitationJSON
 	return c.Client.Do(req)
 }
 
-// RedeemPublisherEnrollmentWithBody performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request,
-// with any type of body and a specified content type.
+// RedeemPublisherEnrollmentWithBody Enroll a publisher
+//
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 func (c *Client) RedeemPublisherEnrollmentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRedeemPublisherEnrollmentRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2657,8 +3934,15 @@ func (c *Client) RedeemPublisherEnrollmentWithBody(ctx context.Context, contentT
 	return c.Client.Do(req)
 }
 
-// RedeemPublisherEnrollment performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request.
+// RedeemPublisherEnrollment Enroll a publisher
+//
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 func (c *Client) RedeemPublisherEnrollment(ctx context.Context, body RedeemPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRedeemPublisherEnrollmentRequest(c.Server, body)
 	if err != nil {
@@ -2671,8 +3955,13 @@ func (c *Client) RedeemPublisherEnrollment(ctx context.Context, body RedeemPubli
 	return c.Client.Do(req)
 }
 
-// RotatePublisherKeyWithBody performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request,
-// with any type of body and a specified content type.
+// RotatePublisherKeyWithBody Rotate a publisher signing key
+//
+// Replace a publisher's signing key using an authorized control session and the key material in the request.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 func (c *Client) RotatePublisherKeyWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRotatePublisherKeyRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2685,8 +3974,13 @@ func (c *Client) RotatePublisherKeyWithBody(ctx context.Context, contentType str
 	return c.Client.Do(req)
 }
 
-// RotatePublisherKey performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request.
+// RotatePublisherKey Rotate a publisher signing key
+//
+// Replace a publisher's signing key using an authorized control session and the key material in the request.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 func (c *Client) RotatePublisherKey(ctx context.Context, body RotatePublisherKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRotatePublisherKeyRequest(c.Server, body)
 	if err != nil {
@@ -2699,8 +3993,30 @@ func (c *Client) RotatePublisherKey(ctx context.Context, body RotatePublisherKey
 	return c.Client.Do(req)
 }
 
-// ExchangePublisherAssertionWithBody performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request,
-// with any type of body and a specified content type.
+// ExchangePublisherAssertionWithBody Get a publisher token
+//
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 func (c *Client) ExchangePublisherAssertionWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExchangePublisherAssertionRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -2713,8 +4029,30 @@ func (c *Client) ExchangePublisherAssertionWithBody(ctx context.Context, content
 	return c.Client.Do(req)
 }
 
-// ExchangePublisherAssertion performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request.
+// ExchangePublisherAssertion Get a publisher token
+//
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 func (c *Client) ExchangePublisherAssertion(ctx context.Context, body ExchangePublisherAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExchangePublisherAssertionRequest(c.Server, body)
 	if err != nil {
@@ -2727,9 +4065,11 @@ func (c *Client) ExchangePublisherAssertion(ctx context.Context, body ExchangePu
 	return c.Client.Do(req)
 }
 
-// ProvisionCompanyEligibilityWithBody Apply one revision-fenced eligibility delta without granting roles
+// ProvisionCompanyEligibilityWithBody Update company eligibility
 //
-// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+//
+// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2746,9 +4086,11 @@ func (c *Client) ProvisionCompanyEligibilityWithBody(ctx context.Context, params
 	return c.Client.Do(req)
 }
 
-// ProvisionCompanyEligibility Apply one revision-fenced eligibility delta without granting roles
+// ProvisionCompanyEligibility Update company eligibility
 //
-// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+//
+// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2765,7 +4107,9 @@ func (c *Client) ProvisionCompanyEligibility(ctx context.Context, params *Provis
 	return c.Client.Do(req)
 }
 
-// ResolveServiceIdentityWithBody Read current memberships for the signed-in website identity
+// ResolveServiceIdentityWithBody Get a website user's identity
+//
+// Return current identity and membership details for the website user identified by the signed identity proof.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2782,7 +4126,9 @@ func (c *Client) ResolveServiceIdentityWithBody(ctx context.Context, contentType
 	return c.Client.Do(req)
 }
 
-// ResolveServiceIdentity Read current memberships for the signed-in website identity
+// ResolveServiceIdentity Get a website user's identity
+//
+// Return current identity and membership details for the website user identified by the signed identity proof.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2799,7 +4145,9 @@ func (c *Client) ResolveServiceIdentity(ctx context.Context, body ResolveService
 	return c.Client.Do(req)
 }
 
-// AcceptServiceInvitationWithBody Accept an invitation for the signed-in website identity
+// AcceptServiceInvitationWithBody Accept a team invitation for a website user
+//
+// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2816,7 +4164,9 @@ func (c *Client) AcceptServiceInvitationWithBody(ctx context.Context, contentTyp
 	return c.Client.Do(req)
 }
 
-// AcceptServiceInvitation Accept an invitation for the signed-in website identity
+// AcceptServiceInvitation Accept a team invitation for a website user
+//
+// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2833,7 +4183,9 @@ func (c *Client) AcceptServiceInvitation(ctx context.Context, body AcceptService
 	return c.Client.Do(req)
 }
 
-// PreviewServiceInvitationWithBody Preview an invitation for the signed-in website identity
+// PreviewServiceInvitationWithBody Preview a team invitation for a website user
+//
+// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 //
 // Takes any type of body and a specified content type.
 //
@@ -2850,7 +4202,9 @@ func (c *Client) PreviewServiceInvitationWithBody(ctx context.Context, contentTy
 	return c.Client.Do(req)
 }
 
-// PreviewServiceInvitation Preview an invitation for the signed-in website identity
+// PreviewServiceInvitation Preview a team invitation for a website user
+//
+// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2867,8 +4221,13 @@ func (c *Client) PreviewServiceInvitation(ctx context.Context, body PreviewServi
 	return c.Client.Do(req)
 }
 
-// AcceptWebsiteServiceInvitationWithBody performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request,
-// with any type of body and a specified content type.
+// AcceptWebsiteServiceInvitationWithBody Accept a service invitation
+//
+// Exchange an invitation secret for a service access grant for the signed-in website user.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 func (c *Client) AcceptWebsiteServiceInvitationWithBody(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAcceptWebsiteServiceInvitationRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -2881,8 +4240,13 @@ func (c *Client) AcceptWebsiteServiceInvitationWithBody(ctx context.Context, par
 	return c.Client.Do(req)
 }
 
-// AcceptWebsiteServiceInvitation performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request.
+// AcceptWebsiteServiceInvitation Accept a service invitation
+//
+// Exchange an invitation secret for a service access grant for the signed-in website user.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 func (c *Client) AcceptWebsiteServiceInvitation(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, body AcceptWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAcceptWebsiteServiceInvitationRequest(c.Server, params, body)
 	if err != nil {
@@ -2895,8 +4259,13 @@ func (c *Client) AcceptWebsiteServiceInvitation(ctx context.Context, params *Acc
 	return c.Client.Do(req)
 }
 
-// PreviewWebsiteServiceInvitationWithBody performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request,
-// with any type of body and a specified content type.
+// PreviewWebsiteServiceInvitationWithBody Preview a service invitation
+//
+// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 func (c *Client) PreviewWebsiteServiceInvitationWithBody(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPreviewWebsiteServiceInvitationRequestWithBody(c.Server, params, contentType, body)
 	if err != nil {
@@ -2909,8 +4278,13 @@ func (c *Client) PreviewWebsiteServiceInvitationWithBody(ctx context.Context, pa
 	return c.Client.Do(req)
 }
 
-// PreviewWebsiteServiceInvitation performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request.
+// PreviewWebsiteServiceInvitation Preview a service invitation
+//
+// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 func (c *Client) PreviewWebsiteServiceInvitation(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, body PreviewWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPreviewWebsiteServiceInvitationRequest(c.Server, params, body)
 	if err != nil {
@@ -2923,7 +4297,11 @@ func (c *Client) PreviewWebsiteServiceInvitation(ctx context.Context, params *Pr
 	return c.Client.Do(req)
 }
 
-// GetWebsiteService performs a GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId) request.
+// GetWebsiteService Get a service
+//
+// Return a saved service on behalf of the website user. Send a website credential and a signed actor assertion; the user must currently have permission to manage the service.
+//
+// Corresponds with GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId).
 func (c *Client) GetWebsiteService(ctx context.Context, serviceId ServiceID, params *GetWebsiteServiceParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetWebsiteServiceRequest(c.Server, serviceId, params)
 	if err != nil {
@@ -2936,9 +4314,13 @@ func (c *Client) GetWebsiteService(ctx context.Context, serviceId ServiceID, par
 	return c.Client.Do(req)
 }
 
-// ListWebsiteServiceGrants performs a GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId) request.
+// ListWebsiteServiceGrants List service access grants
 //
-// Up to 100 records ordered by ID, including expired and revoked history. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization. Inventory is not proof of visitor access.
+// Return up to 100 grants, ordered by ID, including expired and revoked grants. Pass `next_cursor` as `cursor` to continue.
+//
+// Sign each request's full path and query with a fresh actor assertion. The user's management and company access are checked on every page. A listed grant does not by itself prove current visitor access.
+//
+// Corresponds with GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId).
 func (c *Client) ListWebsiteServiceGrants(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListWebsiteServiceGrantsRequest(c.Server, serviceId, params)
 	if err != nil {
@@ -2951,7 +4333,11 @@ func (c *Client) ListWebsiteServiceGrants(ctx context.Context, serviceId Service
 	return c.Client.Do(req)
 }
 
-// RevokeWebsiteServiceGrant performs a DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId) request.
+// RevokeWebsiteServiceGrant Revoke a service access grant
+//
+// Remove a visitor's grant for this service on behalf of the website user. The user must currently have permission to manage the service.
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId).
 func (c *Client) RevokeWebsiteServiceGrant(ctx context.Context, serviceId ServiceID, grantId externalRef0.ServiceGrantID, params *RevokeWebsiteServiceGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeWebsiteServiceGrantRequest(c.Server, serviceId, grantId, params)
 	if err != nil {
@@ -2964,7 +4350,11 @@ func (c *Client) RevokeWebsiteServiceGrant(ctx context.Context, serviceId Servic
 	return c.Client.Do(req)
 }
 
-// ListWebsiteServiceHTTPGrants performs a GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId) request.
+// ListWebsiteServiceHTTPGrants List HTTP access grants
+//
+// Return the service's HTTP access grants on behalf of a website user who can manage it.
+//
+// Corresponds with GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId).
 func (c *Client) ListWebsiteServiceHTTPGrants(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceHTTPGrantsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListWebsiteServiceHTTPGrantsRequest(c.Server, serviceId, params)
 	if err != nil {
@@ -2977,10 +4367,15 @@ func (c *Client) ListWebsiteServiceHTTPGrants(ctx context.Context, serviceId Ser
 	return c.Client.Do(req)
 }
 
-// CreateWebsiteServiceVisitorCredentialWithBody performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request,
-// with any type of body and a specified content type.
+// CreateWebsiteServiceVisitorCredentialWithBody Create an HTTP visitor credential
 //
-// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+// Issue a visitor credential for a website user who can both manage and visit this service.
+//
+// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 func (c *Client) CreateWebsiteServiceVisitorCredentialWithBody(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateWebsiteServiceVisitorCredentialRequestWithBody(c.Server, serviceId, params, contentType, body)
 	if err != nil {
@@ -2993,10 +4388,15 @@ func (c *Client) CreateWebsiteServiceVisitorCredentialWithBody(ctx context.Conte
 	return c.Client.Do(req)
 }
 
-// CreateWebsiteServiceVisitorCredential performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request.
+// CreateWebsiteServiceVisitorCredential Create an HTTP visitor credential
+//
+// Issue a visitor credential for a website user who can both manage and visit this service.
+//
+// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+//
 // Takes a body of the `application/json` content type.
 //
-// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 func (c *Client) CreateWebsiteServiceVisitorCredential(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, body CreateWebsiteServiceVisitorCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewCreateWebsiteServiceVisitorCredentialRequest(c.Server, serviceId, params, body)
 	if err != nil {
@@ -3009,7 +4409,11 @@ func (c *Client) CreateWebsiteServiceVisitorCredential(ctx context.Context, serv
 	return c.Client.Do(req)
 }
 
-// RevokeWebsiteServiceHTTPGrant performs a DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId) request.
+// RevokeWebsiteServiceHTTPGrant Revoke an HTTP access grant
+//
+// Revoke the selected HTTP grant on behalf of a website user who can manage the service.
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId).
 func (c *Client) RevokeWebsiteServiceHTTPGrant(ctx context.Context, serviceId ServiceID, grantId string, params *RevokeWebsiteServiceHTTPGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeWebsiteServiceHTTPGrantRequest(c.Server, serviceId, grantId, params)
 	if err != nil {
@@ -3022,9 +4426,13 @@ func (c *Client) RevokeWebsiteServiceHTTPGrant(ctx context.Context, serviceId Se
 	return c.Client.Do(req)
 }
 
-// ListWebsiteServiceInvitations performs a GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId) request.
+// ListWebsiteServiceInvitations List service invitations
 //
-// Up to 100 records ordered by ID, including accepted, expired and revoked history, without secrets. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization.
+// Return up to 100 invitations, ordered by ID, including accepted, expired, and revoked invitations. Invitation secrets are excluded. Pass `next_cursor` as `cursor` to continue.
+//
+// Each page needs a fresh actor assertion for the full path and query. The user's management and company access are checked again.
+//
+// Corresponds with GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId).
 func (c *Client) ListWebsiteServiceInvitations(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceInvitationsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListWebsiteServiceInvitationsRequest(c.Server, serviceId, params)
 	if err != nil {
@@ -3037,10 +4445,17 @@ func (c *Client) ListWebsiteServiceInvitations(ctx context.Context, serviceId Se
 	return c.Client.Do(req)
 }
 
-// InviteWebsiteServiceVisitorWithBody performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// InviteWebsiteServiceVisitorWithBody Invite a service visitor
 //
-// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+// Create an invitation on behalf of the website user. The invitation secret is returned once.
+//
+// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+//
+// Changing the service, email, or expiry while reusing the same key returns a conflict.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 func (c *Client) InviteWebsiteServiceVisitorWithBody(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteWebsiteServiceVisitorRequestWithBody(c.Server, serviceId, params, contentType, body)
 	if err != nil {
@@ -3053,10 +4468,17 @@ func (c *Client) InviteWebsiteServiceVisitorWithBody(ctx context.Context, servic
 	return c.Client.Do(req)
 }
 
-// InviteWebsiteServiceVisitor performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request.
+// InviteWebsiteServiceVisitor Invite a service visitor
+//
+// Create an invitation on behalf of the website user. The invitation secret is returned once.
+//
+// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+//
+// Changing the service, email, or expiry while reusing the same key returns a conflict.
+//
 // Takes a body of the `application/json` content type.
 //
-// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 func (c *Client) InviteWebsiteServiceVisitor(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, body InviteWebsiteServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewInviteWebsiteServiceVisitorRequest(c.Server, serviceId, params, body)
 	if err != nil {
@@ -3069,7 +4491,11 @@ func (c *Client) InviteWebsiteServiceVisitor(ctx context.Context, serviceId Serv
 	return c.Client.Do(req)
 }
 
-// RevokeWebsiteServiceInvitation performs a DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId) request.
+// RevokeWebsiteServiceInvitation Revoke a service invitation
+//
+// Cancel a service invitation on behalf of a website user who can manage the service.
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId).
 func (c *Client) RevokeWebsiteServiceInvitation(ctx context.Context, serviceId ServiceID, invitationId externalRef0.ServiceInvitationID, params *RevokeWebsiteServiceInvitationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeWebsiteServiceInvitationRequest(c.Server, serviceId, invitationId, params)
 	if err != nil {
@@ -3082,9 +4508,13 @@ func (c *Client) RevokeWebsiteServiceInvitation(ctx context.Context, serviceId S
 	return c.Client.Do(req)
 }
 
-// ListCompanyAdmissions performs a GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId) request.
+// ListCompanyAdmissions List company join requests
 //
-// Complete admission history, including decided requests and previous company sources. Pages are ordered by created_at then bytewise request_id. Bind the signed actor assertion to the complete path and cursor query on every page.
+// Return the complete join-request history, including decided requests and requests from earlier company connections. Results are ordered by creation time, then request ID.
+//
+// For each page, sign the full request path, including the cursor query.
+//
+// Corresponds with GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId).
 func (c *Client) ListCompanyAdmissions(ctx context.Context, teamId string, params *ListCompanyAdmissionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListCompanyAdmissionsRequest(c.Server, teamId, params)
 	if err != nil {
@@ -3097,8 +4527,13 @@ func (c *Client) ListCompanyAdmissions(ctx context.Context, teamId string, param
 	return c.Client.Do(req)
 }
 
-// DecideCompanyAdmissionWithBody performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request,
-// with any type of body and a specified content type.
+// DecideCompanyAdmissionWithBody Approve or deny a company join request
+//
+// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 func (c *Client) DecideCompanyAdmissionWithBody(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDecideCompanyAdmissionRequestWithBody(c.Server, teamId, requestId, params, contentType, body)
 	if err != nil {
@@ -3111,8 +4546,13 @@ func (c *Client) DecideCompanyAdmissionWithBody(ctx context.Context, teamId stri
 	return c.Client.Do(req)
 }
 
-// DecideCompanyAdmission performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request.
+// DecideCompanyAdmission Approve or deny a company join request
+//
+// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 func (c *Client) DecideCompanyAdmission(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, body DecideCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDecideCompanyAdmissionRequest(c.Server, teamId, requestId, params, body)
 	if err != nil {
@@ -3125,7 +4565,9 @@ func (c *Client) DecideCompanyAdmission(ctx context.Context, teamId string, requ
 	return c.Client.Do(req)
 }
 
-// ReadCompanyConnections Read active and pending connections with current owner proof
+// ReadCompanyConnections List company identity connections
+//
+// Return the team's active and pending identity-provider connections. Send a website credential and a signed assertion proving the user's current team ownership.
 //
 // Corresponds with GET /v1/service/teams/{team_id}/identity-connections (the `ReadCompanyConnections` operationId).
 func (c *Client) ReadCompanyConnections(ctx context.Context, teamId string, params *ReadCompanyConnectionsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3140,7 +4582,9 @@ func (c *Client) ReadCompanyConnections(ctx context.Context, teamId string, para
 	return c.Client.Do(req)
 }
 
-// BeginIdentityConnectionSetupWithBody Begin consent setup without changing current enforcement
+// BeginIdentityConnectionSetupWithBody Set up a company identity connection
+//
+// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3157,7 +4601,9 @@ func (c *Client) BeginIdentityConnectionSetupWithBody(ctx context.Context, teamI
 	return c.Client.Do(req)
 }
 
-// BeginIdentityConnectionSetup Begin consent setup without changing current enforcement
+// BeginIdentityConnectionSetup Set up a company identity connection
+//
+// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3174,7 +4620,9 @@ func (c *Client) BeginIdentityConnectionSetup(ctx context.Context, teamId string
 	return c.Client.Do(req)
 }
 
-// DisconnectIdentityConnectionWithBody Abort pending consent or retire an active connection
+// DisconnectIdentityConnectionWithBody Disconnect a company identity provider
+//
+// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3191,7 +4639,9 @@ func (c *Client) DisconnectIdentityConnectionWithBody(ctx context.Context, teamI
 	return c.Client.Do(req)
 }
 
-// DisconnectIdentityConnection Abort pending consent or retire an active connection
+// DisconnectIdentityConnection Disconnect a company identity provider
+//
+// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3208,8 +4658,13 @@ func (c *Client) DisconnectIdentityConnection(ctx context.Context, teamId string
 	return c.Client.Do(req)
 }
 
-// ActivateIdentityConnectionWithBody performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request,
-// with any type of body and a specified content type.
+// ActivateIdentityConnectionWithBody Activate a company identity connection
+//
+// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 func (c *Client) ActivateIdentityConnectionWithBody(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewActivateIdentityConnectionRequestWithBody(c.Server, teamId, identityConnectionId, params, contentType, body)
 	if err != nil {
@@ -3222,8 +4677,13 @@ func (c *Client) ActivateIdentityConnectionWithBody(ctx context.Context, teamId 
 	return c.Client.Do(req)
 }
 
-// ActivateIdentityConnection performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request.
+// ActivateIdentityConnection Activate a company identity connection
+//
+// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 func (c *Client) ActivateIdentityConnection(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, body ActivateIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewActivateIdentityConnectionRequest(c.Server, teamId, identityConnectionId, params, body)
 	if err != nil {
@@ -3236,8 +4696,13 @@ func (c *Client) ActivateIdentityConnection(ctx context.Context, teamId string, 
 	return c.Client.Do(req)
 }
 
-// RotateCompanyProvisioningTokenWithBody performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request,
-// with any type of body and a specified content type.
+// RotateCompanyProvisioningTokenWithBody Rotate a company provisioning token
+//
+// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 func (c *Client) RotateCompanyProvisioningTokenWithBody(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRotateCompanyProvisioningTokenRequestWithBody(c.Server, teamId, identityConnectionId, params, contentType, body)
 	if err != nil {
@@ -3250,8 +4715,13 @@ func (c *Client) RotateCompanyProvisioningTokenWithBody(ctx context.Context, tea
 	return c.Client.Do(req)
 }
 
-// RotateCompanyProvisioningToken performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request.
+// RotateCompanyProvisioningToken Rotate a company provisioning token
+//
+// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 func (c *Client) RotateCompanyProvisioningToken(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, body RotateCompanyProvisioningTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRotateCompanyProvisioningTokenRequest(c.Server, teamId, identityConnectionId, params, body)
 	if err != nil {
@@ -3264,8 +4734,13 @@ func (c *Client) RotateCompanyProvisioningToken(ctx context.Context, teamId stri
 	return c.Client.Do(req)
 }
 
-// SetCompanyInvitationExceptionWithBody performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request,
-// with any type of body and a specified content type.
+// SetCompanyInvitationExceptionWithBody Allow a personal account for an invitation
+//
+// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 func (c *Client) SetCompanyInvitationExceptionWithBody(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetCompanyInvitationExceptionRequestWithBody(c.Server, teamId, invitationId, params, contentType, body)
 	if err != nil {
@@ -3278,8 +4753,13 @@ func (c *Client) SetCompanyInvitationExceptionWithBody(ctx context.Context, team
 	return c.Client.Do(req)
 }
 
-// SetCompanyInvitationException performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request.
+// SetCompanyInvitationException Allow a personal account for an invitation
+//
+// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 func (c *Client) SetCompanyInvitationException(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, body SetCompanyInvitationExceptionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetCompanyInvitationExceptionRequest(c.Server, teamId, invitationId, params, body)
 	if err != nil {
@@ -3292,8 +4772,13 @@ func (c *Client) SetCompanyInvitationException(ctx context.Context, teamId strin
 	return c.Client.Do(req)
 }
 
-// SetCompanyMembershipDecisionWithBody performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request,
-// with any type of body and a specified content type.
+// SetCompanyMembershipDecisionWithBody Set a member's company access
+//
+// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 func (c *Client) SetCompanyMembershipDecisionWithBody(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetCompanyMembershipDecisionRequestWithBody(c.Server, teamId, membershipId, params, contentType, body)
 	if err != nil {
@@ -3306,8 +4791,13 @@ func (c *Client) SetCompanyMembershipDecisionWithBody(ctx context.Context, teamI
 	return c.Client.Do(req)
 }
 
-// SetCompanyMembershipDecision performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request.
+// SetCompanyMembershipDecision Set a member's company access
+//
+// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 func (c *Client) SetCompanyMembershipDecision(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, body SetCompanyMembershipDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetCompanyMembershipDecisionRequest(c.Server, teamId, membershipId, params, body)
 	if err != nil {
@@ -3320,9 +4810,11 @@ func (c *Client) SetCompanyMembershipDecision(ctx context.Context, teamId string
 	return c.Client.Do(req)
 }
 
-// ListWebsiteServices performs a GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId) request.
+// ListWebsiteServices List a team's services
 //
-// Current owner/admin inventory for this exact team, with current company source checks. Cursor is included in the signed request target.
+// Return services the website user can manage as a team owner or administrator. Send a signed actor assertion for the full request path, including the cursor. Company access is checked on each request.
+//
+// Corresponds with GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId).
 func (c *Client) ListWebsiteServices(ctx context.Context, teamId TeamID, params *ListWebsiteServicesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListWebsiteServicesRequest(c.Server, teamId, params)
 	if err != nil {
@@ -3335,7 +4827,9 @@ func (c *Client) ListWebsiteServices(ctx context.Context, teamId TeamID, params 
 	return c.Client.Do(req)
 }
 
-// ListTeams List teams for the authenticated identity
+// ListTeams List your teams
+//
+// Return the teams available to the signed-in identity.
 //
 // Corresponds with GET /v1/teams (the `ListTeams` operationId).
 func (c *Client) ListTeams(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3350,7 +4844,9 @@ func (c *Client) ListTeams(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
-// CreateTeamWithBody Create an organization team
+// CreateTeamWithBody Create a team
+//
+// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3367,7 +4863,9 @@ func (c *Client) CreateTeamWithBody(ctx context.Context, params *CreateTeamParam
 	return c.Client.Do(req)
 }
 
-// CreateTeam Create an organization team
+// CreateTeam Create a team
+//
+// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3384,7 +4882,9 @@ func (c *Client) CreateTeam(ctx context.Context, params *CreateTeamParams, body 
 	return c.Client.Do(req)
 }
 
-// GetTeam Read one team
+// GetTeam Get a team
+//
+// Return the selected team's details using your current control session.
 //
 // Corresponds with GET /v1/teams/{team_id} (the `GetTeam` operationId).
 func (c *Client) GetTeam(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3399,7 +4899,9 @@ func (c *Client) GetTeam(ctx context.Context, teamId TeamID, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-// ListTeamDomains List domains available to the team
+// ListTeamDomains List team domains
+//
+// Return managed and custom domains available to the selected team.
 //
 // Corresponds with GET /v1/teams/{team_id}/domains (the `ListTeamDomains` operationId).
 func (c *Client) ListTeamDomains(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3414,7 +4916,9 @@ func (c *Client) ListTeamDomains(ctx context.Context, teamId TeamID, reqEditors 
 	return c.Client.Do(req)
 }
 
-// ClaimTeamDomainWithBody Begin claiming one domain
+// ClaimTeamDomainWithBody Add a custom domain
+//
+// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3431,7 +4935,9 @@ func (c *Client) ClaimTeamDomainWithBody(ctx context.Context, teamId TeamID, par
 	return c.Client.Do(req)
 }
 
-// ClaimTeamDomain Begin claiming one domain
+// ClaimTeamDomain Add a custom domain
+//
+// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3448,7 +4954,9 @@ func (c *Client) ClaimTeamDomain(ctx context.Context, teamId TeamID, params *Cla
 	return c.Client.Do(req)
 }
 
-// ReleaseTeamDomain Begin releasing one custom domain
+// ReleaseTeamDomain Release a custom domain
+//
+// Begin removing the team's claim to a custom domain. Read the domain afterward to check release progress.
 //
 // Corresponds with DELETE /v1/teams/{team_id}/domains/{domain_id} (the `ReleaseTeamDomain` operationId).
 func (c *Client) ReleaseTeamDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3463,9 +4971,11 @@ func (c *Client) ReleaseTeamDomain(ctx context.Context, teamId TeamID, domainId 
 	return c.Client.Do(req)
 }
 
-// GetTeamDomain Read one team domain and its current release observations
+// GetTeamDomain Get a team domain
 //
-// Requires current team access. Includes a released custom domain's final owner confirmation without making it available for domain selection. A missing domain is not proof of completed release.
+// Read the domain and its current release status. Requires current team access.
+//
+// A released custom domain can still report its final ownership confirmation, but cannot be selected for new services. A missing domain does not prove that release has finished.
 //
 // Corresponds with GET /v1/teams/{team_id}/domains/{domain_id} (the `GetTeamDomain` operationId).
 func (c *Client) GetTeamDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3480,7 +4990,9 @@ func (c *Client) GetTeamDomain(ctx context.Context, teamId TeamID, domainId Doma
 	return c.Client.Do(req)
 }
 
-// SetTeamDefaultDomain Select a ready default domain
+// SetTeamDefaultDomain Set the default domain
+//
+// Choose a ready domain for commands that do not specify one. Return the updated team.
 //
 // Corresponds with POST /v1/teams/{team_id}/domains/{domain_id}/default (the `SetTeamDefaultDomain` operationId).
 func (c *Client) SetTeamDefaultDomain(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3495,7 +5007,11 @@ func (c *Client) SetTeamDefaultDomain(ctx context.Context, teamId TeamID, domain
 	return c.Client.Do(req)
 }
 
-// GetTeamFeedbackPolicy performs a GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId) request.
+// GetTeamFeedbackPolicy Get the team's feedback policy
+//
+// Read who is allowed to post feedback on the team's previews.
+//
+// Corresponds with GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId).
 func (c *Client) GetTeamFeedbackPolicy(ctx context.Context, teamId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTeamFeedbackPolicyRequest(c.Server, teamId)
 	if err != nil {
@@ -3508,8 +5024,13 @@ func (c *Client) GetTeamFeedbackPolicy(ctx context.Context, teamId string, reqEd
 	return c.Client.Do(req)
 }
 
-// SetTeamFeedbackPolicyWithBody performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request,
-// with any type of body and a specified content type.
+// SetTeamFeedbackPolicyWithBody Set the team's feedback policy
+//
+// Change who may post feedback. The new policy applies to subsequent feedback writes.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 func (c *Client) SetTeamFeedbackPolicyWithBody(ctx context.Context, teamId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTeamFeedbackPolicyRequestWithBody(c.Server, teamId, contentType, body)
 	if err != nil {
@@ -3522,8 +5043,13 @@ func (c *Client) SetTeamFeedbackPolicyWithBody(ctx context.Context, teamId strin
 	return c.Client.Do(req)
 }
 
-// SetTeamFeedbackPolicy performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request.
+// SetTeamFeedbackPolicy Set the team's feedback policy
+//
+// Change who may post feedback. The new policy applies to subsequent feedback writes.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 func (c *Client) SetTeamFeedbackPolicy(ctx context.Context, teamId string, body SetTeamFeedbackPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewSetTeamFeedbackPolicyRequest(c.Server, teamId, body)
 	if err != nil {
@@ -3538,6 +5064,8 @@ func (c *Client) SetTeamFeedbackPolicy(ctx context.Context, teamId string, body 
 
 // ListTeamInvitations List team invitations
 //
+// Return invitations for the selected team.
+//
 // Corresponds with GET /v1/teams/{team_id}/invitations (the `ListTeamInvitations` operationId).
 func (c *Client) ListTeamInvitations(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewListTeamInvitationsRequest(c.Server, teamId)
@@ -3551,7 +5079,9 @@ func (c *Client) ListTeamInvitations(ctx context.Context, teamId TeamID, reqEdit
 	return c.Client.Do(req)
 }
 
-// CreateTeamInvitationWithBody Create an expiring invitation
+// CreateTeamInvitationWithBody Invite a team member
+//
+// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3568,7 +5098,9 @@ func (c *Client) CreateTeamInvitationWithBody(ctx context.Context, teamId TeamID
 	return c.Client.Do(req)
 }
 
-// CreateTeamInvitation Create an expiring invitation
+// CreateTeamInvitation Invite a team member
+//
+// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3585,7 +5117,9 @@ func (c *Client) CreateTeamInvitation(ctx context.Context, teamId TeamID, params
 	return c.Client.Do(req)
 }
 
-// RevokeTeamInvitation Revoke one pending invitation
+// RevokeTeamInvitation Revoke a team invitation
+//
+// Cancel a pending invitation so it can no longer be accepted.
 //
 // Corresponds with DELETE /v1/teams/{team_id}/invitations/{invitation_id} (the `RevokeTeamInvitation` operationId).
 func (c *Client) RevokeTeamInvitation(ctx context.Context, teamId TeamID, invitationId InvitationID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3600,7 +5134,9 @@ func (c *Client) RevokeTeamInvitation(ctx context.Context, teamId TeamID, invita
 	return c.Client.Do(req)
 }
 
-// ListTeamMemberships List team memberships
+// ListTeamMemberships List team members
+//
+// Return the team's memberships, including each member's role and slug.
 //
 // Corresponds with GET /v1/teams/{team_id}/memberships (the `ListTeamMemberships` operationId).
 func (c *Client) ListTeamMemberships(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3615,7 +5151,9 @@ func (c *Client) ListTeamMemberships(ctx context.Context, teamId TeamID, reqEdit
 	return c.Client.Do(req)
 }
 
-// RemoveMembership Remove one membership
+// RemoveMembership Remove a team member
+//
+// Remove the selected membership from the team.
 //
 // Corresponds with DELETE /v1/teams/{team_id}/memberships/{membership_id} (the `RemoveMembership` operationId).
 func (c *Client) RemoveMembership(ctx context.Context, teamId TeamID, membershipId MembershipID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3630,7 +5168,9 @@ func (c *Client) RemoveMembership(ctx context.Context, teamId TeamID, membership
 	return c.Client.Do(req)
 }
 
-// SetMembershipRoleWithBody Change one membership's team role
+// SetMembershipRoleWithBody Change a member's role
+//
+// Assign the selected membership a new team role. The response contains the updated membership.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3647,7 +5187,9 @@ func (c *Client) SetMembershipRoleWithBody(ctx context.Context, teamId TeamID, m
 	return c.Client.Do(req)
 }
 
-// SetMembershipRole Change one membership's team role
+// SetMembershipRole Change a member's role
+//
+// Assign the selected membership a new team role. The response contains the updated membership.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3664,8 +5206,13 @@ func (c *Client) SetMembershipRole(ctx context.Context, teamId TeamID, membershi
 	return c.Client.Do(req)
 }
 
-// ExchangeWorkloadWithBody performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request,
-// with any type of body and a specified content type.
+// ExchangeWorkloadWithBody Create a workload session
+//
+// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 func (c *Client) ExchangeWorkloadWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExchangeWorkloadRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -3678,8 +5225,13 @@ func (c *Client) ExchangeWorkloadWithBody(ctx context.Context, contentType strin
 	return c.Client.Do(req)
 }
 
-// ExchangeWorkload performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request.
+// ExchangeWorkload Create a workload session
+//
+// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 func (c *Client) ExchangeWorkload(ctx context.Context, body ExchangeWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewExchangeWorkloadRequest(c.Server, body)
 	if err != nil {
@@ -3692,8 +5244,13 @@ func (c *Client) ExchangeWorkload(ctx context.Context, body ExchangeWorkloadJSON
 	return c.Client.Do(req)
 }
 
-// IdentifyWorkloadWithBody performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request,
-// with any type of body and a specified content type.
+// IdentifyWorkloadWithBody Identify a workload
+//
+// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 func (c *Client) IdentifyWorkloadWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIdentifyWorkloadRequestWithBody(c.Server, contentType, body)
 	if err != nil {
@@ -3706,8 +5263,13 @@ func (c *Client) IdentifyWorkloadWithBody(ctx context.Context, contentType strin
 	return c.Client.Do(req)
 }
 
-// IdentifyWorkload performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request.
+// IdentifyWorkload Identify a workload
+//
+// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 func (c *Client) IdentifyWorkload(ctx context.Context, body IdentifyWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewIdentifyWorkloadRequest(c.Server, body)
 	if err != nil {
@@ -3720,7 +5282,11 @@ func (c *Client) IdentifyWorkload(ctx context.Context, body IdentifyWorkloadJSON
 	return c.Client.Do(req)
 }
 
-// RevokeWorkloadSession performs a DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId) request.
+// RevokeWorkloadSession Revoke a workload session
+//
+// End the session identified in the path. Authenticate with its workload credential.
+//
+// Corresponds with DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId).
 func (c *Client) RevokeWorkloadSession(ctx context.Context, sessionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokeWorkloadSessionRequest(c.Server, sessionId)
 	if err != nil {
@@ -3733,8 +5299,13 @@ func (c *Client) RevokeWorkloadSession(ctx context.Context, sessionId string, re
 	return c.Client.Do(req)
 }
 
-// AttachWorkloadAssertionWithBody performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request,
-// with any type of body and a specified content type.
+// AttachWorkloadAssertionWithBody Attach a workload assertion
+//
+// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 func (c *Client) AttachWorkloadAssertionWithBody(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAttachWorkloadAssertionRequestWithBody(c.Server, sessionId, contentType, body)
 	if err != nil {
@@ -3747,8 +5318,13 @@ func (c *Client) AttachWorkloadAssertionWithBody(ctx context.Context, sessionId 
 	return c.Client.Do(req)
 }
 
-// AttachWorkloadAssertion performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request.
+// AttachWorkloadAssertion Attach a workload assertion
+//
+// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 func (c *Client) AttachWorkloadAssertion(ctx context.Context, sessionId string, body AttachWorkloadAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAttachWorkloadAssertionRequest(c.Server, sessionId, body)
 	if err != nil {
@@ -3761,8 +5337,13 @@ func (c *Client) AttachWorkloadAssertion(ctx context.Context, sessionId string, 
 	return c.Client.Do(req)
 }
 
-// RenewWorkloadSessionWithBody performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request,
-// with any type of body and a specified content type.
+// RenewWorkloadSessionWithBody Renew a workload session
+//
+// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 func (c *Client) RenewWorkloadSessionWithBody(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewWorkloadSessionRequestWithBody(c.Server, sessionId, contentType, body)
 	if err != nil {
@@ -3775,8 +5356,13 @@ func (c *Client) RenewWorkloadSessionWithBody(ctx context.Context, sessionId str
 	return c.Client.Do(req)
 }
 
-// RenewWorkloadSession performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request.
+// RenewWorkloadSession Renew a workload session
+//
+// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 func (c *Client) RenewWorkloadSession(ctx context.Context, sessionId string, body RenewWorkloadSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenewWorkloadSessionRequest(c.Server, sessionId, body)
 	if err != nil {
@@ -6971,648 +8557,1022 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// IssueControlBrowserHandoffWithBodyWithResponse performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request,
-	// with any type of body and a specified content type.
+	// IssueControlBrowserHandoffWithBodyWithResponse Open a service in a signed-in browser
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Use your control session and refresh token to create a browser handoff URL for the selected service.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 	IssueControlBrowserHandoffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueControlBrowserHandoffResponse, error)
 
-	// IssueControlBrowserHandoffWithResponse performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request.
+	// IssueControlBrowserHandoffWithResponse Open a service in a signed-in browser
+	//
+	// Use your control session and refresh token to create a browser handoff URL for the selected service.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 	IssueControlBrowserHandoffWithResponse(ctx context.Context, body IssueControlBrowserHandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueControlBrowserHandoffResponse, error)
 
-	// RequestCompanyAdmissionWithBodyWithResponse performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request,
-	// with any type of body and a specified content type.
+	// RequestCompanyAdmissionWithBodyWithResponse Request to join a company team
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 	RequestCompanyAdmissionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RequestCompanyAdmissionResponse, error)
 
-	// RequestCompanyAdmissionWithResponse performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request.
+	// RequestCompanyAdmissionWithResponse Request to join a company team
+	//
+	// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 	RequestCompanyAdmissionWithResponse(ctx context.Context, body RequestCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*RequestCompanyAdmissionResponse, error)
 
-	// CreateCompanyLoginIntentWithBodyWithResponse performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request,
-	// with any type of body and a specified content type.
+	// CreateCompanyLoginIntentWithBodyWithResponse Start company sign-in
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 	CreateCompanyLoginIntentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCompanyLoginIntentResponse, error)
 
-	// CreateCompanyLoginIntentWithResponse performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request.
+	// CreateCompanyLoginIntentWithResponse Start company sign-in
+	//
+	// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 	CreateCompanyLoginIntentWithResponse(ctx context.Context, body CreateCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCompanyLoginIntentResponse, error)
 
-	// ResolveCompanyLoginIntentWithBodyWithResponse performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request,
-	// with any type of body and a specified content type.
+	// ResolveCompanyLoginIntentWithBodyWithResponse Resolve company sign-in
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Send the intent credential in the request body to read the sign-in intent identified in the path.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 	ResolveCompanyLoginIntentWithBodyWithResponse(ctx context.Context, intentId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveCompanyLoginIntentResponse, error)
 
-	// ResolveCompanyLoginIntentWithResponse performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request.
+	// ResolveCompanyLoginIntentWithResponse Resolve company sign-in
+	//
+	// Send the intent credential in the request body to read the sign-in intent identified in the path.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 	ResolveCompanyLoginIntentWithResponse(ctx context.Context, intentId string, body ResolveCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveCompanyLoginIntentResponse, error)
 
-	// StartDeviceLoginWithBodyWithResponse Start a control-owned device login
+	// StartDeviceLoginWithBodyWithResponse Start device sign-in
+	//
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device (the `StartDeviceLogin` operationId).
 	StartDeviceLoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartDeviceLoginResponse, error)
 
-	// StartDeviceLoginWithResponse Start a control-owned device login
+	// StartDeviceLoginWithResponse Start device sign-in
+	//
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device (the `StartDeviceLogin` operationId).
 	StartDeviceLoginWithResponse(ctx context.Context, body StartDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*StartDeviceLoginResponse, error)
 
-	// BeginDeviceBrowserWithResponse Begin browser authentication for a control-issued device code
+	// BeginDeviceBrowserWithResponse Open device sign-in in a browser
+	//
+	// Use the device code to begin browser authentication. Redirects to the configured identity provider.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/auth/device/approve (the `BeginDeviceBrowser` operationId).
 	BeginDeviceBrowserWithResponse(ctx context.Context, params *BeginDeviceBrowserParams, reqEditors ...RequestEditorFn) (*BeginDeviceBrowserResponse, error)
 
-	// ApproveDeviceBrowserWithBodyWithResponse Confirm the displayed device code after browser OIDC authentication
+	// ApproveDeviceBrowserWithBodyWithResponse Approve device sign-in
+	//
+	// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/approve (the `ApproveDeviceBrowser` operationId).
 	ApproveDeviceBrowserWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ApproveDeviceBrowserResponse, error)
 
-	// ApproveDeviceBrowserWithFormdataBodyWithResponse Confirm the displayed device code after browser OIDC authentication
+	// ApproveDeviceBrowserWithFormdataBodyWithResponse Approve device sign-in
+	//
+	// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 	//
 	// Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/approve (the `ApproveDeviceBrowser` operationId).
 	ApproveDeviceBrowserWithFormdataBodyWithResponse(ctx context.Context, body ApproveDeviceBrowserFormdataRequestBody, reqEditors ...RequestEditorFn) (*ApproveDeviceBrowserResponse, error)
 
-	// CompleteDeviceBrowserWithResponse Redeem one state-bound authorization code and show explicit device confirmation
+	// CompleteDeviceBrowserWithResponse Complete the sign-in callback
+	//
+	// Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/auth/device/callback (the `CompleteDeviceBrowser` operationId).
 	CompleteDeviceBrowserWithResponse(ctx context.Context, params *CompleteDeviceBrowserParams, reqEditors ...RequestEditorFn) (*CompleteDeviceBrowserResponse, error)
 
-	// CancelDeviceLoginWithBodyWithResponse Cancel an attempt and revoke any session it issued
+	// CancelDeviceLoginWithBodyWithResponse Cancel device sign-in
+	//
+	// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/cancel (the `CancelDeviceLogin` operationId).
 	CancelDeviceLoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CancelDeviceLoginResponse, error)
 
-	// CancelDeviceLoginWithResponse Cancel an attempt and revoke any session it issued
+	// CancelDeviceLoginWithResponse Cancel device sign-in
+	//
+	// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/cancel (the `CancelDeviceLogin` operationId).
 	CancelDeviceLoginWithResponse(ctx context.Context, body CancelDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*CancelDeviceLoginResponse, error)
 
-	// PollDeviceLoginWithBodyWithResponse Read a device login result; safe to retry until expiration
+	// PollDeviceLoginWithBodyWithResponse Check device sign-in
+	//
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/poll (the `PollDeviceLogin` operationId).
 	PollDeviceLoginWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PollDeviceLoginResponse, error)
 
-	// PollDeviceLoginWithResponse Read a device login result; safe to retry until expiration
+	// PollDeviceLoginWithResponse Check device sign-in
+	//
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/device/poll (the `PollDeviceLogin` operationId).
 	PollDeviceLoginWithResponse(ctx context.Context, body PollDeviceLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*PollDeviceLoginResponse, error)
 
-	// LogoutControlSessionWithResponse Revoke the authenticated control session
+	// LogoutControlSessionWithResponse Sign out
+	//
+	// Revoke the control session used to authenticate this request.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/logout (the `LogoutControlSession` operationId).
 	LogoutControlSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*LogoutControlSessionResponse, error)
 
-	// RefreshControlSessionWithBodyWithResponse Rotate a control session's access and refresh tokens
+	// RefreshControlSessionWithBodyWithResponse Refresh a control session
+	//
+	// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/refresh (the `RefreshControlSession` operationId).
 	RefreshControlSessionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshControlSessionResponse, error)
 
-	// RefreshControlSessionWithResponse Rotate a control session's access and refresh tokens
+	// RefreshControlSessionWithResponse Refresh a control session
+	//
+	// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/auth/refresh (the `RefreshControlSession` operationId).
 	RefreshControlSessionWithResponse(ctx context.Context, body RefreshControlSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*RefreshControlSessionResponse, error)
 
-	// RecoverCompanyOwnerWithBodyWithResponse Explicit audited recovery grants a personal-account exception to a nonremoved owner
+	// RecoverCompanyOwnerWithBodyWithResponse Recover a company owner's access
+	//
+	// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/company-access/recovery (the `RecoverCompanyOwner` operationId).
 	RecoverCompanyOwnerWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RecoverCompanyOwnerResponse, error)
 
-	// RecoverCompanyOwnerWithResponse Explicit audited recovery grants a personal-account exception to a nonremoved owner
+	// RecoverCompanyOwnerWithResponse Recover a company owner's access
+	//
+	// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/company-access/recovery (the `RecoverCompanyOwner` operationId).
 	RecoverCompanyOwnerWithResponse(ctx context.Context, body RecoverCompanyOwnerJSONRequestBody, reqEditors ...RequestEditorFn) (*RecoverCompanyOwnerResponse, error)
 
-	// TransferDomainWithBodyWithResponse Offer, accept, or complete a verified custom domain transfer
+	// TransferDomainWithBodyWithResponse Transfer a custom domain
+	//
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/domain-transfers (the `TransferDomain` operationId).
 	TransferDomainWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*TransferDomainResponse, error)
 
-	// TransferDomainWithResponse Offer, accept, or complete a verified custom domain transfer
+	// TransferDomainWithResponse Transfer a custom domain
+	//
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/domain-transfers (the `TransferDomain` operationId).
 	TransferDomainWithResponse(ctx context.Context, body TransferDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*TransferDomainResponse, error)
 
-	// GetIdentityContextWithResponse Read the authenticated identity and memberships
+	// GetIdentityContextWithResponse Get your identity
+	//
+	// Return the signed-in identity and its current team memberships.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/identity (the `GetIdentityContext` operationId).
 	GetIdentityContextWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetIdentityContextResponse, error)
 
-	// AcceptInvitationWithBodyWithResponse Accept an invitation with its secret
+	// AcceptInvitationWithBodyWithResponse Accept a team invitation
+	//
+	// Send the invitation secret to join the team as the signed-in identity.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/invitations/accept (the `AcceptInvitation` operationId).
 	AcceptInvitationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptInvitationResponse, error)
 
-	// AcceptInvitationWithResponse Accept an invitation with its secret
+	// AcceptInvitationWithResponse Accept a team invitation
+	//
+	// Send the invitation secret to join the team as the signed-in identity.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/invitations/accept (the `AcceptInvitation` operationId).
 	AcceptInvitationWithResponse(ctx context.Context, body AcceptInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcceptInvitationResponse, error)
 
-	// RedeemPublisherEnrollmentWithBodyWithResponse performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request,
-	// with any type of body and a specified content type.
+	// RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 	RedeemPublisherEnrollmentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemPublisherEnrollmentResponse, error)
 
-	// RedeemPublisherEnrollmentWithResponse performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request.
+	// RedeemPublisherEnrollmentWithResponse Enroll a publisher
+	//
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 	RedeemPublisherEnrollmentWithResponse(ctx context.Context, body RedeemPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemPublisherEnrollmentResponse, error)
 
-	// RotatePublisherKeyWithBodyWithResponse performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request,
-	// with any type of body and a specified content type.
+	// RotatePublisherKeyWithBodyWithResponse Rotate a publisher signing key
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Replace a publisher's signing key using an authorized control session and the key material in the request.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 	RotatePublisherKeyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotatePublisherKeyResponse, error)
 
-	// RotatePublisherKeyWithResponse performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request.
+	// RotatePublisherKeyWithResponse Rotate a publisher signing key
+	//
+	// Replace a publisher's signing key using an authorized control session and the key material in the request.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 	RotatePublisherKeyWithResponse(ctx context.Context, body RotatePublisherKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*RotatePublisherKeyResponse, error)
 
-	// ExchangePublisherAssertionWithBodyWithResponse performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request,
-	// with any type of body and a specified content type.
+	// ExchangePublisherAssertionWithBodyWithResponse Get a publisher token
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 	ExchangePublisherAssertionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExchangePublisherAssertionResponse, error)
 
-	// ExchangePublisherAssertionWithResponse performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request.
+	// ExchangePublisherAssertionWithResponse Get a publisher token
+	//
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 	ExchangePublisherAssertionWithResponse(ctx context.Context, body ExchangePublisherAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*ExchangePublisherAssertionResponse, error)
 
-	// ProvisionCompanyEligibilityWithBodyWithResponse Apply one revision-fenced eligibility delta without granting roles
+	// ProvisionCompanyEligibilityWithBodyWithResponse Update company eligibility
 	//
-	// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+	// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+	//
+	// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/company-eligibility (the `ProvisionCompanyEligibility` operationId).
 	ProvisionCompanyEligibilityWithBodyWithResponse(ctx context.Context, params *ProvisionCompanyEligibilityParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ProvisionCompanyEligibilityResponse, error)
 
-	// ProvisionCompanyEligibilityWithResponse Apply one revision-fenced eligibility delta without granting roles
+	// ProvisionCompanyEligibilityWithResponse Update company eligibility
 	//
-	// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+	// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+	//
+	// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/company-eligibility (the `ProvisionCompanyEligibility` operationId).
 	ProvisionCompanyEligibilityWithResponse(ctx context.Context, params *ProvisionCompanyEligibilityParams, body ProvisionCompanyEligibilityJSONRequestBody, reqEditors ...RequestEditorFn) (*ProvisionCompanyEligibilityResponse, error)
 
-	// ResolveServiceIdentityWithBodyWithResponse Read current memberships for the signed-in website identity
+	// ResolveServiceIdentityWithBodyWithResponse Get a website user's identity
+	//
+	// Return current identity and membership details for the website user identified by the signed identity proof.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/identity-context (the `ResolveServiceIdentity` operationId).
 	ResolveServiceIdentityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveServiceIdentityResponse, error)
 
-	// ResolveServiceIdentityWithResponse Read current memberships for the signed-in website identity
+	// ResolveServiceIdentityWithResponse Get a website user's identity
+	//
+	// Return current identity and membership details for the website user identified by the signed identity proof.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/identity-context (the `ResolveServiceIdentity` operationId).
 	ResolveServiceIdentityWithResponse(ctx context.Context, body ResolveServiceIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveServiceIdentityResponse, error)
 
-	// AcceptServiceInvitationWithBodyWithResponse Accept an invitation for the signed-in website identity
+	// AcceptServiceInvitationWithBodyWithResponse Accept a team invitation for a website user
+	//
+	// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/invitations/accept (the `AcceptServiceInvitation` operationId).
 	AcceptServiceInvitationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptServiceInvitationResponse, error)
 
-	// AcceptServiceInvitationWithResponse Accept an invitation for the signed-in website identity
+	// AcceptServiceInvitationWithResponse Accept a team invitation for a website user
+	//
+	// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/invitations/accept (the `AcceptServiceInvitation` operationId).
 	AcceptServiceInvitationWithResponse(ctx context.Context, body AcceptServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcceptServiceInvitationResponse, error)
 
-	// PreviewServiceInvitationWithBodyWithResponse Preview an invitation for the signed-in website identity
+	// PreviewServiceInvitationWithBodyWithResponse Preview a team invitation for a website user
+	//
+	// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/invitations/preview (the `PreviewServiceInvitation` operationId).
 	PreviewServiceInvitationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewServiceInvitationResponse, error)
 
-	// PreviewServiceInvitationWithResponse Preview an invitation for the signed-in website identity
+	// PreviewServiceInvitationWithResponse Preview a team invitation for a website user
+	//
+	// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/invitations/preview (the `PreviewServiceInvitation` operationId).
 	PreviewServiceInvitationWithResponse(ctx context.Context, body PreviewServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewServiceInvitationResponse, error)
 
-	// AcceptWebsiteServiceInvitationWithBodyWithResponse performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request,
-	// with any type of body and a specified content type.
+	// AcceptWebsiteServiceInvitationWithBodyWithResponse Accept a service invitation
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Exchange an invitation secret for a service access grant for the signed-in website user.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 	AcceptWebsiteServiceInvitationWithBodyWithResponse(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptWebsiteServiceInvitationResponse, error)
 
-	// AcceptWebsiteServiceInvitationWithResponse performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request.
+	// AcceptWebsiteServiceInvitationWithResponse Accept a service invitation
+	//
+	// Exchange an invitation secret for a service access grant for the signed-in website user.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 	AcceptWebsiteServiceInvitationWithResponse(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, body AcceptWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcceptWebsiteServiceInvitationResponse, error)
 
-	// PreviewWebsiteServiceInvitationWithBodyWithResponse performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request,
-	// with any type of body and a specified content type.
+	// PreviewWebsiteServiceInvitationWithBodyWithResponse Preview a service invitation
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 	PreviewWebsiteServiceInvitationWithBodyWithResponse(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewWebsiteServiceInvitationResponse, error)
 
-	// PreviewWebsiteServiceInvitationWithResponse performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request.
+	// PreviewWebsiteServiceInvitationWithResponse Preview a service invitation
+	//
+	// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 	PreviewWebsiteServiceInvitationWithResponse(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, body PreviewWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewWebsiteServiceInvitationResponse, error)
 
-	// GetWebsiteServiceWithResponse performs a GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId) request.
+	// GetWebsiteServiceWithResponse Get a service
+	//
+	// Return a saved service on behalf of the website user. Send a website credential and a signed actor assertion; the user must currently have permission to manage the service.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId).
 	GetWebsiteServiceWithResponse(ctx context.Context, serviceId ServiceID, params *GetWebsiteServiceParams, reqEditors ...RequestEditorFn) (*GetWebsiteServiceResponse, error)
 
-	// ListWebsiteServiceGrantsWithResponse performs a GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId) request.
+	// ListWebsiteServiceGrantsWithResponse List service access grants
 	//
-	// Up to 100 records ordered by ID, including expired and revoked history. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization. Inventory is not proof of visitor access.
+	// Return up to 100 grants, ordered by ID, including expired and revoked grants. Pass `next_cursor` as `cursor` to continue.
+	//
+	// Sign each request's full path and query with a fresh actor assertion. The user's management and company access are checked on every page. A listed grant does not by itself prove current visitor access.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId).
 	ListWebsiteServiceGrantsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceGrantsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceGrantsResponse, error)
 
-	// RevokeWebsiteServiceGrantWithResponse performs a DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId) request.
+	// RevokeWebsiteServiceGrantWithResponse Revoke a service access grant
+	//
+	// Remove a visitor's grant for this service on behalf of the website user. The user must currently have permission to manage the service.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId).
 	RevokeWebsiteServiceGrantWithResponse(ctx context.Context, serviceId ServiceID, grantId externalRef0.ServiceGrantID, params *RevokeWebsiteServiceGrantParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceGrantResponse, error)
 
-	// ListWebsiteServiceHTTPGrantsWithResponse performs a GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId) request.
+	// ListWebsiteServiceHTTPGrantsWithResponse List HTTP access grants
+	//
+	// Return the service's HTTP access grants on behalf of a website user who can manage it.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId).
 	ListWebsiteServiceHTTPGrantsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceHTTPGrantsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceHTTPGrantsResponse, error)
 
-	// CreateWebsiteServiceVisitorCredentialWithBodyWithResponse performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request,
-	// with any type of body and a specified content type.
+	// CreateWebsiteServiceVisitorCredentialWithBodyWithResponse Create an HTTP visitor credential
 	//
-	// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+	// Issue a visitor credential for a website user who can both manage and visit this service.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 	CreateWebsiteServiceVisitorCredentialWithBodyWithResponse(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWebsiteServiceVisitorCredentialResponse, error)
 
-	// CreateWebsiteServiceVisitorCredentialWithResponse performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request.
+	// CreateWebsiteServiceVisitorCredentialWithResponse Create an HTTP visitor credential
+	//
+	// Issue a visitor credential for a website user who can both manage and visit this service.
+	//
+	// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+	// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 	CreateWebsiteServiceVisitorCredentialWithResponse(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, body CreateWebsiteServiceVisitorCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWebsiteServiceVisitorCredentialResponse, error)
 
-	// RevokeWebsiteServiceHTTPGrantWithResponse performs a DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId) request.
+	// RevokeWebsiteServiceHTTPGrantWithResponse Revoke an HTTP access grant
+	//
+	// Revoke the selected HTTP grant on behalf of a website user who can manage the service.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId).
 	RevokeWebsiteServiceHTTPGrantWithResponse(ctx context.Context, serviceId ServiceID, grantId string, params *RevokeWebsiteServiceHTTPGrantParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceHTTPGrantResponse, error)
 
-	// ListWebsiteServiceInvitationsWithResponse performs a GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId) request.
+	// ListWebsiteServiceInvitationsWithResponse List service invitations
 	//
-	// Up to 100 records ordered by ID, including accepted, expired and revoked history, without secrets. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization.
+	// Return up to 100 invitations, ordered by ID, including accepted, expired, and revoked invitations. Invitation secrets are excluded. Pass `next_cursor` as `cursor` to continue.
+	//
+	// Each page needs a fresh actor assertion for the full path and query. The user's management and company access are checked again.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId).
 	ListWebsiteServiceInvitationsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceInvitationsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceInvitationsResponse, error)
 
-	// InviteWebsiteServiceVisitorWithBodyWithResponse performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// InviteWebsiteServiceVisitorWithBodyWithResponse Invite a service visitor
 	//
-	// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+	// Create an invitation on behalf of the website user. The invitation secret is returned once.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+	//
+	// Changing the service, email, or expiry while reusing the same key returns a conflict.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 	InviteWebsiteServiceVisitorWithBodyWithResponse(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InviteWebsiteServiceVisitorResponse, error)
 
-	// InviteWebsiteServiceVisitorWithResponse performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request.
+	// InviteWebsiteServiceVisitorWithResponse Invite a service visitor
+	//
+	// Create an invitation on behalf of the website user. The invitation secret is returned once.
+	//
+	// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+	//
+	// Changing the service, email, or expiry while reusing the same key returns a conflict.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+	// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 	InviteWebsiteServiceVisitorWithResponse(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, body InviteWebsiteServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteWebsiteServiceVisitorResponse, error)
 
-	// RevokeWebsiteServiceInvitationWithResponse performs a DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId) request.
+	// RevokeWebsiteServiceInvitationWithResponse Revoke a service invitation
+	//
+	// Cancel a service invitation on behalf of a website user who can manage the service.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId).
 	RevokeWebsiteServiceInvitationWithResponse(ctx context.Context, serviceId ServiceID, invitationId externalRef0.ServiceInvitationID, params *RevokeWebsiteServiceInvitationParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceInvitationResponse, error)
 
-	// ListCompanyAdmissionsWithResponse performs a GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId) request.
+	// ListCompanyAdmissionsWithResponse List company join requests
 	//
-	// Complete admission history, including decided requests and previous company sources. Pages are ordered by created_at then bytewise request_id. Bind the signed actor assertion to the complete path and cursor query on every page.
+	// Return the complete join-request history, including decided requests and requests from earlier company connections. Results are ordered by creation time, then request ID.
+	//
+	// For each page, sign the full request path, including the cursor query.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId).
 	ListCompanyAdmissionsWithResponse(ctx context.Context, teamId string, params *ListCompanyAdmissionsParams, reqEditors ...RequestEditorFn) (*ListCompanyAdmissionsResponse, error)
 
-	// DecideCompanyAdmissionWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request,
-	// with any type of body and a specified content type.
+	// DecideCompanyAdmissionWithBodyWithResponse Approve or deny a company join request
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 	DecideCompanyAdmissionWithBodyWithResponse(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideCompanyAdmissionResponse, error)
 
-	// DecideCompanyAdmissionWithResponse performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request.
+	// DecideCompanyAdmissionWithResponse Approve or deny a company join request
+	//
+	// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 	DecideCompanyAdmissionWithResponse(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, body DecideCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideCompanyAdmissionResponse, error)
 
-	// ReadCompanyConnectionsWithResponse Read active and pending connections with current owner proof
+	// ReadCompanyConnectionsWithResponse List company identity connections
+	//
+	// Return the team's active and pending identity-provider connections. Send a website credential and a signed assertion proving the user's current team ownership.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/service/teams/{team_id}/identity-connections (the `ReadCompanyConnections` operationId).
 	ReadCompanyConnectionsWithResponse(ctx context.Context, teamId string, params *ReadCompanyConnectionsParams, reqEditors ...RequestEditorFn) (*ReadCompanyConnectionsResponse, error)
 
-	// BeginIdentityConnectionSetupWithBodyWithResponse Begin consent setup without changing current enforcement
+	// BeginIdentityConnectionSetupWithBodyWithResponse Set up a company identity connection
+	//
+	// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections (the `BeginIdentityConnectionSetup` operationId).
 	BeginIdentityConnectionSetupWithBodyWithResponse(ctx context.Context, teamId string, params *BeginIdentityConnectionSetupParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*BeginIdentityConnectionSetupResponse, error)
 
-	// BeginIdentityConnectionSetupWithResponse Begin consent setup without changing current enforcement
+	// BeginIdentityConnectionSetupWithResponse Set up a company identity connection
+	//
+	// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections (the `BeginIdentityConnectionSetup` operationId).
 	BeginIdentityConnectionSetupWithResponse(ctx context.Context, teamId string, params *BeginIdentityConnectionSetupParams, body BeginIdentityConnectionSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*BeginIdentityConnectionSetupResponse, error)
 
-	// DisconnectIdentityConnectionWithBodyWithResponse Abort pending consent or retire an active connection
+	// DisconnectIdentityConnectionWithBodyWithResponse Disconnect a company identity provider
+	//
+	// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/service/teams/{team_id}/identity-connections/{identity_connection_id} (the `DisconnectIdentityConnection` operationId).
 	DisconnectIdentityConnectionWithBodyWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *DisconnectIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DisconnectIdentityConnectionResponse, error)
 
-	// DisconnectIdentityConnectionWithResponse Abort pending consent or retire an active connection
+	// DisconnectIdentityConnectionWithResponse Disconnect a company identity provider
+	//
+	// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/service/teams/{team_id}/identity-connections/{identity_connection_id} (the `DisconnectIdentityConnection` operationId).
 	DisconnectIdentityConnectionWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *DisconnectIdentityConnectionParams, body DisconnectIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*DisconnectIdentityConnectionResponse, error)
 
-	// ActivateIdentityConnectionWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ActivateIdentityConnectionWithBodyWithResponse Activate a company identity connection
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 	ActivateIdentityConnectionWithBodyWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ActivateIdentityConnectionResponse, error)
 
-	// ActivateIdentityConnectionWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request.
+	// ActivateIdentityConnectionWithResponse Activate a company identity connection
+	//
+	// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 	ActivateIdentityConnectionWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, body ActivateIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ActivateIdentityConnectionResponse, error)
 
-	// RotateCompanyProvisioningTokenWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request,
-	// with any type of body and a specified content type.
+	// RotateCompanyProvisioningTokenWithBodyWithResponse Rotate a company provisioning token
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 	RotateCompanyProvisioningTokenWithBodyWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateCompanyProvisioningTokenResponse, error)
 
-	// RotateCompanyProvisioningTokenWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request.
+	// RotateCompanyProvisioningTokenWithResponse Rotate a company provisioning token
+	//
+	// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 	RotateCompanyProvisioningTokenWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, body RotateCompanyProvisioningTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateCompanyProvisioningTokenResponse, error)
 
-	// SetCompanyInvitationExceptionWithBodyWithResponse performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request,
-	// with any type of body and a specified content type.
+	// SetCompanyInvitationExceptionWithBodyWithResponse Allow a personal account for an invitation
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 	SetCompanyInvitationExceptionWithBodyWithResponse(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCompanyInvitationExceptionResponse, error)
 
-	// SetCompanyInvitationExceptionWithResponse performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request.
+	// SetCompanyInvitationExceptionWithResponse Allow a personal account for an invitation
+	//
+	// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 	SetCompanyInvitationExceptionWithResponse(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, body SetCompanyInvitationExceptionJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCompanyInvitationExceptionResponse, error)
 
-	// SetCompanyMembershipDecisionWithBodyWithResponse performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request,
-	// with any type of body and a specified content type.
+	// SetCompanyMembershipDecisionWithBodyWithResponse Set a member's company access
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 	SetCompanyMembershipDecisionWithBodyWithResponse(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCompanyMembershipDecisionResponse, error)
 
-	// SetCompanyMembershipDecisionWithResponse performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request.
+	// SetCompanyMembershipDecisionWithResponse Set a member's company access
+	//
+	// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 	SetCompanyMembershipDecisionWithResponse(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, body SetCompanyMembershipDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCompanyMembershipDecisionResponse, error)
 
-	// ListWebsiteServicesWithResponse performs a GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId) request.
+	// ListWebsiteServicesWithResponse List a team's services
 	//
-	// Current owner/admin inventory for this exact team, with current company source checks. Cursor is included in the signed request target.
+	// Return services the website user can manage as a team owner or administrator. Send a signed actor assertion for the full request path, including the cursor. Company access is checked on each request.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId).
 	ListWebsiteServicesWithResponse(ctx context.Context, teamId TeamID, params *ListWebsiteServicesParams, reqEditors ...RequestEditorFn) (*ListWebsiteServicesResponse, error)
 
-	// ListTeamsWithResponse List teams for the authenticated identity
+	// ListTeamsWithResponse List your teams
+	//
+	// Return the teams available to the signed-in identity.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams (the `ListTeams` operationId).
 	ListTeamsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListTeamsResponse, error)
 
-	// CreateTeamWithBodyWithResponse Create an organization team
+	// CreateTeamWithBodyWithResponse Create a team
+	//
+	// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams (the `CreateTeam` operationId).
 	CreateTeamWithBodyWithResponse(ctx context.Context, params *CreateTeamParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTeamResponse, error)
 
-	// CreateTeamWithResponse Create an organization team
+	// CreateTeamWithResponse Create a team
+	//
+	// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams (the `CreateTeam` operationId).
 	CreateTeamWithResponse(ctx context.Context, params *CreateTeamParams, body CreateTeamJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTeamResponse, error)
 
-	// GetTeamWithResponse Read one team
+	// GetTeamWithResponse Get a team
+	//
+	// Return the selected team's details using your current control session.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams/{team_id} (the `GetTeam` operationId).
 	GetTeamWithResponse(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*GetTeamResponse, error)
 
-	// ListTeamDomainsWithResponse List domains available to the team
+	// ListTeamDomainsWithResponse List team domains
+	//
+	// Return managed and custom domains available to the selected team.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams/{team_id}/domains (the `ListTeamDomains` operationId).
 	ListTeamDomainsWithResponse(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*ListTeamDomainsResponse, error)
 
-	// ClaimTeamDomainWithBodyWithResponse Begin claiming one domain
+	// ClaimTeamDomainWithBodyWithResponse Add a custom domain
+	//
+	// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains (the `ClaimTeamDomain` operationId).
 	ClaimTeamDomainWithBodyWithResponse(ctx context.Context, teamId TeamID, params *ClaimTeamDomainParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimTeamDomainResponse, error)
 
-	// ClaimTeamDomainWithResponse Begin claiming one domain
+	// ClaimTeamDomainWithResponse Add a custom domain
+	//
+	// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains (the `ClaimTeamDomain` operationId).
 	ClaimTeamDomainWithResponse(ctx context.Context, teamId TeamID, params *ClaimTeamDomainParams, body ClaimTeamDomainJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimTeamDomainResponse, error)
 
-	// ReleaseTeamDomainWithResponse Begin releasing one custom domain
+	// ReleaseTeamDomainWithResponse Release a custom domain
+	//
+	// Begin removing the team's claim to a custom domain. Read the domain afterward to check release progress.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/domains/{domain_id} (the `ReleaseTeamDomain` operationId).
 	ReleaseTeamDomainWithResponse(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*ReleaseTeamDomainResponse, error)
 
-	// GetTeamDomainWithResponse Read one team domain and its current release observations
+	// GetTeamDomainWithResponse Get a team domain
 	//
-	// Requires current team access. Includes a released custom domain's final owner confirmation without making it available for domain selection. A missing domain is not proof of completed release.
+	// Read the domain and its current release status. Requires current team access.
+	//
+	// A released custom domain can still report its final ownership confirmation, but cannot be selected for new services. A missing domain does not prove that release has finished.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams/{team_id}/domains/{domain_id} (the `GetTeamDomain` operationId).
 	GetTeamDomainWithResponse(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*GetTeamDomainResponse, error)
 
-	// SetTeamDefaultDomainWithResponse Select a ready default domain
+	// SetTeamDefaultDomainWithResponse Set the default domain
+	//
+	// Choose a ready domain for commands that do not specify one. Return the updated team.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams/{team_id}/domains/{domain_id}/default (the `SetTeamDefaultDomain` operationId).
 	SetTeamDefaultDomainWithResponse(ctx context.Context, teamId TeamID, domainId DomainID, reqEditors ...RequestEditorFn) (*SetTeamDefaultDomainResponse, error)
 
-	// GetTeamFeedbackPolicyWithResponse performs a GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId) request.
+	// GetTeamFeedbackPolicyWithResponse Get the team's feedback policy
+	//
+	// Read who is allowed to post feedback on the team's previews.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId).
 	GetTeamFeedbackPolicyWithResponse(ctx context.Context, teamId string, reqEditors ...RequestEditorFn) (*GetTeamFeedbackPolicyResponse, error)
 
-	// SetTeamFeedbackPolicyWithBodyWithResponse performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request,
-	// with any type of body and a specified content type.
+	// SetTeamFeedbackPolicyWithBodyWithResponse Set the team's feedback policy
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Change who may post feedback. The new policy applies to subsequent feedback writes.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 	SetTeamFeedbackPolicyWithBodyWithResponse(ctx context.Context, teamId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTeamFeedbackPolicyResponse, error)
 
-	// SetTeamFeedbackPolicyWithResponse performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request.
+	// SetTeamFeedbackPolicyWithResponse Set the team's feedback policy
+	//
+	// Change who may post feedback. The new policy applies to subsequent feedback writes.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 	SetTeamFeedbackPolicyWithResponse(ctx context.Context, teamId string, body SetTeamFeedbackPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTeamFeedbackPolicyResponse, error)
 
 	// ListTeamInvitationsWithResponse List team invitations
+	//
+	// Return invitations for the selected team.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams/{team_id}/invitations (the `ListTeamInvitations` operationId).
 	ListTeamInvitationsWithResponse(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*ListTeamInvitationsResponse, error)
 
-	// CreateTeamInvitationWithBodyWithResponse Create an expiring invitation
+	// CreateTeamInvitationWithBodyWithResponse Invite a team member
+	//
+	// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams/{team_id}/invitations (the `CreateTeamInvitation` operationId).
 	CreateTeamInvitationWithBodyWithResponse(ctx context.Context, teamId TeamID, params *CreateTeamInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateTeamInvitationResponse, error)
 
-	// CreateTeamInvitationWithResponse Create an expiring invitation
+	// CreateTeamInvitationWithResponse Invite a team member
+	//
+	// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/teams/{team_id}/invitations (the `CreateTeamInvitation` operationId).
 	CreateTeamInvitationWithResponse(ctx context.Context, teamId TeamID, params *CreateTeamInvitationParams, body CreateTeamInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateTeamInvitationResponse, error)
 
-	// RevokeTeamInvitationWithResponse Revoke one pending invitation
+	// RevokeTeamInvitationWithResponse Revoke a team invitation
+	//
+	// Cancel a pending invitation so it can no longer be accepted.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/invitations/{invitation_id} (the `RevokeTeamInvitation` operationId).
 	RevokeTeamInvitationWithResponse(ctx context.Context, teamId TeamID, invitationId InvitationID, reqEditors ...RequestEditorFn) (*RevokeTeamInvitationResponse, error)
 
-	// ListTeamMembershipsWithResponse List team memberships
+	// ListTeamMembershipsWithResponse List team members
+	//
+	// Return the team's memberships, including each member's role and slug.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/teams/{team_id}/memberships (the `ListTeamMemberships` operationId).
 	ListTeamMembershipsWithResponse(ctx context.Context, teamId TeamID, reqEditors ...RequestEditorFn) (*ListTeamMembershipsResponse, error)
 
-	// RemoveMembershipWithResponse Remove one membership
+	// RemoveMembershipWithResponse Remove a team member
+	//
+	// Remove the selected membership from the team.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/teams/{team_id}/memberships/{membership_id} (the `RemoveMembership` operationId).
 	RemoveMembershipWithResponse(ctx context.Context, teamId TeamID, membershipId MembershipID, reqEditors ...RequestEditorFn) (*RemoveMembershipResponse, error)
 
-	// SetMembershipRoleWithBodyWithResponse Change one membership's team role
+	// SetMembershipRoleWithBodyWithResponse Change a member's role
+	//
+	// Assign the selected membership a new team role. The response contains the updated membership.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /v1/teams/{team_id}/memberships/{membership_id} (the `SetMembershipRole` operationId).
 	SetMembershipRoleWithBodyWithResponse(ctx context.Context, teamId TeamID, membershipId MembershipID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetMembershipRoleResponse, error)
 
-	// SetMembershipRoleWithResponse Change one membership's team role
+	// SetMembershipRoleWithResponse Change a member's role
+	//
+	// Assign the selected membership a new team role. The response contains the updated membership.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /v1/teams/{team_id}/memberships/{membership_id} (the `SetMembershipRole` operationId).
 	SetMembershipRoleWithResponse(ctx context.Context, teamId TeamID, membershipId MembershipID, body SetMembershipRoleJSONRequestBody, reqEditors ...RequestEditorFn) (*SetMembershipRoleResponse, error)
 
-	// ExchangeWorkloadWithBodyWithResponse performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request,
-	// with any type of body and a specified content type.
+	// ExchangeWorkloadWithBodyWithResponse Create a workload session
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 	ExchangeWorkloadWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExchangeWorkloadResponse, error)
 
-	// ExchangeWorkloadWithResponse performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request.
+	// ExchangeWorkloadWithResponse Create a workload session
+	//
+	// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 	ExchangeWorkloadWithResponse(ctx context.Context, body ExchangeWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*ExchangeWorkloadResponse, error)
 
-	// IdentifyWorkloadWithBodyWithResponse performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request,
-	// with any type of body and a specified content type.
+	// IdentifyWorkloadWithBodyWithResponse Identify a workload
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 	IdentifyWorkloadWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IdentifyWorkloadResponse, error)
 
-	// IdentifyWorkloadWithResponse performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request.
+	// IdentifyWorkloadWithResponse Identify a workload
+	//
+	// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 	IdentifyWorkloadWithResponse(ctx context.Context, body IdentifyWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*IdentifyWorkloadResponse, error)
 
-	// RevokeWorkloadSessionWithResponse performs a DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId) request.
+	// RevokeWorkloadSessionWithResponse Revoke a workload session
+	//
+	// End the session identified in the path. Authenticate with its workload credential.
 	//
 	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId).
 	RevokeWorkloadSessionWithResponse(ctx context.Context, sessionId string, reqEditors ...RequestEditorFn) (*RevokeWorkloadSessionResponse, error)
 
-	// AttachWorkloadAssertionWithBodyWithResponse performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request,
-	// with any type of body and a specified content type.
+	// AttachWorkloadAssertionWithBodyWithResponse Attach a workload assertion
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 	AttachWorkloadAssertionWithBodyWithResponse(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachWorkloadAssertionResponse, error)
 
-	// AttachWorkloadAssertionWithResponse performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request.
+	// AttachWorkloadAssertionWithResponse Attach a workload assertion
+	//
+	// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 	AttachWorkloadAssertionWithResponse(ctx context.Context, sessionId string, body AttachWorkloadAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachWorkloadAssertionResponse, error)
 
-	// RenewWorkloadSessionWithBodyWithResponse performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request,
-	// with any type of body and a specified content type.
+	// RenewWorkloadSessionWithBodyWithResponse Renew a workload session
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 	RenewWorkloadSessionWithBodyWithResponse(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewWorkloadSessionResponse, error)
 
-	// RenewWorkloadSessionWithResponse performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request.
+	// RenewWorkloadSessionWithResponse Renew a workload session
+	//
+	// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 	RenewWorkloadSessionWithResponse(ctx context.Context, sessionId string, body RenewWorkloadSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewWorkloadSessionResponse, error)
 }
 
@@ -7621,6 +9581,7 @@ type IssueControlBrowserHandoffResponse struct {
 	HTTPResponse *http.Response
 	// JSON201 the response for an HTTP 201 `application/json` response
 	JSON201 *struct {
+		// Url The endpoint or browser navigation URL returned by this operation.
 		Url string `json:"url"`
 	}
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
@@ -7629,6 +9590,7 @@ type IssueControlBrowserHandoffResponse struct {
 
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r IssueControlBrowserHandoffResponse) GetJSON201() *struct {
+	// Url The endpoint or browser navigation URL returned by this operation.
 	Url string `json:"url"`
 } {
 	return r.JSON201
@@ -8268,7 +10230,7 @@ type GetIdentityContextResponse struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *IdentityContext
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *BearerProblem
+	ApplicationproblemJSONDefault *Problem
 	// HeadersDefault the parsed response headers for an HTTP default response
 	HeadersDefault *GetIdentityContextResponseDefaultHeaders
 }
@@ -8279,7 +10241,7 @@ func (r GetIdentityContextResponse) GetJSON200() *IdentityContext {
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetIdentityContextResponse) GetApplicationproblemJSONDefault() *BearerProblem {
+func (r GetIdentityContextResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
 }
 
@@ -10635,10 +12597,13 @@ func (r RenewWorkloadSessionResponse) ContentType() string {
 	return ""
 }
 
-// IssueControlBrowserHandoffWithBodyWithResponse performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request,
-// with any type of body and a specified content type.
+// IssueControlBrowserHandoffWithBodyWithResponse Open a service in a signed-in browser
 //
-// Returns a wrapper object for the known response body format(s).
+// Use your control session and refresh token to create a browser handoff URL for the selected service.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 func (c *ClientWithResponses) IssueControlBrowserHandoffWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IssueControlBrowserHandoffResponse, error) {
 	rsp, err := c.IssueControlBrowserHandoffWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -10647,8 +12612,13 @@ func (c *ClientWithResponses) IssueControlBrowserHandoffWithBodyWithResponse(ctx
 	return ParseIssueControlBrowserHandoffResponse(rsp)
 }
 
-// IssueControlBrowserHandoffWithResponse performs a POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId) request.
+// IssueControlBrowserHandoffWithResponse Open a service in a signed-in browser
+//
+// Use your control session and refresh token to create a browser handoff URL for the selected service.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/browser-handoff (the `IssueControlBrowserHandoff` operationId).
 func (c *ClientWithResponses) IssueControlBrowserHandoffWithResponse(ctx context.Context, body IssueControlBrowserHandoffJSONRequestBody, reqEditors ...RequestEditorFn) (*IssueControlBrowserHandoffResponse, error) {
 	rsp, err := c.IssueControlBrowserHandoff(ctx, body, reqEditors...)
 	if err != nil {
@@ -10657,10 +12627,13 @@ func (c *ClientWithResponses) IssueControlBrowserHandoffWithResponse(ctx context
 	return ParseIssueControlBrowserHandoffResponse(rsp)
 }
 
-// RequestCompanyAdmissionWithBodyWithResponse performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request,
-// with any type of body and a specified content type.
+// RequestCompanyAdmissionWithBodyWithResponse Request to join a company team
 //
-// Returns a wrapper object for the known response body format(s).
+// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 func (c *ClientWithResponses) RequestCompanyAdmissionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RequestCompanyAdmissionResponse, error) {
 	rsp, err := c.RequestCompanyAdmissionWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -10669,8 +12642,13 @@ func (c *ClientWithResponses) RequestCompanyAdmissionWithBodyWithResponse(ctx co
 	return ParseRequestCompanyAdmissionResponse(rsp)
 }
 
-// RequestCompanyAdmissionWithResponse performs a POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId) request.
+// RequestCompanyAdmissionWithResponse Request to join a company team
+//
+// Submit a join request for the selected team and company connection. Use your control session and choose the member slug you want to use.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-admissions (the `RequestCompanyAdmission` operationId).
 func (c *ClientWithResponses) RequestCompanyAdmissionWithResponse(ctx context.Context, body RequestCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*RequestCompanyAdmissionResponse, error) {
 	rsp, err := c.RequestCompanyAdmission(ctx, body, reqEditors...)
 	if err != nil {
@@ -10679,10 +12657,13 @@ func (c *ClientWithResponses) RequestCompanyAdmissionWithResponse(ctx context.Co
 	return ParseRequestCompanyAdmissionResponse(rsp)
 }
 
-// CreateCompanyLoginIntentWithBodyWithResponse performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request,
-// with any type of body and a specified content type.
+// CreateCompanyLoginIntentWithBodyWithResponse Start company sign-in
 //
-// Returns a wrapper object for the known response body format(s).
+// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 func (c *ClientWithResponses) CreateCompanyLoginIntentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateCompanyLoginIntentResponse, error) {
 	rsp, err := c.CreateCompanyLoginIntentWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -10691,8 +12672,13 @@ func (c *ClientWithResponses) CreateCompanyLoginIntentWithBodyWithResponse(ctx c
 	return ParseCreateCompanyLoginIntentResponse(rsp)
 }
 
-// CreateCompanyLoginIntentWithResponse performs a POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId) request.
+// CreateCompanyLoginIntentWithResponse Start company sign-in
+//
+// Create a sign-in intent for the selected team. The response identifies the company sign-in flow to continue.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-intents (the `CreateCompanyLoginIntent` operationId).
 func (c *ClientWithResponses) CreateCompanyLoginIntentWithResponse(ctx context.Context, body CreateCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateCompanyLoginIntentResponse, error) {
 	rsp, err := c.CreateCompanyLoginIntent(ctx, body, reqEditors...)
 	if err != nil {
@@ -10701,10 +12687,13 @@ func (c *ClientWithResponses) CreateCompanyLoginIntentWithResponse(ctx context.C
 	return ParseCreateCompanyLoginIntentResponse(rsp)
 }
 
-// ResolveCompanyLoginIntentWithBodyWithResponse performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request,
-// with any type of body and a specified content type.
+// ResolveCompanyLoginIntentWithBodyWithResponse Resolve company sign-in
 //
-// Returns a wrapper object for the known response body format(s).
+// Send the intent credential in the request body to read the sign-in intent identified in the path.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 func (c *ClientWithResponses) ResolveCompanyLoginIntentWithBodyWithResponse(ctx context.Context, intentId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveCompanyLoginIntentResponse, error) {
 	rsp, err := c.ResolveCompanyLoginIntentWithBody(ctx, intentId, contentType, body, reqEditors...)
 	if err != nil {
@@ -10713,8 +12702,13 @@ func (c *ClientWithResponses) ResolveCompanyLoginIntentWithBodyWithResponse(ctx 
 	return ParseResolveCompanyLoginIntentResponse(rsp)
 }
 
-// ResolveCompanyLoginIntentWithResponse performs a POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId) request.
+// ResolveCompanyLoginIntentWithResponse Resolve company sign-in
+//
+// Send the intent credential in the request body to read the sign-in intent identified in the path.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/auth/company-intents/{intent_id}/resolve (the `ResolveCompanyLoginIntent` operationId).
 func (c *ClientWithResponses) ResolveCompanyLoginIntentWithResponse(ctx context.Context, intentId string, body ResolveCompanyLoginIntentJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveCompanyLoginIntentResponse, error) {
 	rsp, err := c.ResolveCompanyLoginIntent(ctx, intentId, body, reqEditors...)
 	if err != nil {
@@ -10723,7 +12717,11 @@ func (c *ClientWithResponses) ResolveCompanyLoginIntentWithResponse(ctx context.
 	return ParseResolveCompanyLoginIntentResponse(rsp)
 }
 
-// StartDeviceLoginWithBodyWithResponse Start a control-owned device login
+// StartDeviceLoginWithBodyWithResponse Start device sign-in
+//
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10736,7 +12734,11 @@ func (c *ClientWithResponses) StartDeviceLoginWithBodyWithResponse(ctx context.C
 	return ParseStartDeviceLoginResponse(rsp)
 }
 
-// StartDeviceLoginWithResponse Start a control-owned device login
+// StartDeviceLoginWithResponse Start device sign-in
+//
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10749,7 +12751,9 @@ func (c *ClientWithResponses) StartDeviceLoginWithResponse(ctx context.Context, 
 	return ParseStartDeviceLoginResponse(rsp)
 }
 
-// BeginDeviceBrowserWithResponse Begin browser authentication for a control-issued device code
+// BeginDeviceBrowserWithResponse Open device sign-in in a browser
+//
+// Use the device code to begin browser authentication. Redirects to the configured identity provider.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10762,7 +12766,9 @@ func (c *ClientWithResponses) BeginDeviceBrowserWithResponse(ctx context.Context
 	return ParseBeginDeviceBrowserResponse(rsp)
 }
 
-// ApproveDeviceBrowserWithBodyWithResponse Confirm the displayed device code after browser OIDC authentication
+// ApproveDeviceBrowserWithBodyWithResponse Approve device sign-in
+//
+// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10775,7 +12781,9 @@ func (c *ClientWithResponses) ApproveDeviceBrowserWithBodyWithResponse(ctx conte
 	return ParseApproveDeviceBrowserResponse(rsp)
 }
 
-// ApproveDeviceBrowserWithFormdataBodyWithResponse Confirm the displayed device code after browser OIDC authentication
+// ApproveDeviceBrowserWithFormdataBodyWithResponse Approve device sign-in
+//
+// After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
 //
 // Takes a body of the `application/x-www-form-urlencoded` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10788,7 +12796,9 @@ func (c *ClientWithResponses) ApproveDeviceBrowserWithFormdataBodyWithResponse(c
 	return ParseApproveDeviceBrowserResponse(rsp)
 }
 
-// CompleteDeviceBrowserWithResponse Redeem one state-bound authorization code and show explicit device confirmation
+// CompleteDeviceBrowserWithResponse Complete the sign-in callback
+//
+// Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10801,7 +12811,9 @@ func (c *ClientWithResponses) CompleteDeviceBrowserWithResponse(ctx context.Cont
 	return ParseCompleteDeviceBrowserResponse(rsp)
 }
 
-// CancelDeviceLoginWithBodyWithResponse Cancel an attempt and revoke any session it issued
+// CancelDeviceLoginWithBodyWithResponse Cancel device sign-in
+//
+// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10814,7 +12826,9 @@ func (c *ClientWithResponses) CancelDeviceLoginWithBodyWithResponse(ctx context.
 	return ParseCancelDeviceLoginResponse(rsp)
 }
 
-// CancelDeviceLoginWithResponse Cancel an attempt and revoke any session it issued
+// CancelDeviceLoginWithResponse Cancel device sign-in
+//
+// Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10827,7 +12841,11 @@ func (c *ClientWithResponses) CancelDeviceLoginWithResponse(ctx context.Context,
 	return ParseCancelDeviceLoginResponse(rsp)
 }
 
-// PollDeviceLoginWithBodyWithResponse Read a device login result; safe to retry until expiration
+// PollDeviceLoginWithBodyWithResponse Check device sign-in
+//
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10840,7 +12858,11 @@ func (c *ClientWithResponses) PollDeviceLoginWithBodyWithResponse(ctx context.Co
 	return ParsePollDeviceLoginResponse(rsp)
 }
 
-// PollDeviceLoginWithResponse Read a device login result; safe to retry until expiration
+// PollDeviceLoginWithResponse Check device sign-in
+//
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10853,7 +12875,9 @@ func (c *ClientWithResponses) PollDeviceLoginWithResponse(ctx context.Context, b
 	return ParsePollDeviceLoginResponse(rsp)
 }
 
-// LogoutControlSessionWithResponse Revoke the authenticated control session
+// LogoutControlSessionWithResponse Sign out
+//
+// Revoke the control session used to authenticate this request.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10866,7 +12890,9 @@ func (c *ClientWithResponses) LogoutControlSessionWithResponse(ctx context.Conte
 	return ParseLogoutControlSessionResponse(rsp)
 }
 
-// RefreshControlSessionWithBodyWithResponse Rotate a control session's access and refresh tokens
+// RefreshControlSessionWithBodyWithResponse Refresh a control session
+//
+// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10879,7 +12905,9 @@ func (c *ClientWithResponses) RefreshControlSessionWithBodyWithResponse(ctx cont
 	return ParseRefreshControlSessionResponse(rsp)
 }
 
-// RefreshControlSessionWithResponse Rotate a control session's access and refresh tokens
+// RefreshControlSessionWithResponse Refresh a control session
+//
+// Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10892,7 +12920,9 @@ func (c *ClientWithResponses) RefreshControlSessionWithResponse(ctx context.Cont
 	return ParseRefreshControlSessionResponse(rsp)
 }
 
-// RecoverCompanyOwnerWithBodyWithResponse Explicit audited recovery grants a personal-account exception to a nonremoved owner
+// RecoverCompanyOwnerWithBodyWithResponse Recover a company owner's access
+//
+// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10905,7 +12935,9 @@ func (c *ClientWithResponses) RecoverCompanyOwnerWithBodyWithResponse(ctx contex
 	return ParseRecoverCompanyOwnerResponse(rsp)
 }
 
-// RecoverCompanyOwnerWithResponse Explicit audited recovery grants a personal-account exception to a nonremoved owner
+// RecoverCompanyOwnerWithResponse Recover a company owner's access
+//
+// Grant a personal-account exception to an owner whose membership has not been removed. This explicit recovery action is recorded in the audit history.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10918,7 +12950,17 @@ func (c *ClientWithResponses) RecoverCompanyOwnerWithResponse(ctx context.Contex
 	return ParseRecoverCompanyOwnerResponse(rsp)
 }
 
-// TransferDomainWithBodyWithResponse Offer, accept, or complete a verified custom domain transfer
+// TransferDomainWithBodyWithResponse Transfer a custom domain
+//
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10931,7 +12973,17 @@ func (c *ClientWithResponses) TransferDomainWithBodyWithResponse(ctx context.Con
 	return ParseTransferDomainResponse(rsp)
 }
 
-// TransferDomainWithResponse Offer, accept, or complete a verified custom domain transfer
+// TransferDomainWithResponse Transfer a custom domain
+//
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10944,7 +12996,9 @@ func (c *ClientWithResponses) TransferDomainWithResponse(ctx context.Context, bo
 	return ParseTransferDomainResponse(rsp)
 }
 
-// GetIdentityContextWithResponse Read the authenticated identity and memberships
+// GetIdentityContextWithResponse Get your identity
+//
+// Return the signed-in identity and its current team memberships.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -10957,7 +13011,9 @@ func (c *ClientWithResponses) GetIdentityContextWithResponse(ctx context.Context
 	return ParseGetIdentityContextResponse(rsp)
 }
 
-// AcceptInvitationWithBodyWithResponse Accept an invitation with its secret
+// AcceptInvitationWithBodyWithResponse Accept a team invitation
+//
+// Send the invitation secret to join the team as the signed-in identity.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10970,7 +13026,9 @@ func (c *ClientWithResponses) AcceptInvitationWithBodyWithResponse(ctx context.C
 	return ParseAcceptInvitationResponse(rsp)
 }
 
-// AcceptInvitationWithResponse Accept an invitation with its secret
+// AcceptInvitationWithResponse Accept a team invitation
+//
+// Send the invitation secret to join the team as the signed-in identity.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10983,10 +13041,15 @@ func (c *ClientWithResponses) AcceptInvitationWithResponse(ctx context.Context, 
 	return ParseAcceptInvitationResponse(rsp)
 }
 
-// RedeemPublisherEnrollmentWithBodyWithResponse performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request,
-// with any type of body and a specified content type.
+// RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 //
-// Returns a wrapper object for the known response body format(s).
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 func (c *ClientWithResponses) RedeemPublisherEnrollmentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemPublisherEnrollmentResponse, error) {
 	rsp, err := c.RedeemPublisherEnrollmentWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -10995,8 +13058,15 @@ func (c *ClientWithResponses) RedeemPublisherEnrollmentWithBodyWithResponse(ctx 
 	return ParseRedeemPublisherEnrollmentResponse(rsp)
 }
 
-// RedeemPublisherEnrollmentWithResponse performs a POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId) request.
+// RedeemPublisherEnrollmentWithResponse Enroll a publisher
+//
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-enrollments/redeem (the `RedeemPublisherEnrollment` operationId).
 func (c *ClientWithResponses) RedeemPublisherEnrollmentWithResponse(ctx context.Context, body RedeemPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemPublisherEnrollmentResponse, error) {
 	rsp, err := c.RedeemPublisherEnrollment(ctx, body, reqEditors...)
 	if err != nil {
@@ -11005,10 +13075,13 @@ func (c *ClientWithResponses) RedeemPublisherEnrollmentWithResponse(ctx context.
 	return ParseRedeemPublisherEnrollmentResponse(rsp)
 }
 
-// RotatePublisherKeyWithBodyWithResponse performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request,
-// with any type of body and a specified content type.
+// RotatePublisherKeyWithBodyWithResponse Rotate a publisher signing key
 //
-// Returns a wrapper object for the known response body format(s).
+// Replace a publisher's signing key using an authorized control session and the key material in the request.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 func (c *ClientWithResponses) RotatePublisherKeyWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotatePublisherKeyResponse, error) {
 	rsp, err := c.RotatePublisherKeyWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -11017,8 +13090,13 @@ func (c *ClientWithResponses) RotatePublisherKeyWithBodyWithResponse(ctx context
 	return ParseRotatePublisherKeyResponse(rsp)
 }
 
-// RotatePublisherKeyWithResponse performs a POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId) request.
+// RotatePublisherKeyWithResponse Rotate a publisher signing key
+//
+// Replace a publisher's signing key using an authorized control session and the key material in the request.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-keys/rotate (the `RotatePublisherKey` operationId).
 func (c *ClientWithResponses) RotatePublisherKeyWithResponse(ctx context.Context, body RotatePublisherKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*RotatePublisherKeyResponse, error) {
 	rsp, err := c.RotatePublisherKey(ctx, body, reqEditors...)
 	if err != nil {
@@ -11027,10 +13105,30 @@ func (c *ClientWithResponses) RotatePublisherKeyWithResponse(ctx context.Context
 	return ParseRotatePublisherKeyResponse(rsp)
 }
 
-// ExchangePublisherAssertionWithBodyWithResponse performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request,
-// with any type of body and a specified content type.
+// ExchangePublisherAssertionWithBodyWithResponse Get a publisher token
 //
-// Returns a wrapper object for the known response body format(s).
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 func (c *ClientWithResponses) ExchangePublisherAssertionWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExchangePublisherAssertionResponse, error) {
 	rsp, err := c.ExchangePublisherAssertionWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -11039,8 +13137,30 @@ func (c *ClientWithResponses) ExchangePublisherAssertionWithBodyWithResponse(ctx
 	return ParseExchangePublisherAssertionResponse(rsp)
 }
 
-// ExchangePublisherAssertionWithResponse performs a POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId) request.
+// ExchangePublisherAssertionWithResponse Get a publisher token
+//
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-token (the `ExchangePublisherAssertion` operationId).
 func (c *ClientWithResponses) ExchangePublisherAssertionWithResponse(ctx context.Context, body ExchangePublisherAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*ExchangePublisherAssertionResponse, error) {
 	rsp, err := c.ExchangePublisherAssertion(ctx, body, reqEditors...)
 	if err != nil {
@@ -11049,9 +13169,11 @@ func (c *ClientWithResponses) ExchangePublisherAssertionWithResponse(ctx context
 	return ParseExchangePublisherAssertionResponse(rsp)
 }
 
-// ProvisionCompanyEligibilityWithBodyWithResponse Apply one revision-fenced eligibility delta without granting roles
+// ProvisionCompanyEligibilityWithBodyWithResponse Update company eligibility
 //
-// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+//
+// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11064,9 +13186,11 @@ func (c *ClientWithResponses) ProvisionCompanyEligibilityWithBodyWithResponse(ct
 	return ParseProvisionCompanyEligibilityResponse(rsp)
 }
 
-// ProvisionCompanyEligibilityWithResponse Apply one revision-fenced eligibility delta without granting roles
+// ProvisionCompanyEligibilityWithResponse Update company eligibility
 //
-// Requires both website authentication and the exact connection provisioning credential. Missing entries never remove members. A revision retry must have identical content.
+// Apply the supplied eligibility changes. Entries omitted from this request keep their current state, and eligibility alone does not assign team roles.
+//
+// Send both the website credential and this connection's provisioning token. Retrying the same revision requires identical content.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11079,7 +13203,9 @@ func (c *ClientWithResponses) ProvisionCompanyEligibilityWithResponse(ctx contex
 	return ParseProvisionCompanyEligibilityResponse(rsp)
 }
 
-// ResolveServiceIdentityWithBodyWithResponse Read current memberships for the signed-in website identity
+// ResolveServiceIdentityWithBodyWithResponse Get a website user's identity
+//
+// Return current identity and membership details for the website user identified by the signed identity proof.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11092,7 +13218,9 @@ func (c *ClientWithResponses) ResolveServiceIdentityWithBodyWithResponse(ctx con
 	return ParseResolveServiceIdentityResponse(rsp)
 }
 
-// ResolveServiceIdentityWithResponse Read current memberships for the signed-in website identity
+// ResolveServiceIdentityWithResponse Get a website user's identity
+//
+// Return current identity and membership details for the website user identified by the signed identity proof.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11105,7 +13233,9 @@ func (c *ClientWithResponses) ResolveServiceIdentityWithResponse(ctx context.Con
 	return ParseResolveServiceIdentityResponse(rsp)
 }
 
-// AcceptServiceInvitationWithBodyWithResponse Accept an invitation for the signed-in website identity
+// AcceptServiceInvitationWithBodyWithResponse Accept a team invitation for a website user
+//
+// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11118,7 +13248,9 @@ func (c *ClientWithResponses) AcceptServiceInvitationWithBodyWithResponse(ctx co
 	return ParseAcceptServiceInvitationResponse(rsp)
 }
 
-// AcceptServiceInvitationWithResponse Accept an invitation for the signed-in website identity
+// AcceptServiceInvitationWithResponse Accept a team invitation for a website user
+//
+// Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11131,7 +13263,9 @@ func (c *ClientWithResponses) AcceptServiceInvitationWithResponse(ctx context.Co
 	return ParseAcceptServiceInvitationResponse(rsp)
 }
 
-// PreviewServiceInvitationWithBodyWithResponse Preview an invitation for the signed-in website identity
+// PreviewServiceInvitationWithBodyWithResponse Preview a team invitation for a website user
+//
+// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11144,7 +13278,9 @@ func (c *ClientWithResponses) PreviewServiceInvitationWithBodyWithResponse(ctx c
 	return ParsePreviewServiceInvitationResponse(rsp)
 }
 
-// PreviewServiceInvitationWithResponse Preview an invitation for the signed-in website identity
+// PreviewServiceInvitationWithResponse Preview a team invitation for a website user
+//
+// Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11157,10 +13293,13 @@ func (c *ClientWithResponses) PreviewServiceInvitationWithResponse(ctx context.C
 	return ParsePreviewServiceInvitationResponse(rsp)
 }
 
-// AcceptWebsiteServiceInvitationWithBodyWithResponse performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request,
-// with any type of body and a specified content type.
+// AcceptWebsiteServiceInvitationWithBodyWithResponse Accept a service invitation
 //
-// Returns a wrapper object for the known response body format(s).
+// Exchange an invitation secret for a service access grant for the signed-in website user.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 func (c *ClientWithResponses) AcceptWebsiteServiceInvitationWithBodyWithResponse(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcceptWebsiteServiceInvitationResponse, error) {
 	rsp, err := c.AcceptWebsiteServiceInvitationWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11169,8 +13308,13 @@ func (c *ClientWithResponses) AcceptWebsiteServiceInvitationWithBodyWithResponse
 	return ParseAcceptWebsiteServiceInvitationResponse(rsp)
 }
 
-// AcceptWebsiteServiceInvitationWithResponse performs a POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId) request.
+// AcceptWebsiteServiceInvitationWithResponse Accept a service invitation
+//
+// Exchange an invitation secret for a service access grant for the signed-in website user.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/service-invitations/accept (the `AcceptWebsiteServiceInvitation` operationId).
 func (c *ClientWithResponses) AcceptWebsiteServiceInvitationWithResponse(ctx context.Context, params *AcceptWebsiteServiceInvitationParams, body AcceptWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcceptWebsiteServiceInvitationResponse, error) {
 	rsp, err := c.AcceptWebsiteServiceInvitation(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -11179,10 +13323,13 @@ func (c *ClientWithResponses) AcceptWebsiteServiceInvitationWithResponse(ctx con
 	return ParseAcceptWebsiteServiceInvitationResponse(rsp)
 }
 
-// PreviewWebsiteServiceInvitationWithBodyWithResponse performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request,
-// with any type of body and a specified content type.
+// PreviewWebsiteServiceInvitationWithBodyWithResponse Preview a service invitation
 //
-// Returns a wrapper object for the known response body format(s).
+// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 func (c *ClientWithResponses) PreviewWebsiteServiceInvitationWithBodyWithResponse(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewWebsiteServiceInvitationResponse, error) {
 	rsp, err := c.PreviewWebsiteServiceInvitationWithBody(ctx, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11191,8 +13338,13 @@ func (c *ClientWithResponses) PreviewWebsiteServiceInvitationWithBodyWithRespons
 	return ParsePreviewWebsiteServiceInvitationResponse(rsp)
 }
 
-// PreviewWebsiteServiceInvitationWithResponse performs a POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId) request.
+// PreviewWebsiteServiceInvitationWithResponse Preview a service invitation
+//
+// Send the invitation secret to see which service it grants access to before accepting it. The signed actor assertion identifies the website user.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/service-invitations/preview (the `PreviewWebsiteServiceInvitation` operationId).
 func (c *ClientWithResponses) PreviewWebsiteServiceInvitationWithResponse(ctx context.Context, params *PreviewWebsiteServiceInvitationParams, body PreviewWebsiteServiceInvitationJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewWebsiteServiceInvitationResponse, error) {
 	rsp, err := c.PreviewWebsiteServiceInvitation(ctx, params, body, reqEditors...)
 	if err != nil {
@@ -11201,9 +13353,13 @@ func (c *ClientWithResponses) PreviewWebsiteServiceInvitationWithResponse(ctx co
 	return ParsePreviewWebsiteServiceInvitationResponse(rsp)
 }
 
-// GetWebsiteServiceWithResponse performs a GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId) request.
+// GetWebsiteServiceWithResponse Get a service
+//
+// Return a saved service on behalf of the website user. Send a website credential and a signed actor assertion; the user must currently have permission to manage the service.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/services/{service_id} (the `GetWebsiteService` operationId).
 func (c *ClientWithResponses) GetWebsiteServiceWithResponse(ctx context.Context, serviceId ServiceID, params *GetWebsiteServiceParams, reqEditors ...RequestEditorFn) (*GetWebsiteServiceResponse, error) {
 	rsp, err := c.GetWebsiteService(ctx, serviceId, params, reqEditors...)
 	if err != nil {
@@ -11212,11 +13368,15 @@ func (c *ClientWithResponses) GetWebsiteServiceWithResponse(ctx context.Context,
 	return ParseGetWebsiteServiceResponse(rsp)
 }
 
-// ListWebsiteServiceGrantsWithResponse performs a GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId) request.
+// ListWebsiteServiceGrantsWithResponse List service access grants
 //
-// Up to 100 records ordered by ID, including expired and revoked history. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization. Inventory is not proof of visitor access.
+// Return up to 100 grants, ordered by ID, including expired and revoked grants. Pass `next_cursor` as `cursor` to continue.
+//
+// Sign each request's full path and query with a fresh actor assertion. The user's management and company access are checked on every page. A listed grant does not by itself prove current visitor access.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/services/{service_id}/grants (the `ListWebsiteServiceGrants` operationId).
 func (c *ClientWithResponses) ListWebsiteServiceGrantsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceGrantsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceGrantsResponse, error) {
 	rsp, err := c.ListWebsiteServiceGrants(ctx, serviceId, params, reqEditors...)
 	if err != nil {
@@ -11225,9 +13385,13 @@ func (c *ClientWithResponses) ListWebsiteServiceGrantsWithResponse(ctx context.C
 	return ParseListWebsiteServiceGrantsResponse(rsp)
 }
 
-// RevokeWebsiteServiceGrantWithResponse performs a DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId) request.
+// RevokeWebsiteServiceGrantWithResponse Revoke a service access grant
+//
+// Remove a visitor's grant for this service on behalf of the website user. The user must currently have permission to manage the service.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/grants/{grant_id} (the `RevokeWebsiteServiceGrant` operationId).
 func (c *ClientWithResponses) RevokeWebsiteServiceGrantWithResponse(ctx context.Context, serviceId ServiceID, grantId externalRef0.ServiceGrantID, params *RevokeWebsiteServiceGrantParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceGrantResponse, error) {
 	rsp, err := c.RevokeWebsiteServiceGrant(ctx, serviceId, grantId, params, reqEditors...)
 	if err != nil {
@@ -11236,9 +13400,13 @@ func (c *ClientWithResponses) RevokeWebsiteServiceGrantWithResponse(ctx context.
 	return ParseRevokeWebsiteServiceGrantResponse(rsp)
 }
 
-// ListWebsiteServiceHTTPGrantsWithResponse performs a GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId) request.
+// ListWebsiteServiceHTTPGrantsWithResponse List HTTP access grants
+//
+// Return the service's HTTP access grants on behalf of a website user who can manage it.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/services/{service_id}/http-grants (the `ListWebsiteServiceHTTPGrants` operationId).
 func (c *ClientWithResponses) ListWebsiteServiceHTTPGrantsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceHTTPGrantsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceHTTPGrantsResponse, error) {
 	rsp, err := c.ListWebsiteServiceHTTPGrants(ctx, serviceId, params, reqEditors...)
 	if err != nil {
@@ -11247,12 +13415,15 @@ func (c *ClientWithResponses) ListWebsiteServiceHTTPGrantsWithResponse(ctx conte
 	return ParseListWebsiteServiceHTTPGrantsResponse(rsp)
 }
 
-// CreateWebsiteServiceVisitorCredentialWithBodyWithResponse performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request,
-// with any type of body and a specified content type.
+// CreateWebsiteServiceVisitorCredentialWithBodyWithResponse Create an HTTP visitor credential
 //
-// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+// Issue a visitor credential for a website user who can both manage and visit this service.
 //
-// Returns a wrapper object for the known response body format(s).
+// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 func (c *ClientWithResponses) CreateWebsiteServiceVisitorCredentialWithBodyWithResponse(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateWebsiteServiceVisitorCredentialResponse, error) {
 	rsp, err := c.CreateWebsiteServiceVisitorCredentialWithBody(ctx, serviceId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11261,10 +13432,15 @@ func (c *ClientWithResponses) CreateWebsiteServiceVisitorCredentialWithBodyWithR
 	return ParseCreateWebsiteServiceVisitorCredentialResponse(rsp)
 }
 
-// CreateWebsiteServiceVisitorCredentialWithResponse performs a POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId) request.
+// CreateWebsiteServiceVisitorCredentialWithResponse Create an HTTP visitor credential
+//
+// Issue a visitor credential for a website user who can both manage and visit this service.
+//
+// Credentials tied to a company session still require a control session. This endpoint does not create that session or skip its access checks.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Requires current management and visit access. Company-session-bound credential issuance still requires a control session; this bridge never creates a session or relaxes credential rechecks.
+// Corresponds with POST /v1/service/services/{service_id}/http-grants (the `CreateWebsiteServiceVisitorCredential` operationId).
 func (c *ClientWithResponses) CreateWebsiteServiceVisitorCredentialWithResponse(ctx context.Context, serviceId ServiceID, params *CreateWebsiteServiceVisitorCredentialParams, body CreateWebsiteServiceVisitorCredentialJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateWebsiteServiceVisitorCredentialResponse, error) {
 	rsp, err := c.CreateWebsiteServiceVisitorCredential(ctx, serviceId, params, body, reqEditors...)
 	if err != nil {
@@ -11273,9 +13449,13 @@ func (c *ClientWithResponses) CreateWebsiteServiceVisitorCredentialWithResponse(
 	return ParseCreateWebsiteServiceVisitorCredentialResponse(rsp)
 }
 
-// RevokeWebsiteServiceHTTPGrantWithResponse performs a DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId) request.
+// RevokeWebsiteServiceHTTPGrantWithResponse Revoke an HTTP access grant
+//
+// Revoke the selected HTTP grant on behalf of a website user who can manage the service.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/http-grants/{grant_id} (the `RevokeWebsiteServiceHTTPGrant` operationId).
 func (c *ClientWithResponses) RevokeWebsiteServiceHTTPGrantWithResponse(ctx context.Context, serviceId ServiceID, grantId string, params *RevokeWebsiteServiceHTTPGrantParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceHTTPGrantResponse, error) {
 	rsp, err := c.RevokeWebsiteServiceHTTPGrant(ctx, serviceId, grantId, params, reqEditors...)
 	if err != nil {
@@ -11284,11 +13464,15 @@ func (c *ClientWithResponses) RevokeWebsiteServiceHTTPGrantWithResponse(ctx cont
 	return ParseRevokeWebsiteServiceHTTPGrantResponse(rsp)
 }
 
-// ListWebsiteServiceInvitationsWithResponse performs a GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId) request.
+// ListWebsiteServiceInvitationsWithResponse List service invitations
 //
-// Up to 100 records ordered by ID, including accepted, expired and revoked history, without secrets. Follow next_cursor until absent. Each page requires a fresh assertion bound to the exact query and current manager/source authorization.
+// Return up to 100 invitations, ordered by ID, including accepted, expired, and revoked invitations. Invitation secrets are excluded. Pass `next_cursor` as `cursor` to continue.
+//
+// Each page needs a fresh actor assertion for the full path and query. The user's management and company access are checked again.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/services/{service_id}/invitations (the `ListWebsiteServiceInvitations` operationId).
 func (c *ClientWithResponses) ListWebsiteServiceInvitationsWithResponse(ctx context.Context, serviceId ServiceID, params *ListWebsiteServiceInvitationsParams, reqEditors ...RequestEditorFn) (*ListWebsiteServiceInvitationsResponse, error) {
 	rsp, err := c.ListWebsiteServiceInvitations(ctx, serviceId, params, reqEditors...)
 	if err != nil {
@@ -11297,12 +13481,17 @@ func (c *ClientWithResponses) ListWebsiteServiceInvitationsWithResponse(ctx cont
 	return ParseListWebsiteServiceInvitationsResponse(rsp)
 }
 
-// InviteWebsiteServiceVisitorWithBodyWithResponse performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// InviteWebsiteServiceVisitorWithBodyWithResponse Invite a service visitor
 //
-// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+// Create an invitation on behalf of the website user. The invitation secret is returned once.
 //
-// Returns a wrapper object for the known response body format(s).
+// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+//
+// Changing the service, email, or expiry while reusing the same key returns a conflict.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 func (c *ClientWithResponses) InviteWebsiteServiceVisitorWithBodyWithResponse(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InviteWebsiteServiceVisitorResponse, error) {
 	rsp, err := c.InviteWebsiteServiceVisitorWithBody(ctx, serviceId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11311,10 +13500,17 @@ func (c *ClientWithResponses) InviteWebsiteServiceVisitorWithBodyWithResponse(ct
 	return ParseInviteWebsiteServiceVisitorResponse(rsp)
 }
 
-// InviteWebsiteServiceVisitorWithResponse performs a POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId) request.
+// InviteWebsiteServiceVisitorWithResponse Invite a service visitor
+//
+// Create an invitation on behalf of the website user. The invitation secret is returned once.
+//
+// For a retry, keep the same idempotency key and request body, and send a fresh actor assertion. Access is checked again. An exact retry returns `409 credential_delivery_unavailable` with the invitation ID in `details.resource_id`. If the first response was lost, revoke that invitation and create another with a new key and expiry.
+//
+// Changing the service, email, or expiry while reusing the same key returns a conflict.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Keep the same key and exact request when retrying with a fresh signed assertion. Current manager and company source checks run again. An exact retry returns HTTP 409 credential_delivery_unavailable with details.resource_id. If delivery was lost, explicitly revoke that ID and create with a new key and deadline. A changed service, email or deadline with the same actor/key returns conflict. No secret is retained for recovery.
+// Corresponds with POST /v1/service/services/{service_id}/invitations (the `InviteWebsiteServiceVisitor` operationId).
 func (c *ClientWithResponses) InviteWebsiteServiceVisitorWithResponse(ctx context.Context, serviceId ServiceID, params *InviteWebsiteServiceVisitorParams, body InviteWebsiteServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*InviteWebsiteServiceVisitorResponse, error) {
 	rsp, err := c.InviteWebsiteServiceVisitor(ctx, serviceId, params, body, reqEditors...)
 	if err != nil {
@@ -11323,9 +13519,13 @@ func (c *ClientWithResponses) InviteWebsiteServiceVisitorWithResponse(ctx contex
 	return ParseInviteWebsiteServiceVisitorResponse(rsp)
 }
 
-// RevokeWebsiteServiceInvitationWithResponse performs a DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId) request.
+// RevokeWebsiteServiceInvitationWithResponse Revoke a service invitation
+//
+// Cancel a service invitation on behalf of a website user who can manage the service.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/service/services/{service_id}/invitations/{invitation_id} (the `RevokeWebsiteServiceInvitation` operationId).
 func (c *ClientWithResponses) RevokeWebsiteServiceInvitationWithResponse(ctx context.Context, serviceId ServiceID, invitationId externalRef0.ServiceInvitationID, params *RevokeWebsiteServiceInvitationParams, reqEditors ...RequestEditorFn) (*RevokeWebsiteServiceInvitationResponse, error) {
 	rsp, err := c.RevokeWebsiteServiceInvitation(ctx, serviceId, invitationId, params, reqEditors...)
 	if err != nil {
@@ -11334,11 +13534,15 @@ func (c *ClientWithResponses) RevokeWebsiteServiceInvitationWithResponse(ctx con
 	return ParseRevokeWebsiteServiceInvitationResponse(rsp)
 }
 
-// ListCompanyAdmissionsWithResponse performs a GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId) request.
+// ListCompanyAdmissionsWithResponse List company join requests
 //
-// Complete admission history, including decided requests and previous company sources. Pages are ordered by created_at then bytewise request_id. Bind the signed actor assertion to the complete path and cursor query on every page.
+// Return the complete join-request history, including decided requests and requests from earlier company connections. Results are ordered by creation time, then request ID.
+//
+// For each page, sign the full request path, including the cursor query.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/teams/{team_id}/company-admissions (the `ListCompanyAdmissions` operationId).
 func (c *ClientWithResponses) ListCompanyAdmissionsWithResponse(ctx context.Context, teamId string, params *ListCompanyAdmissionsParams, reqEditors ...RequestEditorFn) (*ListCompanyAdmissionsResponse, error) {
 	rsp, err := c.ListCompanyAdmissions(ctx, teamId, params, reqEditors...)
 	if err != nil {
@@ -11347,10 +13551,13 @@ func (c *ClientWithResponses) ListCompanyAdmissionsWithResponse(ctx context.Cont
 	return ParseListCompanyAdmissionsResponse(rsp)
 }
 
-// DecideCompanyAdmissionWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request,
-// with any type of body and a specified content type.
+// DecideCompanyAdmissionWithBodyWithResponse Approve or deny a company join request
 //
-// Returns a wrapper object for the known response body format(s).
+// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 func (c *ClientWithResponses) DecideCompanyAdmissionWithBodyWithResponse(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DecideCompanyAdmissionResponse, error) {
 	rsp, err := c.DecideCompanyAdmissionWithBody(ctx, teamId, requestId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11359,8 +13566,13 @@ func (c *ClientWithResponses) DecideCompanyAdmissionWithBodyWithResponse(ctx con
 	return ParseDecideCompanyAdmissionResponse(rsp)
 }
 
-// DecideCompanyAdmissionWithResponse performs a POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId) request.
+// DecideCompanyAdmissionWithResponse Approve or deny a company join request
+//
+// Record the team's decision for this request. Send the current company connection revision and a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/company-admissions/{request_id} (the `DecideCompanyAdmission` operationId).
 func (c *ClientWithResponses) DecideCompanyAdmissionWithResponse(ctx context.Context, teamId string, requestId string, params *DecideCompanyAdmissionParams, body DecideCompanyAdmissionJSONRequestBody, reqEditors ...RequestEditorFn) (*DecideCompanyAdmissionResponse, error) {
 	rsp, err := c.DecideCompanyAdmission(ctx, teamId, requestId, params, body, reqEditors...)
 	if err != nil {
@@ -11369,7 +13581,9 @@ func (c *ClientWithResponses) DecideCompanyAdmissionWithResponse(ctx context.Con
 	return ParseDecideCompanyAdmissionResponse(rsp)
 }
 
-// ReadCompanyConnectionsWithResponse Read active and pending connections with current owner proof
+// ReadCompanyConnectionsWithResponse List company identity connections
+//
+// Return the team's active and pending identity-provider connections. Send a website credential and a signed assertion proving the user's current team ownership.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11382,7 +13596,9 @@ func (c *ClientWithResponses) ReadCompanyConnectionsWithResponse(ctx context.Con
 	return ParseReadCompanyConnectionsResponse(rsp)
 }
 
-// BeginIdentityConnectionSetupWithBodyWithResponse Begin consent setup without changing current enforcement
+// BeginIdentityConnectionSetupWithBodyWithResponse Set up a company identity connection
+//
+// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11395,7 +13611,9 @@ func (c *ClientWithResponses) BeginIdentityConnectionSetupWithBodyWithResponse(c
 	return ParseBeginIdentityConnectionSetupResponse(rsp)
 }
 
-// BeginIdentityConnectionSetupWithResponse Begin consent setup without changing current enforcement
+// BeginIdentityConnectionSetupWithResponse Set up a company identity connection
+//
+// Create a pending connection and begin identity-provider consent. The team's current sign-in requirements remain in effect until activation.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11408,7 +13626,9 @@ func (c *ClientWithResponses) BeginIdentityConnectionSetupWithResponse(ctx conte
 	return ParseBeginIdentityConnectionSetupResponse(rsp)
 }
 
-// DisconnectIdentityConnectionWithBodyWithResponse Abort pending consent or retire an active connection
+// DisconnectIdentityConnectionWithBodyWithResponse Disconnect a company identity provider
+//
+// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11421,7 +13641,9 @@ func (c *ClientWithResponses) DisconnectIdentityConnectionWithBodyWithResponse(c
 	return ParseDisconnectIdentityConnectionResponse(rsp)
 }
 
-// DisconnectIdentityConnectionWithResponse Abort pending consent or retire an active connection
+// DisconnectIdentityConnectionWithResponse Disconnect a company identity provider
+//
+// Cancel pending setup or retire an active connection. Send its current revision as `expected_revision` and a signed team-owner assertion.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11434,10 +13656,13 @@ func (c *ClientWithResponses) DisconnectIdentityConnectionWithResponse(ctx conte
 	return ParseDisconnectIdentityConnectionResponse(rsp)
 }
 
-// ActivateIdentityConnectionWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request,
-// with any type of body and a specified content type.
+// ActivateIdentityConnectionWithBodyWithResponse Activate a company identity connection
 //
-// Returns a wrapper object for the known response body format(s).
+// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 func (c *ClientWithResponses) ActivateIdentityConnectionWithBodyWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ActivateIdentityConnectionResponse, error) {
 	rsp, err := c.ActivateIdentityConnectionWithBody(ctx, teamId, identityConnectionId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11446,8 +13671,13 @@ func (c *ClientWithResponses) ActivateIdentityConnectionWithBodyWithResponse(ctx
 	return ParseActivateIdentityConnectionResponse(rsp)
 }
 
-// ActivateIdentityConnectionWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId) request.
+// ActivateIdentityConnectionWithResponse Activate a company identity connection
+//
+// Complete setup using the setup token, provisioning token, and current connection revision. Return the activated connection and its provisioning credential.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate (the `ActivateIdentityConnection` operationId).
 func (c *ClientWithResponses) ActivateIdentityConnectionWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *ActivateIdentityConnectionParams, body ActivateIdentityConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ActivateIdentityConnectionResponse, error) {
 	rsp, err := c.ActivateIdentityConnection(ctx, teamId, identityConnectionId, params, body, reqEditors...)
 	if err != nil {
@@ -11456,10 +13686,13 @@ func (c *ClientWithResponses) ActivateIdentityConnectionWithResponse(ctx context
 	return ParseActivateIdentityConnectionResponse(rsp)
 }
 
-// RotateCompanyProvisioningTokenWithBodyWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request,
-// with any type of body and a specified content type.
+// RotateCompanyProvisioningTokenWithBodyWithResponse Rotate a company provisioning token
 //
-// Returns a wrapper object for the known response body format(s).
+// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 func (c *ClientWithResponses) RotateCompanyProvisioningTokenWithBodyWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RotateCompanyProvisioningTokenResponse, error) {
 	rsp, err := c.RotateCompanyProvisioningTokenWithBody(ctx, teamId, identityConnectionId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11468,8 +13701,13 @@ func (c *ClientWithResponses) RotateCompanyProvisioningTokenWithBodyWithResponse
 	return ParseRotateCompanyProvisioningTokenResponse(rsp)
 }
 
-// RotateCompanyProvisioningTokenWithResponse performs a POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId) request.
+// RotateCompanyProvisioningTokenWithResponse Rotate a company provisioning token
+//
+// Replace the connection's provisioning credential. Send its current revision and a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token (the `RotateCompanyProvisioningToken` operationId).
 func (c *ClientWithResponses) RotateCompanyProvisioningTokenWithResponse(ctx context.Context, teamId string, identityConnectionId string, params *RotateCompanyProvisioningTokenParams, body RotateCompanyProvisioningTokenJSONRequestBody, reqEditors ...RequestEditorFn) (*RotateCompanyProvisioningTokenResponse, error) {
 	rsp, err := c.RotateCompanyProvisioningToken(ctx, teamId, identityConnectionId, params, body, reqEditors...)
 	if err != nil {
@@ -11478,10 +13716,13 @@ func (c *ClientWithResponses) RotateCompanyProvisioningTokenWithResponse(ctx con
 	return ParseRotateCompanyProvisioningTokenResponse(rsp)
 }
 
-// SetCompanyInvitationExceptionWithBodyWithResponse performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request,
-// with any type of body and a specified content type.
+// SetCompanyInvitationExceptionWithBodyWithResponse Allow a personal account for an invitation
 //
-// Returns a wrapper object for the known response body format(s).
+// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 func (c *ClientWithResponses) SetCompanyInvitationExceptionWithBodyWithResponse(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCompanyInvitationExceptionResponse, error) {
 	rsp, err := c.SetCompanyInvitationExceptionWithBody(ctx, teamId, invitationId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11490,8 +13731,13 @@ func (c *ClientWithResponses) SetCompanyInvitationExceptionWithBodyWithResponse(
 	return ParseSetCompanyInvitationExceptionResponse(rsp)
 }
 
-// SetCompanyInvitationExceptionWithResponse performs a PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId) request.
+// SetCompanyInvitationExceptionWithResponse Allow a personal account for an invitation
+//
+// Set whether the invitation may be accepted with a personal account instead of company sign-in. Send a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision (the `SetCompanyInvitationException` operationId).
 func (c *ClientWithResponses) SetCompanyInvitationExceptionWithResponse(ctx context.Context, teamId string, invitationId string, params *SetCompanyInvitationExceptionParams, body SetCompanyInvitationExceptionJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCompanyInvitationExceptionResponse, error) {
 	rsp, err := c.SetCompanyInvitationException(ctx, teamId, invitationId, params, body, reqEditors...)
 	if err != nil {
@@ -11500,10 +13746,13 @@ func (c *ClientWithResponses) SetCompanyInvitationExceptionWithResponse(ctx cont
 	return ParseSetCompanyInvitationExceptionResponse(rsp)
 }
 
-// SetCompanyMembershipDecisionWithBodyWithResponse performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request,
-// with any type of body and a specified content type.
+// SetCompanyMembershipDecisionWithBodyWithResponse Set a member's company access
 //
-// Returns a wrapper object for the known response body format(s).
+// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 func (c *ClientWithResponses) SetCompanyMembershipDecisionWithBodyWithResponse(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCompanyMembershipDecisionResponse, error) {
 	rsp, err := c.SetCompanyMembershipDecisionWithBody(ctx, teamId, membershipId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -11512,8 +13761,13 @@ func (c *ClientWithResponses) SetCompanyMembershipDecisionWithBodyWithResponse(c
 	return ParseSetCompanyMembershipDecisionResponse(rsp)
 }
 
-// SetCompanyMembershipDecisionWithResponse performs a PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId) request.
+// SetCompanyMembershipDecisionWithResponse Set a member's company access
+//
+// Set whether the membership is suspended and whether it may use a personal account. Send a signed team-owner assertion.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision (the `SetCompanyMembershipDecision` operationId).
 func (c *ClientWithResponses) SetCompanyMembershipDecisionWithResponse(ctx context.Context, teamId string, membershipId string, params *SetCompanyMembershipDecisionParams, body SetCompanyMembershipDecisionJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCompanyMembershipDecisionResponse, error) {
 	rsp, err := c.SetCompanyMembershipDecision(ctx, teamId, membershipId, params, body, reqEditors...)
 	if err != nil {
@@ -11522,11 +13776,13 @@ func (c *ClientWithResponses) SetCompanyMembershipDecisionWithResponse(ctx conte
 	return ParseSetCompanyMembershipDecisionResponse(rsp)
 }
 
-// ListWebsiteServicesWithResponse performs a GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId) request.
+// ListWebsiteServicesWithResponse List a team's services
 //
-// Current owner/admin inventory for this exact team, with current company source checks. Cursor is included in the signed request target.
+// Return services the website user can manage as a team owner or administrator. Send a signed actor assertion for the full request path, including the cursor. Company access is checked on each request.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/service/teams/{team_id}/services (the `ListWebsiteServices` operationId).
 func (c *ClientWithResponses) ListWebsiteServicesWithResponse(ctx context.Context, teamId TeamID, params *ListWebsiteServicesParams, reqEditors ...RequestEditorFn) (*ListWebsiteServicesResponse, error) {
 	rsp, err := c.ListWebsiteServices(ctx, teamId, params, reqEditors...)
 	if err != nil {
@@ -11535,7 +13791,9 @@ func (c *ClientWithResponses) ListWebsiteServicesWithResponse(ctx context.Contex
 	return ParseListWebsiteServicesResponse(rsp)
 }
 
-// ListTeamsWithResponse List teams for the authenticated identity
+// ListTeamsWithResponse List your teams
+//
+// Return the teams available to the signed-in identity.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11548,7 +13806,9 @@ func (c *ClientWithResponses) ListTeamsWithResponse(ctx context.Context, reqEdit
 	return ParseListTeamsResponse(rsp)
 }
 
-// CreateTeamWithBodyWithResponse Create an organization team
+// CreateTeamWithBodyWithResponse Create a team
+//
+// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11561,7 +13821,9 @@ func (c *ClientWithResponses) CreateTeamWithBodyWithResponse(ctx context.Context
 	return ParseCreateTeamResponse(rsp)
 }
 
-// CreateTeamWithResponse Create an organization team
+// CreateTeamWithResponse Create a team
+//
+// Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11574,7 +13836,9 @@ func (c *ClientWithResponses) CreateTeamWithResponse(ctx context.Context, params
 	return ParseCreateTeamResponse(rsp)
 }
 
-// GetTeamWithResponse Read one team
+// GetTeamWithResponse Get a team
+//
+// Return the selected team's details using your current control session.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11587,7 +13851,9 @@ func (c *ClientWithResponses) GetTeamWithResponse(ctx context.Context, teamId Te
 	return ParseGetTeamResponse(rsp)
 }
 
-// ListTeamDomainsWithResponse List domains available to the team
+// ListTeamDomainsWithResponse List team domains
+//
+// Return managed and custom domains available to the selected team.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11600,7 +13866,9 @@ func (c *ClientWithResponses) ListTeamDomainsWithResponse(ctx context.Context, t
 	return ParseListTeamDomainsResponse(rsp)
 }
 
-// ClaimTeamDomainWithBodyWithResponse Begin claiming one domain
+// ClaimTeamDomainWithBodyWithResponse Add a custom domain
+//
+// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11613,7 +13881,9 @@ func (c *ClientWithResponses) ClaimTeamDomainWithBodyWithResponse(ctx context.Co
 	return ParseClaimTeamDomainResponse(rsp)
 }
 
-// ClaimTeamDomainWithResponse Begin claiming one domain
+// ClaimTeamDomainWithResponse Add a custom domain
+//
+// Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11626,7 +13896,9 @@ func (c *ClientWithResponses) ClaimTeamDomainWithResponse(ctx context.Context, t
 	return ParseClaimTeamDomainResponse(rsp)
 }
 
-// ReleaseTeamDomainWithResponse Begin releasing one custom domain
+// ReleaseTeamDomainWithResponse Release a custom domain
+//
+// Begin removing the team's claim to a custom domain. Read the domain afterward to check release progress.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11639,9 +13911,11 @@ func (c *ClientWithResponses) ReleaseTeamDomainWithResponse(ctx context.Context,
 	return ParseReleaseTeamDomainResponse(rsp)
 }
 
-// GetTeamDomainWithResponse Read one team domain and its current release observations
+// GetTeamDomainWithResponse Get a team domain
 //
-// Requires current team access. Includes a released custom domain's final owner confirmation without making it available for domain selection. A missing domain is not proof of completed release.
+// Read the domain and its current release status. Requires current team access.
+//
+// A released custom domain can still report its final ownership confirmation, but cannot be selected for new services. A missing domain does not prove that release has finished.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11654,7 +13928,9 @@ func (c *ClientWithResponses) GetTeamDomainWithResponse(ctx context.Context, tea
 	return ParseGetTeamDomainResponse(rsp)
 }
 
-// SetTeamDefaultDomainWithResponse Select a ready default domain
+// SetTeamDefaultDomainWithResponse Set the default domain
+//
+// Choose a ready domain for commands that do not specify one. Return the updated team.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11667,9 +13943,13 @@ func (c *ClientWithResponses) SetTeamDefaultDomainWithResponse(ctx context.Conte
 	return ParseSetTeamDefaultDomainResponse(rsp)
 }
 
-// GetTeamFeedbackPolicyWithResponse performs a GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId) request.
+// GetTeamFeedbackPolicyWithResponse Get the team's feedback policy
+//
+// Read who is allowed to post feedback on the team's previews.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/teams/{team_id}/feedback-policy (the `GetTeamFeedbackPolicy` operationId).
 func (c *ClientWithResponses) GetTeamFeedbackPolicyWithResponse(ctx context.Context, teamId string, reqEditors ...RequestEditorFn) (*GetTeamFeedbackPolicyResponse, error) {
 	rsp, err := c.GetTeamFeedbackPolicy(ctx, teamId, reqEditors...)
 	if err != nil {
@@ -11678,10 +13958,13 @@ func (c *ClientWithResponses) GetTeamFeedbackPolicyWithResponse(ctx context.Cont
 	return ParseGetTeamFeedbackPolicyResponse(rsp)
 }
 
-// SetTeamFeedbackPolicyWithBodyWithResponse performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request,
-// with any type of body and a specified content type.
+// SetTeamFeedbackPolicyWithBodyWithResponse Set the team's feedback policy
 //
-// Returns a wrapper object for the known response body format(s).
+// Change who may post feedback. The new policy applies to subsequent feedback writes.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 func (c *ClientWithResponses) SetTeamFeedbackPolicyWithBodyWithResponse(ctx context.Context, teamId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetTeamFeedbackPolicyResponse, error) {
 	rsp, err := c.SetTeamFeedbackPolicyWithBody(ctx, teamId, contentType, body, reqEditors...)
 	if err != nil {
@@ -11690,8 +13973,13 @@ func (c *ClientWithResponses) SetTeamFeedbackPolicyWithBodyWithResponse(ctx cont
 	return ParseSetTeamFeedbackPolicyResponse(rsp)
 }
 
-// SetTeamFeedbackPolicyWithResponse performs a PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId) request.
+// SetTeamFeedbackPolicyWithResponse Set the team's feedback policy
+//
+// Change who may post feedback. The new policy applies to subsequent feedback writes.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /v1/teams/{team_id}/feedback-policy (the `SetTeamFeedbackPolicy` operationId).
 func (c *ClientWithResponses) SetTeamFeedbackPolicyWithResponse(ctx context.Context, teamId string, body SetTeamFeedbackPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*SetTeamFeedbackPolicyResponse, error) {
 	rsp, err := c.SetTeamFeedbackPolicy(ctx, teamId, body, reqEditors...)
 	if err != nil {
@@ -11701,6 +13989,8 @@ func (c *ClientWithResponses) SetTeamFeedbackPolicyWithResponse(ctx context.Cont
 }
 
 // ListTeamInvitationsWithResponse List team invitations
+//
+// Return invitations for the selected team.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11713,7 +14003,9 @@ func (c *ClientWithResponses) ListTeamInvitationsWithResponse(ctx context.Contex
 	return ParseListTeamInvitationsResponse(rsp)
 }
 
-// CreateTeamInvitationWithBodyWithResponse Create an expiring invitation
+// CreateTeamInvitationWithBodyWithResponse Invite a team member
+//
+// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11726,7 +14018,9 @@ func (c *ClientWithResponses) CreateTeamInvitationWithBodyWithResponse(ctx conte
 	return ParseCreateTeamInvitationResponse(rsp)
 }
 
-// CreateTeamInvitationWithResponse Create an expiring invitation
+// CreateTeamInvitationWithResponse Invite a team member
+//
+// Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11739,7 +14033,9 @@ func (c *ClientWithResponses) CreateTeamInvitationWithResponse(ctx context.Conte
 	return ParseCreateTeamInvitationResponse(rsp)
 }
 
-// RevokeTeamInvitationWithResponse Revoke one pending invitation
+// RevokeTeamInvitationWithResponse Revoke a team invitation
+//
+// Cancel a pending invitation so it can no longer be accepted.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11752,7 +14048,9 @@ func (c *ClientWithResponses) RevokeTeamInvitationWithResponse(ctx context.Conte
 	return ParseRevokeTeamInvitationResponse(rsp)
 }
 
-// ListTeamMembershipsWithResponse List team memberships
+// ListTeamMembershipsWithResponse List team members
+//
+// Return the team's memberships, including each member's role and slug.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11765,7 +14063,9 @@ func (c *ClientWithResponses) ListTeamMembershipsWithResponse(ctx context.Contex
 	return ParseListTeamMembershipsResponse(rsp)
 }
 
-// RemoveMembershipWithResponse Remove one membership
+// RemoveMembershipWithResponse Remove a team member
+//
+// Remove the selected membership from the team.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11778,7 +14078,9 @@ func (c *ClientWithResponses) RemoveMembershipWithResponse(ctx context.Context, 
 	return ParseRemoveMembershipResponse(rsp)
 }
 
-// SetMembershipRoleWithBodyWithResponse Change one membership's team role
+// SetMembershipRoleWithBodyWithResponse Change a member's role
+//
+// Assign the selected membership a new team role. The response contains the updated membership.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11791,7 +14093,9 @@ func (c *ClientWithResponses) SetMembershipRoleWithBodyWithResponse(ctx context.
 	return ParseSetMembershipRoleResponse(rsp)
 }
 
-// SetMembershipRoleWithResponse Change one membership's team role
+// SetMembershipRoleWithResponse Change a member's role
+//
+// Assign the selected membership a new team role. The response contains the updated membership.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11804,10 +14108,13 @@ func (c *ClientWithResponses) SetMembershipRoleWithResponse(ctx context.Context,
 	return ParseSetMembershipRoleResponse(rsp)
 }
 
-// ExchangeWorkloadWithBodyWithResponse performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request,
-// with any type of body and a specified content type.
+// ExchangeWorkloadWithBodyWithResponse Create a workload session
 //
-// Returns a wrapper object for the known response body format(s).
+// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 func (c *ClientWithResponses) ExchangeWorkloadWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ExchangeWorkloadResponse, error) {
 	rsp, err := c.ExchangeWorkloadWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -11816,8 +14123,13 @@ func (c *ClientWithResponses) ExchangeWorkloadWithBodyWithResponse(ctx context.C
 	return ParseExchangeWorkloadResponse(rsp)
 }
 
-// ExchangeWorkloadWithResponse performs a POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId) request.
+// ExchangeWorkloadWithResponse Create a workload session
+//
+// Exchange workload identity proofs in the request body for a workload session and its visitor credential.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/exchange (the `ExchangeWorkload` operationId).
 func (c *ClientWithResponses) ExchangeWorkloadWithResponse(ctx context.Context, body ExchangeWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*ExchangeWorkloadResponse, error) {
 	rsp, err := c.ExchangeWorkload(ctx, body, reqEditors...)
 	if err != nil {
@@ -11826,10 +14138,13 @@ func (c *ClientWithResponses) ExchangeWorkloadWithResponse(ctx context.Context, 
 	return ParseExchangeWorkloadResponse(rsp)
 }
 
-// IdentifyWorkloadWithBodyWithResponse performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request,
-// with any type of body and a specified content type.
+// IdentifyWorkloadWithBodyWithResponse Identify a workload
 //
-// Returns a wrapper object for the known response body format(s).
+// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 func (c *ClientWithResponses) IdentifyWorkloadWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*IdentifyWorkloadResponse, error) {
 	rsp, err := c.IdentifyWorkloadWithBody(ctx, contentType, body, reqEditors...)
 	if err != nil {
@@ -11838,8 +14153,13 @@ func (c *ClientWithResponses) IdentifyWorkloadWithBodyWithResponse(ctx context.C
 	return ParseIdentifyWorkloadResponse(rsp)
 }
 
-// IdentifyWorkloadWithResponse performs a POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId) request.
+// IdentifyWorkloadWithResponse Identify a workload
+//
+// Submit the workload's identity proof in the request body. Return the verified workload identity used to request a session.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/identity (the `IdentifyWorkload` operationId).
 func (c *ClientWithResponses) IdentifyWorkloadWithResponse(ctx context.Context, body IdentifyWorkloadJSONRequestBody, reqEditors ...RequestEditorFn) (*IdentifyWorkloadResponse, error) {
 	rsp, err := c.IdentifyWorkload(ctx, body, reqEditors...)
 	if err != nil {
@@ -11848,9 +14168,13 @@ func (c *ClientWithResponses) IdentifyWorkloadWithResponse(ctx context.Context, 
 	return ParseIdentifyWorkloadResponse(rsp)
 }
 
-// RevokeWorkloadSessionWithResponse performs a DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId) request.
+// RevokeWorkloadSessionWithResponse Revoke a workload session
+//
+// End the session identified in the path. Authenticate with its workload credential.
 //
 // Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/workload-sessions/{session_id} (the `RevokeWorkloadSession` operationId).
 func (c *ClientWithResponses) RevokeWorkloadSessionWithResponse(ctx context.Context, sessionId string, reqEditors ...RequestEditorFn) (*RevokeWorkloadSessionResponse, error) {
 	rsp, err := c.RevokeWorkloadSession(ctx, sessionId, reqEditors...)
 	if err != nil {
@@ -11859,10 +14183,13 @@ func (c *ClientWithResponses) RevokeWorkloadSessionWithResponse(ctx context.Cont
 	return ParseRevokeWorkloadSessionResponse(rsp)
 }
 
-// AttachWorkloadAssertionWithBodyWithResponse performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request,
-// with any type of body and a specified content type.
+// AttachWorkloadAssertionWithBodyWithResponse Attach a workload assertion
 //
-// Returns a wrapper object for the known response body format(s).
+// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 func (c *ClientWithResponses) AttachWorkloadAssertionWithBodyWithResponse(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AttachWorkloadAssertionResponse, error) {
 	rsp, err := c.AttachWorkloadAssertionWithBody(ctx, sessionId, contentType, body, reqEditors...)
 	if err != nil {
@@ -11871,8 +14198,13 @@ func (c *ClientWithResponses) AttachWorkloadAssertionWithBodyWithResponse(ctx co
 	return ParseAttachWorkloadAssertionResponse(rsp)
 }
 
-// AttachWorkloadAssertionWithResponse performs a POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId) request.
+// AttachWorkloadAssertionWithResponse Attach a workload assertion
+//
+// Add an identity assertion to an existing workload session. Authenticate with that session's workload credential.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/assertions (the `AttachWorkloadAssertion` operationId).
 func (c *ClientWithResponses) AttachWorkloadAssertionWithResponse(ctx context.Context, sessionId string, body AttachWorkloadAssertionJSONRequestBody, reqEditors ...RequestEditorFn) (*AttachWorkloadAssertionResponse, error) {
 	rsp, err := c.AttachWorkloadAssertion(ctx, sessionId, body, reqEditors...)
 	if err != nil {
@@ -11881,10 +14213,13 @@ func (c *ClientWithResponses) AttachWorkloadAssertionWithResponse(ctx context.Co
 	return ParseAttachWorkloadAssertionResponse(rsp)
 }
 
-// RenewWorkloadSessionWithBodyWithResponse performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request,
-// with any type of body and a specified content type.
+// RenewWorkloadSessionWithBodyWithResponse Renew a workload session
 //
-// Returns a wrapper object for the known response body format(s).
+// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 func (c *ClientWithResponses) RenewWorkloadSessionWithBodyWithResponse(ctx context.Context, sessionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewWorkloadSessionResponse, error) {
 	rsp, err := c.RenewWorkloadSessionWithBody(ctx, sessionId, contentType, body, reqEditors...)
 	if err != nil {
@@ -11893,8 +14228,13 @@ func (c *ClientWithResponses) RenewWorkloadSessionWithBodyWithResponse(ctx conte
 	return ParseRenewWorkloadSessionResponse(rsp)
 }
 
-// RenewWorkloadSessionWithResponse performs a POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId) request.
+// RenewWorkloadSessionWithResponse Renew a workload session
+//
+// Extend the session using its workload credential and renewal proof. Send the renewal sequence as a decimal string.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/workload-sessions/{session_id}/renew (the `RenewWorkloadSession` operationId).
 func (c *ClientWithResponses) RenewWorkloadSessionWithResponse(ctx context.Context, sessionId string, body RenewWorkloadSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewWorkloadSessionResponse, error) {
 	rsp, err := c.RenewWorkloadSession(ctx, sessionId, body, reqEditors...)
 	if err != nil {
@@ -11919,6 +14259,7 @@ func ParseIssueControlBrowserHandoffResponse(rsp *http.Response) (*IssueControlB
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
 		var dest struct {
+			// Url The endpoint or browser navigation URL returned by this operation.
 			Url string `json:"url"`
 		}
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
@@ -12375,7 +14716,7 @@ func ParseGetIdentityContextResponse(rsp *http.Response) (*GetIdentityContextRes
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest BearerProblem
+		var dest Problem
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -12388,7 +14729,7 @@ func ParseGetIdentityContextResponse(rsp *http.Response) (*GetIdentityContextRes
 		var headers GetIdentityContextResponseDefaultHeaders
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			}
 			headers.WWWAuthenticate = value
@@ -14019,199 +16360,199 @@ func ParseRenewWorkloadSessionResponse(rsp *http.Response) (*RenewWorkloadSessio
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-
+	// IssueControlBrowserHandoff Open a service in a signed-in browser
 	// (POST /v1/auth/browser-handoff)
 	IssueControlBrowserHandoff(w http.ResponseWriter, r *http.Request)
-
+	// RequestCompanyAdmission Request to join a company team
 	// (POST /v1/auth/company-admissions)
 	RequestCompanyAdmission(w http.ResponseWriter, r *http.Request)
-
+	// CreateCompanyLoginIntent Start company sign-in
 	// (POST /v1/auth/company-intents)
 	CreateCompanyLoginIntent(w http.ResponseWriter, r *http.Request)
-
+	// ResolveCompanyLoginIntent Resolve company sign-in
 	// (POST /v1/auth/company-intents/{intent_id}/resolve)
 	ResolveCompanyLoginIntent(w http.ResponseWriter, r *http.Request, intentId string)
-	// StartDeviceLogin Start a control-owned device login
+	// StartDeviceLogin Start device sign-in
 	// (POST /v1/auth/device)
 	StartDeviceLogin(w http.ResponseWriter, r *http.Request)
-	// BeginDeviceBrowser Begin browser authentication for a control-issued device code
+	// BeginDeviceBrowser Open device sign-in in a browser
 	// (GET /v1/auth/device/approve)
 	BeginDeviceBrowser(w http.ResponseWriter, r *http.Request, params BeginDeviceBrowserParams)
-	// ApproveDeviceBrowser Confirm the displayed device code after browser OIDC authentication
+	// ApproveDeviceBrowser Approve device sign-in
 	// (POST /v1/auth/device/approve)
 	ApproveDeviceBrowser(w http.ResponseWriter, r *http.Request)
-	// CompleteDeviceBrowser Redeem one state-bound authorization code and show explicit device confirmation
+	// CompleteDeviceBrowser Complete the sign-in callback
 	// (GET /v1/auth/device/callback)
 	CompleteDeviceBrowser(w http.ResponseWriter, r *http.Request, params CompleteDeviceBrowserParams)
-	// CancelDeviceLogin Cancel an attempt and revoke any session it issued
+	// CancelDeviceLogin Cancel device sign-in
 	// (POST /v1/auth/device/cancel)
 	CancelDeviceLogin(w http.ResponseWriter, r *http.Request)
-	// PollDeviceLogin Read a device login result; safe to retry until expiration
+	// PollDeviceLogin Check device sign-in
 	// (POST /v1/auth/device/poll)
 	PollDeviceLogin(w http.ResponseWriter, r *http.Request)
-	// LogoutControlSession Revoke the authenticated control session
+	// LogoutControlSession Sign out
 	// (POST /v1/auth/logout)
 	LogoutControlSession(w http.ResponseWriter, r *http.Request)
-	// RefreshControlSession Rotate a control session's access and refresh tokens
+	// RefreshControlSession Refresh a control session
 	// (POST /v1/auth/refresh)
 	RefreshControlSession(w http.ResponseWriter, r *http.Request)
-	// RecoverCompanyOwner Explicit audited recovery grants a personal-account exception to a nonremoved owner
+	// RecoverCompanyOwner Recover a company owner's access
 	// (POST /v1/company-access/recovery)
 	RecoverCompanyOwner(w http.ResponseWriter, r *http.Request)
-	// TransferDomain Offer, accept, or complete a verified custom domain transfer
+	// TransferDomain Transfer a custom domain
 	// (POST /v1/domain-transfers)
 	TransferDomain(w http.ResponseWriter, r *http.Request)
-	// GetIdentityContext Read the authenticated identity and memberships
+	// GetIdentityContext Get your identity
 	// (GET /v1/identity)
 	GetIdentityContext(w http.ResponseWriter, r *http.Request)
-	// AcceptInvitation Accept an invitation with its secret
+	// AcceptInvitation Accept a team invitation
 	// (POST /v1/invitations/accept)
 	AcceptInvitation(w http.ResponseWriter, r *http.Request)
-
+	// RedeemPublisherEnrollment Enroll a publisher
 	// (POST /v1/publisher-enrollments/redeem)
 	RedeemPublisherEnrollment(w http.ResponseWriter, r *http.Request)
-
+	// RotatePublisherKey Rotate a publisher signing key
 	// (POST /v1/publisher-keys/rotate)
 	RotatePublisherKey(w http.ResponseWriter, r *http.Request)
-
+	// ExchangePublisherAssertion Get a publisher token
 	// (POST /v1/publisher-token)
 	ExchangePublisherAssertion(w http.ResponseWriter, r *http.Request)
-	// ProvisionCompanyEligibility Apply one revision-fenced eligibility delta without granting roles
+	// ProvisionCompanyEligibility Update company eligibility
 	// (POST /v1/service/company-eligibility)
 	ProvisionCompanyEligibility(w http.ResponseWriter, r *http.Request, params ProvisionCompanyEligibilityParams)
-	// ResolveServiceIdentity Read current memberships for the signed-in website identity
+	// ResolveServiceIdentity Get a website user's identity
 	// (POST /v1/service/identity-context)
 	ResolveServiceIdentity(w http.ResponseWriter, r *http.Request)
-	// AcceptServiceInvitation Accept an invitation for the signed-in website identity
+	// AcceptServiceInvitation Accept a team invitation for a website user
 	// (POST /v1/service/invitations/accept)
 	AcceptServiceInvitation(w http.ResponseWriter, r *http.Request)
-	// PreviewServiceInvitation Preview an invitation for the signed-in website identity
+	// PreviewServiceInvitation Preview a team invitation for a website user
 	// (POST /v1/service/invitations/preview)
 	PreviewServiceInvitation(w http.ResponseWriter, r *http.Request)
-
+	// AcceptWebsiteServiceInvitation Accept a service invitation
 	// (POST /v1/service/service-invitations/accept)
 	AcceptWebsiteServiceInvitation(w http.ResponseWriter, r *http.Request, params AcceptWebsiteServiceInvitationParams)
-
+	// PreviewWebsiteServiceInvitation Preview a service invitation
 	// (POST /v1/service/service-invitations/preview)
 	PreviewWebsiteServiceInvitation(w http.ResponseWriter, r *http.Request, params PreviewWebsiteServiceInvitationParams)
-
+	// GetWebsiteService Get a service
 	// (GET /v1/service/services/{service_id})
 	GetWebsiteService(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params GetWebsiteServiceParams)
-
+	// ListWebsiteServiceGrants List service access grants
 	// (GET /v1/service/services/{service_id}/grants)
 	ListWebsiteServiceGrants(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params ListWebsiteServiceGrantsParams)
-
+	// RevokeWebsiteServiceGrant Revoke a service access grant
 	// (DELETE /v1/service/services/{service_id}/grants/{grant_id})
 	RevokeWebsiteServiceGrant(w http.ResponseWriter, r *http.Request, serviceId ServiceID, grantId externalRef0.ServiceGrantID, params RevokeWebsiteServiceGrantParams)
-
+	// ListWebsiteServiceHTTPGrants List HTTP access grants
 	// (GET /v1/service/services/{service_id}/http-grants)
 	ListWebsiteServiceHTTPGrants(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params ListWebsiteServiceHTTPGrantsParams)
-
+	// CreateWebsiteServiceVisitorCredential Create an HTTP visitor credential
 	// (POST /v1/service/services/{service_id}/http-grants)
 	CreateWebsiteServiceVisitorCredential(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params CreateWebsiteServiceVisitorCredentialParams)
-
+	// RevokeWebsiteServiceHTTPGrant Revoke an HTTP access grant
 	// (DELETE /v1/service/services/{service_id}/http-grants/{grant_id})
 	RevokeWebsiteServiceHTTPGrant(w http.ResponseWriter, r *http.Request, serviceId ServiceID, grantId string, params RevokeWebsiteServiceHTTPGrantParams)
-
+	// ListWebsiteServiceInvitations List service invitations
 	// (GET /v1/service/services/{service_id}/invitations)
 	ListWebsiteServiceInvitations(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params ListWebsiteServiceInvitationsParams)
-
+	// InviteWebsiteServiceVisitor Invite a service visitor
 	// (POST /v1/service/services/{service_id}/invitations)
 	InviteWebsiteServiceVisitor(w http.ResponseWriter, r *http.Request, serviceId ServiceID, params InviteWebsiteServiceVisitorParams)
-
+	// RevokeWebsiteServiceInvitation Revoke a service invitation
 	// (DELETE /v1/service/services/{service_id}/invitations/{invitation_id})
 	RevokeWebsiteServiceInvitation(w http.ResponseWriter, r *http.Request, serviceId ServiceID, invitationId externalRef0.ServiceInvitationID, params RevokeWebsiteServiceInvitationParams)
-
+	// ListCompanyAdmissions List company join requests
 	// (GET /v1/service/teams/{team_id}/company-admissions)
 	ListCompanyAdmissions(w http.ResponseWriter, r *http.Request, teamId string, params ListCompanyAdmissionsParams)
-
+	// DecideCompanyAdmission Approve or deny a company join request
 	// (POST /v1/service/teams/{team_id}/company-admissions/{request_id})
 	DecideCompanyAdmission(w http.ResponseWriter, r *http.Request, teamId string, requestId string, params DecideCompanyAdmissionParams)
-	// ReadCompanyConnections Read active and pending connections with current owner proof
+	// ReadCompanyConnections List company identity connections
 	// (GET /v1/service/teams/{team_id}/identity-connections)
 	ReadCompanyConnections(w http.ResponseWriter, r *http.Request, teamId string, params ReadCompanyConnectionsParams)
-	// BeginIdentityConnectionSetup Begin consent setup without changing current enforcement
+	// BeginIdentityConnectionSetup Set up a company identity connection
 	// (POST /v1/service/teams/{team_id}/identity-connections)
 	BeginIdentityConnectionSetup(w http.ResponseWriter, r *http.Request, teamId string, params BeginIdentityConnectionSetupParams)
-	// DisconnectIdentityConnection Abort pending consent or retire an active connection
+	// DisconnectIdentityConnection Disconnect a company identity provider
 	// (DELETE /v1/service/teams/{team_id}/identity-connections/{identity_connection_id})
 	DisconnectIdentityConnection(w http.ResponseWriter, r *http.Request, teamId string, identityConnectionId string, params DisconnectIdentityConnectionParams)
-
+	// ActivateIdentityConnection Activate a company identity connection
 	// (POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/activate)
 	ActivateIdentityConnection(w http.ResponseWriter, r *http.Request, teamId string, identityConnectionId string, params ActivateIdentityConnectionParams)
-
+	// RotateCompanyProvisioningToken Rotate a company provisioning token
 	// (POST /v1/service/teams/{team_id}/identity-connections/{identity_connection_id}/provisioning-token)
 	RotateCompanyProvisioningToken(w http.ResponseWriter, r *http.Request, teamId string, identityConnectionId string, params RotateCompanyProvisioningTokenParams)
-
+	// SetCompanyInvitationException Allow a personal account for an invitation
 	// (PUT /v1/service/teams/{team_id}/invitations/{invitation_id}/company-decision)
 	SetCompanyInvitationException(w http.ResponseWriter, r *http.Request, teamId string, invitationId string, params SetCompanyInvitationExceptionParams)
-
+	// SetCompanyMembershipDecision Set a member's company access
 	// (PUT /v1/service/teams/{team_id}/memberships/{membership_id}/company-decision)
 	SetCompanyMembershipDecision(w http.ResponseWriter, r *http.Request, teamId string, membershipId string, params SetCompanyMembershipDecisionParams)
-
+	// ListWebsiteServices List a team's services
 	// (GET /v1/service/teams/{team_id}/services)
 	ListWebsiteServices(w http.ResponseWriter, r *http.Request, teamId TeamID, params ListWebsiteServicesParams)
-	// ListTeams List teams for the authenticated identity
+	// ListTeams List your teams
 	// (GET /v1/teams)
 	ListTeams(w http.ResponseWriter, r *http.Request)
-	// CreateTeam Create an organization team
+	// CreateTeam Create a team
 	// (POST /v1/teams)
 	CreateTeam(w http.ResponseWriter, r *http.Request, params CreateTeamParams)
-	// GetTeam Read one team
+	// GetTeam Get a team
 	// (GET /v1/teams/{team_id})
 	GetTeam(w http.ResponseWriter, r *http.Request, teamId TeamID)
-	// ListTeamDomains List domains available to the team
+	// ListTeamDomains List team domains
 	// (GET /v1/teams/{team_id}/domains)
 	ListTeamDomains(w http.ResponseWriter, r *http.Request, teamId TeamID)
-	// ClaimTeamDomain Begin claiming one domain
+	// ClaimTeamDomain Add a custom domain
 	// (POST /v1/teams/{team_id}/domains)
 	ClaimTeamDomain(w http.ResponseWriter, r *http.Request, teamId TeamID, params ClaimTeamDomainParams)
-	// ReleaseTeamDomain Begin releasing one custom domain
+	// ReleaseTeamDomain Release a custom domain
 	// (DELETE /v1/teams/{team_id}/domains/{domain_id})
 	ReleaseTeamDomain(w http.ResponseWriter, r *http.Request, teamId TeamID, domainId DomainID)
-	// GetTeamDomain Read one team domain and its current release observations
+	// GetTeamDomain Get a team domain
 	// (GET /v1/teams/{team_id}/domains/{domain_id})
 	GetTeamDomain(w http.ResponseWriter, r *http.Request, teamId TeamID, domainId DomainID)
-	// SetTeamDefaultDomain Select a ready default domain
+	// SetTeamDefaultDomain Set the default domain
 	// (POST /v1/teams/{team_id}/domains/{domain_id}/default)
 	SetTeamDefaultDomain(w http.ResponseWriter, r *http.Request, teamId TeamID, domainId DomainID)
-
+	// GetTeamFeedbackPolicy Get the team's feedback policy
 	// (GET /v1/teams/{team_id}/feedback-policy)
 	GetTeamFeedbackPolicy(w http.ResponseWriter, r *http.Request, teamId string)
-
+	// SetTeamFeedbackPolicy Set the team's feedback policy
 	// (PUT /v1/teams/{team_id}/feedback-policy)
 	SetTeamFeedbackPolicy(w http.ResponseWriter, r *http.Request, teamId string)
 	// ListTeamInvitations List team invitations
 	// (GET /v1/teams/{team_id}/invitations)
 	ListTeamInvitations(w http.ResponseWriter, r *http.Request, teamId TeamID)
-	// CreateTeamInvitation Create an expiring invitation
+	// CreateTeamInvitation Invite a team member
 	// (POST /v1/teams/{team_id}/invitations)
 	CreateTeamInvitation(w http.ResponseWriter, r *http.Request, teamId TeamID, params CreateTeamInvitationParams)
-	// RevokeTeamInvitation Revoke one pending invitation
+	// RevokeTeamInvitation Revoke a team invitation
 	// (DELETE /v1/teams/{team_id}/invitations/{invitation_id})
 	RevokeTeamInvitation(w http.ResponseWriter, r *http.Request, teamId TeamID, invitationId InvitationID)
-	// ListTeamMemberships List team memberships
+	// ListTeamMemberships List team members
 	// (GET /v1/teams/{team_id}/memberships)
 	ListTeamMemberships(w http.ResponseWriter, r *http.Request, teamId TeamID)
-	// RemoveMembership Remove one membership
+	// RemoveMembership Remove a team member
 	// (DELETE /v1/teams/{team_id}/memberships/{membership_id})
 	RemoveMembership(w http.ResponseWriter, r *http.Request, teamId TeamID, membershipId MembershipID)
-	// SetMembershipRole Change one membership's team role
+	// SetMembershipRole Change a member's role
 	// (PATCH /v1/teams/{team_id}/memberships/{membership_id})
 	SetMembershipRole(w http.ResponseWriter, r *http.Request, teamId TeamID, membershipId MembershipID)
-
+	// ExchangeWorkload Create a workload session
 	// (POST /v1/workload-sessions/exchange)
 	ExchangeWorkload(w http.ResponseWriter, r *http.Request)
-
+	// IdentifyWorkload Identify a workload
 	// (POST /v1/workload-sessions/identity)
 	IdentifyWorkload(w http.ResponseWriter, r *http.Request)
-
+	// RevokeWorkloadSession Revoke a workload session
 	// (DELETE /v1/workload-sessions/{session_id})
 	RevokeWorkloadSession(w http.ResponseWriter, r *http.Request, sessionId string)
-
+	// AttachWorkloadAssertion Attach a workload assertion
 	// (POST /v1/workload-sessions/{session_id}/assertions)
 	AttachWorkloadAssertion(w http.ResponseWriter, r *http.Request, sessionId string)
-
+	// RenewWorkloadSession Renew a workload session
 	// (POST /v1/workload-sessions/{session_id}/renew)
 	RenewWorkloadSession(w http.ResponseWriter, r *http.Request, sessionId string)
 }
@@ -16685,6 +19026,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device", wrapper.StartDeviceLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/poll", wrapper.PollDeviceLogin)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/identity", wrapper.GetIdentityContext)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.RefreshControlSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.LogoutControlSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams", wrapper.ListTeams)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/teams", wrapper.CreateTeam)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}", wrapper.GetTeam)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/teams/{team_id}/services", wrapper.ListWebsiteServices)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/services/{service_id}", wrapper.GetWebsiteService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/services/{service_id}/grants", wrapper.ListWebsiteServiceGrants)
@@ -16725,18 +19074,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/identity-context", wrapper.ResolveServiceIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/invitations/preview", wrapper.PreviewServiceInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/invitations/accept", wrapper.AcceptServiceInvitation)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device", wrapper.StartDeviceLogin)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/poll", wrapper.PollDeviceLogin)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/auth/device/approve", wrapper.BeginDeviceBrowser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/approve", wrapper.ApproveDeviceBrowser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/auth/device/callback", wrapper.CompleteDeviceBrowser)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.RefreshControlSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/cancel", wrapper.CancelDeviceLogin)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.LogoutControlSession)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/identity", wrapper.GetIdentityContext)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams", wrapper.ListTeams)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/teams", wrapper.CreateTeam)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}", wrapper.GetTeam)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}/memberships", wrapper.ListTeamMemberships)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/teams/{team_id}/memberships/{membership_id}", wrapper.RemoveMembership)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/teams/{team_id}/memberships/{membership_id}", wrapper.SetMembershipRole)

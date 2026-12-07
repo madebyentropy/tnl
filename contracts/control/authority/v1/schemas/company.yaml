@@ -3,250 +3,397 @@ schemas:
     type: object
     additionalProperties: false
     required:
-      [
-        identity_connection_id,
-        team_id,
-        issuer,
-        source_id,
-        admission,
-        state,
-        revision,
-        setup_token,
-        expires_at,
-      ]
+      - identity_connection_id
+      - team_id
+      - issuer
+      - source_id
+      - admission
+      - state
+      - revision
+      - setup_token
+      - expires_at
     properties:
-      identity_connection_id: { type: string }
-      team_id: { type: string }
-      issuer: { type: string }
-      source_id: { type: string }
-      admission: { type: string }
-      state: { type: string }
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      issuer:
+        type: string
+        description: The trusted issuer of the identity or visitor token.
+      source_id:
+        type: string
+        description: The saved company identity source identifier.
+      admission:
+        type: string
+        description: "How company members join: owner approval or managed provisioning."
+      state:
+        type: string
+        description: The current step of the pending company connection setup.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-        }
-      setup_token: { type: string }
-      expires_at: { type: string, format: date-time }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      setup_token:
+        type: string
+        description: Private token used to complete this company connection setup.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: A pending company identity connection and its setup secret.
+    title: Identity Connection Setup
   IdentityConnection:
     type: object
     additionalProperties: false
-    required: [identity_connection_id, team_id, issuer, source_id, admission, state, revision]
+    required:
+      - identity_connection_id
+      - team_id
+      - issuer
+      - source_id
+      - admission
+      - state
+      - revision
     properties:
-      identity_connection_id: { type: string }
-      team_id: { type: string }
-      issuer: { type: string }
-      source_id: { type: string }
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      issuer:
+        type: string
+        description: The trusted issuer of the identity or visitor token.
+      source_id:
+        type: string
+        description: The saved company identity source identifier.
       admission:
-        {
-          type: string,
-          enum: [approval, managed],
-          x-enum-varnames: [ConnectionViewApproval, ConnectionViewManaged],
-        }
+        type: string
+        enum:
+          - approval
+          - managed
+        x-enum-varnames:
+          - ConnectionViewApproval
+          - ConnectionViewManaged
+        description: "How company members join: owner approval or managed provisioning."
       state:
-        {
-          type: string,
-          enum: [pending, active, retired],
-          x-enum-varnames: [ConnectionViewPending, ConnectionViewActive, ConnectionViewRetired],
-        }
+        type: string
+        enum:
+          - pending
+          - active
+          - retired
+        x-enum-varnames:
+          - ConnectionViewPending
+          - ConnectionViewActive
+          - ConnectionViewRetired
+        description: "Whether the company connection is pending setup, active, or retired."
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+    description: A team's connection to a company identity provider.
+    title: Identity Connection
   CreateIdentityConnectionRequest:
     type: object
     additionalProperties: false
-    required: [admission, source_id]
+    required:
+      - admission
+      - source_id
     properties:
       source_id:
-        {
-          type: string,
-          minLength: 1,
-          maxLength: 256,
-          description: Opaque immutable source fingerprint; provider configuration stays at the issuer,
-        }
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Opaque immutable source fingerprint; provider configuration stays at the issuer
       admission:
-        {
-          type: string,
-          enum: [approval, managed],
-          x-enum-varnames: [CreateConnectionApproval, CreateConnectionManaged],
-        }
-      replace_id: { type: string }
+        type: string
+        enum:
+          - approval
+          - managed
+        x-enum-varnames:
+          - CreateConnectionApproval
+          - CreateConnectionManaged
+        description: "How company members join: owner approval or managed provisioning."
+      replace_id:
+        type: string
+        description: The existing identity connection to replace.
       expected_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_revision,omitempty,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_revision,omitempty,string"
+        description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+    description: The company source to connect and how new members are admitted.
+    title: Create Identity Connection Request
   IdentityConnectionSecret:
     type: object
     additionalProperties: false
     required:
-      [
-        identity_connection_id,
-        team_id,
-        issuer,
-        source_id,
-        admission,
-        state,
-        revision,
-        provisioning_token,
-      ]
+      - identity_connection_id
+      - team_id
+      - issuer
+      - source_id
+      - admission
+      - state
+      - revision
+      - provisioning_token
     properties:
-      identity_connection_id: { type: string }
-      team_id: { type: string }
-      issuer: { type: string }
-      source_id: { type: string }
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      issuer:
+        type: string
+        description: The trusted issuer of the identity or visitor token.
+      source_id:
+        type: string
+        description: The saved company identity source identifier.
       admission:
-        {
-          type: string,
-          enum: [approval, managed],
-          x-enum-varnames: [ConnectionAdmissionApproval, ConnectionAdmissionManaged],
-        }
-      state: { type: string, enum: [active], x-enum-varnames: [ConnectionActive] }
+        type: string
+        enum:
+          - approval
+          - managed
+        x-enum-varnames:
+          - ConnectionAdmissionApproval
+          - ConnectionAdmissionManaged
+        description: "How company members join: owner approval or managed provisioning."
+      state:
+        type: string
+        enum:
+          - active
+        x-enum-varnames:
+          - ConnectionActive
+        description: The connection is active when this secret is issued.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       provisioning_token:
-        {
-          type: string,
-          description: One-time scoped provisioning credential; control stores only its digest,
-        }
+        type: string
+        description: One-time scoped provisioning credential; control stores only its digest
+    description: An active company connection and its newly issued provisioning token.
+    title: Identity Connection Secret
   CompanyConnections:
     type: object
     additionalProperties: false
     properties:
-      active: { $ref: "../openapi.yaml#/components/schemas/IdentityConnection" }
-      setup: { $ref: "../openapi.yaml#/components/schemas/IdentityConnection" }
+      active:
+        $ref: "../openapi.yaml#/components/schemas/IdentityConnection"
+      setup:
+        $ref: "../openapi.yaml#/components/schemas/IdentityConnection"
+    description: The team's active identity connection and any pending setup.
+    title: Company Connections
   CompanyAdmissionPage:
     type: object
     additionalProperties: false
-    required: [requests]
+    required:
+      - requests
     properties:
       requests:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionRequest" }
-      next_cursor: { type: string, pattern: "^caq_[A-Za-z0-9]{22}$" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/CompanyAdmissionRequest"
+        description: Company join requests included in this page.
+      next_cursor:
+        type: string
+        pattern: "^caq_[A-Za-z0-9]{22}$"
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
+    description: A page of requests to join a company team.
+    title: Company Admission Page
   CompanyAdmissionRequest:
     type: object
     additionalProperties: false
     required:
-      [
-        request_id,
-        team_id,
-        identity_connection_id,
-        connection_revision,
-        identity_id,
-        subject,
-        member_slug,
-        state,
-        created_at,
-      ]
+      - request_id
+      - team_id
+      - identity_connection_id
+      - connection_revision
+      - identity_id
+      - subject
+      - member_slug
+      - state
+      - created_at
     properties:
-      request_id: { type: string }
-      team_id: { type: string }
-      identity_connection_id: { type: string }
+      request_id:
+        type: string
+        description: The ID used to identify this request.
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
       connection_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-        }
-      identity_id: { type: string }
-      subject: { type: string }
-      member_slug: { type: string }
-      state: { type: string }
-      created_at: { type: string, format: date-time }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_revision,string"
+        description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      identity_id:
+        type: string
+        description: The ID of the person represented by this record.
+      subject:
+        type: string
+        description: The identity-provider subject represented by this record.
+      member_slug:
+        type: string
+        description: "The member's stable, team-unique DNS label used with custom domains."
+      state:
+        type: string
+        description: "Whether the join request is waiting for a decision, approved, or denied."
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
+    description: A person's request to join a team through its company identity provider.
+    title: Company Admission Request
   CompanyIntentCredential:
     type: object
     additionalProperties: false
-    required: [binding_token]
+    required:
+      - binding_token
     properties:
-      binding_token: { type: string }
+      binding_token:
+        type: string
+        description: Private token used to continue this company sign-in attempt.
+    description: The secret used to continue a company sign-in attempt.
+    title: Company Intent Credential
   CompanyLoginIntent:
     type: object
     additionalProperties: false
     required:
-      [
-        intent_id,
-        team_id,
-        identity_connection_id,
-        connection_revision,
-        source_id,
-        issuer,
-        client_id,
-        redirect_uri,
-        nonce,
-        expires_at,
-      ]
+      - intent_id
+      - team_id
+      - identity_connection_id
+      - connection_revision
+      - source_id
+      - issuer
+      - client_id
+      - redirect_uri
+      - nonce
+      - expires_at
     properties:
-      intent_id: { type: string }
-      team_id: { type: string }
-      identity_connection_id: { type: string }
+      intent_id:
+        type: string
+        description: The ID of this company sign-in attempt.
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
       connection_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-        }
-      source_id: { type: string }
-      issuer: { type: string }
-      client_id: { type: string }
-      redirect_uri: { type: string }
-      nonce: { type: string }
-      binding_token: { type: string }
-      expires_at: { type: string, format: date-time }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_revision,string"
+        description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      source_id:
+        type: string
+        description: The saved company identity source identifier.
+      issuer:
+        type: string
+        description: The trusted issuer of the identity or visitor token.
+      client_id:
+        type: string
+        description: The client identifier used in the corresponding token exchange.
+      redirect_uri:
+        type: string
+        description: The callback URL used to complete company sign-in.
+      nonce:
+        type: string
+        description: A value binding the proof to this specific exchange.
+      binding_token:
+        type: string
+        description: Private token used to continue this company sign-in attempt.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The company provider and credentials for one sign-in attempt.
+    title: Company Login Intent
   CompanyEligibilityRequest:
     type: object
     additionalProperties: false
     required:
-      [
-        team_id,
-        identity_connection_id,
-        connection_revision,
-        account_subject,
-        subject,
-        revision,
-        eligible,
-        valid_until,
-        member_slug,
-      ]
+      - team_id
+      - identity_connection_id
+      - connection_revision
+      - account_subject
+      - subject
+      - revision
+      - eligible
+      - valid_until
+      - member_slug
     properties:
-      team_id: { type: string }
-      identity_connection_id: { type: string }
+      team_id:
+        type: string
+        description: The stable ID of the team.
+      identity_connection_id:
+        type: string
+        description: The company identity-provider connection ID.
       connection_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_revision,string"
+        description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       account_subject:
-        {
-          type: string,
-          description: Website OIDC sub under the configured issuer; never a directory subject or email,
-        }
-      subject: { type: string, maxLength: 256 }
+        type: string
+        description: Website OIDC sub under the configured issuer; never a directory subject or email
+      subject:
+        type: string
+        maxLength: 256
+        description: The identity-provider subject represented by this record.
       revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "revision,string" },
-        }
-      eligible: { type: boolean }
-      valid_until: { type: string, format: date-time }
-      member_slug: { type: string }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "revision,string"
+        description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      eligible:
+        type: boolean
+        description: Whether this company identity is eligible for team access.
+      valid_until:
+        type: string
+        format: date-time
+        description: The deadline after which this observation or permission must no longer be used.
+      member_slug:
+        type: string
+        description: "The member's stable, team-unique DNS label used with custom domains."
+    description: An eligibility update for one company identity. Omitted identities keep their current eligibility.
+    title: Company Eligibility Request

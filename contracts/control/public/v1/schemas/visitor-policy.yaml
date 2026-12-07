@@ -2,10 +2,18 @@ schemas:
   PublisherVisitorPolicyRequest:
     type: object
     additionalProperties: false
-    required: [resource, run_id, run_number, after_revision]
+    required:
+      - resource
+      - run_id
+      - run_number
+      - after_revision
     properties:
-      resource: { $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope" }
-      run_id: { type: string, maxLength: 64 }
+      resource:
+        $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope"
+      run_id:
+        type: string
+        maxLength: 64
+        description: The service run ID whose policy is being refreshed.
       hostname:
         type: string
         minLength: 1
@@ -13,177 +21,324 @@ schemas:
         x-go-type-skip-optional-pointer: true
         description: Select the run's canonical or currently authorized exact-run HTTP hostname. Omission selects the captured canonical identity.
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       after_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "after_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "after_revision,string"
+        description: "The last policy revision already applied. Keep it as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+    description: The run, hostname, and last policy revision known by the publisher.
+    title: Publisher Visitor Policy Request
   VisitorPolicyUpdate:
     type: object
     additionalProperties: false
-    required: [policy, after_revision, revisions, snapshot_required]
+    required:
+      - policy
+      - after_revision
+      - revisions
+      - snapshot_required
     properties:
-      policy: { $ref: "../openapi.yaml#/components/schemas/VisitorPolicySnapshot" }
+      policy:
+        $ref: "../openapi.yaml#/components/schemas/VisitorPolicySnapshot"
       confirmation_key:
         type: string
         pattern: "^[0-9a-f]{64}$"
         description: Binds this full snapshot to later exact-run policy confirmations. Absent when fresh parent or hostname facts are required.
       after_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "after_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "after_revision,string"
+        description: "The last policy revision already applied. Keep it as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       revisions:
         type: array
         x-go-type: RevisionList
         maxItems: 256
-        items: { type: string, pattern: "^[0-9]+$" }
-      snapshot_required: { type: boolean }
+        items:
+          type: string
+          pattern: "^[0-9]+$"
+        description: Policy changes after the requested revision.
+      snapshot_required:
+        type: boolean
+        description: Whether the client must replace its local policy with the full snapshot.
+    description: The current policy, changes since a revision, and any required full refresh.
+    title: Visitor Policy Update
   PublisherPolicyConfirmation:
     type: object
     additionalProperties: false
-    required: [confirmation_key, hostname, observed_at, valid_until]
+    required:
+      - confirmation_key
+      - hostname
+      - observed_at
+      - valid_until
     properties:
-      confirmation_key: { type: string, pattern: "^[0-9a-f]{64}$" }
-      hostname: { type: string, minLength: 1, maxLength: 253 }
-      observed_at: { type: string, format: date-time }
-      valid_until: { type: string, format: date-time }
+      confirmation_key:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: Private key for confirming the policy snapshot for this hostname.
+      hostname:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The hostname whose installed visitor policy is being confirmed.
+      observed_at:
+        type: string
+        format: date-time
+        description: When the server observed this state.
+      valid_until:
+        type: string
+        format: date-time
+        description: The deadline after which this observation or permission must no longer be used.
+    description: A hostname-specific confirmation that the publisher may apply the current policy.
+    title: Publisher Policy Confirmation
   VisitorPolicySnapshot:
     type: object
     additionalProperties: false
     required:
-      [
-        resource,
-        hostname,
-        port,
-        issuer,
-        visitor_policy_revision,
-        metadata_revision,
-        key_revision,
-        observed_at,
-        valid_until,
-        enabled,
-        anonymous,
-        verification_keys,
-        workload_leases,
-        registered_key_leases,
-      ]
+      - resource
+      - hostname
+      - port
+      - issuer
+      - visitor_policy_revision
+      - metadata_revision
+      - key_revision
+      - observed_at
+      - valid_until
+      - enabled
+      - anonymous
+      - verification_keys
+      - workload_leases
+      - registered_key_leases
     properties:
-      resource: { $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope" }
-      hostname: { type: string, maxLength: 253 }
+      resource:
+        $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope"
+      hostname:
+        type: string
+        maxLength: 253
+        description: The exact service hostname covered by this visitor policy.
       port:
         type: integer
         minimum: 0
         maximum: 65535
         description: Exact resource port binding. Zero is permitted only for a service without a public reservation and is never a wildcard.
-      issuer: { type: string, format: uri, maxLength: 256 }
+      issuer:
+        type: string
+        format: uri
+        maxLength: 256
+        description: The trusted issuer of the identity or visitor token.
       visitor_policy_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "visitor_policy_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "visitor_policy_revision,string"
+        description: "The visitor-access policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       metadata_revision:
-        {
-          type: string,
-          description: "current service trust revision; zero for public URLs.",
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "metadata_revision,string" },
-        }
+        type: string
+        description: "current service trust revision; zero for public URLs. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "metadata_revision,string"
+        examples:
+          - "1"
       key_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "key_revision,string" },
-        }
-      observed_at: { type: string, format: date-time }
-      valid_until: { type: string, format: date-time }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "key_revision,string"
+        description: "The verification-key set's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      observed_at:
+        type: string
+        format: date-time
+        description: When the server observed this state.
+      valid_until:
+        type: string
+        format: date-time
+        description: The deadline after which this observation or permission must no longer be used.
       connection_deadline:
         type: string
         format: date-time
-        description: "Latest allowed lifetime for guest visitor connections, including idle connections. Ingress forwards visitors only after the run is ready; ingress and publisher keep connections within this deadline. An enabled policy's valid_until cannot exceed it. Installing preparation policy does not grant visitor access."
-      enabled: { type: boolean }
-      anonymous: { type: boolean }
+        description: The latest time guest visitor connections may remain open, including idle connections. The policy's `valid_until` cannot exceed it. Ingress forwards only after the run is ready; installing policy alone does not grant visitor access.
+      enabled:
+        type: boolean
+        description: Whether this setting or service is enabled.
+      anonymous:
+        type: boolean
+        description: Whether visitors may access the service without a credential. IP rules still apply.
       public_endpoint:
         $ref: "../openapi.yaml#/components/schemas/VisitorPublicEndpoint"
         description: Current public endpoint only. Its removal does not revoke connector access or change the run's captured TLS hostname.
       verification_keys:
         type: array
-        items: { $ref: "../openapi.yaml#/components/schemas/VisitorVerificationKey" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/VisitorVerificationKey"
+        description: Public keys accepted for verifying current visitor tokens.
       workload_leases:
         type: array
-        items: { $ref: "../openapi.yaml#/components/schemas/VisitorWorkloadLease" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/VisitorWorkloadLease"
+        description: Current workload sessions included in this visitor policy.
       registered_key_leases:
         type: array
-        items: { $ref: "../openapi.yaml#/components/schemas/VisitorRegisteredKeyLease" }
-      ip: { $ref: "../openapi.yaml#/components/schemas/VisitorPolicyIP" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/VisitorRegisteredKeyLease"
+        description: Current registered signing-key grants included in the policy.
+      ip:
+        $ref: "../openapi.yaml#/components/schemas/VisitorPolicyIP"
+    description: The current access rules, verification keys, and credential leases for one hostname.
+    title: Visitor Policy Snapshot
   VisitorPublicEndpoint:
     type: object
     additionalProperties: false
-    required: [hostname, port, endpoint_revision]
+    required:
+      - hostname
+      - port
+      - endpoint_revision
     properties:
-      hostname: { type: string, minLength: 1, maxLength: 253 }
-      port: { type: integer, minimum: 1, maximum: 65535 }
-      endpoint_revision: { type: integer, format: int64, minimum: 1 }
+      hostname:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: "The DNS hostname selected for this service, endpoint, or TLS check."
+      port:
+        type: integer
+        minimum: 1
+        maximum: 65535
+        description: The port number used by this public service endpoint.
+      endpoint_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of the service's public hostname and port settings.
+    description: The public hostname, port, and endpoint revision covered by the policy.
+    title: Visitor Public Endpoint
   VisitorVerificationKey:
     type: object
     additionalProperties: false
-    required: [id, public_key]
+    required:
+      - id
+      - public_key
     properties:
-      id: { type: string, maxLength: 128 }
-      public_key: { type: string, format: byte, maxLength: 44 }
+      id:
+        type: string
+        maxLength: 128
+        description: The stable identifier of this record. Treat it as opaque.
+      public_key:
+        type: string
+        format: byte
+        maxLength: 44
+        description: The public signing or verification key in the encoding required by this operation.
+    description: A public key used to verify visitor tokens.
+    title: Visitor Verification Key
   VisitorWorkloadLease:
     type: object
     additionalProperties: false
-    required: [session_id, key_sha256, expires_at]
+    required:
+      - session_id
+      - key_sha256
+      - expires_at
     properties:
-      session_id: { type: string, pattern: "^wls_[A-Za-z0-9]{22}$" }
-      key_sha256: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
-      expires_at: { type: string, format: date-time }
+      session_id:
+        type: string
+        pattern: "^wls_[A-Za-z0-9]{22}$"
+        description: The ID of the session being checked or changed.
+      key_sha256:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{43}$"
+        description: SHA-256 digest identifying the credential's public key.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The current lifetime of a workload session's signing key.
+    title: Visitor Workload Lease
   VisitorRegisteredKeyLease:
     type: object
     additionalProperties: false
-    required: [grant_id, key_id, key_sha256, expires_at]
+    required:
+      - grant_id
+      - key_id
+      - key_sha256
+      - expires_at
     properties:
-      grant_id: { type: string }
-      key_id: { type: string }
-      key_sha256: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
-      expires_at: { type: string, format: date-time }
+      grant_id:
+        type: string
+        description: The ID of the permission grant used by this credential.
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
+      key_sha256:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{43}$"
+        description: SHA-256 digest identifying the credential's public key.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The current lifetime of a registered signing key and its grant.
+    title: Visitor Registered Key Lease
   VisitorPolicyIP:
     type: object
     additionalProperties: false
-    required: [key, prefixes]
+    required:
+      - key
+      - prefixes
     properties:
-      key: { type: string, format: byte, maxLength: 44 }
+      key:
+        type: string
+        format: byte
+        maxLength: 44
+        description: The private key used to hash source-address prefixes for policy checks.
       prefixes:
         type: array
         maxItems: 2048
-        items: { $ref: "../openapi.yaml#/components/schemas/HashedIPPrefix" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/HashedIPPrefix"
+        description: Hashed network prefixes allowed by the IP filter.
+    description: Hashed source-address rules and the key used to check them.
+    title: Visitor Policy IP
   HashedIPPrefix:
     type: object
     additionalProperties: false
-    required: [family, prefix_length, digest]
+    required:
+      - family
+      - prefix_length
+      - digest
     properties:
       family:
         type: string
-        enum: [ipv4, ipv6]
+        enum:
+          - ipv4
+          - ipv6
+        description: Whether the prefix contains an IPv4 or IPv6 address.
       prefix_length:
         type: integer
         minimum: 0
         maximum: 128
+        description: Number of address bits included in the network prefix.
       digest:
         type: string
         pattern: "^[A-Za-z0-9_-]{43}$"
+        description: The keyed digest used to compare this network prefix.
+    description: A hashed IP network prefix used to check visitor source addresses.
+    title: Hashed IP Prefix

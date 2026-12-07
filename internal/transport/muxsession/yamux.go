@@ -68,6 +68,7 @@ type acceptResult struct {
 
 type yamuxSession struct {
 	rtt        rttObservation
+	rttDone    <-chan struct{}
 	session    *yamux.Session
 	network    net.Conn
 	owned      *yamuxNetwork
@@ -112,6 +113,7 @@ func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, e
 		acceptDone: make(chan struct{}),
 		done:       session.CloseChan(),
 	}
+	result.rttDone = result.rtt.watch(result.done, result.rttEstimate)
 	go result.acceptLoop()
 	return result, nil
 }
@@ -171,6 +173,7 @@ func (s *yamuxSession) Close() error {
 		// socket close wakes the reader. yamux joins I/O but discards the
 		// result of closing the socket; read that result from the owner.
 		s.closeErr = errors.Join(s.session.Close(), s.owned.Close())
+		<-s.rttDone
 		<-s.acceptDone
 		s.recordError(s.closeErr)
 	})

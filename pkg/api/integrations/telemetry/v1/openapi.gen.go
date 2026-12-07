@@ -694,208 +694,302 @@ func (e TransportReportRole) Valid() bool {
 	}
 }
 
-// Activity defines model for Activity.
+// Activity An installation's current client and server activity.
 type Activity struct {
-	Client         Client                `json:"client"`
-	InstallationId string                `json:"installation_id"`
-	SchemaVersion  ActivitySchemaVersion `json:"schema_version"`
-	ServerKind     ActivityServerKind    `json:"server_kind"`
+	// Client Client version, operating system, architecture, and CI status.
+	//
+	// Examples: {"arch":"arm64","ci":false,"os":"linux","version":"0.2.0"}
+	Client Client `json:"client"`
+
+	// InstallationId The client's pseudonymous installation ID, independent of an account.
+	InstallationId string `json:"installation_id"`
+
+	// SchemaVersion The data format version. Send the supported value shown by the schema.
+	SchemaVersion ActivitySchemaVersion `json:"schema_version"`
+
+	// ServerKind Whether the publication uses hosted tnl or a self-hosted server.
+	ServerKind ActivityServerKind `json:"server_kind"`
 }
 
-// ActivitySchemaVersion defines model for Activity.SchemaVersion.
+// ActivitySchemaVersion The data format version. Send the supported value shown by the schema.
 type ActivitySchemaVersion int
 
-// ActivityServerKind defines model for Activity.ServerKind.
+// ActivityServerKind Whether the publication uses hosted tnl or a self-hosted server.
 type ActivityServerKind string
 
-// Batch defines model for Batch.
+// Batch Up to 25 client events, identified for safe retries.
+//
+// Examples: {"events":[{"client":{"arch":"arm64","ci":false,"os":"linux","version":"0.2.0"},"event":{"event_id":"tev_0123456789ABCDEFGHIJKL","event_version":1,"name":"command.outcome","payload":{"command":"login","outcome":"succeeded"}}}],"installation_id":"inst_0123456789ABCDEFGHIJKL","schema_version":1}
 type Batch struct {
-	Events         []CollectedEvent   `json:"events"`
-	InstallationId string             `json:"installation_id"`
-	SchemaVersion  BatchSchemaVersion `json:"schema_version"`
+	// Events Client events in this batch, each with its own retry-stable event ID.
+	Events []CollectedEvent `json:"events"`
+
+	// InstallationId The client's pseudonymous installation ID, independent of an account.
+	InstallationId string `json:"installation_id"`
+
+	// SchemaVersion The data format version. Send the supported value shown by the schema.
+	SchemaVersion BatchSchemaVersion `json:"schema_version"`
 }
 
-// BatchSchemaVersion defines model for Batch.SchemaVersion.
+// BatchSchemaVersion The data format version. Send the supported value shown by the schema.
 type BatchSchemaVersion int
 
-// Client defines model for Client.
+// Client Client version, operating system, architecture, and CI status.
+//
+// Examples: {"arch":"arm64","ci":false,"os":"linux","version":"0.2.0"}
 type Client struct {
-	Arch    ClientArch `json:"arch"`
-	Ci      bool       `json:"ci"`
-	Os      ClientOs   `json:"os"`
-	Version string     `json:"version"`
+	// Arch The client's CPU architecture.
+	Arch ClientArch `json:"arch"`
+
+	// Ci Whether the client is running in a continuous integration environment.
+	Ci bool `json:"ci"`
+
+	// Os The client's operating system.
+	Os ClientOs `json:"os"`
+
+	// Version The tnl client version.
+	Version string `json:"version"`
 }
 
-// ClientArch defines model for Client.Arch.
+// ClientArch The client's CPU architecture.
 type ClientArch string
 
-// ClientOs defines model for Client.Os.
+// ClientOs The client's operating system.
 type ClientOs string
 
-// CollectedEvent defines model for CollectedEvent.
+// CollectedEvent A telemetry event paired with the client that recorded it.
 type CollectedEvent struct {
+	// Client Client version, operating system, architecture, and CI status.
+	//
+	// Examples: {"arch":"arm64","ci":false,"os":"linux","version":"0.2.0"}
 	Client Client `json:"client"`
-	Event  Event  `json:"event"`
+
+	// Event A recorded event and the data associated with it.
+	Event Event `json:"event"`
 }
 
-// CommandEvent defines model for CommandEvent.
+// CommandEvent The outcome of a CLI command.
 type CommandEvent struct {
-	EventId      EventID                  `json:"event_id"`
+	// EventId A unique event ID. Keep it unchanged when retrying delivery.
+	EventId EventID `json:"event_id"`
+
+	// EventVersion The payload format version for this event type.
 	EventVersion CommandEventEventVersion `json:"event_version"`
-	Name         CommandEventName         `json:"name"`
-	Payload      CommandOutcome           `json:"payload"`
+
+	// Name Event type for a completed CLI command.
+	Name CommandEventName `json:"name"`
+
+	// Payload The command, action, result, and optional failure classification.
+	Payload CommandOutcome `json:"payload"`
 }
 
-// CommandEventEventVersion defines model for CommandEvent.EventVersion.
+// CommandEventEventVersion The payload format version for this event type.
 type CommandEventEventVersion int
 
-// CommandEventName defines model for CommandEvent.Name.
+// CommandEventName Event type for a completed CLI command.
 type CommandEventName string
 
-// CommandOutcome defines model for CommandOutcome.
+// CommandOutcome The command, action, result, and optional failure classification.
 type CommandOutcome struct {
-	Action         *CommandOutcomeAction       `json:"action,omitempty"`
-	Command        CommandOutcomeCommand       `json:"command"`
-	DiagnosticCode *string                     `json:"diagnostic_code,omitempty"`
-	FailureStage   *CommandOutcomeFailureStage `json:"failure_stage,omitempty"`
-	Outcome        Outcome                     `json:"outcome"`
+	// Action The CLI subcommand or action that ran.
+	Action *CommandOutcomeAction `json:"action,omitempty"`
+
+	// Command The top-level CLI command that ran.
+	Command CommandOutcomeCommand `json:"command"`
+
+	// DiagnosticCode Stable `TNL_*` diagnostic code describing the failure.
+	DiagnosticCode *string `json:"diagnostic_code,omitempty"`
+
+	// FailureStage The stage at which the command failed.
+	FailureStage *CommandOutcomeFailureStage `json:"failure_stage,omitempty"`
+
+	// Outcome Whether the operation succeeded, failed, or was canceled.
+	Outcome Outcome `json:"outcome"`
 }
 
-// CommandOutcomeAction defines model for CommandOutcome.Action.
+// CommandOutcomeAction The CLI subcommand or action that ran.
 type CommandOutcomeAction string
 
-// CommandOutcomeCommand defines model for CommandOutcome.Command.
+// CommandOutcomeCommand The top-level CLI command that ran.
 type CommandOutcomeCommand string
 
-// CommandOutcomeFailureStage defines model for CommandOutcome.FailureStage.
+// CommandOutcomeFailureStage The stage at which the command failed.
 type CommandOutcomeFailureStage string
 
-// DemoEvent defines model for DemoEvent.
+// DemoEvent An observation that a demo received its first ping.
 type DemoEvent struct {
-	EventId      EventID                `json:"event_id"`
-	EventVersion DemoEventEventVersion  `json:"event_version"`
-	Name         DemoEventName          `json:"name"`
-	Payload      map[string]interface{} `json:"payload"`
+	// EventId A unique event ID. Keep it unchanged when retrying delivery.
+	EventId EventID `json:"event_id"`
+
+	// EventVersion The payload format version for this event type.
+	EventVersion DemoEventEventVersion `json:"event_version"`
+
+	// Name Event type for the demo's first successful ping.
+	Name DemoEventName `json:"name"`
+
+	// Payload Data for the selected event type.
+	Payload map[string]interface{} `json:"payload"`
 }
 
-// DemoEventEventVersion defines model for DemoEvent.EventVersion.
+// DemoEventEventVersion The payload format version for this event type.
 type DemoEventEventVersion int
 
-// DemoEventName defines model for DemoEvent.Name.
+// DemoEventName Event type for the demo's first successful ping.
 type DemoEventName string
 
-// Duration defines model for Duration.
+// Duration The elapsed-time group: under 1 second, under 10 seconds, under 1 minute, or longer.
 type Duration string
 
-// Event defines model for Event.
+// Event A recorded event and the data associated with it.
 type Event struct {
 	union json.RawMessage
 }
 
-// EventID defines model for EventID.
+// EventID A unique event ID. Keep it unchanged when retrying delivery.
 type EventID = string
 
-// IntegrationEvent defines model for IntegrationEvent.
+// IntegrationEvent The outcome of an OAuth or webhook integration.
 type IntegrationEvent struct {
-	EventId      EventID                      `json:"event_id"`
+	// EventId A unique event ID. Keep it unchanged when retrying delivery.
+	EventId EventID `json:"event_id"`
+
+	// EventVersion The payload format version for this event type.
 	EventVersion IntegrationEventEventVersion `json:"event_version"`
-	Name         IntegrationEventName         `json:"name"`
-	Payload      IntegrationOutcome           `json:"payload"`
+
+	// Name Event type for an OAuth or webhook outcome.
+	Name IntegrationEventName `json:"name"`
+
+	// Payload The integration type and how far it progressed.
+	Payload IntegrationOutcome `json:"payload"`
 }
 
-// IntegrationEventEventVersion defines model for IntegrationEvent.EventVersion.
+// IntegrationEventEventVersion The payload format version for this event type.
 type IntegrationEventEventVersion int
 
-// IntegrationEventName defines model for IntegrationEvent.Name.
+// IntegrationEventName Event type for an OAuth or webhook outcome.
 type IntegrationEventName string
 
-// IntegrationOutcome defines model for IntegrationOutcome.
+// IntegrationOutcome The integration type and how far it progressed.
 type IntegrationOutcome struct {
+	// Delivery Whether webhook delivery uses all publishers or the selected one.
 	Delivery *IntegrationOutcomeDelivery `json:"delivery,omitempty"`
-	Kind     IntegrationOutcomeKind      `json:"kind"`
-	Outcome  IntegrationOutcomeOutcome   `json:"outcome"`
+
+	// Kind Whether the observation concerns OAuth or a webhook.
+	Kind IntegrationOutcomeKind `json:"kind"`
+
+	// Outcome The integration step that completed.
+	Outcome IntegrationOutcomeOutcome `json:"outcome"`
 }
 
-// IntegrationOutcomeDelivery defines model for IntegrationOutcome.Delivery.
+// IntegrationOutcomeDelivery Whether webhook delivery uses all publishers or the selected one.
 type IntegrationOutcomeDelivery string
 
-// IntegrationOutcomeKind defines model for IntegrationOutcome.Kind.
+// IntegrationOutcomeKind Whether the observation concerns OAuth or a webhook.
 type IntegrationOutcomeKind string
 
-// IntegrationOutcomeOutcome defines model for IntegrationOutcome.Outcome.
+// IntegrationOutcomeOutcome The integration step that completed.
 type IntegrationOutcomeOutcome string
 
-// Measurement defines model for Measurement.
+// Measurement The count of connection outcomes in one operation, transport, and duration group.
 type Measurement struct {
+	// Count Number of observations represented by this measurement.
 	Count int64 `json:"count"`
 
 	// Duration Measured setup or recovery duration. Omitted for fallback counts.
-	Duration  Duration  `json:"duration,omitempty"`
+	Duration Duration `json:"duration,omitempty"`
+
+	// Operation The connection operation being measured.
 	Operation Operation `json:"operation"`
-	Outcome   Outcome   `json:"outcome"`
-	Path      Path      `json:"path"`
+
+	// Outcome Whether the operation succeeded, failed, or was canceled.
+	Outcome Outcome `json:"outcome"`
+
+	// Path The transport used for the connection.
+	Path Path `json:"path"`
 }
 
-// Operation defines model for Operation.
+// Operation The connection operation being measured.
 type Operation string
 
-// Outcome defines model for Outcome.
+// Outcome Whether the operation succeeded, failed, or was canceled.
 type Outcome string
 
-// Path defines model for Path.
+// Path The transport used for the connection.
 type Path string
 
-// PublicationReady defines model for PublicationReady.
+// PublicationReady The server and publication mode of a newly ready service.
 type PublicationReady struct {
-	Framework   *PublicationReadyFramework  `json:"framework,omitempty"`
+	// Framework The framework or runtime serving the local application.
+	Framework *PublicationReadyFramework `json:"framework,omitempty"`
+
+	// PublishMode Whether publication was started by an app or a demo.
 	PublishMode PublicationReadyPublishMode `json:"publish_mode"`
-	ServerKind  PublicationReadyServerKind  `json:"server_kind"`
+
+	// ServerKind Whether the publication uses hosted tnl or a self-hosted server.
+	ServerKind PublicationReadyServerKind `json:"server_kind"`
 }
 
-// PublicationReadyFramework defines model for PublicationReady.Framework.
+// PublicationReadyFramework The framework or runtime serving the local application.
 type PublicationReadyFramework string
 
-// PublicationReadyPublishMode defines model for PublicationReady.PublishMode.
+// PublicationReadyPublishMode Whether publication was started by an app or a demo.
 type PublicationReadyPublishMode string
 
-// PublicationReadyServerKind defines model for PublicationReady.ServerKind.
+// PublicationReadyServerKind Whether the publication uses hosted tnl or a self-hosted server.
 type PublicationReadyServerKind string
 
-// ReadyEvent defines model for ReadyEvent.
+// ReadyEvent An observation that a service publication became ready.
 type ReadyEvent struct {
-	EventId      EventID                `json:"event_id"`
+	// EventId A unique event ID. Keep it unchanged when retrying delivery.
+	EventId EventID `json:"event_id"`
+
+	// EventVersion The payload format version for this event type.
 	EventVersion ReadyEventEventVersion `json:"event_version"`
-	Name         ReadyEventName         `json:"name"`
-	Payload      PublicationReady       `json:"payload"`
+
+	// Name Event type for a publication becoming ready.
+	Name ReadyEventName `json:"name"`
+
+	// Payload The server and publication mode of a newly ready service.
+	Payload PublicationReady `json:"payload"`
 }
 
-// ReadyEventEventVersion defines model for ReadyEvent.EventVersion.
+// ReadyEventEventVersion The payload format version for this event type.
 type ReadyEventEventVersion int
 
-// ReadyEventName defines model for ReadyEvent.Name.
+// ReadyEventName Event type for a publication becoming ready.
 type ReadyEventName string
 
-// TransportEvent defines model for TransportEvent.
+// TransportEvent Aggregated connection setup, fallback, and recovery measurements.
 type TransportEvent struct {
-	EventId      EventID                    `json:"event_id"`
+	// EventId A unique event ID. Keep it unchanged when retrying delivery.
+	EventId EventID `json:"event_id"`
+
+	// EventVersion The payload format version for this event type.
 	EventVersion TransportEventEventVersion `json:"event_version"`
-	Name         TransportEventName         `json:"name"`
-	Payload      TransportReport            `json:"payload"`
+
+	// Name Event type for aggregated transport measurements.
+	Name TransportEventName `json:"name"`
+
+	// Payload Aggregated connection measurements from a publisher or connector.
+	Payload TransportReport `json:"payload"`
 }
 
-// TransportEventEventVersion defines model for TransportEvent.EventVersion.
+// TransportEventEventVersion The payload format version for this event type.
 type TransportEventEventVersion int
 
-// TransportEventName defines model for TransportEvent.Name.
+// TransportEventName Event type for aggregated transport measurements.
 type TransportEventName string
 
-// TransportReport defines model for TransportReport.
+// TransportReport Aggregated connection measurements from a publisher or connector.
 type TransportReport struct {
-	Measurements []Measurement       `json:"measurements"`
-	Role         TransportReportRole `json:"role"`
+	// Measurements Aggregated outcomes grouped by operation, transport, and duration.
+	Measurements []Measurement `json:"measurements"`
+
+	// Role Whether the measurements came from a publisher or connector.
+	Role TransportReportRole `json:"role"`
 }
 
-// TransportReportRole defines model for TransportReport.Role.
+// TransportReportRole Whether the measurements came from a publisher or connector.
 type TransportReportRole string
 
 // RecordTelemetryBatchJSONRequestBody defines body for RecordTelemetryBatch for application/json ContentType.

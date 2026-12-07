@@ -1,6 +1,10 @@
 package state
 
-import "reflect"
+import (
+	"reflect"
+
+	"github.com/madebyentropy/tnl/internal/config"
+)
 
 // only an explicit service binding can enable public endpoint access.
 func projectServicePublic(service ProjectServiceConfiguration) bool {
@@ -14,6 +18,14 @@ func appliedPublicationConfiguration(service ProjectServiceConfiguration) Projec
 	service.Hostname = ""
 	service.DomainID = ""
 	service.CertificateScope = ""
+	if service.HTTP != nil {
+		http := *service.HTTP
+		http.Routing = nil
+		service.HTTP = &http
+		if config.HTTPRequestPolicy(&http) == nil && http.Readiness == nil && len(http.Paths) == 0 && http.Open == nil {
+			service.HTTP = nil
+		}
+	}
 	return service
 }
 

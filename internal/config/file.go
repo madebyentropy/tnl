@@ -195,6 +195,9 @@ func ValidateServiceHTTP(value *HTTPService) error {
 	if value == nil {
 		return nil
 	}
+	if value.Routing != nil && *value.Routing != "round-robin" && *value.Routing != "regional" {
+		return errors.New("http.routing must be round-robin or regional")
+	}
 	if value.Cache != nil {
 		if _, _, _, err := value.Cache.Resolve(); err != nil {
 			return err

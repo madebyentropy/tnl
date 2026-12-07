@@ -21,7 +21,7 @@ func TestAppliedPublicationProjectionSeparatesEndpoints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"public", "hostname", "domain", "all endpoints"} {
+	for _, field := range []string{"public", "hostname", "domain", "all endpoints", "routing"} {
 		t.Run(field, func(t *testing.T) {
 			next := original
 			switch field {
@@ -33,6 +33,10 @@ func TestAppliedPublicationProjectionSeparatesEndpoints(t *testing.T) {
 				next.DomainID = "another-domain"
 			case "all endpoints":
 				next.Public, next.Hostname, next.DomainID = nil, "", ""
+			case "routing":
+				http := *original.HTTP
+				http.Routing = new("round-robin")
+				next.HTTP = &http
 			}
 			if !sameAppliedPublication(original, next) || !sameAppliedPublication(next, original) {
 				t.Fatal("endpoint settings changed the serving definition")
@@ -40,6 +44,9 @@ func TestAppliedPublicationProjectionSeparatesEndpoints(t *testing.T) {
 			projected := appliedPublicationConfiguration(next)
 			if projected.Public != nil || projected.Hostname != "" || projected.DomainID != "" {
 				t.Fatal("endpoint settings remained in the worker definition")
+			}
+			if projected.HTTP != nil && projected.HTTP.Routing != nil {
+				t.Fatal("ingress routing remained in the publisher definition")
 			}
 		})
 	}

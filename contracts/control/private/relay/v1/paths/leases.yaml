@@ -2,7 +2,7 @@ paths:
   /internal/v1/relays/register:
     post:
       operationId: registerRelay
-      summary: Register one relay process run
+      summary: Register a relay process
       requestBody:
         required: true
         content:
@@ -16,12 +16,42 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
+              example:
+                relay_service_id: relay-west
+                relay_id: relay-1
+                relay_run_id: relay-1-start-3
+                relay_lease_revision: 1
+                region: aws:us-west-2
+                protocol_version: 1
+                peer_signing_public_key: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
+                relay_address: relay-west.example.com:443
+                tls_server_name: relay-west.example.com
+                internal_relay_address: 10.0.1.10:8443
+                connector_address: relay-1.relay-west.example.com:443
+                connector_tls_server_name: relay-1.relay-west.example.com
+                internal_networks:
+                  - 10.0.0.0/16
+                connection_capacity: 10000
+                stream_capacity: 50000
+                reported_connections: 0
+                reported_streams: 0
+                draining: false
+                registered_at: "2026-12-07T12:00:00Z"
+                renewed_at: "2026-12-07T12:00:00Z"
+                lease_expires_at: "2026-12-07T12:00:30Z"
+                serving_until: "2026-12-07T12:01:00Z"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: |-
+        Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+
+        Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
+      tags:
+        - processes
   /internal/v1/relays/{relay_id}/renew:
     post:
       operationId: renewRelay
-      summary: Renew a matching relay lease
+      summary: Renew a relay lease
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/RelayID"
       requestBody:
@@ -39,10 +69,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Extend the active lease for the matching relay process run and lease revision.
+      tags:
+        - processes
   /internal/v1/relays/{relay_id}/drain:
     post:
       operationId: drainRelay
-      summary: Stop a matching relay process from accepting new work
+      summary: Drain a relay process
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/RelayID"
       requestBody:
@@ -60,3 +93,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
+      tags:
+        - processes

@@ -5,9 +5,16 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
+  description: |-
+    Relay processes use this internal control API to register addresses and manage publisher connections.
+
+    [Enroll](https://tnl.dev/docs/api/process/v1#tag/enrollment/POST/internal/v1/processes/enroll) → [register](#tag/processes/POST/internal/v1/relays/register) → [renew](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). [Drain](#tag/processes/POST/internal/v1/relays/{relay_id}/drain) before stopping a process.
+
+    Use the process credential from enrollment in `Authorization: Bearer <credential>`. Send requests to the configured internal control URL; the server URL below is a placeholder.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://relay-control.internal
+    description: Replace with the relay process's configured internal control URL.
 security:
   - relayProcessAuth: []
 paths:
@@ -31,6 +38,7 @@ components:
   securitySchemes:
     relayProcessAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/relayProcessAuth"
+      description: Use the relay process credential returned by process enrollment.
   parameters:
     RelayID:
       $ref: "./schemas/common.yaml#/parameters/RelayID"
@@ -76,3 +84,16 @@ components:
       $ref: "./schemas/common.yaml#/schemas/ProblemCode"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: processes
+    x-displayName: Processes
+    description: Register relay processes and renew or drain their leases.
+  - name: publisher-connections
+    x-displayName: Publisher connections
+    description: Claim publisher connections and report their state.
+  - name: connectors
+    x-displayName: Connectors
+    description: Claim the relay side of a connector connection.
+  - name: certificates
+    x-displayName: Certificates
+    description: Read the certificate used by a relay service.

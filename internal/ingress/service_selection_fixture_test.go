@@ -26,6 +26,7 @@ type serviceSelectionControl struct {
 	before    func(context.Context, *ingressv1.PublicServiceVisitorAdmission) error
 	close     func(context.Context, ingressv1.PublicServiceVisitorLookup) error
 	native    bool
+	regional  bool
 }
 
 func (c *serviceSelectionControl) ReadIngressServices(ctx context.Context, id string, lease ingressv1.IngressLeaseIdentity) (ingressv1.IngressServices, error) {
@@ -38,7 +39,7 @@ func (c *serviceSelectionControl) ReadIngressServices(ctx context.Context, id st
 		run := ingressv1.IngressServiceRun{ServiceId: candidate.ServiceId, ServiceRunId: candidate.ServiceRunId,
 			RunNumber: candidate.RunNumber, EndpointRevision: 1, Protocol: controlv1.ServiceProtocolHTTP,
 			Hostname: "route.example", Port: 443, ValidUntil: privateMinTime(candidate.ExpiresAt, snapshot.ValidUntil),
-			Anonymous: c.anonymous, ConnectedRelays: candidate.ConnectedRelays, Traffic: candidate.Traffic}
+			Anonymous: c.anonymous, ConnectedRelays: candidate.ConnectedRelays, Traffic: candidate.Traffic, RegionalRouting: new(c.regional)}
 		authority, key, err := visitortoken.IssueVisitorSourceAuthority([32]byte{1}, tunnelv1.VisitorSourceAuthority{
 			ServiceID: run.ServiceId, ServiceRunID: run.ServiceRunId, RunNumber: uint64(run.RunNumber), EndpointRevision: run.EndpointRevision,
 			IngressID: id, IngressRunID: lease.IngressRunId, IngressLeaseRevision: uint64(lease.IngressLeaseRevision),

@@ -116,7 +116,7 @@ func (d *daemon) startStandalone(
 		return err
 	}
 	for _, identity := range standaloneRelays {
-		internalListener, err := net.Listen("tcp", "127.0.0.1:0")
+		internalListener, internalPacket, err := muxsession.ListenTCPUDP()
 		if err != nil {
 			return fmt.Errorf("listen for standalone internal forwarding: %w", err)
 		}
@@ -125,10 +125,11 @@ func (d *daemon) startStandalone(
 			relayAddress: net.JoinHostPort(settings.relayHostname, "443"), tlsServerName: settings.relayHostname,
 			connectorAddress: net.JoinHostPort(settings.relayHostname, "443"),
 			transportTLS:     transportTLS, certificateChanged: certificateChanged, clusterSecrets: d.clusterSecrets,
-			internalAddress: internalListener.Addr().String(), internalListener: internalListener, metrics: metrics,
+			internalAddress: internalListener.Addr().String(), internalListener: internalListener, internalPacket: internalPacket, metrics: metrics,
 		})
 		if err != nil {
 			_ = internalListener.Close()
+			_ = internalPacket.Close()
 			return err
 		}
 		targets[identity.serviceID] = runtime

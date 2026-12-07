@@ -1,5 +1,5 @@
 import { parseMessage, type GossipMessage } from "../peers/gossip.ts";
-import { PEERS_PATH, SHARED_HOST, hostIdentity } from "../peers/host.ts";
+import { PEERS_PATH, SHARED_HOST, hostIdentity, runIDSchema } from "../peers/host.ts";
 import { MAX_MESSAGE_BYTES } from "../peers/report.ts";
 import { contentType, readAssetResponse, readJSON, type Release } from "../release.ts";
 import { NO_HOST_HEADER, PEER_DISCOVERY_MS } from "../network.ts";
@@ -199,6 +199,7 @@ export function createProxy(release: Release, fetchHost = fetch) {
       alternate: boolean,
     ) => Promise<Response | undefined>,
     discover?: (message: GossipMessage) => Response,
+    sharedFirst = false,
   ): Promise<Response> {
     const searchMs = discover === undefined ? ASSET_SEARCH_MS : PEER_DISCOVERY_MS;
     const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(searchMs)]);
@@ -307,10 +308,17 @@ export function createProxy(release: Release, fetchHost = fetch) {
             : origins[cursor % origins.length];
       }
       if (origin === undefined || deadline.aborted) break;
+      // ordinary assets use ingress's regional selection on their first read.
+      // exact aliases remain the bounded alternatives and peer destinations.
+      if (sharedFirst && attempted.size === 0) origin = sharedHost;
       // pick the starting position synchronously so concurrent requests rotate too.
       if (attempted.size === 0) cursor++;
       attempted.add(origin);
-      const response = await readAvailable(origin, attempted.size < ATTEMPTS && origins.length > 1);
+      const response = await readAvailable(
+        origin,
+        attempted.size < ATTEMPTS &&
+          (origin === sharedHost ? origins.length > 0 : origins.length > 1),
+      );
       if (response !== undefined) return response;
     }
     // a newer successful probe wins over an overlapping failed search.
@@ -408,7 +416,7 @@ export function createProxy(release: Release, fetchHost = fetch) {
       }
       const read = (origin: string, deadline: AbortSignal, alternate: boolean) => {
         const signal = AbortSignal.any([deadline, AbortSignal.timeout(ASSET_READ_MS)]);
-        const selected = known.get(origin);
+        const requested = known.get(origin);
         return get(
           origin,
           asset.path,
@@ -416,14 +424,23 @@ export function createProxy(release: Release, fetchHost = fetch) {
           async (response) => {
             const bytes = await readAssetResponse(asset, response, signal);
             signal.throwIfAborted();
-            if (selected !== undefined && known.get(origin) === selected)
+            const reportedRun = runIDSchema.safeParse(response.headers.get("Tnl-Service-Run-Id"));
+            const selected =
+              origin === sharedHost && reportedRun.success
+                ? [...known.values()].find((host) => host.runID === reportedRun.data)
+                : requested;
+            if (selected !== undefined && (origin === sharedHost || known.get(origin) === selected))
               selected.seenAt = Date.now();
             const headers = new Headers(siteHeaders(contentType(asset.path)));
-            if (asset.path === "/index.html" && selected !== undefined) {
+            if (asset.path === "/index.html") {
               const path = observePath(
                 response.headers,
                 release.id,
-                selected.runID,
+                origin === sharedHost
+                  ? reportedRun.success
+                    ? reportedRun.data
+                    : ""
+                  : (selected?.runID ?? ""),
                 crypto.randomUUID(),
               );
               headers.set(
@@ -431,8 +448,8 @@ export function createProxy(release: Release, fetchHost = fetch) {
                 pagePathTiming(
                   path,
                   request.headers.get("CF-Ray")?.split("-").at(-1) ?? null,
-                  response.headers.get("Tnl-Service-Run-Id") === selected.runID
-                    ? selected.name
+                  reportedRun.success && reportedRun.data === selected?.runID
+                    ? selected?.name
                     : undefined,
                 ),
               );
@@ -442,7 +459,7 @@ export function createProxy(release: Release, fetchHost = fetch) {
           alternate ? ALTERNATE_AFTER_MS : undefined,
         );
       };
-      return fromHost(request, sharedHost, retain, read);
+      return fromHost(request, sharedHost, retain, read, undefined, true);
     },
     peers(request: Request, sharedHost = SHARED_HOST, retain?: Retain) {
       if (request.method !== "GET" || new URL(request.url).search !== "") {

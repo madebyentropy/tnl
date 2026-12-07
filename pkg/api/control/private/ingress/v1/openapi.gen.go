@@ -84,272 +84,481 @@ func (e PublicServiceVisitorStatusState) Valid() bool {
 	}
 }
 
-// Identifier defines model for Identifier.
+// Identifier An opaque identifier or address in the format required by the field.
 type Identifier = string
 
-// IngressDrainRequest defines model for IngressDrainRequest.
+// IngressDrainRequest The ingress lease to drain and the deadline for existing connections.
 type IngressDrainRequest struct {
-	Deadline             time.Time  `json:"deadline"`
-	IngressId            Identifier `json:"ingress_id"`
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
+	// Deadline When draining must finish and remaining connections must stop.
+	Deadline time.Time `json:"deadline"`
+
+	// IngressId Configured ingress process ID from registration.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
+	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
-// IngressLease defines model for IngressLease.
+// IngressLease An ingress process's current registration, capacity, and serving deadlines.
 type IngressLease struct {
-	ConnectionCapacity   int64      `json:"connection_capacity"`
-	DrainDeadline        *time.Time `json:"drain_deadline,omitempty"`
-	Draining             bool       `json:"draining"`
-	IngressId            Identifier `json:"ingress_id"`
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
+	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
+	ConnectionCapacity int64 `json:"connection_capacity"`
+
+	// DrainDeadline The deadline for existing connections to finish draining.
+	DrainDeadline *time.Time `json:"drain_deadline,omitempty"`
+
+	// Draining Whether this process is refusing new work while existing connections finish.
+	Draining bool `json:"draining"`
+
+	// IngressId Configured ingress process ID from registration.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
+	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// LeaseExpiresAt Control's deadline for process availability and replacement.
-	LeaseExpiresAt  time.Time `json:"lease_expires_at"`
-	ProtocolVersion int64     `json:"protocol_version"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
 
-	// Region Exact catalog provider:region identity, such as aws:us-west-2 or fly:sjc. local makes no geographic claim.
-	Region              string    `json:"region"`
-	RegisteredAt        time.Time `json:"registered_at"`
-	RenewedAt           time.Time `json:"renewed_at"`
-	ReportedConnections int64     `json:"reported_connections"`
+	// ProtocolVersion The process coordination protocol version supported by this process.
+	ProtocolVersion int64 `json:"protocol_version"`
+
+	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
+	//
+	// Examples: aws:us-west-2
+	Region string `json:"region"`
+
+	// RegisteredAt When the process registered its serving lease.
+	RegisteredAt time.Time `json:"registered_at"`
+
+	// RenewedAt When control last renewed this process lease.
+	RenewedAt time.Time `json:"renewed_at"`
+
+	// ReportedConnections Number of connections reported by the process.
+	ReportedConnections int64 `json:"reported_connections"`
 
 	// ServingUntil Serving authorization issued at renewed_at; response latency spends this allowance.
 	ServingUntil time.Time `json:"serving_until"`
 }
 
-// IngressLeaseIdentity defines model for IngressLeaseIdentity.
+// IngressLeaseIdentity The process run and revision identifying the current ingress lease.
 type IngressLeaseIdentity struct {
-	IngressId            Identifier `json:"ingress_id"`
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
+	// IngressId Configured ingress process ID from registration.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
+	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
-// IngressRegistration defines model for IngressRegistration.
+// IngressRegistration An enrolled ingress process's identity, listeners, and capacity.
+//
+// Examples: {"connection_capacity":10000,"https":true,"ingress_id":"ingress-1","ingress_pool_id":"public-us-west-2","ingress_run_id":"ingress-1-start-7","protocol_version":1,"region":"aws:us-west-2","service_port_ranges":[{"first":20000,"last":20099}]}
 type IngressRegistration struct {
+	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
 	ConnectionCapacity int64 `json:"connection_capacity"`
 
 	// Https This process serves the shared HTTPS listener on public port 443, independently of allocated non-HTTP service ports.
-	Https           bool       `json:"https"`
-	IngressId       Identifier `json:"ingress_id"`
-	IngressPoolId   Identifier `json:"ingress_pool_id"`
-	IngressRunId    Identifier `json:"ingress_run_id"`
-	ProtocolVersion int64      `json:"protocol_version"`
+	Https bool `json:"https"`
 
-	// Region Exact catalog provider:region identity, such as aws:us-west-2 or fly:sjc. local makes no geographic claim.
+	// IngressId Configured identity of this ingress process, such as `ingress-1`.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressPoolId Configured pool that owns this process's public listeners, such as `public-us-west-2`.
+	IngressPoolId Identifier `json:"ingress_pool_id"`
+
+	// IngressRunId New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
+	IngressRunId Identifier `json:"ingress_run_id"`
+
+	// ProtocolVersion The process coordination protocol version supported by this process.
+	ProtocolVersion int64 `json:"protocol_version"`
+
+	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
+	//
+	// Examples: aws:us-west-2
 	Region string `json:"region"`
 
-	// ServicePortRanges Non-overlapping inclusive ranges of allocated non-HTTP ports bound before registration or exposed by the trusted destination-metadata proxy. Ranges are sorted and adjacent ranges merged on admission. An empty array serves no allocated ports; shared HTTPS 443 is advertised separately.
+	// ServicePortRanges Inclusive, non-overlapping non-HTTP port ranges bound before registration or exposed by the trusted destination-metadata proxy. Control sorts and merges adjacent ranges. An empty array serves no allocated ports. Advertise shared HTTPS port 443 separately.
 	ServicePortRanges []ServicePortRange `json:"service_port_ranges"`
 }
 
-// IngressRenewal defines model for IngressRenewal.
+// IngressRenewal The current ingress lease and reported connection count.
 type IngressRenewal struct {
-	IngressId            Identifier `json:"ingress_id"`
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
-	ReportedConnections  int64      `json:"reported_connections"`
+	// IngressId Configured ingress process ID from registration.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
+	IngressRunId Identifier `json:"ingress_run_id"`
+
+	// ReportedConnections Number of connections reported by the process.
+	ReportedConnections int64 `json:"reported_connections"`
 }
 
-// IngressServiceRun defines model for IngressServiceRun.
+// IngressServiceRun One service run and the relay connections available to ingress.
 type IngressServiceRun struct {
 	// AliasDnsUntil Shorter expiry for a run hostname backed by wildcard DNS. Does not apply to the canonical hostname.
-	AliasDnsUntil     *time.Time                    `json:"alias_dns_until,omitempty"`
-	Anonymous         bool                          `json:"anonymous"`
-	ConnectedRelays   []ServiceRelay                `json:"connected_relays"`
-	EndpointRevision  int64                         `json:"endpoint_revision"`
-	Hostname          string                        `json:"hostname"`
-	Ip                *externalRef0.VisitorPolicyIP `json:"ip,omitempty"`
-	Port              int                           `json:"port"`
-	Protocol          externalRef0.ServiceProtocol  `json:"protocol"`
-	RecoveryEpisodeId *int64                        `json:"recovery_episode_id,omitempty"`
+	AliasDnsUntil *time.Time `json:"alias_dns_until,omitempty"`
+
+	// Anonymous Whether visitors may access the service without a credential. IP rules still apply.
+	Anonymous bool `json:"anonymous"`
+
+	// ConnectedRelays Live relay connections available to carry this service run's traffic.
+	ConnectedRelays []ServiceRelay `json:"connected_relays"`
+
+	// EndpointRevision The version of the service's public hostname and port settings.
+	EndpointRevision int64 `json:"endpoint_revision"`
+
+	// Hostname The DNS hostname selected for this service, endpoint, or TLS check.
+	Hostname string `json:"hostname"`
+
+	// Ip Hashed source-address rules and the key used to check them.
+	Ip *externalRef0.VisitorPolicyIP `json:"ip,omitempty"`
+
+	// Port The port number used by this public service endpoint.
+	Port int `json:"port"`
+
+	// Protocol The application protocol served by the service.
+	Protocol externalRef0.ServiceProtocol `json:"protocol"`
+
+	// RecoveryEpisodeId The service outage and recovery episode being observed.
+	RecoveryEpisodeId *int64 `json:"recovery_episode_id,omitempty"`
+
+	// RegionalRouting Prefer ready relays in this ingress region for new HTTP connections. Defaults to true. False uses round-robin across eligible runs.
+	RegionalRouting *bool `json:"regional_routing,omitempty"`
 
 	// RunHostname An approved HTTP hostname selecting only this exact service run. Unavailable runs never fall back to the canonical pool.
-	RunHostname     *string      `json:"run_hostname,omitempty"`
-	RunNumber       int64        `json:"run_number"`
-	ServiceId       ServiceID    `json:"service_id"`
-	ServiceRunId    ServiceRunID `json:"service_run_id"`
-	SourceAuthority []byte       `json:"source_authority"`
-	SourceKey       []byte       `json:"source_key"`
+	RunHostname *string `json:"run_hostname,omitempty"`
 
-	// Traffic Immutable public endpoint traffic approval for one exact service run, enforced independently on each ingress process. Omitted totals are unlimited. Connector capacity is independent.
-	Traffic    IngressTrafficLimits `json:"traffic"`
-	ValidUntil time.Time            `json:"valid_until"`
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+
+	// SourceAuthority The authority used to verify visitor source metadata.
+	SourceAuthority []byte `json:"source_authority"`
+
+	// SourceKey The key used to verify visitor source metadata.
+	SourceKey []byte `json:"source_key"`
+
+	// Traffic Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
+	Traffic IngressTrafficLimits `json:"traffic"`
+
+	// ValidUntil The deadline after which this observation or permission must no longer be used.
+	ValidUntil time.Time `json:"valid_until"`
 }
 
-// IngressServices defines model for IngressServices.
+// IngressServices Service routing information valid until the stated deadline.
 type IngressServices struct {
-	ObservedAt time.Time           `json:"observed_at"`
-	Runs       []IngressServiceRun `json:"runs"`
-	ValidUntil time.Time           `json:"valid_until"`
+	// ObservedAt When the server observed this state.
+	ObservedAt time.Time `json:"observed_at"`
+
+	// Runs Service runs included in this request or response.
+	Runs []IngressServiceRun `json:"runs"`
+
+	// ValidUntil The deadline after which this observation or permission must no longer be used.
+	ValidUntil time.Time `json:"valid_until"`
 }
 
-// IngressTrafficLimits Immutable public endpoint traffic approval for one exact service run, enforced independently on each ingress process. Omitted totals are unlimited. Connector capacity is independent.
+// IngressTrafficLimits Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
 type IngressTrafficLimits = externalRef0.TrafficLimits
 
-// Problem defines model for Problem.
+// Problem An error response with a stable code and a human-readable explanation.
 type Problem struct {
-	Code      ProblemCode             `json:"code"`
-	Detail    string                  `json:"detail"`
-	Details   *map[string]interface{} `json:"details,omitempty"`
-	RequestId string                  `json:"request_id"`
-	RetryAt   *time.Time              `json:"retry_at,omitempty"`
-	Status    int                     `json:"status"`
-	Title     string                  `json:"title"`
-	Type      string                  `json:"type"`
+	// Code Stable error code for programmatic handling.
+	Code ProblemCode `json:"code"`
+
+	// Detail A human-readable explanation of this failure.
+	Detail string `json:"detail"`
+
+	// Details Additional fields approved for this error code.
+	Details *map[string]interface{} `json:"details,omitempty"`
+
+	// RequestId The ID used to identify this request.
+	RequestId string `json:"request_id"`
+
+	// RetryAt The earliest time to retry the failed operation, when supplied.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+
+	// Status The HTTP status code for this error.
+	Status int `json:"status"`
+
+	// Title A short human-readable name for this error.
+	Title string `json:"title"`
+
+	// Type A URI identifying this kind of problem.
+	Type string `json:"type"`
 }
 
-// ProblemCode defines model for ProblemCode.
+// ProblemCode A stable error code for programmatic handling.
 type ProblemCode string
 
-// PublicServiceVisitorAdmission defines model for PublicServiceVisitorAdmission.
+// PublicServiceVisitorAdmission The admitted service run, connection limits, and available relays.
 type PublicServiceVisitorAdmission struct {
+	// ConnectedRelays Live relay connections available to carry this service run's traffic.
 	ConnectedRelays []ServiceRelay `json:"connected_relays"`
-	ExpiresAt       time.Time      `json:"expires_at"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
 
 	// RecoveryEpisodeId Open recovery episode for this exact service run. Report only after successfully writing a publisher byte to this visitor.
-	RecoveryEpisodeId *int64       `json:"recovery_episode_id,omitempty"`
-	RunNumber         int64        `json:"run_number"`
-	ServiceId         ServiceID    `json:"service_id"`
-	ServiceRunId      ServiceRunID `json:"service_run_id"`
+	RecoveryEpisodeId *int64 `json:"recovery_episode_id,omitempty"`
 
-	// Traffic Immutable public endpoint traffic approval for one exact service run, enforced independently on each ingress process. Omitted totals are unlimited. Connector capacity is independent.
-	Traffic             IngressTrafficLimits `json:"traffic"`
-	VisitorConnectionId VisitorConnectionID  `json:"visitor_connection_id"`
-}
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
 
-// PublicServiceVisitorClaim defines model for PublicServiceVisitorClaim.
-type PublicServiceVisitorClaim struct {
-	DestinationPort      int        `json:"destination_port"`
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressPoolId        string     `json:"ingress_pool_id"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
-	ObservedSourceIp     string     `json:"observed_source_ip"`
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
 
-	// RunCursor Constant-size continuation after local quota rejection, before any visitor bytes. Start is the first rejected run; after is the last rejected run. Continue in increasing run-number order, wrapping once below start. Both exact references must name the resolved service. The first admission uses current load ordering; continuations never revisit a run. Each new attempt uses a new visitor connection ID and the original setup deadline.
-	RunCursor           *ServiceRunCursor   `json:"run_cursor,omitempty"`
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+
+	// Traffic Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
+	Traffic IngressTrafficLimits `json:"traffic"`
+
+	// VisitorConnectionId The ID used to track one visitor connection across ingress, relay, and publisher.
 	VisitorConnectionId VisitorConnectionID `json:"visitor_connection_id"`
 }
 
-// PublicServiceVisitorLookup defines model for PublicServiceVisitorLookup.
+// PublicServiceVisitorClaim Details ingress supplies to admit a visitor to a public service.
+type PublicServiceVisitorClaim struct {
+	// DestinationPort The public ingress port accepted by the visitor connection.
+	DestinationPort int `json:"destination_port"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressPoolId The ingress pool that owns these public ports.
+	IngressPoolId string `json:"ingress_pool_id"`
+
+	// IngressRunId An opaque identifier or address in the format required by the field.
+	IngressRunId Identifier `json:"ingress_run_id"`
+
+	// ObservedSourceIp The original peer IP observed on the connection, not a caller-supplied header.
+	ObservedSourceIp string `json:"observed_source_ip"`
+
+	// RunCursor Continue admission after a run rejects local capacity, before sending visitor bytes. `start` is the first rejected run and `after` is the last.
+	//
+	// Try increasing run numbers, wrapping once below `start`. Both references must belong to the resolved service. Each attempt uses a new visitor connection ID and the original setup deadline. A run is not tried twice.
+	RunCursor *ServiceRunCursor `json:"run_cursor,omitempty"`
+
+	// VisitorConnectionId The ID used to track one visitor connection across ingress, relay, and publisher.
+	VisitorConnectionId VisitorConnectionID `json:"visitor_connection_id"`
+}
+
+// PublicServiceVisitorLookup The ingress lease and connection ID used to check or update an admission.
 type PublicServiceVisitorLookup struct {
-	IngressLeaseRevision int64      `json:"ingress_lease_revision"`
-	IngressRunId         Identifier `json:"ingress_run_id"`
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId An opaque identifier or address in the format required by the field.
+	IngressRunId Identifier `json:"ingress_run_id"`
 
 	// ObservedSourceIp Required for status checks; the original live socket source, checked against the admission digest. Close and promotion do not use it.
-	ObservedSourceIp    string              `json:"observed_source_ip,omitempty"`
+	ObservedSourceIp string `json:"observed_source_ip,omitempty"`
+
+	// VisitorConnectionId The ID used to track one visitor connection across ingress, relay, and publisher.
 	VisitorConnectionId VisitorConnectionID `json:"visitor_connection_id"`
 }
 
-// PublicServiceVisitorStatus defines model for PublicServiceVisitorStatus.
+// PublicServiceVisitorStatus Whether the admitted connection is pending, authenticated, allowed, or denied.
 type PublicServiceVisitorStatus struct {
-	State      PublicServiceVisitorStatusState `json:"state"`
-	ValidUntil time.Time                       `json:"valid_until"`
+	// State Whether the connection is waiting, authenticated, allowed to forward, or denied.
+	State PublicServiceVisitorStatusState `json:"state"`
+
+	// ValidUntil The deadline after which this observation or permission must no longer be used.
+	ValidUntil time.Time `json:"valid_until"`
 }
 
-// PublicServiceVisitorStatusState defines model for PublicServiceVisitorStatus.State.
+// PublicServiceVisitorStatusState Whether the connection is waiting, authenticated, allowed to forward, or denied.
 type PublicServiceVisitorStatusState string
 
-// ServiceID defines model for ServiceID.
+// ServiceID The unique ID of a saved service. It stays the same across service runs.
 type ServiceID = string
 
-// ServicePortRange Inclusive bounds; first must not exceed last.
+// ServicePortRange An inclusive port range. `first` must be less than or equal to `last`.
 type ServicePortRange struct {
+	// First The first port in the inclusive range.
 	First int `json:"first"`
-	Last  int `json:"last"`
+
+	// Last The last port in the inclusive range.
+	Last int `json:"last"`
 }
 
-// ServiceRecoveryObservation defines model for ServiceRecoveryObservation.
+// ServiceRecoveryObservation The time from the start of an outage until ingress delivered a publisher byte to a visitor.
 type ServiceRecoveryObservation struct {
-	ObservedAt        time.Time    `json:"observed_at"`
-	ObservedSeconds   float64      `json:"observed_seconds"`
-	OpenedAt          time.Time    `json:"opened_at"`
-	RecoveryEpisodeId int64        `json:"recovery_episode_id"`
-	RunNumber         int64        `json:"run_number"`
-	ServiceId         ServiceID    `json:"service_id"`
-	ServiceRunId      ServiceRunID `json:"service_run_id"`
-}
+	// ObservedAt When the server observed this state.
+	ObservedAt time.Time `json:"observed_at"`
 
-// ServiceRecoveryObservationRequest defines model for ServiceRecoveryObservationRequest.
-type ServiceRecoveryObservationRequest struct {
-	IngressId            Identifier   `json:"ingress_id"`
-	IngressLeaseRevision int64        `json:"ingress_lease_revision"`
-	IngressRunId         Identifier   `json:"ingress_run_id"`
-	ObservedAt           time.Time    `json:"observed_at"`
-	RunNumber            int64        `json:"run_number"`
-	ServiceId            ServiceID    `json:"service_id"`
-	ServiceRunId         ServiceRunID `json:"service_run_id"`
+	// ObservedSeconds Elapsed recovery time in seconds.
+	ObservedSeconds float64 `json:"observed_seconds"`
 
-	// SourceEvidence Exact ingress-created PROXY v2 header with its signed source proof, required for HTTP and absent for native certificate admission. Contains no application bytes. Evidence authenticates the original visitor and socket facts; it grants no access or renewal.
-	SourceEvidence      []byte              `json:"source_evidence,omitempty"`
-	VisitorConnectionId VisitorConnectionID `json:"visitor_connection_id"`
-}
+	// OpenedAt When the service recovery episode began.
+	OpenedAt time.Time `json:"opened_at"`
 
-// ServiceRelay defines model for ServiceRelay.
-type ServiceRelay struct {
-	ConnectionAssignmentRevision int64      `json:"connection_assignment_revision"`
-	ConnectionSlot               int        `json:"connection_slot"`
-	InternalRelayAddress         string     `json:"internal_relay_address"`
-	LeaseExpiresAt               time.Time  `json:"lease_expires_at"`
-	PublisherConnectionId        Identifier `json:"publisher_connection_id"`
-	RelayId                      Identifier `json:"relay_id"`
-	RelayLeaseRevision           int64      `json:"relay_lease_revision"`
-	RelayRunId                   Identifier `json:"relay_run_id"`
-	RelayServiceId               Identifier `json:"relay_service_id"`
+	// RecoveryEpisodeId The service outage and recovery episode being observed.
+	RecoveryEpisodeId int64 `json:"recovery_episode_id"`
 
-	// ServingUntil The connected relay's serving authorization, independent of its availability deadline.
-	ServingUntil  time.Time `json:"serving_until"`
-	TlsServerName string    `json:"tls_server_name"`
-}
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
 
-// ServiceRunClosureLookup defines model for ServiceRunClosureLookup.
-type ServiceRunClosureLookup struct {
-	IngressLeaseRevision int64                 `json:"ingress_lease_revision"`
-	IngressRunId         Identifier            `json:"ingress_run_id"`
-	ServiceRuns          []ServiceRunReference `json:"service_runs"`
-}
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
 
-// ServiceRunClosures defines model for ServiceRunClosures.
-type ServiceRunClosures struct {
-	Closed []ServiceRunReference `json:"closed"`
-}
-
-// ServiceRunCursor Constant-size continuation after local quota rejection, before any visitor bytes. Start is the first rejected run; after is the last rejected run. Continue in increasing run-number order, wrapping once below start. Both exact references must name the resolved service. The first admission uses current load ordering; continuations never revisit a run. Each new attempt uses a new visitor connection ID and the original setup deadline.
-type ServiceRunCursor struct {
-	After ServiceRunReference `json:"after"`
-	Start ServiceRunReference `json:"start"`
-}
-
-// ServiceRunID defines model for ServiceRunID.
-type ServiceRunID = string
-
-// ServiceRunReference defines model for ServiceRunReference.
-type ServiceRunReference struct {
-	RunNumber    int64        `json:"run_number"`
-	ServiceId    ServiceID    `json:"service_id"`
+	// ServiceRunId The unique ID of one active publication of a service.
 	ServiceRunId ServiceRunID `json:"service_run_id"`
 }
 
-// VisitorConnectionID defines model for VisitorConnectionID.
+// ServiceRecoveryObservationRequest The ingress lease and recovered service run being observed.
+type ServiceRecoveryObservationRequest struct {
+	// IngressId Configured ingress process ID from registration.
+	IngressId Identifier `json:"ingress_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId Process-start ID from registration. A restarted process has a different ID.
+	IngressRunId Identifier `json:"ingress_run_id"`
+
+	// ObservedAt When the server observed this state.
+	ObservedAt time.Time `json:"observed_at"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+
+	// SourceEvidence The ingress-created PROXY v2 header and signed source proof. Required for HTTP, absent for native certificate admission. It verifies the original visitor and socket details, contains no application bytes, and grants no access or renewal.
+	SourceEvidence []byte `json:"source_evidence,omitempty"`
+
+	// VisitorConnectionId The ID used to track one visitor connection across ingress, relay, and publisher.
+	VisitorConnectionId VisitorConnectionID `json:"visitor_connection_id"`
+}
+
+// ServiceRelay A connected relay that can carry traffic for a service run.
+type ServiceRelay struct {
+	// ConnectionAssignmentRevision The version of this slot's relay assignment. It changes when the assignment is replaced.
+	ConnectionAssignmentRevision int64 `json:"connection_assignment_revision"`
+
+	// ConnectionSlot Which of the service run's two publisher connections this entry describes.
+	ConnectionSlot int `json:"connection_slot"`
+
+	// InternalRelayAddress The relay hostname and port used by ingress for internal forwarding.
+	InternalRelayAddress string `json:"internal_relay_address"`
+
+	// LeaseExpiresAt When the current lease expires unless it is renewed.
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+
+	// PublisherConnectionId An opaque identifier or address in the format required by the field.
+	PublisherConnectionId Identifier `json:"publisher_connection_id"`
+
+	// Region Authoritative region of the connected relay process. Omitted on older control processes. local and unknown regions make no locality claim.
+	Region string `json:"region,omitempty"`
+
+	// RelayId An opaque identifier or address in the format required by the field.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId An opaque identifier or address in the format required by the field.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId An opaque identifier or address in the format required by the field.
+	RelayServiceId Identifier `json:"relay_service_id"`
+
+	// ServingUntil The connected relay's serving authorization, independent of its availability deadline.
+	ServingUntil time.Time `json:"serving_until"`
+
+	// TlsServerName The hostname to verify in the relay's TLS certificate.
+	TlsServerName string `json:"tls_server_name"`
+}
+
+// ServiceRunClosureLookup Service runs to check for closure under the current ingress lease.
+type ServiceRunClosureLookup struct {
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
+	IngressLeaseRevision int64 `json:"ingress_lease_revision"`
+
+	// IngressRunId An opaque identifier or address in the format required by the field.
+	IngressRunId Identifier `json:"ingress_run_id"`
+
+	// ServiceRuns Exact service runs to check for closure.
+	ServiceRuns []ServiceRunReference `json:"service_runs"`
+}
+
+// ServiceRunClosures The supplied service runs that have closed.
+type ServiceRunClosures struct {
+	// Closed The requested service runs that have closed.
+	Closed []ServiceRunReference `json:"closed"`
+}
+
+// ServiceRunCursor Continue admission after a run rejects local capacity, before sending visitor bytes. `start` is the first rejected run and `after` is the last.
+//
+// Try increasing run numbers, wrapping once below `start`. Both references must belong to the resolved service. Each attempt uses a new visitor connection ID and the original setup deadline. A run is not tried twice.
+type ServiceRunCursor struct {
+	// After The service ID, run ID, and run number identifying one publication.
+	After ServiceRunReference `json:"after"`
+
+	// Start The service ID, run ID, and run number identifying one publication.
+	Start ServiceRunReference `json:"start"`
+}
+
+// ServiceRunID The unique ID of one active publication of a service.
+type ServiceRunID = string
+
+// ServiceRunReference The service ID, run ID, and run number identifying one publication.
+type ServiceRunReference struct {
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+}
+
+// VisitorConnectionID The ID used to track one visitor connection across ingress, relay, and publisher.
 type VisitorConnectionID = string
 
-// IngressID defines model for IngressID.
+// IngressID An opaque identifier or address in the format required by the field.
 type IngressID = Identifier
 
 // IngressLeaseRevision defines model for IngressLeaseRevision.
 type IngressLeaseRevision = int64
 
-// IngressRunID defines model for IngressRunID.
+// IngressRunID An opaque identifier or address in the format required by the field.
 type IngressRunID = Identifier
 
 // ReportIngressServiceObservationsJSONBody defines parameters for ReportIngressServiceObservations.
 type ReportIngressServiceObservationsJSONBody struct {
+	// Events Up to 256 connection observations to record.
 	Events []externalRef0.ServiceObservation `json:"events"`
 }
 
 // ReportIngressServiceObservationsParams defines parameters for ReportIngressServiceObservations.
 type ReportIngressServiceObservationsParams struct {
-	IngressRunId         IngressRunID         `form:"ingress_run_id" json:"ingress_run_id"`
+	// IngressRunId The unique ID for this start of the ingress process.
+	IngressRunId IngressRunID `form:"ingress_run_id" json:"ingress_run_id"`
+
+	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision IngressLeaseRevision `form:"ingress_lease_revision" json:"ingress_lease_revision"`
 }
 
@@ -460,123 +669,209 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// GetIngressPoolPorts Read the saved ingress pool inventory before binding listeners
+	// GetIngressPoolPorts Get ingress listener ports
+	//
+	// Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
 	//
 	// Corresponds with GET /internal/v1/ingress-pools/{pool_id}/ports (the `GetIngressPoolPorts` operationId).
 	GetIngressPoolPorts(ctx context.Context, poolId string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterIngressWithBody Register one ingress process run
+	// RegisterIngressWithBody Register an ingress process
+	//
+	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
 	RegisterIngressWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterIngress Register one ingress process run
+	// RegisterIngress Register an ingress process
+	//
+	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
 	RegisterIngress(ctx context.Context, body RegisterIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DrainIngressWithBody Stop a matching ingress process from accepting new visitors
+	// DrainIngressWithBody Drain an ingress process
+	//
+	// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/drain (the `DrainIngress` operationId).
 	DrainIngressWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DrainIngress Stop a matching ingress process from accepting new visitors
+	// DrainIngress Drain an ingress process
+	//
+	// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/drain (the `DrainIngress` operationId).
 	DrainIngress(ctx context.Context, ingressId IngressID, body DrainIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AdmitPublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// AdmitPublicServiceVisitorWithBody Admit a visitor connection
+	//
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 	AdmitPublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AdmitPublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request.
+	// AdmitPublicServiceVisitor Admit a visitor connection
+	//
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 	AdmitPublicServiceVisitor(ctx context.Context, ingressId IngressID, body AdmitPublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClosePublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// ClosePublicServiceVisitorWithBody Close a visitor connection
+	//
+	// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 	ClosePublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClosePublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request.
+	// ClosePublicServiceVisitor Close a visitor connection
+	//
+	// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 	ClosePublicServiceVisitor(ctx context.Context, ingressId IngressID, body ClosePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClosedServiceRunsWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request,
-	// with any type of body and a specified content type.
+	// ClosedServiceRunsWithBody Check for closed service runs
+	//
+	// Look up which of the supplied service runs have closed so ingress can stop serving them.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 	ClosedServiceRunsWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClosedServiceRuns performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request.
+	// ClosedServiceRuns Check for closed service runs
+	//
+	// Look up which of the supplied service runs have closed so ingress can stop serving them.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 	ClosedServiceRuns(ctx context.Context, ingressId IngressID, body ClosedServiceRunsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PromotePublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// PromotePublicServiceVisitorWithBody Mark a visitor connection active
+	//
+	// Promote an admitted visitor connection using the same ingress lease and service-run details.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 	PromotePublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PromotePublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request.
+	// PromotePublicServiceVisitor Mark a visitor connection active
+	//
+	// Promote an admitted visitor connection using the same ingress lease and service-run details.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 	PromotePublicServiceVisitor(ctx context.Context, ingressId IngressID, body PromotePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PublicServiceVisitorStatusWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request,
-	// with any type of body and a specified content type.
+	// PublicServiceVisitorStatusWithBody Get a visitor connection's status
+	//
+	// Look up a previously admitted visitor connection using its current ingress and service-run details.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 	PublicServiceVisitorStatusWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PublicServiceVisitorStatus performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request.
+	// PublicServiceVisitorStatus Get a visitor connection's status
+	//
+	// Look up a previously admitted visitor connection using its current ingress and service-run details.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 	PublicServiceVisitorStatus(ctx context.Context, ingressId IngressID, body PublicServiceVisitorStatusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewIngressWithBody Renew a matching ingress lease
+	// RenewIngressWithBody Renew an ingress lease
+	//
+	// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewIngress Renew a matching ingress lease
+	// RenewIngress Renew an ingress lease
+	//
+	// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngress(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReportIngressServiceObservationsWithBody performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request,
-	// with any type of body and a specified content type.
+	// ReportIngressServiceObservationsWithBody Report ingress connection results
+	//
+	// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 	ReportIngressServiceObservationsWithBody(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReportIngressServiceObservations performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request.
+	// ReportIngressServiceObservations Report ingress connection results
+	//
+	// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+	//
 	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 	ReportIngressServiceObservations(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, body ReportIngressServiceObservationsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ObserveServiceRecoveryWithBody Record the first publisher byte written to a visitor after service recovery
+	// ObserveServiceRecoveryWithBody Report service recovery
+	//
+	// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed (the `ObserveServiceRecovery` operationId).
 	ObserveServiceRecoveryWithBody(ctx context.Context, ingressId IngressID, recoveryEpisodeId int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ObserveServiceRecovery Record the first publisher byte written to a visitor after service recovery
+	// ObserveServiceRecovery Report service recovery
+	//
+	// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed (the `ObserveServiceRecovery` operationId).
 	ObserveServiceRecovery(ctx context.Context, ingressId IngressID, recoveryEpisodeId int64, body ObserveServiceRecoveryJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReadIngressServicesWithBody Read short-lived serving information for this ingress
+	// ReadIngressServicesWithBody Get ingress routing information
+	//
+	// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services (the `ReadIngressServices` operationId).
 	ReadIngressServicesWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReadIngressServices Read short-lived serving information for this ingress
+	// ReadIngressServices Get ingress routing information
+	//
+	// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -584,7 +879,9 @@ type ClientInterface interface {
 	ReadIngressServices(ctx context.Context, ingressId IngressID, body ReadIngressServicesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// GetIngressPoolPorts Read the saved ingress pool inventory before binding listeners
+// GetIngressPoolPorts Get ingress listener ports
+//
+// Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
 //
 // Corresponds with GET /internal/v1/ingress-pools/{pool_id}/ports (the `GetIngressPoolPorts` operationId).
 func (c *Client) GetIngressPoolPorts(ctx context.Context, poolId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -599,7 +896,11 @@ func (c *Client) GetIngressPoolPorts(ctx context.Context, poolId string, reqEdit
 	return c.Client.Do(req)
 }
 
-// RegisterIngressWithBody Register one ingress process run
+// RegisterIngressWithBody Register an ingress process
+//
+// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes any type of body and a specified content type.
 //
@@ -616,7 +917,11 @@ func (c *Client) RegisterIngressWithBody(ctx context.Context, contentType string
 	return c.Client.Do(req)
 }
 
-// RegisterIngress Register one ingress process run
+// RegisterIngress Register an ingress process
+//
+// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -633,7 +938,9 @@ func (c *Client) RegisterIngress(ctx context.Context, body RegisterIngressJSONRe
 	return c.Client.Do(req)
 }
 
-// DrainIngressWithBody Stop a matching ingress process from accepting new visitors
+// DrainIngressWithBody Drain an ingress process
+//
+// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 //
 // Takes any type of body and a specified content type.
 //
@@ -650,7 +957,9 @@ func (c *Client) DrainIngressWithBody(ctx context.Context, ingressId IngressID, 
 	return c.Client.Do(req)
 }
 
-// DrainIngress Stop a matching ingress process from accepting new visitors
+// DrainIngress Drain an ingress process
+//
+// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -667,8 +976,13 @@ func (c *Client) DrainIngress(ctx context.Context, ingressId IngressID, body Dra
 	return c.Client.Do(req)
 }
 
-// AdmitPublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// AdmitPublicServiceVisitorWithBody Admit a visitor connection
+//
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 func (c *Client) AdmitPublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAdmitPublicServiceVisitorRequestWithBody(c.Server, ingressId, contentType, body)
 	if err != nil {
@@ -681,8 +995,13 @@ func (c *Client) AdmitPublicServiceVisitorWithBody(ctx context.Context, ingressI
 	return c.Client.Do(req)
 }
 
-// AdmitPublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request.
+// AdmitPublicServiceVisitor Admit a visitor connection
+//
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 func (c *Client) AdmitPublicServiceVisitor(ctx context.Context, ingressId IngressID, body AdmitPublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAdmitPublicServiceVisitorRequest(c.Server, ingressId, body)
 	if err != nil {
@@ -695,8 +1014,13 @@ func (c *Client) AdmitPublicServiceVisitor(ctx context.Context, ingressId Ingres
 	return c.Client.Do(req)
 }
 
-// ClosePublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// ClosePublicServiceVisitorWithBody Close a visitor connection
+//
+// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 func (c *Client) ClosePublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClosePublicServiceVisitorRequestWithBody(c.Server, ingressId, contentType, body)
 	if err != nil {
@@ -709,8 +1033,13 @@ func (c *Client) ClosePublicServiceVisitorWithBody(ctx context.Context, ingressI
 	return c.Client.Do(req)
 }
 
-// ClosePublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request.
+// ClosePublicServiceVisitor Close a visitor connection
+//
+// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 func (c *Client) ClosePublicServiceVisitor(ctx context.Context, ingressId IngressID, body ClosePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClosePublicServiceVisitorRequest(c.Server, ingressId, body)
 	if err != nil {
@@ -723,8 +1052,13 @@ func (c *Client) ClosePublicServiceVisitor(ctx context.Context, ingressId Ingres
 	return c.Client.Do(req)
 }
 
-// ClosedServiceRunsWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request,
-// with any type of body and a specified content type.
+// ClosedServiceRunsWithBody Check for closed service runs
+//
+// Look up which of the supplied service runs have closed so ingress can stop serving them.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 func (c *Client) ClosedServiceRunsWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClosedServiceRunsRequestWithBody(c.Server, ingressId, contentType, body)
 	if err != nil {
@@ -737,8 +1071,13 @@ func (c *Client) ClosedServiceRunsWithBody(ctx context.Context, ingressId Ingres
 	return c.Client.Do(req)
 }
 
-// ClosedServiceRuns performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request.
+// ClosedServiceRuns Check for closed service runs
+//
+// Look up which of the supplied service runs have closed so ingress can stop serving them.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 func (c *Client) ClosedServiceRuns(ctx context.Context, ingressId IngressID, body ClosedServiceRunsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClosedServiceRunsRequest(c.Server, ingressId, body)
 	if err != nil {
@@ -751,8 +1090,13 @@ func (c *Client) ClosedServiceRuns(ctx context.Context, ingressId IngressID, bod
 	return c.Client.Do(req)
 }
 
-// PromotePublicServiceVisitorWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// PromotePublicServiceVisitorWithBody Mark a visitor connection active
+//
+// Promote an admitted visitor connection using the same ingress lease and service-run details.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 func (c *Client) PromotePublicServiceVisitorWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPromotePublicServiceVisitorRequestWithBody(c.Server, ingressId, contentType, body)
 	if err != nil {
@@ -765,8 +1109,13 @@ func (c *Client) PromotePublicServiceVisitorWithBody(ctx context.Context, ingres
 	return c.Client.Do(req)
 }
 
-// PromotePublicServiceVisitor performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request.
+// PromotePublicServiceVisitor Mark a visitor connection active
+//
+// Promote an admitted visitor connection using the same ingress lease and service-run details.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 func (c *Client) PromotePublicServiceVisitor(ctx context.Context, ingressId IngressID, body PromotePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPromotePublicServiceVisitorRequest(c.Server, ingressId, body)
 	if err != nil {
@@ -779,8 +1128,13 @@ func (c *Client) PromotePublicServiceVisitor(ctx context.Context, ingressId Ingr
 	return c.Client.Do(req)
 }
 
-// PublicServiceVisitorStatusWithBody performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request,
-// with any type of body and a specified content type.
+// PublicServiceVisitorStatusWithBody Get a visitor connection's status
+//
+// Look up a previously admitted visitor connection using its current ingress and service-run details.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 func (c *Client) PublicServiceVisitorStatusWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPublicServiceVisitorStatusRequestWithBody(c.Server, ingressId, contentType, body)
 	if err != nil {
@@ -793,8 +1147,13 @@ func (c *Client) PublicServiceVisitorStatusWithBody(ctx context.Context, ingress
 	return c.Client.Do(req)
 }
 
-// PublicServiceVisitorStatus performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request.
+// PublicServiceVisitorStatus Get a visitor connection's status
+//
+// Look up a previously admitted visitor connection using its current ingress and service-run details.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 func (c *Client) PublicServiceVisitorStatus(ctx context.Context, ingressId IngressID, body PublicServiceVisitorStatusJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPublicServiceVisitorStatusRequest(c.Server, ingressId, body)
 	if err != nil {
@@ -807,7 +1166,9 @@ func (c *Client) PublicServiceVisitorStatus(ctx context.Context, ingressId Ingre
 	return c.Client.Do(req)
 }
 
-// RenewIngressWithBody Renew a matching ingress lease
+// RenewIngressWithBody Renew an ingress lease
+//
+// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 //
 // Takes any type of body and a specified content type.
 //
@@ -824,7 +1185,9 @@ func (c *Client) RenewIngressWithBody(ctx context.Context, ingressId IngressID, 
 	return c.Client.Do(req)
 }
 
-// RenewIngress Renew a matching ingress lease
+// RenewIngress Renew an ingress lease
+//
+// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -841,8 +1204,13 @@ func (c *Client) RenewIngress(ctx context.Context, ingressId IngressID, body Ren
 	return c.Client.Do(req)
 }
 
-// ReportIngressServiceObservationsWithBody performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request,
-// with any type of body and a specified content type.
+// ReportIngressServiceObservationsWithBody Report ingress connection results
+//
+// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 func (c *Client) ReportIngressServiceObservationsWithBody(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportIngressServiceObservationsRequestWithBody(c.Server, ingressId, params, contentType, body)
 	if err != nil {
@@ -855,8 +1223,13 @@ func (c *Client) ReportIngressServiceObservationsWithBody(ctx context.Context, i
 	return c.Client.Do(req)
 }
 
-// ReportIngressServiceObservations performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request.
+// ReportIngressServiceObservations Report ingress connection results
+//
+// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+//
 // Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 func (c *Client) ReportIngressServiceObservations(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, body ReportIngressServiceObservationsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReportIngressServiceObservationsRequest(c.Server, ingressId, params, body)
 	if err != nil {
@@ -869,7 +1242,9 @@ func (c *Client) ReportIngressServiceObservations(ctx context.Context, ingressId
 	return c.Client.Do(req)
 }
 
-// ObserveServiceRecoveryWithBody Record the first publisher byte written to a visitor after service recovery
+// ObserveServiceRecoveryWithBody Report service recovery
+//
+// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 //
 // Takes any type of body and a specified content type.
 //
@@ -886,7 +1261,9 @@ func (c *Client) ObserveServiceRecoveryWithBody(ctx context.Context, ingressId I
 	return c.Client.Do(req)
 }
 
-// ObserveServiceRecovery Record the first publisher byte written to a visitor after service recovery
+// ObserveServiceRecovery Report service recovery
+//
+// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -903,7 +1280,9 @@ func (c *Client) ObserveServiceRecovery(ctx context.Context, ingressId IngressID
 	return c.Client.Do(req)
 }
 
-// ReadIngressServicesWithBody Read short-lived serving information for this ingress
+// ReadIngressServicesWithBody Get ingress routing information
+//
+// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 //
 // Takes any type of body and a specified content type.
 //
@@ -920,7 +1299,9 @@ func (c *Client) ReadIngressServicesWithBody(ctx context.Context, ingressId Ingr
 	return c.Client.Do(req)
 }
 
-// ReadIngressServices Read short-lived serving information for this ingress
+// ReadIngressServices Get ingress routing information
+//
+// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1563,137 +1944,211 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// GetIngressPoolPortsWithResponse Read the saved ingress pool inventory before binding listeners
+	// GetIngressPoolPortsWithResponse Get ingress listener ports
+	//
+	// Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /internal/v1/ingress-pools/{pool_id}/ports (the `GetIngressPoolPorts` operationId).
 	GetIngressPoolPortsWithResponse(ctx context.Context, poolId string, reqEditors ...RequestEditorFn) (*GetIngressPoolPortsResponse, error)
 
-	// RegisterIngressWithBodyWithResponse Register one ingress process run
+	// RegisterIngressWithBodyWithResponse Register an ingress process
+	//
+	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
 	RegisterIngressWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterIngressResponse, error)
 
-	// RegisterIngressWithResponse Register one ingress process run
+	// RegisterIngressWithResponse Register an ingress process
+	//
+	// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+	//
+	// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/register (the `RegisterIngress` operationId).
 	RegisterIngressWithResponse(ctx context.Context, body RegisterIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterIngressResponse, error)
 
-	// DrainIngressWithBodyWithResponse Stop a matching ingress process from accepting new visitors
+	// DrainIngressWithBodyWithResponse Drain an ingress process
+	//
+	// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/drain (the `DrainIngress` operationId).
 	DrainIngressWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainIngressResponse, error)
 
-	// DrainIngressWithResponse Stop a matching ingress process from accepting new visitors
+	// DrainIngressWithResponse Drain an ingress process
+	//
+	// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/drain (the `DrainIngress` operationId).
 	DrainIngressWithResponse(ctx context.Context, ingressId IngressID, body DrainIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainIngressResponse, error)
 
-	// AdmitPublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// AdmitPublicServiceVisitorWithBodyWithResponse Admit a visitor connection
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 	AdmitPublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdmitPublicServiceVisitorResponse, error)
 
-	// AdmitPublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request.
+	// AdmitPublicServiceVisitorWithResponse Admit a visitor connection
+	//
+	// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 	AdmitPublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body AdmitPublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*AdmitPublicServiceVisitorResponse, error)
 
-	// ClosePublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// ClosePublicServiceVisitorWithBodyWithResponse Close a visitor connection
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 	ClosePublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClosePublicServiceVisitorResponse, error)
 
-	// ClosePublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request.
+	// ClosePublicServiceVisitorWithResponse Close a visitor connection
+	//
+	// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 	ClosePublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body ClosePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*ClosePublicServiceVisitorResponse, error)
 
-	// ClosedServiceRunsWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request,
-	// with any type of body and a specified content type.
+	// ClosedServiceRunsWithBodyWithResponse Check for closed service runs
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Look up which of the supplied service runs have closed so ingress can stop serving them.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 	ClosedServiceRunsWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClosedServiceRunsResponse, error)
 
-	// ClosedServiceRunsWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request.
+	// ClosedServiceRunsWithResponse Check for closed service runs
+	//
+	// Look up which of the supplied service runs have closed so ingress can stop serving them.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 	ClosedServiceRunsWithResponse(ctx context.Context, ingressId IngressID, body ClosedServiceRunsJSONRequestBody, reqEditors ...RequestEditorFn) (*ClosedServiceRunsResponse, error)
 
-	// PromotePublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request,
-	// with any type of body and a specified content type.
+	// PromotePublicServiceVisitorWithBodyWithResponse Mark a visitor connection active
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Promote an admitted visitor connection using the same ingress lease and service-run details.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 	PromotePublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromotePublicServiceVisitorResponse, error)
 
-	// PromotePublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request.
+	// PromotePublicServiceVisitorWithResponse Mark a visitor connection active
+	//
+	// Promote an admitted visitor connection using the same ingress lease and service-run details.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 	PromotePublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body PromotePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*PromotePublicServiceVisitorResponse, error)
 
-	// PublicServiceVisitorStatusWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request,
-	// with any type of body and a specified content type.
+	// PublicServiceVisitorStatusWithBodyWithResponse Get a visitor connection's status
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Look up a previously admitted visitor connection using its current ingress and service-run details.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 	PublicServiceVisitorStatusWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublicServiceVisitorStatusResponse, error)
 
-	// PublicServiceVisitorStatusWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request.
+	// PublicServiceVisitorStatusWithResponse Get a visitor connection's status
+	//
+	// Look up a previously admitted visitor connection using its current ingress and service-run details.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 	PublicServiceVisitorStatusWithResponse(ctx context.Context, ingressId IngressID, body PublicServiceVisitorStatusJSONRequestBody, reqEditors ...RequestEditorFn) (*PublicServiceVisitorStatusResponse, error)
 
-	// RenewIngressWithBodyWithResponse Renew a matching ingress lease
+	// RenewIngressWithBodyWithResponse Renew an ingress lease
+	//
+	// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewIngressResponse, error)
 
-	// RenewIngressWithResponse Renew a matching ingress lease
+	// RenewIngressWithResponse Renew an ingress lease
+	//
+	// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithResponse(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewIngressResponse, error)
 
-	// ReportIngressServiceObservationsWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request,
-	// with any type of body and a specified content type.
+	// ReportIngressServiceObservationsWithBodyWithResponse Report ingress connection results
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 	ReportIngressServiceObservationsWithBodyWithResponse(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportIngressServiceObservationsResponse, error)
 
-	// ReportIngressServiceObservationsWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request.
+	// ReportIngressServiceObservationsWithResponse Report ingress connection results
+	//
+	// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 	ReportIngressServiceObservationsWithResponse(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, body ReportIngressServiceObservationsJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportIngressServiceObservationsResponse, error)
 
-	// ObserveServiceRecoveryWithBodyWithResponse Record the first publisher byte written to a visitor after service recovery
+	// ObserveServiceRecoveryWithBodyWithResponse Report service recovery
+	//
+	// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed (the `ObserveServiceRecovery` operationId).
 	ObserveServiceRecoveryWithBodyWithResponse(ctx context.Context, ingressId IngressID, recoveryEpisodeId int64, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ObserveServiceRecoveryResponse, error)
 
-	// ObserveServiceRecoveryWithResponse Record the first publisher byte written to a visitor after service recovery
+	// ObserveServiceRecoveryWithResponse Report service recovery
+	//
+	// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed (the `ObserveServiceRecovery` operationId).
 	ObserveServiceRecoveryWithResponse(ctx context.Context, ingressId IngressID, recoveryEpisodeId int64, body ObserveServiceRecoveryJSONRequestBody, reqEditors ...RequestEditorFn) (*ObserveServiceRecoveryResponse, error)
 
-	// ReadIngressServicesWithBodyWithResponse Read short-lived serving information for this ingress
+	// ReadIngressServicesWithBodyWithResponse Get ingress routing information
+	//
+	// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services (the `ReadIngressServices` operationId).
 	ReadIngressServicesWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReadIngressServicesResponse, error)
 
-	// ReadIngressServicesWithResponse Read short-lived serving information for this ingress
+	// ReadIngressServicesWithResponse Get ingress routing information
+	//
+	// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2263,7 +2718,9 @@ func (r ReadIngressServicesResponse) ContentType() string {
 	return ""
 }
 
-// GetIngressPoolPortsWithResponse Read the saved ingress pool inventory before binding listeners
+// GetIngressPoolPortsWithResponse Get ingress listener ports
+//
+// Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -2276,7 +2733,11 @@ func (c *ClientWithResponses) GetIngressPoolPortsWithResponse(ctx context.Contex
 	return ParseGetIngressPoolPortsResponse(rsp)
 }
 
-// RegisterIngressWithBodyWithResponse Register one ingress process run
+// RegisterIngressWithBodyWithResponse Register an ingress process
+//
+// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2289,7 +2750,11 @@ func (c *ClientWithResponses) RegisterIngressWithBodyWithResponse(ctx context.Co
 	return ParseRegisterIngressResponse(rsp)
 }
 
-// RegisterIngressWithResponse Register one ingress process run
+// RegisterIngressWithResponse Register an ingress process
+//
+// Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+//
+// Keep the returned `ingress_run_id` and `ingress_lease_revision` for [renewal](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2302,7 +2767,9 @@ func (c *ClientWithResponses) RegisterIngressWithResponse(ctx context.Context, b
 	return ParseRegisterIngressResponse(rsp)
 }
 
-// DrainIngressWithBodyWithResponse Stop a matching ingress process from accepting new visitors
+// DrainIngressWithBodyWithResponse Drain an ingress process
+//
+// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2315,7 +2782,9 @@ func (c *ClientWithResponses) DrainIngressWithBodyWithResponse(ctx context.Conte
 	return ParseDrainIngressResponse(rsp)
 }
 
-// DrainIngressWithResponse Stop a matching ingress process from accepting new visitors
+// DrainIngressWithResponse Drain an ingress process
+//
+// Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2328,10 +2797,13 @@ func (c *ClientWithResponses) DrainIngressWithResponse(ctx context.Context, ingr
 	return ParseDrainIngressResponse(rsp)
 }
 
-// AdmitPublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// AdmitPublicServiceVisitorWithBodyWithResponse Admit a visitor connection
 //
-// Returns a wrapper object for the known response body format(s).
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 func (c *ClientWithResponses) AdmitPublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AdmitPublicServiceVisitorResponse, error) {
 	rsp, err := c.AdmitPublicServiceVisitorWithBody(ctx, ingressId, contentType, body, reqEditors...)
 	if err != nil {
@@ -2340,8 +2812,13 @@ func (c *ClientWithResponses) AdmitPublicServiceVisitorWithBodyWithResponse(ctx 
 	return ParseAdmitPublicServiceVisitorResponse(rsp)
 }
 
-// AdmitPublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId) request.
+// AdmitPublicServiceVisitorWithResponse Admit a visitor connection
+//
+// Submit the ingress lease, destination pool and port, observed source IP, and a new visitor connection ID. The response identifies the selected service run and relay connection.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/admit (the `AdmitPublicServiceVisitor` operationId).
 func (c *ClientWithResponses) AdmitPublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body AdmitPublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*AdmitPublicServiceVisitorResponse, error) {
 	rsp, err := c.AdmitPublicServiceVisitor(ctx, ingressId, body, reqEditors...)
 	if err != nil {
@@ -2350,10 +2827,13 @@ func (c *ClientWithResponses) AdmitPublicServiceVisitorWithResponse(ctx context.
 	return ParseAdmitPublicServiceVisitorResponse(rsp)
 }
 
-// ClosePublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// ClosePublicServiceVisitorWithBodyWithResponse Close a visitor connection
 //
-// Returns a wrapper object for the known response body format(s).
+// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 func (c *ClientWithResponses) ClosePublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClosePublicServiceVisitorResponse, error) {
 	rsp, err := c.ClosePublicServiceVisitorWithBody(ctx, ingressId, contentType, body, reqEditors...)
 	if err != nil {
@@ -2362,8 +2842,13 @@ func (c *ClientWithResponses) ClosePublicServiceVisitorWithBodyWithResponse(ctx 
 	return ParseClosePublicServiceVisitorResponse(rsp)
 }
 
-// ClosePublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId) request.
+// ClosePublicServiceVisitorWithResponse Close a visitor connection
+//
+// Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/close (the `ClosePublicServiceVisitor` operationId).
 func (c *ClientWithResponses) ClosePublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body ClosePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*ClosePublicServiceVisitorResponse, error) {
 	rsp, err := c.ClosePublicServiceVisitor(ctx, ingressId, body, reqEditors...)
 	if err != nil {
@@ -2372,10 +2857,13 @@ func (c *ClientWithResponses) ClosePublicServiceVisitorWithResponse(ctx context.
 	return ParseClosePublicServiceVisitorResponse(rsp)
 }
 
-// ClosedServiceRunsWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request,
-// with any type of body and a specified content type.
+// ClosedServiceRunsWithBodyWithResponse Check for closed service runs
 //
-// Returns a wrapper object for the known response body format(s).
+// Look up which of the supplied service runs have closed so ingress can stop serving them.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 func (c *ClientWithResponses) ClosedServiceRunsWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClosedServiceRunsResponse, error) {
 	rsp, err := c.ClosedServiceRunsWithBody(ctx, ingressId, contentType, body, reqEditors...)
 	if err != nil {
@@ -2384,8 +2872,13 @@ func (c *ClientWithResponses) ClosedServiceRunsWithBodyWithResponse(ctx context.
 	return ParseClosedServiceRunsResponse(rsp)
 }
 
-// ClosedServiceRunsWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId) request.
+// ClosedServiceRunsWithResponse Check for closed service runs
+//
+// Look up which of the supplied service runs have closed so ingress can stop serving them.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs (the `ClosedServiceRuns` operationId).
 func (c *ClientWithResponses) ClosedServiceRunsWithResponse(ctx context.Context, ingressId IngressID, body ClosedServiceRunsJSONRequestBody, reqEditors ...RequestEditorFn) (*ClosedServiceRunsResponse, error) {
 	rsp, err := c.ClosedServiceRuns(ctx, ingressId, body, reqEditors...)
 	if err != nil {
@@ -2394,10 +2887,13 @@ func (c *ClientWithResponses) ClosedServiceRunsWithResponse(ctx context.Context,
 	return ParseClosedServiceRunsResponse(rsp)
 }
 
-// PromotePublicServiceVisitorWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request,
-// with any type of body and a specified content type.
+// PromotePublicServiceVisitorWithBodyWithResponse Mark a visitor connection active
 //
-// Returns a wrapper object for the known response body format(s).
+// Promote an admitted visitor connection using the same ingress lease and service-run details.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 func (c *ClientWithResponses) PromotePublicServiceVisitorWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PromotePublicServiceVisitorResponse, error) {
 	rsp, err := c.PromotePublicServiceVisitorWithBody(ctx, ingressId, contentType, body, reqEditors...)
 	if err != nil {
@@ -2406,8 +2902,13 @@ func (c *ClientWithResponses) PromotePublicServiceVisitorWithBodyWithResponse(ct
 	return ParsePromotePublicServiceVisitorResponse(rsp)
 }
 
-// PromotePublicServiceVisitorWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId) request.
+// PromotePublicServiceVisitorWithResponse Mark a visitor connection active
+//
+// Promote an admitted visitor connection using the same ingress lease and service-run details.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/promote (the `PromotePublicServiceVisitor` operationId).
 func (c *ClientWithResponses) PromotePublicServiceVisitorWithResponse(ctx context.Context, ingressId IngressID, body PromotePublicServiceVisitorJSONRequestBody, reqEditors ...RequestEditorFn) (*PromotePublicServiceVisitorResponse, error) {
 	rsp, err := c.PromotePublicServiceVisitor(ctx, ingressId, body, reqEditors...)
 	if err != nil {
@@ -2416,10 +2917,13 @@ func (c *ClientWithResponses) PromotePublicServiceVisitorWithResponse(ctx contex
 	return ParsePromotePublicServiceVisitorResponse(rsp)
 }
 
-// PublicServiceVisitorStatusWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request,
-// with any type of body and a specified content type.
+// PublicServiceVisitorStatusWithBodyWithResponse Get a visitor connection's status
 //
-// Returns a wrapper object for the known response body format(s).
+// Look up a previously admitted visitor connection using its current ingress and service-run details.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 func (c *ClientWithResponses) PublicServiceVisitorStatusWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublicServiceVisitorStatusResponse, error) {
 	rsp, err := c.PublicServiceVisitorStatusWithBody(ctx, ingressId, contentType, body, reqEditors...)
 	if err != nil {
@@ -2428,8 +2932,13 @@ func (c *ClientWithResponses) PublicServiceVisitorStatusWithBodyWithResponse(ctx
 	return ParsePublicServiceVisitorStatusResponse(rsp)
 }
 
-// PublicServiceVisitorStatusWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId) request.
+// PublicServiceVisitorStatusWithResponse Get a visitor connection's status
+//
+// Look up a previously admitted visitor connection using its current ingress and service-run details.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/public-services/status (the `PublicServiceVisitorStatus` operationId).
 func (c *ClientWithResponses) PublicServiceVisitorStatusWithResponse(ctx context.Context, ingressId IngressID, body PublicServiceVisitorStatusJSONRequestBody, reqEditors ...RequestEditorFn) (*PublicServiceVisitorStatusResponse, error) {
 	rsp, err := c.PublicServiceVisitorStatus(ctx, ingressId, body, reqEditors...)
 	if err != nil {
@@ -2438,7 +2947,9 @@ func (c *ClientWithResponses) PublicServiceVisitorStatusWithResponse(ctx context
 	return ParsePublicServiceVisitorStatusResponse(rsp)
 }
 
-// RenewIngressWithBodyWithResponse Renew a matching ingress lease
+// RenewIngressWithBodyWithResponse Renew an ingress lease
+//
+// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2451,7 +2962,9 @@ func (c *ClientWithResponses) RenewIngressWithBodyWithResponse(ctx context.Conte
 	return ParseRenewIngressResponse(rsp)
 }
 
-// RenewIngressWithResponse Renew a matching ingress lease
+// RenewIngressWithResponse Renew an ingress lease
+//
+// Extend the current process's lease. The process run ID and lease revision must match the active registration.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2464,10 +2977,13 @@ func (c *ClientWithResponses) RenewIngressWithResponse(ctx context.Context, ingr
 	return ParseRenewIngressResponse(rsp)
 }
 
-// ReportIngressServiceObservationsWithBodyWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request,
-// with any type of body and a specified content type.
+// ReportIngressServiceObservationsWithBodyWithResponse Report ingress connection results
 //
-// Returns a wrapper object for the known response body format(s).
+// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 func (c *ClientWithResponses) ReportIngressServiceObservationsWithBodyWithResponse(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReportIngressServiceObservationsResponse, error) {
 	rsp, err := c.ReportIngressServiceObservationsWithBody(ctx, ingressId, params, contentType, body, reqEditors...)
 	if err != nil {
@@ -2476,8 +2992,13 @@ func (c *ClientWithResponses) ReportIngressServiceObservationsWithBodyWithRespon
 	return ParseReportIngressServiceObservationsResponse(rsp)
 }
 
-// ReportIngressServiceObservationsWithResponse performs a POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId) request.
+// ReportIngressServiceObservationsWithResponse Report ingress connection results
+//
+// Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/service-observations (the `ReportIngressServiceObservations` operationId).
 func (c *ClientWithResponses) ReportIngressServiceObservationsWithResponse(ctx context.Context, ingressId IngressID, params *ReportIngressServiceObservationsParams, body ReportIngressServiceObservationsJSONRequestBody, reqEditors ...RequestEditorFn) (*ReportIngressServiceObservationsResponse, error) {
 	rsp, err := c.ReportIngressServiceObservations(ctx, ingressId, params, body, reqEditors...)
 	if err != nil {
@@ -2486,7 +3007,9 @@ func (c *ClientWithResponses) ReportIngressServiceObservationsWithResponse(ctx c
 	return ParseReportIngressServiceObservationsResponse(rsp)
 }
 
-// ObserveServiceRecoveryWithBodyWithResponse Record the first publisher byte written to a visitor after service recovery
+// ObserveServiceRecoveryWithBodyWithResponse Report service recovery
+//
+// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2499,7 +3022,9 @@ func (c *ClientWithResponses) ObserveServiceRecoveryWithBodyWithResponse(ctx con
 	return ParseObserveServiceRecoveryResponse(rsp)
 }
 
-// ObserveServiceRecoveryWithResponse Record the first publisher byte written to a visitor after service recovery
+// ObserveServiceRecoveryWithResponse Report service recovery
+//
+// Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2512,7 +3037,9 @@ func (c *ClientWithResponses) ObserveServiceRecoveryWithResponse(ctx context.Con
 	return ParseObserveServiceRecoveryResponse(rsp)
 }
 
-// ReadIngressServicesWithBodyWithResponse Read short-lived serving information for this ingress
+// ReadIngressServicesWithBodyWithResponse Get ingress routing information
+//
+// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2525,7 +3052,9 @@ func (c *ClientWithResponses) ReadIngressServicesWithBodyWithResponse(ctx contex
 	return ParseReadIngressServicesResponse(rsp)
 }
 
-// ReadIngressServicesWithResponse Read short-lived serving information for this ingress
+// ReadIngressServicesWithResponse Get ingress routing information
+//
+// Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2928,40 +3457,40 @@ func ParseReadIngressServicesResponse(rsp *http.Response) (*ReadIngressServicesR
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// GetIngressPoolPorts Read the saved ingress pool inventory before binding listeners
+	// GetIngressPoolPorts Get ingress listener ports
 	// (GET /internal/v1/ingress-pools/{pool_id}/ports)
 	GetIngressPoolPorts(w http.ResponseWriter, r *http.Request, poolId string)
-	// RegisterIngress Register one ingress process run
+	// RegisterIngress Register an ingress process
 	// (POST /internal/v1/ingresses/register)
 	RegisterIngress(w http.ResponseWriter, r *http.Request)
-	// DrainIngress Stop a matching ingress process from accepting new visitors
+	// DrainIngress Drain an ingress process
 	// (POST /internal/v1/ingresses/{ingress_id}/drain)
 	DrainIngress(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// AdmitPublicServiceVisitor Admit a visitor connection
 	// (POST /internal/v1/ingresses/{ingress_id}/public-services/admit)
 	AdmitPublicServiceVisitor(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// ClosePublicServiceVisitor Close a visitor connection
 	// (POST /internal/v1/ingresses/{ingress_id}/public-services/close)
 	ClosePublicServiceVisitor(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// ClosedServiceRuns Check for closed service runs
 	// (POST /internal/v1/ingresses/{ingress_id}/public-services/closed-runs)
 	ClosedServiceRuns(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// PromotePublicServiceVisitor Mark a visitor connection active
 	// (POST /internal/v1/ingresses/{ingress_id}/public-services/promote)
 	PromotePublicServiceVisitor(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// PublicServiceVisitorStatus Get a visitor connection's status
 	// (POST /internal/v1/ingresses/{ingress_id}/public-services/status)
 	PublicServiceVisitorStatus(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-	// RenewIngress Renew a matching ingress lease
+	// RenewIngress Renew an ingress lease
 	// (POST /internal/v1/ingresses/{ingress_id}/renew)
 	RenewIngress(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-
+	// ReportIngressServiceObservations Report ingress connection results
 	// (POST /internal/v1/ingresses/{ingress_id}/service-observations)
 	ReportIngressServiceObservations(w http.ResponseWriter, r *http.Request, ingressId IngressID, params ReportIngressServiceObservationsParams)
-	// ObserveServiceRecovery Record the first publisher byte written to a visitor after service recovery
+	// ObserveServiceRecovery Report service recovery
 	// (POST /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed)
 	ObserveServiceRecovery(w http.ResponseWriter, r *http.Request, ingressId IngressID, recoveryEpisodeId int64)
-	// ReadIngressServices Read short-lived serving information for this ingress
+	// ReadIngressServices Get ingress routing information
 	// (POST /internal/v1/ingresses/{ingress_id}/services)
 	ReadIngressServices(w http.ResponseWriter, r *http.Request, ingressId IngressID)
 }

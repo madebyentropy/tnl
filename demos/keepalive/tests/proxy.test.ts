@@ -118,34 +118,73 @@ it("carries the selected HTML response's path in navigation timing without chang
   expect(fetchHost.mock.calls).toHaveLength(2);
 });
 
-it.each(["missing", "malformed", "old run"])(
-  "does not publish %s HTML path metadata",
-  async (kind) => {
-    const { proxy, fetchHost, report } = await setup();
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
-    fetchHost.mockResolvedValueOnce(
-      new Response("<h1>keepalive</h1>", {
-        headers:
-          kind === "missing"
-            ? {}
-            : {
-                "Tnl-Service-Run-Id": `srun_${(kind === "old run" ? "1" : "0").repeat(22)}`,
-                "Tnl-Visitor-Connection-Id": "vc-fixture",
-                "Tnl-Ingress-Region": kind === "malformed" ? "invalid" : "aws:us-east-1",
-              },
-      }),
-    );
-    const response = await proxy.file(request("/"));
-    expect(response.status).toBe(200);
+it.each(["missing", "malformed"])("does not publish %s HTML path metadata", async (kind) => {
+  const { proxy, fetchHost, report } = await setup();
+  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
+  fetchHost.mockResolvedValueOnce(
+    new Response("<h1>keepalive</h1>", {
+      headers:
+        kind === "missing"
+          ? {}
+          : {
+              "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
+              "Tnl-Visitor-Connection-Id": "vc-fixture",
+              "Tnl-Ingress-Region": kind === "malformed" ? "invalid" : "aws:us-east-1",
+            },
+    }),
+  );
+  const response = await proxy.file(request("/"));
+  expect(response.status).toBe(200);
+  expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain(
+    "ingress (unknown)",
+  );
+  if (kind !== "malformed")
     expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain(
-      "ingress (unknown)",
+      "hosting browser (unknown)",
     );
-    if (kind !== "malformed")
-      expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain(
-        "hosting browser (unknown)",
-      );
-  },
-);
+});
+
+it("attributes a shared read to its responding run rather than the discovery run", async () => {
+  const { proxy, fetchHost, report } = await setup();
+  fetchHost.mockResolvedValueOnce(report(aliases, 0, ["quiet-pine", "silver-stone"]));
+  fetchHost.mockImplementation(
+    async () =>
+      new Response("<h1>keepalive</h1>", {
+        headers: {
+          "Tnl-Service-Run-Id": `srun_${"1".repeat(22)}`,
+          "Tnl-Visitor-Connection-Id": "vc-fixture",
+          "Tnl-Ingress-Region": "aws:us-west-1",
+        },
+      }),
+  );
+  const response = await proxy.file(request("/"));
+  expect(await response.text()).toBe("<h1>keepalive</h1>");
+  expect(String(fetchHost.mock.calls.at(-1)?.[0])).toBe(`${SHARED_HOST}/index.html`);
+  const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+  expect(diagram).toContain("hosting browser (silver-stone)");
+  expect(diagram).toContain("ingress (aws:us-west-1)");
+  expect(diagram).not.toContain("quiet-pine");
+});
+
+it("does not attribute an exact fallback's path to a different run", async () => {
+  const { proxy, fetchHost, report } = await setup();
+  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
+  fetchHost.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  fetchHost.mockResolvedValueOnce(
+    new Response("<h1>keepalive</h1>", {
+      headers: {
+        "Tnl-Service-Run-Id": `srun_${"1".repeat(22)}`,
+        "Tnl-Visitor-Connection-Id": "vc-fixture",
+        "Tnl-Ingress-Region": "aws:us-east-1",
+      },
+    }),
+  );
+  const response = await proxy.file(request("/"));
+  expect(response.status).toBe(200);
+  const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+  expect(diagram).toContain("ingress (unknown)");
+  expect(diagram).toContain("hosting browser (unknown)");
+});
 
 it("shows the name of the browser that served the HTML after another browser fails", async () => {
   const random = vi.spyOn(Math, "random").mockReturnValue(0);
@@ -196,7 +235,11 @@ it("checks the script before serving it and does not pass through credentials", 
   expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
   const [discovery, ...files] = fetchHost.mock.calls.map(([url]) => String(url));
   expect(discovery).toBe(`${SHARED_HOST}${PEERS_PATH}`);
-  expect(files.sort()).toEqual(aliases.map((origin) => `${origin}/app.js`));
+  expect(files[0]).toBe(`${SHARED_HOST}/app.js`);
+  expect(new Set(files).size).toBe(3);
+  expect(files.slice(1).every((url) => aliases.some((origin) => url === `${origin}/app.js`))).toBe(
+    true,
+  );
   for (const [, init] of fetchHost.mock.calls) {
     expect(init?.credentials).toBe("omit");
     expect(init?.redirect).toBe("manual");
@@ -217,7 +260,7 @@ it("lets a peer check seed candidates and refreshes via a known alias", async ()
   expect(fetchHost.mock.calls.map(([url]) => String(url))).toEqual([
     `${SHARED_HOST}${PEERS_PATH}`,
     `${aliases[0]}${PEERS_PATH}`,
-    `${aliases[0]}/app.js`,
+    `${SHARED_HOST}/app.js`,
   ]);
   fetchHost.mockImplementation(async () => new Response(script));
   const responses = await Promise.all([
@@ -228,7 +271,7 @@ it("lets a peer check seed candidates and refreshes via a known alias", async ()
   expect(responses.every((response) => response.status === 200)).toBe(true);
   expect(
     new Set(fetchHost.mock.calls.slice(3).map(([url]) => new URL(String(url)).origin)),
-  ).toEqual(new Set(aliases));
+  ).toEqual(new Set([SHARED_HOST]));
 });
 
 it("uses the shared address only for discovery when hosts stop", async () => {
@@ -334,7 +377,7 @@ it("does not give an old forwarded alias a fresh lifetime", async () => {
   expect((await proxy.file(request("/app.js"))).status).toBe(200);
   expect(fetchHost.mock.calls.map(([url]) => String(url))).toEqual([
     `${SHARED_HOST}${PEERS_PATH}`,
-    `${aliases[0]}/app.js`,
+    `${SHARED_HOST}/app.js`,
   ]);
 });
 
@@ -559,20 +602,35 @@ it("cancels both reads when the visitor leaves without starting another host", a
 it("briefly avoids a suspended host and lets it serve again after resuming", async () => {
   const { proxy, fetchHost, report } = await setup();
   vi.useFakeTimers();
+  const random = vi.spyOn(Math, "random").mockReturnValue(0);
   try {
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 2)));
-    fetchHost.mockResolvedValueOnce(new Response(new ReadableStream()));
-    fetchHost.mockImplementation(async () => new Response(script));
+    let suspended: string | undefined;
+    let resumed = false;
+    fetchHost.mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === PEERS_PATH) return report();
+      if (url.origin === SHARED_HOST) return new Response(null, { status: 503 });
+      if (suspended === undefined) {
+        suspended = url.href;
+        return new Response(new ReadableStream());
+      }
+      return new Response(script);
+    });
     const result = proxy.file(request("/app.js"));
     await vi.advanceTimersByTimeAsync(2_000);
     expect(await (await result).text()).toBe(script);
-    const suspended = String(fetchHost.mock.calls[1]?.[0]);
+    expect(suspended).toBeDefined();
+    fetchHost.mockClear();
     expect(await (await proxy.file(request("/app.js"))).text()).toBe(script);
-    expect(String(fetchHost.mock.calls.at(-1)?.[0])).not.toBe(suspended);
+    expect(fetchHost.mock.calls.map(([url]) => String(url))).not.toContain(suspended);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(await (await proxy.file(request("/app.js"))).text()).toBe(script);
-    expect(String(fetchHost.mock.calls.at(-1)?.[0])).toBe(suspended);
+    fetchHost.mockClear();
+    for (let i = 0; i < aliases.length; i++)
+      expect(await (await proxy.file(request("/app.js"))).text()).toBe(script);
+    resumed = fetchHost.mock.calls.some(([url]) => String(url) === suspended);
+    expect(resumed).toBe(true);
   } finally {
+    random.mockRestore();
     vi.useRealTimers();
   }
 });

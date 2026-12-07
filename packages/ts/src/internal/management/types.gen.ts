@@ -5,51 +5,132 @@ export type ClientOptions = {
 };
 
 /**
- * Verified publisher-to-target TLS. CA is system (the default), aws-rds, or PEM-encoded CA certificates; never a path or URL. aws-rds selects only the supplied endpoint's regional roots offline and requires its hostname for verification. Reads return captured CA material, not a discovery credential.
+ * Deployment Target TLS
+ *
+ * TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
+ *
+ * `aws-rds` selects the endpoint's regional roots locally and requires its hostname. Reads return the saved CA material. File paths, URLs, and discovery credentials are not accepted.
  */
 export type DeploymentTargetTls = {
+  /**
+   * Use `system`, `aws-rds`, or PEM-encoded CA certificates. File paths and URLs are not accepted.
+   */
   ca?: string;
+  /**
+   * The hostname to verify in the target's TLS certificate. Omit to use the address's hostname.
+   */
   hostname?: string;
 };
 
+/**
+ * Create Deployment Publisher Enrollment Request
+ *
+ * The services, enrollment capacity, and lifetime approved for new publishers.
+ */
 export type CreateDeploymentPublisherEnrollmentRequest = {
   /**
-   * Exact existing bindings to approve. Control captures their saved IDs and protocols; future names, reused names, and protocol changes never expand approval.
+   * Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.
    */
   services: Array<string>;
+  /**
+   * Maximum number of publishers that may redeem this enrollment.
+   */
   max_members?: number;
+  /**
+   * Requested or returned lifetime in seconds.
+   */
   expires_in?: number;
 };
 
 /**
- * Privately deliver the bounded enrollment key to the publisher. deployment_id is the selected deployment ID. Recovery preserves this secret, captured scope, capacity, and expiration; it never renews or replaces exhausted setup authority.
+ * Deployment Publisher Enrollment
+ *
+ * The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
  */
 export type DeploymentPublisherEnrollment = {
+  /**
+   * The ID of the approved publisher enrollment.
+   */
   enrollment_id: string;
+  /**
+   * Private secret used to enroll a publisher signing key.
+   */
   enrollment_key: string;
+  /**
+   * The stable ID of the deployment.
+   */
   deployment_id: string;
+  /**
+   * The time after which this value or permission is no longer valid.
+   */
   expires_at: string;
+  /**
+   * Maximum number of publishers that may redeem this enrollment.
+   */
   max_members: number;
+  /**
+   * The services included in this request or response.
+   */
   services: {
     [key: string]: ServiceProtocol;
   };
 };
 
 /**
- * One publisher in the selected deployment (deployment_id), including its retained last observation after revocation. No enrollment secret, signing key, access token, or target is returned. Healthy reports configuration acknowledgement and a current lease, not database login or SQL readiness.
+ * Deployment Publisher
+ *
+ * A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
+ *
+ * Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
  */
 export type DeploymentPublisher = {
+  /**
+   * The stable ID of the team.
+   */
   team_id: string;
+  /**
+   * The portable project key derived from its Git origin and configuration path.
+   */
   project_key: string;
+  /**
+   * The stable ID of the deployment.
+   */
   deployment_id: string;
+  /**
+   * The deployment's current configuration key.
+   */
   deployment_name: string;
+  /**
+   * The enrolled publisher identity ID.
+   */
   publisher_identity_id: string;
+  /**
+   * The identifier of the signing or verification key.
+   */
   key_id: string;
+  /**
+   * The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+   */
   observed_revision: string;
+  /**
+   * The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+   */
   current_revision: string;
+  /**
+   * When this publisher configuration snapshot was recorded.
+   */
   snapshot_at: string;
+  /**
+   * When the publisher last confirmed its installed configuration.
+   */
   acknowledged_at?: string;
+  /**
+   * Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
+   */
   healthy: boolean;
+  /**
+   * When the current lease expires unless it is renewed.
+   */
   lease_expires_at?: string;
   runtime?: PublisherRuntimeStatus;
   /**
@@ -58,16 +139,32 @@ export type DeploymentPublisher = {
   services: {
     [key: string]: ServiceProtocol;
   };
+  /**
+   * When this credential or grant was revoked. Omitted if it has not been revoked.
+   */
   revoked_at?: string;
 };
 
+/**
+ * Deployment Publisher Page
+ *
+ * A page of publishers belonging to a deployment.
+ */
 export type DeploymentPublisherPage = {
+  /**
+   * Publishers included in this page.
+   */
   publishers: Array<DeploymentPublisher>;
+  /**
+   * Pass this value as the cursor for the next page. Omitted when there are no more results.
+   */
   next_cursor?: string;
 };
 
 /**
- * An explicit address and optional publisher-to-target TLS. Declared Kubernetes services require tls; an empty tls object uses verified system roots and the address hostname.
+ * Deployment Target
+ *
+ * An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
  */
 export type DeploymentTarget = {
   /**
@@ -77,23 +174,38 @@ export type DeploymentTarget = {
   tls?: DeploymentTargetTls;
 };
 
+/**
+ * Deployment Targets
+ *
+ * Explicit target addresses and TLS settings, keyed by service name.
+ */
 export type DeploymentTargets = {
   [key: string]: DeploymentTarget;
 };
 
 /**
- * One saved explicit address/TLS binding or a publisher-side discovery declaration saved by manager apply. Runtime mutations accept explicit addresses only and never evaluate these discovery declarations on control.
+ * Deployment Target Status
+ *
+ * A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
  */
 export type DeploymentTargetStatus = {
   /**
    * The application supplies its bound HTTP listener at publication time.
    */
   app?: true;
+  /**
+   * The target hostname or IP address and port.
+   */
   address?: string;
   tls?: DeploymentTargetTls;
   discovery?: ProjectTargetDiscovery;
 };
 
+/**
+ * Create Deployment Request
+ *
+ * A deployment name and targets for existing project service declarations.
+ */
 export type CreateDeploymentRequest = {
   /**
    * Project-unique name; local is reserved for client-side selection.
@@ -103,112 +215,280 @@ export type CreateDeploymentRequest = {
 };
 
 /**
- * Update addresses and TLS for selected existing bindings. Omitted services, visitor policy, hostname ownership, service names/protocols, and publisher authority remain unchanged. Does not add or remove bindings.
+ * Update Deployment Request
+ *
+ * Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
  */
 export type UpdateDeploymentRequest = {
   targets: DeploymentTargets;
 };
 
+/**
+ * Deployment Service
+ *
+ * The saved service, protocol, trust revision, and endpoint for a deployment binding.
+ */
 export type DeploymentService = {
   /**
    * The bound service ID.
    */
   id: ResourceId;
   protocol: ServiceProtocol;
+  /**
+   * The version of the service's approved protocol and target TLS trust.
+   */
   trust_revision: number;
   endpoint?: ServiceEndpoint;
 };
 
+/**
+ * Deployment
+ *
+ * A saved deployment with its target settings and service bindings.
+ */
 export type Deployment = {
+  /**
+   * The stable identifier of this record. Treat it as opaque.
+   */
   id: string;
   team_id: ResourceId;
+  /**
+   * The portable project key derived from its Git origin and configuration path.
+   */
   project_key: string;
+  /**
+   * The deployment's configuration key.
+   */
   name: string;
+  /**
+   * The version of this saved record. Send the observed value when making a conditional change.
+   */
   revision: number;
+  /**
+   * Target settings keyed by project service name.
+   */
   targets: {
     [key: string]: DeploymentTargetStatus;
   };
+  /**
+   * The services included in this request or response.
+   */
   services: {
     [key: string]: DeploymentService;
   };
 };
 
+/**
+ * Deployment Page
+ *
+ * A page of deployments visible to the caller.
+ */
 export type DeploymentPage = {
+  /**
+   * The deployments included in this response.
+   */
   deployments: Array<Deployment>;
+  /**
+   * Pass this value as the cursor for the next page. Omitted when there are no more results.
+   */
   next_cursor?: string;
 };
 
 /**
- * Exact provider selector resolved by the assigned publisher with its own AWS credentials. Control does not discover targets or credentials. EKS requires kubernetes; RDS requires postgres or mysql, verified against provider metadata.
+ * Project Target Discovery
+ *
+ * An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
  */
 export type ProjectTargetDiscovery = {
+  /**
+   * Whether the publisher resolves an EKS cluster or an RDS database.
+   */
   type: "eks" | "rds";
+  /**
+   * The region in which this resource is located.
+   */
   region: string;
+  /**
+   * The selected Kubernetes or database cluster name.
+   */
   cluster?: string;
+  /**
+   * The RDS instance identifier to resolve.
+   */
   instance?: string;
+  /**
+   * Select the database writer or reader endpoint.
+   */
   endpoint?: "writer" | "reader";
 };
 
 /**
- * Deployment metadata reported by a deployment publisher and covered by its signed runtime assertion. It is not cloud attestation or permission. Values cannot change within a process run; deployment, provider, replica, and instance remain bound to the publisher identity across restarts.
+ * Publisher Deployment Report
+ *
+ * Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
+ *
+ * Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
  */
 export type PublisherDeploymentReport = {
+  /**
+   * The stable ID of the deployment.
+   */
   deployment_id: string;
+  /**
+   * The reported cloud provider; currently AWS.
+   */
   provider: "aws";
+  /**
+   * The publisher-reported stable key for this deployment replica.
+   */
   replica_key: string;
+  /**
+   * The cloud instance identifier reported by the publisher.
+   */
   instance: string;
   /**
    * Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.
    */
   image: string;
+  /**
+   * The software version reported by the publisher.
+   */
   software_version: string;
+  /**
+   * The deployment template version reported by the publisher.
+   */
   template_version: string;
+  /**
+   * SHA-256 digest of the deployment template reported by the publisher.
+   */
   template_sha256: string;
 };
 
 /**
- * An accepted publisher deployment report, with control receipt times and a control-derived deployment_id. It does not prove cloud state, image identity, or target health. The deployment/deployment/replica combination belongs to this publisher identity.
+ * Publisher Deployment Observation
+ *
+ * A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
  */
 export type PublisherDeploymentObservation = {
   report: PublisherDeploymentReport;
+  /**
+   * The stable ID of the deployment.
+   */
   deployment_id: string;
+  /**
+   * These details are reported by the publisher, not verified against cloud state.
+   */
   evidence: "publisher_reported";
+  /**
+   * When control first received this observation.
+   */
   first_observed_at: string;
+  /**
+   * When the server observed this state.
+   */
   observed_at: string;
 };
 
 /**
- * Last explicitly started runtime for this publisher identity, retained after stop or lease expiry. Active means its lease is live, not that the target is reachable or its egress IP is fixed. The source address seen by control can differ from the address used to reach targets and grants no access.
+ * Publisher Runtime Status
+ *
+ * The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
+ *
+ * This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
  */
 export type PublisherRuntimeStatus = {
+  /**
+   * The enrolled publisher identity ID.
+   */
   publisher_identity_id: string;
+  /**
+   * The stable ID of the team.
+   */
   team_id: string;
+  /**
+   * A unique ID for this start of the publisher process.
+   */
   process_run_id: string;
+  /**
+   * The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+   */
   epoch: string;
+  /**
+   * The process state was observed by control.
+   */
   evidence: "control_observed";
+  /**
+   * The IP address family observed for this publisher process.
+   */
   address_family: "ipv4" | "ipv6" | "unknown";
+  /**
+   * When this process or publication started.
+   */
   started_at: string;
+  /**
+   * When the server observed this state.
+   */
   observed_at: string;
+  /**
+   * When control most recently heard from this publisher process.
+   */
   last_seen_at: string;
+  /**
+   * When the current lease expires unless it is renewed.
+   */
   lease_expires_at: string;
+  /**
+   * When the publisher explicitly stopped this process run.
+   */
   stopped_at?: string;
+  /**
+   * Whether the process lease is still live. This does not prove target reachability.
+   */
   active: boolean;
   deployment?: PublisherDeploymentObservation;
 };
 
+/**
+ * Service Protocol
+ *
+ * The application protocol served by the service.
+ */
 export type ServiceProtocol = "http" | "tcp" | "mysql" | "postgres" | "kubernetes";
 
 /**
- * Control-owned service TLS identity. HTTP uses shared port 443 without an exclusive ingress reservation, including when public access is disabled. Other protocols use zero when no public ingress port is reserved; an allocated port remains reserved during temporary disablement. Only public enables ingress access. This port is never a machine-local connector port. Target trust is a separate publisher-side boundary.
+ * Service Endpoint
+ *
+ * The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
+ *
+ * Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
  */
 export type ServiceEndpoint = {
+  /**
+   * The service hostname visitors connect to.
+   */
   hostname: string;
+  /**
+   * The port number used by this public service endpoint.
+   */
   port: number;
+  /**
+   * Whether visitors can reach the service through ingress. Visitor access rules still apply.
+   */
   public: boolean;
 };
 
+/**
+ * Resource ID
+ *
+ * An opaque resource identifier. Pass it unchanged between requests.
+ */
 export type ResourceId = string;
 
+/**
+ * Problem Code
+ *
+ * A stable error code for programmatic handling.
+ */
 export type ProblemCode =
   | "invalid_request"
   | "traffic_selection_invalid"
@@ -233,32 +513,75 @@ export type ProblemCode =
   | "member_hostname_depth_exceeded"
   | "issuance_retry";
 
+/**
+ * Problem
+ *
+ * An error response with a stable code and a human-readable explanation.
+ */
 export type Problem = {
+  /**
+   * A URI identifying this kind of problem.
+   */
   type: string;
+  /**
+   * A short human-readable name for this error.
+   */
   title: string;
+  /**
+   * The HTTP status code for this error.
+   */
   status: number;
+  /**
+   * Stable error code for programmatic handling.
+   */
   code: ProblemCode;
+  /**
+   * The ID used to identify this request.
+   */
   request_id: string;
+  /**
+   * A human-readable explanation of this failure.
+   */
   detail: string;
+  /**
+   * The earliest time to retry the failed operation, when supplied.
+   */
   retry_at?: string;
   /**
-   * Optional code-specific diagnostic fields. A not_found problem with HTTP status 404 may include allowed_namespace, a canonical ASCII hostname of at most 253 bytes from the current actor's authorized namespace. It is omitted after membership loss and when the namespace denial includes an independent fault. It never identifies the rejected hostname's owner or whether a foreign service exists. Clients must validate this field before displaying it and ignore unknown detail keys.
+   * Optional fields specific to the error code. Ignore unknown keys.
+   *
+   * A `404 not_found` may include `allowed_namespace`: an authorized ASCII hostname of at most 253 bytes. Validate it before displaying it. It is omitted after membership loss or when an independent fault also caused denial. It does not reveal a rejected hostname's owner or whether another team's service exists.
    */
   details?: {
     [key: string]: unknown;
   };
 };
 
+/**
+ * The stable ID of the team.
+ */
 export type TeamIdQuery = ResourceId;
 
 export type ListDeploymentsData = {
   body?: never;
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
+    /**
+     * Return entries after this cursor. Use the value from the previous page.
+     */
     after?: string;
+    /**
+     * Maximum number of entries to return in this page.
+     */
     limit?: number;
   };
   url: "/v1/projects/{project_key}/deployments";
@@ -285,12 +608,21 @@ export type ListDeploymentsResponse = ListDeploymentsResponses[keyof ListDeploym
 export type CreateDeploymentData = {
   body: CreateDeploymentRequest;
   headers: {
+    /**
+     * A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
+     */
     "Idempotency-Key": string;
   };
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments";
@@ -318,11 +650,14 @@ export type DeleteDeploymentData = {
   body?: never;
   headers?: {
     /**
-     * Required by the operation; omission returns 428.
+     * Required to retire. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
      */
     "If-Match"?: string;
   };
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
     /**
      * Deployment name or ID within the selected project.
@@ -330,6 +665,9 @@ export type DeleteDeploymentData = {
     deployment: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}";
@@ -356,6 +694,9 @@ export type DeleteDeploymentResponse = DeleteDeploymentResponses[keyof DeleteDep
 export type GetDeploymentData = {
   body?: never;
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
     /**
      * Deployment name or ID within the selected project.
@@ -363,6 +704,9 @@ export type GetDeploymentData = {
     deployment: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}";
@@ -390,11 +734,14 @@ export type UpdateDeploymentData = {
   body: UpdateDeploymentRequest;
   headers?: {
     /**
-     * Required by the operation; omission returns 428.
+     * Required to update. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
      */
     "If-Match"?: string;
   };
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
     /**
      * Deployment name or ID within the selected project.
@@ -402,6 +749,9 @@ export type UpdateDeploymentData = {
     deployment: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}";
@@ -409,7 +759,7 @@ export type UpdateDeploymentData = {
 
 export type UpdateDeploymentErrors = {
   /**
-   * Request failed
+   * Request failed. For `412`, read the deployment again and review its current targets before retrying with its new ETag. For `428`, send the current deployment ETag in `If-Match`.
    */
   default: Problem;
 };
@@ -428,9 +778,15 @@ export type UpdateDeploymentResponse = UpdateDeploymentResponses[keyof UpdateDep
 export type CreateDeploymentPublisherEnrollmentData = {
   body: CreateDeploymentPublisherEnrollmentRequest;
   headers: {
+    /**
+     * A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
+     */
     "Idempotency-Key": string;
   };
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
     /**
      * Deployment name or ID within the selected project.
@@ -438,6 +794,9 @@ export type CreateDeploymentPublisherEnrollmentData = {
     deployment: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments";
@@ -466,12 +825,27 @@ export type CreateDeploymentPublisherEnrollmentResponse =
 export type ListDeploymentPublishersData = {
   body?: never;
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
+    /**
+     * The deployment key selected in project configuration.
+     */
     deployment: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
+    /**
+     * Return entries after this cursor. Use the value from the previous page.
+     */
     after?: string;
+    /**
+     * Maximum number of entries to return in this page.
+     */
     limit?: number;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}/publishers";
@@ -500,11 +874,23 @@ export type ListDeploymentPublishersResponse =
 export type RevokeDeploymentPublisherData = {
   body?: never;
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
+    /**
+     * The deployment key selected in project configuration.
+     */
     deployment: string;
+    /**
+     * The publisher identity ID within the selected deployment.
+     */
     publisher: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}";
@@ -533,11 +919,23 @@ export type RevokeDeploymentPublisherResponse =
 export type GetDeploymentPublisherData = {
   body?: never;
   path: {
+    /**
+     * The portable project key derived from its Git origin and configuration path.
+     */
     project_key: string;
+    /**
+     * The deployment key selected in project configuration.
+     */
     deployment: string;
+    /**
+     * The publisher identity ID within the selected deployment.
+     */
     publisher: string;
   };
   query: {
+    /**
+     * The stable ID of the team.
+     */
     team_id: ResourceId;
   };
   url: "/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}";

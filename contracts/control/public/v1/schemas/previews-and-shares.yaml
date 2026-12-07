@@ -6,28 +6,42 @@ schemas:
   CreatePreviewRequest:
     type: object
     additionalProperties: false
-    required: [team_id]
+    required:
+      - team_id
     properties:
       team_id:
         $ref: "../openapi.yaml#/components/schemas/TeamID"
+    description: The team in which to create a preview.
+    title: Create Preview Request
   AddPreviewServiceRequest:
     type: object
     additionalProperties: false
-    required: [service_id]
+    required:
+      - service_id
     properties:
       service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
+    description: The saved HTTP service to include in the preview.
+    title: Add Preview Service Request
   SetPreviewTeamAccessRequest:
     type: object
     additionalProperties: false
-    required: [enabled]
+    required:
+      - enabled
     properties:
       enabled:
         type: boolean
+        description: Whether this setting or service is enabled.
+    description: Whether signed-in team members may visit the preview's services.
+    title: Set Preview Team Access Request
   Preview:
     type: object
     additionalProperties: false
-    required: [schema_version, id, service_ids, created_at]
+    required:
+      - schema_version
+      - id
+      - service_ids
+      - created_at
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -44,22 +58,34 @@ schemas:
         uniqueItems: true
         items:
           $ref: "../openapi.yaml#/components/schemas/ServiceID"
+        description: The exact saved service IDs included in this scope.
       team_access_enabled:
         type: boolean
+        description: Whether current team members may sign in to visit this preview.
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
+    description: A group of services for a project, with an optional team-access setting.
+    title: Preview
   CreateShareRequest:
     type: object
     additionalProperties: false
-    required: [service_ids, entry_service_id, expires_at]
+    required:
+      - service_ids
+      - entry_service_id
+      - expires_at
     properties:
       service_ids:
         type: array
@@ -67,19 +93,27 @@ schemas:
         uniqueItems: true
         items:
           $ref: "../openapi.yaml#/components/schemas/ServiceID"
+        description: The exact saved service IDs included in this scope.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       entry_service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       label:
         type: string
         maxLength: 128
+        description: A short label shown to people using this resource.
+    description: The services, entry service, label, and expiry to capture in a new share.
+    title: Create Share Request
   ShareCreation:
     type: object
     additionalProperties: false
-    description: "The share, a link for reviewers, and a token source for visitor-token requests. Keep these values: lists and detail reads do not return secrets. An identical retry returns credential_delivery_unavailable with the existing share ID."
-    required: [share, link, token_source]
+    description: The new share, its reviewer link, and the source for visitor-token requests. Save the secrets now; list and detail responses exclude them. An identical retry returns `credential_delivery_unavailable` with the existing share ID.
+    required:
+      - share
+      - link
+      - token_source
     properties:
       share:
         $ref: "../openapi.yaml#/components/schemas/Share"
@@ -87,13 +121,22 @@ schemas:
         type: string
         format: uri
         pattern: "^https://"
+        description: The private share URL to give to reviewers.
       token_source:
         $ref: "../openapi.yaml#/components/schemas/VisitorTokenShareSource"
+    title: Share Creation
   Share:
     type: object
     additionalProperties: false
     required:
-      [schema_version, id, scope, label, service_ids, entry_service_id, created_at, expires_at]
+      - schema_version
+      - id
+      - scope
+      - label
+      - service_ids
+      - entry_service_id
+      - created_at
+      - expires_at
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -103,9 +146,14 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
       scope:
         type: string
-        enum: [service, preview, guest]
+        enum:
+          - service
+          - preview
+          - guest
+        description: Whether the share captures one service, a preview, or a guest demo.
       label:
         type: string
+        description: A short label shown to people using this resource.
       team_id:
         $ref: "../openapi.yaml#/components/schemas/TeamID"
         x-go-type-skip-optional-pointer: true
@@ -120,36 +168,55 @@ schemas:
         uniqueItems: true
         items:
           $ref: "../openapi.yaml#/components/schemas/ServiceID"
+        description: The exact saved service IDs included in this scope.
       created_by_identity_id:
         $ref: "../openapi.yaml#/components/schemas/IdentityID"
         x-go-type-skip-optional-pointer: true
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       revoked_at:
         type: string
         format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
-        - required: [team_id]
-          not: { required: [created_by_identity_id] }
-        - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
+        - required:
+            - team_id
+          not:
+            required:
+              - created_by_identity_id
+        - required:
+            - guest_id
           anyOf:
             - properties:
-                scope: { not: { const: guest } }
-            - required: [created_by_identity_id]
+                scope:
+                  not:
+                    const: guest
+            - required:
+                - created_by_identity_id
+    description: A share's original service list, entry service, owner, and expiry. Secrets are excluded.
+    title: Share
   SharePage:
     type: object
     additionalProperties: false
-    required: [schema_version, shares]
+    required:
+      - schema_version
+      - shares
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -158,44 +225,63 @@ schemas:
         maxItems: 100
         items:
           $ref: "../openapi.yaml#/components/schemas/Share"
+        description: Shares included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/ShareID"
+    description: A page of shares without their links or secrets.
+    title: Share Page
   PreviewPageFeedbackRequest:
     type: object
     additionalProperties: false
-    required: [preview_id, run_number, access]
+    required:
+      - preview_id
+      - run_number
+      - access
     properties:
       state:
         $ref: "../openapi.yaml#/components/schemas/FeedbackThreadState"
       preview_id:
         $ref: "../openapi.yaml#/components/schemas/PreviewID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       page_path:
         type: string
+        description: The page path to which the feedback refers.
       cursor:
         $ref: "../openapi.yaml#/components/schemas/FeedbackID"
       access:
         $ref: "../openapi.yaml#/components/schemas/FeedbackReviewerAccess"
+    description: Filters and visitor proof for reading feedback on a preview page.
+    title: Preview Page Feedback Request
   ServiceRunPreviewRequest:
     type: object
     additionalProperties: false
-    required: [run_number]
+    required:
+      - run_number
     properties:
       run_number:
         type: string
         pattern: "^[0-9]+$"
         x-go-type: int64
-        x-oapi-codegen-extra-tags: { json: "run_number,string" }
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+    description: The exact run number for which to create preview feedback context.
+    title: Service Run Preview Request
   RedeemServiceShareRequest:
     type: object
     additionalProperties: false
-    required: [run_number]
+    required:
+      - run_number
     description: Supply either a share ID and secret, or a one-use handoff token. The exact publisher service run token authenticates this operation separately.
     properties:
       run_number:
@@ -213,15 +299,25 @@ schemas:
         minLength: 43
         maxLength: 43
         pattern: "^[A-Za-z0-9_-]+$"
+        description: Private secret from the corresponding invitation, share, or browser session.
       handoff_token:
         type: string
         minLength: 43
         maxLength: 43
         pattern: "^[A-Za-z0-9_-]+$"
+        description: A one-use token for continuing a share handoff on another hostname.
+    title: Redeem Service Share Request
   ShareRedemption:
     type: object
     additionalProperties: false
-    required: [schema_version, share_id, cookie_secret, expires_at, next_url, bridge, permission]
+    required:
+      - schema_version
+      - share_id
+      - cookie_secret
+      - expires_at
+      - next_url
+      - bridge
+      - permission
     properties:
       schema_version:
         $ref: "../openapi.yaml#/components/schemas/ReviewSchemaVersion"
@@ -231,14 +327,20 @@ schemas:
         type: string
         minLength: 43
         maxLength: 43
+        description: Private cookie value returned by the corresponding browser or share handoff.
       permission:
         $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse"
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       next_url:
         type: string
         format: uri
         pattern: "^https://"
+        description: The next URL the browser should visit to finish the handoff.
       bridge:
         type: boolean
+        description: Whether the browser must continue a handoff to another hostname.
+    description: The share cookie, visitor permission, and next browser navigation step.
+    title: Share Redemption

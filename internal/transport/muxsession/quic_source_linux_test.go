@@ -63,7 +63,7 @@ func TestQUICWildcardListenerReplySource(t *testing.T) {
 						if err != nil {
 							t.Fatalf("connect to %s: %v", remote, err)
 						}
-						client := &quicSession{connection: connection}
+						client := newQUICSession(connection)
 						t.Cleanup(func() { _ = client.Close() })
 						server, err := listener.Accept(ctx)
 						if err != nil {

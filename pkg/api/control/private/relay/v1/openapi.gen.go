@@ -98,223 +98,385 @@ func (e ProblemCode) Valid() bool {
 	}
 }
 
-// ConnectorPeerLegBindingState defines model for ConnectorPeerLegBindingState.
+// ConnectorPeerLegBindingState Whether the connection is prepared for probes or active for traffic.
 type ConnectorPeerLegBindingState string
 
-// ConnectorPeerPairLegClaim defines model for ConnectorPeerPairLegClaim.
+// ConnectorPeerPairLegClaim This relay's claim to one connector connection, with its delivery key and expiry.
 type ConnectorPeerPairLegClaim struct {
-	BindingState   ConnectorPeerLegBindingState `json:"binding_state,omitempty"`
-	ConnectionSlot int                          `json:"connection_slot"`
+	// BindingState Whether the connection is prepared for probes or active for traffic.
+	BindingState ConnectorPeerLegBindingState `json:"binding_state,omitempty"`
+
+	// ConnectionSlot Which of the service run's two publisher connections this entry describes.
+	ConnectionSlot int `json:"connection_slot"`
 
 	// DeliveryGeneration Exact network binding revision, including a pending revision that can carry only probes.
 	DeliveryGeneration int64 `json:"delivery_generation"`
 
 	// DeliveryId Canonical unpadded base64url of the nonzero 16-byte delivery header identifier; not an access grant.
-	DeliveryId string    `json:"delivery_id"`
-	ExpiresAt  time.Time `json:"expires_at"`
+	DeliveryId string `json:"delivery_id"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt time.Time `json:"expires_at"`
 
 	// Key Per-binding delivery credential only. The stable endpoint SessionKey is never returned to a relay.
 	Key string `json:"key"`
 
 	// ObservedAt control observation time; convert the remaining duration using the local request start, never response arrival.
 	ObservedAt time.Time `json:"observed_at"`
-	PairId     string    `json:"pair_id"`
+
+	// PairId The ID of the connector pair being read or changed.
+	PairId string `json:"pair_id"`
 
 	// SourceIp canonical socket-observed source IP bound to the relay signature.
 	SourceIp string `json:"source_ip"`
 }
 
-// ConnectorPeerPairLegClaimRequest defines model for ConnectorPeerPairLegClaimRequest.
+// ConnectorPeerPairLegClaimRequest A connector's framed proof and the relay's signed observation of its source address.
 type ConnectorPeerPairLegClaimRequest struct {
 	// ObservedSourceIp IP of the accepted connector socket as observed and signed by the relay process; never an HTTP header or connector-supplied value.
 	ObservedSourceIp string `json:"observed_source_ip"`
 
-	// ProofFrame unpadded base64url of exactly one frame from tunnelv1.WriteConnectorPairLegProof, including its four-byte length prefix. the framed payload is limited to 4096 bytes.
-	ProofFrame string             `json:"proof_frame"`
+	// ProofFrame One `tunnelv1.WriteConnectorPairLegProof` frame, encoded as unpadded base64url. Include the four-byte length prefix. The framed payload may be at most 4096 bytes.
+	ProofFrame string `json:"proof_frame"`
+
+	// RelayLease The process run and revision identifying the current relay lease.
 	RelayLease RelayLeaseIdentity `json:"relay_lease"`
 
 	// RelaySignature unpadded base64url Ed25519 signature of proof.RelayClaimMessage(observed_source_ip) from the exact current relay process.
 	RelaySignature string `json:"relay_signature"`
 }
 
-// Identifier defines model for Identifier.
+// Identifier An opaque identifier or address in the format required by the field.
 type Identifier = string
 
-// Problem defines model for Problem.
+// Problem An error response with a stable code and a human-readable explanation.
 type Problem struct {
-	Code      ProblemCode             `json:"code"`
-	Detail    string                  `json:"detail"`
-	Details   *map[string]interface{} `json:"details,omitempty"`
-	RequestId string                  `json:"request_id"`
-	RetryAt   *time.Time              `json:"retry_at,omitempty"`
-	Status    int                     `json:"status"`
-	Title     string                  `json:"title"`
-	Type      string                  `json:"type"`
+	// Code Stable error code for programmatic handling.
+	Code ProblemCode `json:"code"`
+
+	// Detail A human-readable explanation of this failure.
+	Detail string `json:"detail"`
+
+	// Details Additional fields approved for this error code.
+	Details *map[string]interface{} `json:"details,omitempty"`
+
+	// RequestId The ID used to identify this request.
+	RequestId string `json:"request_id"`
+
+	// RetryAt The earliest time to retry the failed operation, when supplied.
+	RetryAt *time.Time `json:"retry_at,omitempty"`
+
+	// Status The HTTP status code for this error.
+	Status int `json:"status"`
+
+	// Title A short human-readable name for this error.
+	Title string `json:"title"`
+
+	// Type A URI identifying this kind of problem.
+	Type string `json:"type"`
 }
 
-// ProblemCode defines model for ProblemCode.
+// ProblemCode A stable error code for programmatic handling.
 type ProblemCode string
 
-// RelayDrainRequest defines model for RelayDrainRequest.
+// RelayDrainRequest The relay lease to drain and the deadline for existing connections.
 type RelayDrainRequest struct {
-	Deadline           time.Time  `json:"deadline"`
-	RelayId            Identifier `json:"relay_id"`
-	RelayLeaseRevision int64      `json:"relay_lease_revision"`
-	RelayRunId         Identifier `json:"relay_run_id"`
-	RelayServiceId     Identifier `json:"relay_service_id"`
+	// Deadline When draining must finish and remaining connections must stop.
+	Deadline time.Time `json:"deadline"`
+
+	// RelayId Configured relay process ID from registration.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId Relay service ID from registration.
+	RelayServiceId Identifier `json:"relay_service_id"`
 }
 
-// RelayLease defines model for RelayLease.
+// RelayLease A relay process's current registration, capacity, and serving deadlines.
 type RelayLease struct {
+	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
 	ConnectionCapacity int64 `json:"connection_capacity"`
 
 	// ConnectorAddress Exact process endpoint when advertised at registration.
 	ConnectorAddress string `json:"connector_address"`
 
 	// ConnectorTlsServerName TLS hostname for the exact process endpoint.
-	ConnectorTlsServerName string     `json:"connector_tls_server_name"`
-	DrainDeadline          *time.Time `json:"drain_deadline,omitempty"`
-	Draining               bool       `json:"draining"`
-	InternalNetworks       []string   `json:"internal_networks"`
-	InternalRelayAddress   Identifier `json:"internal_relay_address"`
+	ConnectorTlsServerName string `json:"connector_tls_server_name"`
+
+	// DrainDeadline The deadline for existing connections to finish draining.
+	DrainDeadline *time.Time `json:"drain_deadline,omitempty"`
+
+	// Draining Whether this process is refusing new work while existing connections finish.
+	Draining bool `json:"draining"`
+
+	// InternalNetworks Network ranges allowed for internal relay connections.
+	InternalNetworks []string `json:"internal_networks"`
+
+	// InternalRelayAddress Internal host:port that ingress dials to reach this relay process.
+	InternalRelayAddress Identifier `json:"internal_relay_address"`
 
 	// LeaseExpiresAt Control's deadline for process availability and replacement.
-	LeaseExpiresAt  time.Time `json:"lease_expires_at"`
-	ObservedAddress *string   `json:"observed_address,omitempty"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+
+	// ObservedAddress The process address observed by control.
+	ObservedAddress *string `json:"observed_address,omitempty"`
 
 	// PeerSigningPublicKey Process-run key when registered. Missing-key leases cannot authorize connector pair claims.
 	PeerSigningPublicKey *string `json:"peer_signing_public_key,omitempty"`
-	ProtocolVersion      int64   `json:"protocol_version"`
 
-	// Region Exact catalog provider:region identity, such as aws:us-west-2 or fly:sjc. local makes no geographic claim.
-	Region              string     `json:"region"`
-	RegisteredAt        time.Time  `json:"registered_at"`
-	RelayAddress        Identifier `json:"relay_address"`
-	RelayId             Identifier `json:"relay_id"`
-	RelayLeaseRevision  int64      `json:"relay_lease_revision"`
-	RelayRunId          Identifier `json:"relay_run_id"`
-	RelayServiceId      Identifier `json:"relay_service_id"`
-	RenewedAt           time.Time  `json:"renewed_at"`
-	ReportedConnections int64      `json:"reported_connections"`
-	ReportedStreams     int64      `json:"reported_streams"`
+	// ProtocolVersion The process coordination protocol version supported by this process.
+	ProtocolVersion int64 `json:"protocol_version"`
+
+	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
+	//
+	// Examples: aws:us-west-2
+	Region string `json:"region"`
+
+	// RegisteredAt When the process registered its serving lease.
+	RegisteredAt time.Time `json:"registered_at"`
+
+	// RelayAddress Stable public host:port that publishers dial for this relay service.
+	RelayAddress Identifier `json:"relay_address"`
+
+	// RelayId Configured relay process ID from registration.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId Relay service ID from registration.
+	RelayServiceId Identifier `json:"relay_service_id"`
+
+	// RenewedAt When control last renewed this process lease.
+	RenewedAt time.Time `json:"renewed_at"`
+
+	// ReportedConnections Number of connections reported by the process.
+	ReportedConnections int64 `json:"reported_connections"`
+
+	// ReportedStreams Number of visitor streams reported by the relay process.
+	ReportedStreams int64 `json:"reported_streams"`
 
 	// ServingUntil Serving authorization issued at renewed_at; response latency spends this allowance.
-	ServingUntil   time.Time  `json:"serving_until"`
-	StreamCapacity int64      `json:"stream_capacity"`
-	TlsServerName  Identifier `json:"tls_server_name"`
+	ServingUntil time.Time `json:"serving_until"`
+
+	// StreamCapacity Maximum number of simultaneous visitor streams supported.
+	StreamCapacity int64 `json:"stream_capacity"`
+
+	// TlsServerName Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
+	TlsServerName Identifier `json:"tls_server_name"`
 }
 
-// RelayLeaseIdentity defines model for RelayLeaseIdentity.
+// RelayLeaseIdentity The process run and revision identifying the current relay lease.
 type RelayLeaseIdentity struct {
-	RelayId            Identifier `json:"relay_id"`
-	RelayLeaseRevision int64      `json:"relay_lease_revision"`
-	RelayRunId         Identifier `json:"relay_run_id"`
-	RelayServiceId     Identifier `json:"relay_service_id"`
+	// RelayId Configured relay process ID from registration.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId Relay service ID from registration.
+	RelayServiceId Identifier `json:"relay_service_id"`
 }
 
-// RelayRegistration defines model for RelayRegistration.
+// RelayRegistration An enrolled relay process's addresses, signing key, and capacity.
+//
+// Examples: {"connection_capacity":10000,"connector_address":"relay-1.relay-west.example.com:443","connector_tls_server_name":"relay-1.relay-west.example.com","internal_networks":["10.0.0.0/16"],"internal_relay_address":"10.0.1.10:8443","peer_signing_public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","protocol_version":1,"region":"aws:us-west-2","relay_address":"relay-west.example.com:443","relay_id":"relay-1","relay_run_id":"relay-1-start-3","relay_service_id":"relay-west","stream_capacity":50000,"tls_server_name":"relay-west.example.com"}
 type RelayRegistration struct {
+	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
 	ConnectionCapacity int64 `json:"connection_capacity"`
 
-	// ConnectorAddress Exact process hostname and port for connector access.
+	// ConnectorAddress Exact process host:port for connector access. The hostname must equal `tls_server_name` or be one label beneath it, such as `relay-1.relay-west.example.com`.
 	ConnectorAddress string `json:"connector_address"`
 
 	// ConnectorTlsServerName TLS hostname of connector_address, covered by this relay service's transport certificate.
-	ConnectorTlsServerName string     `json:"connector_tls_server_name"`
-	InternalNetworks       []string   `json:"internal_networks"`
-	InternalRelayAddress   Identifier `json:"internal_relay_address"`
+	ConnectorTlsServerName string `json:"connector_tls_server_name"`
 
-	// PeerSigningPublicKey Optional process-run Ed25519 public key. A missing key cannot authorize connector pair claims; retries must retain the exact key.
+	// InternalNetworks Network ranges allowed for internal relay connections.
+	InternalNetworks []string `json:"internal_networks"`
+
+	// InternalRelayAddress Internal host:port that ingress dials to forward visitor connections to this process, such as `10.0.1.10:8443`.
+	InternalRelayAddress Identifier `json:"internal_relay_address"`
+
+	// PeerSigningPublicKey Process-run Ed25519 public key, encoded as unpadded base64url. Required for process enrollment and connector pair claims; retain the exact key on retries.
 	PeerSigningPublicKey *string `json:"peer_signing_public_key,omitempty"`
-	ProtocolVersion      int64   `json:"protocol_version"`
 
-	// Region Exact catalog provider:region identity, such as aws:us-west-2 or fly:sjc. local makes no geographic claim.
-	Region         string     `json:"region"`
-	RelayAddress   Identifier `json:"relay_address"`
-	RelayId        Identifier `json:"relay_id"`
-	RelayRunId     Identifier `json:"relay_run_id"`
+	// ProtocolVersion The process coordination protocol version supported by this process.
+	ProtocolVersion int64 `json:"protocol_version"`
+
+	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
+	//
+	// Examples: aws:us-west-2
+	Region string `json:"region"`
+
+	// RelayAddress Stable public host:port that publishers dial for this relay service, such as `relay-west.example.com:443`.
+	RelayAddress Identifier `json:"relay_address"`
+
+	// RelayId Configured identity of this process within the relay service, such as `relay-1`.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayRunId New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId Configured relay service shared by interchangeable relay processes, such as `relay-west`.
 	RelayServiceId Identifier `json:"relay_service_id"`
-	StreamCapacity int64      `json:"stream_capacity"`
-	TlsServerName  Identifier `json:"tls_server_name"`
+
+	// StreamCapacity Maximum number of simultaneous visitor streams supported.
+	StreamCapacity int64 `json:"stream_capacity"`
+
+	// TlsServerName Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
+	TlsServerName Identifier `json:"tls_server_name"`
 }
 
-// RelayRenewal defines model for RelayRenewal.
+// RelayRenewal The current relay lease and reported connection and stream counts.
 type RelayRenewal struct {
-	RelayId             Identifier `json:"relay_id"`
-	RelayLeaseRevision  int64      `json:"relay_lease_revision"`
-	RelayRunId          Identifier `json:"relay_run_id"`
-	RelayServiceId      Identifier `json:"relay_service_id"`
-	ReportedConnections int64      `json:"reported_connections"`
-	ReportedStreams     int64      `json:"reported_streams"`
-}
+	// RelayId Configured relay process ID from registration.
+	RelayId Identifier `json:"relay_id"`
 
-// RelayTransportCertificate defines model for RelayTransportCertificate.
-type RelayTransportCertificate struct {
-	CertificatePem string     `json:"certificate_pem"`
-	NotAfter       time.Time  `json:"not_after"`
-	PrivateKeyPem  string     `json:"private_key_pem"`
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RelayServiceId Relay service ID from registration.
 	RelayServiceId Identifier `json:"relay_service_id"`
-	TlsServerName  Identifier `json:"tls_server_name"`
+
+	// ReportedConnections Number of connections reported by the process.
+	ReportedConnections int64 `json:"reported_connections"`
+
+	// ReportedStreams Number of visitor streams reported by the relay process.
+	ReportedStreams int64 `json:"reported_streams"`
 }
 
-// ServiceID defines model for ServiceID.
+// RelayTransportCertificate The TLS certificate and private key used by a relay service.
+type RelayTransportCertificate struct {
+	// CertificatePem The certificate chain in PEM format.
+	CertificatePem string `json:"certificate_pem"`
+
+	// NotAfter The certificate's expiry time.
+	NotAfter time.Time `json:"not_after"`
+
+	// PrivateKeyPem The matching private key in PEM format. Keep it private.
+	PrivateKeyPem string `json:"private_key_pem"`
+
+	// RelayServiceId An opaque identifier or address in the format required by the field.
+	RelayServiceId Identifier `json:"relay_service_id"`
+
+	// TlsServerName An opaque identifier or address in the format required by the field.
+	TlsServerName Identifier `json:"tls_server_name"`
+}
+
+// ServiceID The unique ID of a saved service. It stays the same across service runs.
 type ServiceID = string
 
-// ServicePublisherConnection defines model for ServicePublisherConnection.
+// ServicePublisherConnection The service run and relay assignment for a claimed publisher connection.
 type ServicePublisherConnection struct {
-	ConnectionAssignmentRevision int64        `json:"connection_assignment_revision"`
-	PublisherConnectionId        Identifier   `json:"publisher_connection_id"`
-	RelayServiceId               Identifier   `json:"relay_service_id"`
-	RunNumber                    int64        `json:"run_number"`
-	ServiceId                    ServiceID    `json:"service_id"`
-	ServiceRunId                 ServiceRunID `json:"service_run_id"`
+	// ConnectionAssignmentRevision The version of this slot's relay assignment. It changes when the assignment is replaced.
+	ConnectionAssignmentRevision int64 `json:"connection_assignment_revision"`
+
+	// PublisherConnectionId An opaque identifier or address in the format required by the field.
+	PublisherConnectionId Identifier `json:"publisher_connection_id"`
+
+	// RelayServiceId An opaque identifier or address in the format required by the field.
+	RelayServiceId Identifier `json:"relay_service_id"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
 }
 
-// ServicePublisherConnectionClaim defines model for ServicePublisherConnectionClaim.
+// ServicePublisherConnectionClaim Proof that the publisher connection and current relay lease match their assignment.
 type ServicePublisherConnectionClaim struct {
-	ConnectionAssignmentRevision int64  `json:"connection_assignment_revision"`
-	Credential                   string `json:"credential"`
+	// ConnectionAssignmentRevision The version of this slot's relay assignment. It changes when the assignment is replaced.
+	ConnectionAssignmentRevision int64 `json:"connection_assignment_revision"`
 
-	// ObservedSourceIp Canonical original publisher peer IP observed by the authenticated relay transport. Never a client-declared source, forwarded header, CIDR, or the relay's own address.
-	ObservedSourceIp   string       `json:"observed_source_ip"`
-	RelayId            Identifier   `json:"relay_id"`
-	RelayLeaseRevision int64        `json:"relay_lease_revision"`
-	RelayRunId         Identifier   `json:"relay_run_id"`
-	RunNumber          int64        `json:"run_number"`
-	ServiceId          ServiceID    `json:"service_id"`
-	ServiceRunId       ServiceRunID `json:"service_run_id"`
+	// Credential The publisher connection credential supplied by the publisher for this exact assignment.
+	Credential string `json:"credential"`
+
+	// ObservedSourceIp The original publisher peer IP observed by the authenticated relay transport. Use the socket address, not a forwarded header, caller-supplied address, network prefix, or the relay's own address.
+	ObservedSourceIp string `json:"observed_source_ip"`
+
+	// RelayId An opaque identifier or address in the format required by the field.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId An opaque identifier or address in the format required by the field.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
 }
 
-// ServicePublisherConnectionTransition defines model for ServicePublisherConnectionTransition.
+// ServicePublisherConnectionTransition The current connection assignment used to mark it ready or disconnected.
 type ServicePublisherConnectionTransition struct {
-	ConnectionAssignmentRevision int64        `json:"connection_assignment_revision"`
-	RelayId                      Identifier   `json:"relay_id"`
-	RelayLeaseRevision           int64        `json:"relay_lease_revision"`
-	RelayRunId                   Identifier   `json:"relay_run_id"`
-	RunNumber                    int64        `json:"run_number"`
-	ServiceRunId                 ServiceRunID `json:"service_run_id"`
+	// ConnectionAssignmentRevision The version of this slot's relay assignment. It changes when the assignment is replaced.
+	ConnectionAssignmentRevision int64 `json:"connection_assignment_revision"`
 
-	// Unexpected Required for disconnect and absent for readiness. True only for an unexpected loss of an admitted publisher connection; intentional drain and failed setup use false.
+	// RelayId An opaque identifier or address in the format required by the field.
+	RelayId Identifier `json:"relay_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `json:"relay_lease_revision"`
+
+	// RelayRunId An opaque identifier or address in the format required by the field.
+	RelayRunId Identifier `json:"relay_run_id"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+
+	// Unexpected Required when disconnecting and absent when marking ready. True only for an unexpected loss of an admitted connection. Use false for intentional draining or failed setup.
 	Unexpected *bool `json:"unexpected,omitempty"`
 }
 
-// ServiceRunID defines model for ServiceRunID.
+// ServiceRunID The unique ID of one active publication of a service.
 type ServiceRunID = string
 
-// PublisherConnectionID defines model for PublisherConnectionID.
+// PublisherConnectionID An opaque identifier or address in the format required by the field.
 type PublisherConnectionID = Identifier
 
-// RelayID defines model for RelayID.
+// RelayID An opaque identifier or address in the format required by the field.
 type RelayID = Identifier
 
-// RelayServiceID defines model for RelayServiceID.
+// RelayServiceID An opaque identifier or address in the format required by the field.
 type RelayServiceID = Identifier
 
 // GetRelayTransportCertificateParams defines parameters for GetRelayTransportCertificate.
 type GetRelayTransportCertificateParams struct {
-	RelayId            Identifier `form:"relay_id" json:"relay_id"`
-	RelayRunId         Identifier `form:"relay_run_id" json:"relay_run_id"`
-	RelayLeaseRevision int64      `form:"relay_lease_revision" json:"relay_lease_revision"`
+	// RelayId The configured identity of the relay process.
+	RelayId Identifier `form:"relay_id" json:"relay_id"`
+
+	// RelayRunId The unique ID for this start of the relay process.
+	RelayRunId Identifier `form:"relay_run_id" json:"relay_run_id"`
+
+	// RelayLeaseRevision The revision identifying the relay process's current lease.
+	RelayLeaseRevision int64 `form:"relay_lease_revision" json:"relay_lease_revision"`
 }
 
 // ClaimConnectorPeerPairLegJSONRequestBody defines body for ClaimConnectorPeerPairLeg for application/json ContentType.
@@ -412,95 +574,145 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// ClaimConnectorPeerPairLegWithBody performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request,
-	// with any type of body and a specified content type.
+	// ClaimConnectorPeerPairLegWithBody Claim a connector connection
 	//
-	// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+	// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+	//
+	// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+	//
+	// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 	ClaimConnectorPeerPairLegWithBody(ctx context.Context, pairId string, connectionSlot int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClaimConnectorPeerPairLeg performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request.
+	// ClaimConnectorPeerPairLeg Claim a connector connection
+	//
+	// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+	//
+	// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+	//
+	// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+	// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 	ClaimConnectorPeerPairLeg(ctx context.Context, pairId string, connectionSlot int, body ClaimConnectorPeerPairLegJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClaimServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ClaimServicePublisherConnectionWithBody Claim a publisher connection
 	//
-	// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+	// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 	ClaimServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ClaimServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request.
+	// ClaimServicePublisherConnection Claim a publisher connection
+	//
+	// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 	ClaimServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body ClaimServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisconnectServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// DisconnectServicePublisherConnectionWithBody Disconnect a publisher connection
 	//
-	// Invalidate this exact assignment and remove it from ingress projections.
+	// Invalidate this connection assignment and remove it from the routing information used by ingress.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 	DisconnectServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DisconnectServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request.
+	// DisconnectServicePublisherConnection Disconnect a publisher connection
+	//
+	// Invalidate this connection assignment and remove it from the routing information used by ingress.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Invalidate this exact assignment and remove it from ingress projections.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 	DisconnectServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body DisconnectServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReadyServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ReadyServicePublisherConnectionWithBody Mark a publisher connection ready
 	//
-	// Mark the private slot ready only while its assignment and relay lease are current.
+	// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 	ReadyServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ReadyServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request.
+	// ReadyServicePublisherConnection Mark a publisher connection ready
+	//
+	// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+	//
 	// Takes a body of the `application/json` content type.
 	//
-	// Mark the private slot ready only while its assignment and relay lease are current.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 	ReadyServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body ReadyServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetRelayTransportCertificate Retrieve the current relay transport certificate and private key
+	// GetRelayTransportCertificate Get the relay TLS certificate
+	//
+	// Read the current certificate and private key for this relay service. Supply the relay process run and current lease revision. Do not cache the response.
 	//
 	// Corresponds with GET /internal/v1/relay-services/{relay_service_id}/certificate (the `GetRelayTransportCertificate` operationId).
 	GetRelayTransportCertificate(ctx context.Context, relayServiceId RelayServiceID, params *GetRelayTransportCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterRelayWithBody Register one relay process run
+	// RegisterRelayWithBody Register a relay process
+	//
+	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
 	RegisterRelayWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RegisterRelay Register one relay process run
+	// RegisterRelay Register a relay process
+	//
+	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
 	RegisterRelay(ctx context.Context, body RegisterRelayJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DrainRelayWithBody Stop a matching relay process from accepting new work
+	// DrainRelayWithBody Drain a relay process
+	//
+	// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/drain (the `DrainRelay` operationId).
 	DrainRelayWithBody(ctx context.Context, relayId RelayID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DrainRelay Stop a matching relay process from accepting new work
+	// DrainRelay Drain a relay process
+	//
+	// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/drain (the `DrainRelay` operationId).
 	DrainRelay(ctx context.Context, relayId RelayID, body DrainRelayJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewRelayWithBody Renew a matching relay lease
+	// RenewRelayWithBody Renew a relay lease
+	//
+	// Extend the active lease for the matching relay process run and lease revision.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/renew (the `RenewRelay` operationId).
 	RenewRelayWithBody(ctx context.Context, relayId RelayID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// RenewRelay Renew a matching relay lease
+	// RenewRelay Renew a relay lease
+	//
+	// Extend the active lease for the matching relay process run and lease revision.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -508,10 +720,17 @@ type ClientInterface interface {
 	RenewRelay(ctx context.Context, relayId RelayID, body RenewRelayJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// ClaimConnectorPeerPairLegWithBody performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request,
-// with any type of body and a specified content type.
+// ClaimConnectorPeerPairLegWithBody Claim a connector connection
 //
-// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+//
+// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+//
+// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 func (c *Client) ClaimConnectorPeerPairLegWithBody(ctx context.Context, pairId string, connectionSlot int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClaimConnectorPeerPairLegRequestWithBody(c.Server, pairId, connectionSlot, contentType, body)
 	if err != nil {
@@ -524,10 +743,17 @@ func (c *Client) ClaimConnectorPeerPairLegWithBody(ctx context.Context, pairId s
 	return c.Client.Do(req)
 }
 
-// ClaimConnectorPeerPairLeg performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request.
+// ClaimConnectorPeerPairLeg Claim a connector connection
+//
+// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+//
+// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+//
+// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+//
 // Takes a body of the `application/json` content type.
 //
-// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 func (c *Client) ClaimConnectorPeerPairLeg(ctx context.Context, pairId string, connectionSlot int, body ClaimConnectorPeerPairLegJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClaimConnectorPeerPairLegRequest(c.Server, pairId, connectionSlot, body)
 	if err != nil {
@@ -540,10 +766,13 @@ func (c *Client) ClaimConnectorPeerPairLeg(ctx context.Context, pairId string, c
 	return c.Client.Do(req)
 }
 
-// ClaimServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// ClaimServicePublisherConnectionWithBody Claim a publisher connection
 //
-// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 func (c *Client) ClaimServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClaimServicePublisherConnectionRequestWithBody(c.Server, publisherConnectionId, contentType, body)
 	if err != nil {
@@ -556,10 +785,13 @@ func (c *Client) ClaimServicePublisherConnectionWithBody(ctx context.Context, pu
 	return c.Client.Do(req)
 }
 
-// ClaimServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request.
+// ClaimServicePublisherConnection Claim a publisher connection
+//
+// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+//
 // Takes a body of the `application/json` content type.
 //
-// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 func (c *Client) ClaimServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body ClaimServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewClaimServicePublisherConnectionRequest(c.Server, publisherConnectionId, body)
 	if err != nil {
@@ -572,10 +804,13 @@ func (c *Client) ClaimServicePublisherConnection(ctx context.Context, publisherC
 	return c.Client.Do(req)
 }
 
-// DisconnectServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// DisconnectServicePublisherConnectionWithBody Disconnect a publisher connection
 //
-// Invalidate this exact assignment and remove it from ingress projections.
+// Invalidate this connection assignment and remove it from the routing information used by ingress.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 func (c *Client) DisconnectServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDisconnectServicePublisherConnectionRequestWithBody(c.Server, publisherConnectionId, contentType, body)
 	if err != nil {
@@ -588,10 +823,13 @@ func (c *Client) DisconnectServicePublisherConnectionWithBody(ctx context.Contex
 	return c.Client.Do(req)
 }
 
-// DisconnectServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request.
+// DisconnectServicePublisherConnection Disconnect a publisher connection
+//
+// Invalidate this connection assignment and remove it from the routing information used by ingress.
+//
 // Takes a body of the `application/json` content type.
 //
-// Invalidate this exact assignment and remove it from ingress projections.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 func (c *Client) DisconnectServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body DisconnectServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewDisconnectServicePublisherConnectionRequest(c.Server, publisherConnectionId, body)
 	if err != nil {
@@ -604,10 +842,13 @@ func (c *Client) DisconnectServicePublisherConnection(ctx context.Context, publi
 	return c.Client.Do(req)
 }
 
-// ReadyServicePublisherConnectionWithBody performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// ReadyServicePublisherConnectionWithBody Mark a publisher connection ready
 //
-// Mark the private slot ready only while its assignment and relay lease are current.
+// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 func (c *Client) ReadyServicePublisherConnectionWithBody(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReadyServicePublisherConnectionRequestWithBody(c.Server, publisherConnectionId, contentType, body)
 	if err != nil {
@@ -620,10 +861,13 @@ func (c *Client) ReadyServicePublisherConnectionWithBody(ctx context.Context, pu
 	return c.Client.Do(req)
 }
 
-// ReadyServicePublisherConnection performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request.
+// ReadyServicePublisherConnection Mark a publisher connection ready
+//
+// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+//
 // Takes a body of the `application/json` content type.
 //
-// Mark the private slot ready only while its assignment and relay lease are current.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 func (c *Client) ReadyServicePublisherConnection(ctx context.Context, publisherConnectionId Identifier, body ReadyServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReadyServicePublisherConnectionRequest(c.Server, publisherConnectionId, body)
 	if err != nil {
@@ -636,7 +880,9 @@ func (c *Client) ReadyServicePublisherConnection(ctx context.Context, publisherC
 	return c.Client.Do(req)
 }
 
-// GetRelayTransportCertificate Retrieve the current relay transport certificate and private key
+// GetRelayTransportCertificate Get the relay TLS certificate
+//
+// Read the current certificate and private key for this relay service. Supply the relay process run and current lease revision. Do not cache the response.
 //
 // Corresponds with GET /internal/v1/relay-services/{relay_service_id}/certificate (the `GetRelayTransportCertificate` operationId).
 func (c *Client) GetRelayTransportCertificate(ctx context.Context, relayServiceId RelayServiceID, params *GetRelayTransportCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -651,7 +897,11 @@ func (c *Client) GetRelayTransportCertificate(ctx context.Context, relayServiceI
 	return c.Client.Do(req)
 }
 
-// RegisterRelayWithBody Register one relay process run
+// RegisterRelayWithBody Register a relay process
+//
+// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes any type of body and a specified content type.
 //
@@ -668,7 +918,11 @@ func (c *Client) RegisterRelayWithBody(ctx context.Context, contentType string, 
 	return c.Client.Do(req)
 }
 
-// RegisterRelay Register one relay process run
+// RegisterRelay Register a relay process
+//
+// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -685,7 +939,9 @@ func (c *Client) RegisterRelay(ctx context.Context, body RegisterRelayJSONReques
 	return c.Client.Do(req)
 }
 
-// DrainRelayWithBody Stop a matching relay process from accepting new work
+// DrainRelayWithBody Drain a relay process
+//
+// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 //
 // Takes any type of body and a specified content type.
 //
@@ -702,7 +958,9 @@ func (c *Client) DrainRelayWithBody(ctx context.Context, relayId RelayID, conten
 	return c.Client.Do(req)
 }
 
-// DrainRelay Stop a matching relay process from accepting new work
+// DrainRelay Drain a relay process
+//
+// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -719,7 +977,9 @@ func (c *Client) DrainRelay(ctx context.Context, relayId RelayID, body DrainRela
 	return c.Client.Do(req)
 }
 
-// RenewRelayWithBody Renew a matching relay lease
+// RenewRelayWithBody Renew a relay lease
+//
+// Extend the active lease for the matching relay process run and lease revision.
 //
 // Takes any type of body and a specified content type.
 //
@@ -736,7 +996,9 @@ func (c *Client) RenewRelayWithBody(ctx context.Context, relayId RelayID, conten
 	return c.Client.Do(req)
 }
 
-// RenewRelay Renew a matching relay lease
+// RenewRelay Renew a relay lease
+//
+// Extend the active lease for the matching relay process run and lease revision.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1199,105 +1461,147 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// ClaimConnectorPeerPairLegWithBodyWithResponse performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request,
-	// with any type of body and a specified content type.
+	// ClaimConnectorPeerPairLegWithBodyWithResponse Claim a connector connection
 	//
-	// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+	// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+	//
+	// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 	ClaimConnectorPeerPairLegWithBodyWithResponse(ctx context.Context, pairId string, connectionSlot int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimConnectorPeerPairLegResponse, error)
 
-	// ClaimConnectorPeerPairLegWithResponse performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request.
+	// ClaimConnectorPeerPairLegWithResponse Claim a connector connection
+	//
+	// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+	//
+	// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+	//
+	// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+	// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 	ClaimConnectorPeerPairLegWithResponse(ctx context.Context, pairId string, connectionSlot int, body ClaimConnectorPeerPairLegJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimConnectorPeerPairLegResponse, error)
 
-	// ClaimServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ClaimServicePublisherConnectionWithBodyWithResponse Claim a publisher connection
 	//
-	// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+	// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 	ClaimServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimServicePublisherConnectionResponse, error)
 
-	// ClaimServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request.
+	// ClaimServicePublisherConnectionWithResponse Claim a publisher connection
+	//
+	// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 	ClaimServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body ClaimServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimServicePublisherConnectionResponse, error)
 
-	// DisconnectServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// DisconnectServicePublisherConnectionWithBodyWithResponse Disconnect a publisher connection
 	//
-	// Invalidate this exact assignment and remove it from ingress projections.
+	// Invalidate this connection assignment and remove it from the routing information used by ingress.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 	DisconnectServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DisconnectServicePublisherConnectionResponse, error)
 
-	// DisconnectServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request.
+	// DisconnectServicePublisherConnectionWithResponse Disconnect a publisher connection
+	//
+	// Invalidate this connection assignment and remove it from the routing information used by ingress.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Invalidate this exact assignment and remove it from ingress projections.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 	DisconnectServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body DisconnectServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*DisconnectServicePublisherConnectionResponse, error)
 
-	// ReadyServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request,
-	// with any type of body and a specified content type.
+	// ReadyServicePublisherConnectionWithBodyWithResponse Mark a publisher connection ready
 	//
-	// Mark the private slot ready only while its assignment and relay lease are current.
+	// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 	ReadyServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReadyServicePublisherConnectionResponse, error)
 
-	// ReadyServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request.
+	// ReadyServicePublisherConnectionWithResponse Mark a publisher connection ready
+	//
+	// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
-	// Mark the private slot ready only while its assignment and relay lease are current.
+	// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 	ReadyServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body ReadyServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ReadyServicePublisherConnectionResponse, error)
 
-	// GetRelayTransportCertificateWithResponse Retrieve the current relay transport certificate and private key
+	// GetRelayTransportCertificateWithResponse Get the relay TLS certificate
+	//
+	// Read the current certificate and private key for this relay service. Supply the relay process run and current lease revision. Do not cache the response.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /internal/v1/relay-services/{relay_service_id}/certificate (the `GetRelayTransportCertificate` operationId).
 	GetRelayTransportCertificateWithResponse(ctx context.Context, relayServiceId RelayServiceID, params *GetRelayTransportCertificateParams, reqEditors ...RequestEditorFn) (*GetRelayTransportCertificateResponse, error)
 
-	// RegisterRelayWithBodyWithResponse Register one relay process run
+	// RegisterRelayWithBodyWithResponse Register a relay process
+	//
+	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
 	RegisterRelayWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RegisterRelayResponse, error)
 
-	// RegisterRelayWithResponse Register one relay process run
+	// RegisterRelayWithResponse Register a relay process
+	//
+	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
 	RegisterRelayWithResponse(ctx context.Context, body RegisterRelayJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterRelayResponse, error)
 
-	// DrainRelayWithBodyWithResponse Stop a matching relay process from accepting new work
+	// DrainRelayWithBodyWithResponse Drain a relay process
+	//
+	// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/drain (the `DrainRelay` operationId).
 	DrainRelayWithBodyWithResponse(ctx context.Context, relayId RelayID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DrainRelayResponse, error)
 
-	// DrainRelayWithResponse Stop a matching relay process from accepting new work
+	// DrainRelayWithResponse Drain a relay process
+	//
+	// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/drain (the `DrainRelay` operationId).
 	DrainRelayWithResponse(ctx context.Context, relayId RelayID, body DrainRelayJSONRequestBody, reqEditors ...RequestEditorFn) (*DrainRelayResponse, error)
 
-	// RenewRelayWithBodyWithResponse Renew a matching relay lease
+	// RenewRelayWithBodyWithResponse Renew a relay lease
+	//
+	// Extend the active lease for the matching relay process run and lease revision.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/{relay_id}/renew (the `RenewRelay` operationId).
 	RenewRelayWithBodyWithResponse(ctx context.Context, relayId RelayID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RenewRelayResponse, error)
 
-	// RenewRelayWithResponse Renew a matching relay lease
+	// RenewRelayWithResponse Renew a relay lease
+	//
+	// Extend the active lease for the matching relay process run and lease revision.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1696,12 +2000,17 @@ func (r RenewRelayResponse) ContentType() string {
 	return ""
 }
 
-// ClaimConnectorPeerPairLegWithBodyWithResponse performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request,
-// with any type of body and a specified content type.
+// ClaimConnectorPeerPairLegWithBodyWithResponse Claim a connector connection
 //
-// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
 //
-// Returns a wrapper object for the known response body format(s).
+// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+//
+// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 func (c *ClientWithResponses) ClaimConnectorPeerPairLegWithBodyWithResponse(ctx context.Context, pairId string, connectionSlot int, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimConnectorPeerPairLegResponse, error) {
 	rsp, err := c.ClaimConnectorPeerPairLegWithBody(ctx, pairId, connectionSlot, contentType, body, reqEditors...)
 	if err != nil {
@@ -1710,10 +2019,17 @@ func (c *ClientWithResponses) ClaimConnectorPeerPairLegWithBodyWithResponse(ctx 
 	return ParseClaimConnectorPeerPairLegResponse(rsp)
 }
 
-// ClaimConnectorPeerPairLegWithResponse performs a POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId) request.
+// ClaimConnectorPeerPairLegWithResponse Claim a connector connection
+//
+// Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+//
+// A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+//
+// A `stale_network_binding` result does not override denied access or provide delivery credentials.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+// Corresponds with POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim (the `ClaimConnectorPeerPairLeg` operationId).
 func (c *ClientWithResponses) ClaimConnectorPeerPairLegWithResponse(ctx context.Context, pairId string, connectionSlot int, body ClaimConnectorPeerPairLegJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimConnectorPeerPairLegResponse, error) {
 	rsp, err := c.ClaimConnectorPeerPairLeg(ctx, pairId, connectionSlot, body, reqEditors...)
 	if err != nil {
@@ -1722,12 +2038,13 @@ func (c *ClientWithResponses) ClaimConnectorPeerPairLegWithResponse(ctx context.
 	return ParseClaimConnectorPeerPairLegResponse(rsp)
 }
 
-// ClaimServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// ClaimServicePublisherConnectionWithBodyWithResponse Claim a publisher connection
 //
-// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 func (c *ClientWithResponses) ClaimServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimServicePublisherConnectionResponse, error) {
 	rsp, err := c.ClaimServicePublisherConnectionWithBody(ctx, publisherConnectionId, contentType, body, reqEditors...)
 	if err != nil {
@@ -1736,10 +2053,13 @@ func (c *ClientWithResponses) ClaimServicePublisherConnectionWithBodyWithRespons
 	return ParseClaimServicePublisherConnectionResponse(rsp)
 }
 
-// ClaimServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId) request.
+// ClaimServicePublisherConnectionWithResponse Claim a publisher connection
+//
+// Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim (the `ClaimServicePublisherConnection` operationId).
 func (c *ClientWithResponses) ClaimServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body ClaimServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimServicePublisherConnectionResponse, error) {
 	rsp, err := c.ClaimServicePublisherConnection(ctx, publisherConnectionId, body, reqEditors...)
 	if err != nil {
@@ -1748,12 +2068,13 @@ func (c *ClientWithResponses) ClaimServicePublisherConnectionWithResponse(ctx co
 	return ParseClaimServicePublisherConnectionResponse(rsp)
 }
 
-// DisconnectServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// DisconnectServicePublisherConnectionWithBodyWithResponse Disconnect a publisher connection
 //
-// Invalidate this exact assignment and remove it from ingress projections.
+// Invalidate this connection assignment and remove it from the routing information used by ingress.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 func (c *ClientWithResponses) DisconnectServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DisconnectServicePublisherConnectionResponse, error) {
 	rsp, err := c.DisconnectServicePublisherConnectionWithBody(ctx, publisherConnectionId, contentType, body, reqEditors...)
 	if err != nil {
@@ -1762,10 +2083,13 @@ func (c *ClientWithResponses) DisconnectServicePublisherConnectionWithBodyWithRe
 	return ParseDisconnectServicePublisherConnectionResponse(rsp)
 }
 
-// DisconnectServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId) request.
+// DisconnectServicePublisherConnectionWithResponse Disconnect a publisher connection
+//
+// Invalidate this connection assignment and remove it from the routing information used by ingress.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Invalidate this exact assignment and remove it from ingress projections.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect (the `DisconnectServicePublisherConnection` operationId).
 func (c *ClientWithResponses) DisconnectServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body DisconnectServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*DisconnectServicePublisherConnectionResponse, error) {
 	rsp, err := c.DisconnectServicePublisherConnection(ctx, publisherConnectionId, body, reqEditors...)
 	if err != nil {
@@ -1774,12 +2098,13 @@ func (c *ClientWithResponses) DisconnectServicePublisherConnectionWithResponse(c
 	return ParseDisconnectServicePublisherConnectionResponse(rsp)
 }
 
-// ReadyServicePublisherConnectionWithBodyWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request,
-// with any type of body and a specified content type.
+// ReadyServicePublisherConnectionWithBodyWithResponse Mark a publisher connection ready
 //
-// Mark the private slot ready only while its assignment and relay lease are current.
+// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 func (c *ClientWithResponses) ReadyServicePublisherConnectionWithBodyWithResponse(ctx context.Context, publisherConnectionId Identifier, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReadyServicePublisherConnectionResponse, error) {
 	rsp, err := c.ReadyServicePublisherConnectionWithBody(ctx, publisherConnectionId, contentType, body, reqEditors...)
 	if err != nil {
@@ -1788,10 +2113,13 @@ func (c *ClientWithResponses) ReadyServicePublisherConnectionWithBodyWithRespons
 	return ParseReadyServicePublisherConnectionResponse(rsp)
 }
 
-// ReadyServicePublisherConnectionWithResponse performs a POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId) request.
+// ReadyServicePublisherConnectionWithResponse Mark a publisher connection ready
+//
+// Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
+//
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
-// Mark the private slot ready only while its assignment and relay lease are current.
+// Corresponds with POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready (the `ReadyServicePublisherConnection` operationId).
 func (c *ClientWithResponses) ReadyServicePublisherConnectionWithResponse(ctx context.Context, publisherConnectionId Identifier, body ReadyServicePublisherConnectionJSONRequestBody, reqEditors ...RequestEditorFn) (*ReadyServicePublisherConnectionResponse, error) {
 	rsp, err := c.ReadyServicePublisherConnection(ctx, publisherConnectionId, body, reqEditors...)
 	if err != nil {
@@ -1800,7 +2128,9 @@ func (c *ClientWithResponses) ReadyServicePublisherConnectionWithResponse(ctx co
 	return ParseReadyServicePublisherConnectionResponse(rsp)
 }
 
-// GetRelayTransportCertificateWithResponse Retrieve the current relay transport certificate and private key
+// GetRelayTransportCertificateWithResponse Get the relay TLS certificate
+//
+// Read the current certificate and private key for this relay service. Supply the relay process run and current lease revision. Do not cache the response.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1813,7 +2143,11 @@ func (c *ClientWithResponses) GetRelayTransportCertificateWithResponse(ctx conte
 	return ParseGetRelayTransportCertificateResponse(rsp)
 }
 
-// RegisterRelayWithBodyWithResponse Register one relay process run
+// RegisterRelayWithBodyWithResponse Register a relay process
+//
+// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1826,7 +2160,11 @@ func (c *ClientWithResponses) RegisterRelayWithBodyWithResponse(ctx context.Cont
 	return ParseRegisterRelayResponse(rsp)
 }
 
-// RegisterRelayWithResponse Register one relay process run
+// RegisterRelayWithResponse Register a relay process
+//
+// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1839,7 +2177,9 @@ func (c *ClientWithResponses) RegisterRelayWithResponse(ctx context.Context, bod
 	return ParseRegisterRelayResponse(rsp)
 }
 
-// DrainRelayWithBodyWithResponse Stop a matching relay process from accepting new work
+// DrainRelayWithBodyWithResponse Drain a relay process
+//
+// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1852,7 +2192,9 @@ func (c *ClientWithResponses) DrainRelayWithBodyWithResponse(ctx context.Context
 	return ParseDrainRelayResponse(rsp)
 }
 
-// DrainRelayWithResponse Stop a matching relay process from accepting new work
+// DrainRelayWithResponse Drain a relay process
+//
+// Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1865,7 +2207,9 @@ func (c *ClientWithResponses) DrainRelayWithResponse(ctx context.Context, relayI
 	return ParseDrainRelayResponse(rsp)
 }
 
-// RenewRelayWithBodyWithResponse Renew a matching relay lease
+// RenewRelayWithBodyWithResponse Renew a relay lease
+//
+// Extend the active lease for the matching relay process run and lease revision.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1878,7 +2222,9 @@ func (c *ClientWithResponses) RenewRelayWithBodyWithResponse(ctx context.Context
 	return ParseRenewRelayResponse(rsp)
 }
 
-// RenewRelayWithResponse Renew a matching relay lease
+// RenewRelayWithResponse Renew a relay lease
+//
+// Extend the active lease for the matching relay process run and lease revision.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2179,28 +2525,28 @@ func ParseRenewRelayResponse(rsp *http.Response) (*RenewRelayResponse, error) {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-
+	// ClaimConnectorPeerPairLeg Claim a connector connection
 	// (POST /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim)
 	ClaimConnectorPeerPairLeg(w http.ResponseWriter, r *http.Request, pairId string, connectionSlot int)
-
+	// ClaimServicePublisherConnection Claim a publisher connection
 	// (POST /internal/v1/private-publisher-connections/{publisher_connection_id}/claim)
 	ClaimServicePublisherConnection(w http.ResponseWriter, r *http.Request, publisherConnectionId Identifier)
-
+	// DisconnectServicePublisherConnection Disconnect a publisher connection
 	// (POST /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect)
 	DisconnectServicePublisherConnection(w http.ResponseWriter, r *http.Request, publisherConnectionId Identifier)
-
+	// ReadyServicePublisherConnection Mark a publisher connection ready
 	// (POST /internal/v1/private-publisher-connections/{publisher_connection_id}/ready)
 	ReadyServicePublisherConnection(w http.ResponseWriter, r *http.Request, publisherConnectionId Identifier)
-	// GetRelayTransportCertificate Retrieve the current relay transport certificate and private key
+	// GetRelayTransportCertificate Get the relay TLS certificate
 	// (GET /internal/v1/relay-services/{relay_service_id}/certificate)
 	GetRelayTransportCertificate(w http.ResponseWriter, r *http.Request, relayServiceId RelayServiceID, params GetRelayTransportCertificateParams)
-	// RegisterRelay Register one relay process run
+	// RegisterRelay Register a relay process
 	// (POST /internal/v1/relays/register)
 	RegisterRelay(w http.ResponseWriter, r *http.Request)
-	// DrainRelay Stop a matching relay process from accepting new work
+	// DrainRelay Drain a relay process
 	// (POST /internal/v1/relays/{relay_id}/drain)
 	DrainRelay(w http.ResponseWriter, r *http.Request, relayId RelayID)
-	// RenewRelay Renew a matching relay lease
+	// RenewRelay Renew a relay lease
 	// (POST /internal/v1/relays/{relay_id}/renew)
 	RenewRelay(w http.ResponseWriter, r *http.Request, relayId RelayID)
 }

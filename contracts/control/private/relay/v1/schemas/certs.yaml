@@ -2,7 +2,12 @@ schemas:
   RelayTransportCertificate:
     type: object
     additionalProperties: false
-    required: [relay_service_id, tls_server_name, certificate_pem, private_key_pem, not_after]
+    required:
+      - relay_service_id
+      - tls_server_name
+      - certificate_pem
+      - private_key_pem
+      - not_after
     properties:
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
@@ -12,10 +17,15 @@ schemas:
         type: string
         minLength: 1
         maxLength: 65536
+        description: The certificate chain in PEM format.
       private_key_pem:
         type: string
         minLength: 1
         maxLength: 65536
+        description: The matching private key in PEM format. Keep it private.
       not_after:
         type: string
         format: date-time
+        description: The certificate's expiry time.
+    description: The TLS certificate and private key used by a relay service.
+    title: Relay Transport Certificate

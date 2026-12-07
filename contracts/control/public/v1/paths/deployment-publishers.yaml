@@ -1,93 +1,156 @@
 paths:
   /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments:
     parameters:
-      - { name: project_key, in: path, required: true, schema: { type: string } }
-      - {
-          name: deployment,
-          in: path,
-          required: true,
-          schema: { type: string },
-          description: Deployment name or ID within the selected project.,
-        }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - name: deployment
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Deployment name or ID within the selected project.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     post:
       operationId: createDeploymentPublisherEnrollment
-      tags: [deployments]
-      summary: Approve scoped publisher enrollment
-      security: [{ bearerAuth: [] }]
-      description: Approve bounded publisher setup for selected existing services. Requires a current team manager or management approval for this deployment and every selected service. Setup cannot outlive the management grant. The original request key is scoped to the acting person or machine and recovers the same secret only while current authority, captured bindings, deadline, and remaining capacity are valid. Does not create AWS resources or grant general management/connect/namespace authority. Redeem through the existing deployment-publisher enrollment exchange.
+      tags:
+        - deployments
+      summary: Create a deployment publisher enrollment
+      security:
+        - bearerAuth: []
+      description: |-
+        Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
+
+        The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
+
+        Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
       parameters:
-        - {
-            name: Idempotency-Key,
-            in: header,
-            required: true,
-            schema: { type: string, minLength: 1, maxLength: 128 },
-          }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              {
-                $ref: "../openapi.yaml#/components/schemas/CreateDeploymentPublisherEnrollmentRequest",
-              }
+              $ref: "../openapi.yaml#/components/schemas/CreateDeploymentPublisherEnrollmentRequest"
       responses:
         "201":
           description: New or recovered bounded enrollment
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherEnrollment" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherEnrollment"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/deployments/{deployment}/publishers:
     parameters:
-      - { name: project_key, in: path, required: true, schema: { type: string } }
-      - { name: deployment, in: path, required: true, schema: { type: string } }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - name: deployment
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The deployment key selected in project configuration.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     get:
       operationId: listDeploymentPublishers
-      tags: [deployments]
-      summary: List a deployment's publishers
-      security: [{ bearerAuth: [] }]
-      description: List authorized publishers in this deployment, including revoked identities and retained observations. A management credential sees only scoped publishers whose entire captured service/protocol approval it covers; filtering precedes pagination. Legacy whole-deployment publishers require a current manager. No enrollment secrets or targets are returned.
+      tags:
+        - deployments
+      summary: List deployment publishers
+      security:
+        - bearerAuth: []
+      description: |-
+        Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
+
+        Enrollment secrets and targets are excluded.
       parameters:
-        - { name: after, in: query, schema: { type: string } }
-        - {
-            name: limit,
-            in: query,
-            schema: { type: integer, minimum: 1, maximum: 100, default: 50 },
-          }
+        - name: after
+          in: query
+          schema:
+            type: string
+          description: Return entries after this cursor. Use the value from the previous page.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+          description: Maximum number of entries to return in this page.
       responses:
         "200":
           description: Deployment publisher page in bytewise publisher ID order
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}:
     parameters:
-      - { name: project_key, in: path, required: true, schema: { type: string } }
-      - { name: deployment, in: path, required: true, schema: { type: string } }
-      - { name: publisher, in: path, required: true, schema: { type: string } }
-      - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      - name: deployment
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The deployment key selected in project configuration.
+      - name: publisher
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The publisher identity ID within the selected deployment.
+      - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
     get:
       operationId: getDeploymentPublisher
-      tags: [deployments]
-      summary: Read one deployment publisher
-      security: [{ bearerAuth: [] }]
-      description: Read one publisher's captured scope and observation with exact deployment ownership. Requires a current manager or management approval covering this deployment and the publisher's entire captured service/protocol scope. Legacy whole-deployment publishers require a manager.
+      tags:
+        - deployments
+      summary: Get a deployment publisher
+      security:
+        - bearerAuth: []
+      description: Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
       responses:
         "200":
           description: Publisher observation without credentials or targets
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisher" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisher"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     delete:
       operationId: revokeDeploymentPublisher
-      tags: [deployments]
-      summary: Revoke one deployment publisher
-      security: [{ bearerAuth: [] }]
-      description: Revoke exactly this publisher identity, its grants, leases, and current publications. Requires a current manager or management approval covering this deployment and the publisher's entire captured service/protocol scope. Legacy whole-deployment publishers require a manager. Repetition is safe; the last observation is retained. Siblings and shared enrollment capacity are unchanged. Apply and enrollment replay cannot restore the revoked identity.
+      tags:
+        - deployments
+      summary: Revoke a deployment publisher
+      security:
+        - bearerAuth: []
+      description: |-
+        Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
+
+        Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
       responses:
-        "204": { description: Publisher revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Publisher revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

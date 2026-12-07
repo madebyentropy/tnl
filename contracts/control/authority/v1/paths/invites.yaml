@@ -2,7 +2,7 @@ paths:
   /v1/service/invitations/preview:
     post:
       operationId: previewServiceInvitation
-      summary: Preview an invitation for the signed-in website identity
+      summary: Preview a team invitation for a website user
       security:
         - webServiceAuth: []
       requestBody:
@@ -20,10 +20,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/InvitationPreview"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Read an invitation's team and membership details before accepting it. Submit the invitation and signed website identity in the body.
+      tags:
+        - website-identity
   /v1/service/invitations/accept:
     post:
       operationId: acceptServiceInvitation
-      summary: Accept an invitation for the signed-in website identity
+      summary: Accept a team invitation for a website user
       security:
         - webServiceAuth: []
       requestBody:
@@ -41,6 +44,9 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Membership"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Create the invited membership for the signed-in website user. Submit the invitation and signed identity proof in the body.
+      tags:
+        - website-identity
   /v1/teams/{team_id}/invitations:
     get:
       operationId: listTeamInvitations
@@ -58,9 +64,12 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/InvitationPage"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Return invitations for the selected team.
+      tags:
+        - invitations
     post:
       operationId: createTeamInvitation
-      summary: Create an expiring invitation
+      summary: Invite a team member
       security:
         - bearerAuth: []
       parameters:
@@ -81,10 +90,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/InvitationSecret"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Create an invitation with an expiry, member slug, and initial role. Keep the returned secret to deliver the invitation.
+      tags:
+        - invitations
   /v1/teams/{team_id}/invitations/{invitation_id}:
     delete:
       operationId: revokeTeamInvitation
-      summary: Revoke one pending invitation
+      summary: Revoke a team invitation
       security:
         - bearerAuth: []
       parameters:
@@ -95,10 +107,13 @@ paths:
           description: Invitation revoked
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Cancel a pending invitation so it can no longer be accepted.
+      tags:
+        - invitations
   /v1/invitations/accept:
     post:
       operationId: acceptInvitation
-      summary: Accept an invitation with its secret
+      summary: Accept a team invitation
       security:
         - bearerAuth: []
       requestBody:
@@ -116,3 +131,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Membership"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Send the invitation secret to join the team as the signed-in identity.
+      tags:
+        - invitations

@@ -6,12 +6,27 @@ schemas:
     minLength: 1
     maxLength: 253
     pattern: "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"
+    description: A normalized DNS hostname.
+    title: Canonical Hostname
+    examples:
+      - app.example.com
   DomainKind:
     type: string
-    enum: [managed, custom]
+    enum:
+      - managed
+      - custom
+    description: Whether the domain is managed by the server or supplied by a team.
+    title: Domain Kind
   DomainState:
     type: string
-    enum: [pending, ready, releasing, released, failed]
+    enum:
+      - pending
+      - ready
+      - releasing
+      - released
+      - failed
+    description: The domain's current verification or release state.
+    title: Domain State
   DomainReleaseBlocker:
     type: string
     enum:
@@ -23,25 +38,32 @@ schemas:
       - uncertain_issuance
       - certificate
       - dns_authority
+    description: A condition that must clear before the domain can be released.
+    title: Domain Release Blocker
   DomainRelease:
     type: object
     additionalProperties: false
-    description: Current owner observations, not a release estimate. DNS authority release must be confirmed even after other blockers clear. Facts may change after observed_at.
-    required: [observed_at, blockers, completion_unknown]
+    description: The domain owner's latest release observations. These are not an estimate of completion time. DNS authority release must be confirmed even after other blockers clear.
+    required:
+      - observed_at
+      - blockers
+      - completion_unknown
     properties:
       observed_at:
         type: string
         format: date-time
+        description: When the server observed this state.
       blockers:
         type: array
         uniqueItems: true
         maxItems: 8
         items:
           $ref: "../openapi.yaml#/components/schemas/DomainReleaseBlocker"
+        description: Conditions that currently prevent completion.
       certificate_expires_at:
         type: string
         format: date-time
-        description: Latest actual retained certificate expiry, including expired evidence. This is not the release completion time; unresolved work can block release beyond this date.
+        description: The latest retained certificate expiry, including expired certificates. Other unfinished work may still block domain release after this date.
       completion_unknown:
         type: boolean
         description: True until the DNS authority owner has durably confirmed final release. No universal quarantine duration or completion date is promised.
@@ -49,35 +71,51 @@ schemas:
         type: string
         format: date-time
         description: Present only after the DNS authority owner confirms final release.
+    title: Domain Release
   DNSRecord:
     type: object
     additionalProperties: false
-    required: [name, type, value]
+    required:
+      - name
+      - type
+      - value
     properties:
       name:
         type: string
         minLength: 1
         maxLength: 253
         pattern: "^[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?$"
+        description: The DNS name at which to create the record.
       type:
         type: string
-        enum: [NS, TXT, CNAME, A, AAAA]
+        enum:
+          - NS
+          - TXT
+          - CNAME
+          - A
+          - AAAA
+        description: The DNS record type to configure.
       value:
         type: string
+        description: The DNS record value to configure.
+    description: A DNS record needed to verify or configure a domain.
+    title: DNS Record
+    examples:
+      - name: _tnl.example.com
+        type: TXT
+        value: verification-token
   Domain:
     type: object
     additionalProperties: false
     required:
-      [
-        id,
-        kind,
-        canonical_domain,
-        state,
-        authority_revision,
-        required_records,
-        created_at,
-        updated_at,
-      ]
+      - id
+      - kind
+      - canonical_domain
+      - state
+      - authority_revision
+      - required_records
+      - created_at
+      - updated_at
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
@@ -90,61 +128,85 @@ schemas:
       state:
         $ref: "../openapi.yaml#/components/schemas/DomainState"
       authority_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "authority_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "authority_revision,string"
+        description: "The domain's DNS authority revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       required_records:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/DNSRecord"
+        description: DNS records the domain owner must configure.
       claim_stage:
         type: string
-        enum: [checking_nameservers, waiting_for_ownership, preparing_zone, waiting_for_delegation]
+        enum:
+          - checking_nameservers
+          - waiting_for_ownership
+          - preparing_zone
+          - waiting_for_delegation
+        description: The DNS verification or delegation step currently awaiting completion.
       claim_expires_at:
         type: string
         format: date-time
+        description: When this domain verification attempt expires.
       delegation_target:
         type: string
         description: Where to set the delegation, either the parent DNS name or `registrar` for a registered domain.
       verified_at:
         type: string
         format: date-time
+        description: When domain ownership was verified.
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       updated_at:
         type: string
         format: date-time
+        description: When this record was last changed.
       release:
         $ref: "../openapi.yaml#/components/schemas/DomainRelease"
+    description: A team's domain, required DNS records, and verification or release progress.
+    title: Domain
   DomainPage:
     type: object
     additionalProperties: false
-    required: [domains]
+    required:
+      - domains
     properties:
       domains:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/Domain"
+        description: Domains included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
+    description: A page of managed and custom team domains.
+    title: Domain Page
   ClaimDomainRequest:
     type: object
     additionalProperties: false
-    required: [domain]
+    required:
+      - domain
     properties:
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
       make_default:
         type: boolean
         default: false
+        description: Whether to select this domain as the team's default when it is ready.
+    description: The domain to claim and whether to make it the team's default.
+    title: Claim Domain Request
   DomainTransferRequest:
     type: object
     additionalProperties: false
-    required: [domain, destination_team_id]
+    required:
+      - domain
+      - destination_team_id
     properties:
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
@@ -153,14 +215,25 @@ schemas:
       accept:
         type: boolean
         default: false
+        description: Omit or use false as the source-team owner to initiate a transfer. Use true as the destination-team owner to accept an unexpired offer. An initiating owner of both teams can complete the transfer immediately.
+    description: The domain, destination team, and transfer acceptance decision.
+    title: Domain Transfer Request
   DomainTransfer:
     type: object
     additionalProperties: false
-    required: [state, domain, source_team_id, destination_team_id]
+    required:
+      - state
+      - domain
+      - source_team_id
+      - destination_team_id
     properties:
       state:
         type: string
-        enum: [offered, blocked, transferred]
+        enum:
+          - offered
+          - blocked
+          - transferred
+        description: Whether the transfer is offered, blocked by outstanding work, or complete.
       domain:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
       source_team_id:
@@ -172,6 +245,10 @@ schemas:
         maxItems: 27
         items:
           type: string
+        description: Conditions that currently prevent completion.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The current transfer step and any conditions preventing completion.
+    title: Domain Transfer

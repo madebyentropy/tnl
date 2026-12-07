@@ -2,43 +2,71 @@ paths:
   /v1/teams/{team_id}/service-audit:
     get:
       operationId: listServiceAudit
-      tags: [service-audit]
-      summary: Read a team's service audit history
-      description: Read a bounded page of committed service access and lifecycle events using the team's current management permission. Filter by exact service identity or time and continue with the returned insertion bookmark. Concurrent transactions may commit earlier bookmarks after a page is read; start a fresh query to include them. Pagination is not a gap-free incremental event feed. Audit records do not grant visitor access.
-      security: [{ bearerAuth: [] }]
+      tags:
+        - service-audit
+      summary: Read service audit history
+      description: |-
+        Requires team management permission. Read a page of committed service access and lifecycle events. Filter by service or time, then continue with the returned cursor.
+
+        Concurrent transactions can commit events with earlier cursors after a page is read. Start a fresh query to include them; pagination is not a complete incremental event stream. Audit records do not grant visitor access.
+      security:
+        - bearerAuth: []
       parameters:
-        - { name: team_id, in: path, required: true, schema: { type: string } }
-        - { name: service_id, in: query, schema: { type: string, maxLength: 128 } }
-        - { name: service, in: query, schema: { type: string, maxLength: 253 } }
-        - {
-            name: after,
-            in: query,
-            schema: { type: string, minLength: 1, maxLength: 128 },
-            description: Copy next_cursor verbatim from the previous page. Late commits may require a fresh query.,
-          }
-        - { name: since, in: query, schema: { type: string, format: date-time } }
-        - {
-            name: limit,
-            in: query,
-            schema: { type: integer, minimum: 1, maximum: 256, default: 100 },
-          }
+        - name: team_id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The stable ID of the team.
+        - name: service_id
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+          description: The ID of the saved service.
+        - name: service
+          in: query
+          schema:
+            type: string
+            maxLength: 253
+          description: The service key used in project configuration.
+        - name: after
+          in: query
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: Copy next_cursor verbatim from the previous page. Late commits may require a fresh query.
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+          description: Return events occurring at or after this time.
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 256
+            default: 100
+          description: Maximum number of entries to return in this page.
       responses:
         "200":
-          {
-            description: Bounded safe service audit page,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceAuditPage" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Bounded safe service audit page
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceAuditPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/admin/status:
     get:
       operationId: getAdminServerStatus
-      tags: [administration]
-      description: Read canonical service and service run counts plus ingress and relay lease observations using an administrator's control session. Prepared runs are not counted as starting runs. These observations do not renew process leases.
-      summary: Read control, ingress, and relay status
+      tags:
+        - administration
+      description: Requires an administrator's control session. Read service and service-run counts plus ingress and relay lease observations. Prepared runs are excluded from starting-run counts. Reading status does not renew leases.
+      summary: Get server status
       security:
         - bearerAuth: []
       responses:
@@ -53,9 +81,10 @@ paths:
   /v1/admin/relays:
     get:
       operationId: listAdminRelays
-      tags: [administration]
-      description: Read a cursor-paginated inventory of relay process leases using an administrator's control session. Lease state describes current placement eligibility, not a guarantee that a publisher connection is ready.
-      summary: List relay leases
+      tags:
+        - administration
+      description: Requires an administrator's control session. List relay process leases with cursor pagination. Lease state describes whether a relay can receive assignments, rather than whether any publisher connection is ready.
+      summary: List relay processes
       security:
         - bearerAuth: []
       parameters:
@@ -72,9 +101,10 @@ paths:
   /v1/admin/relays/{relay_id}/drain:
     post:
       operationId: drainAdminRelay
-      tags: [administration]
-      description: Fence the exact relay process lease identified in the request, remove it from new placement, and allow existing connections to drain until the deadline. Requires an administrator's control session.
-      summary: Remove a matching relay lease from placement and begin draining
+      tags:
+        - administration
+      description: Requires an administrator's control session. Remove the exact relay process lease from new assignments and allow its existing connections to finish until the deadline.
+      summary: Drain a relay process
       security:
         - bearerAuth: []
       parameters:
@@ -97,9 +127,10 @@ paths:
   /v1/admin/maintenance-controls:
     get:
       operationId: listMaintenanceControls
-      tags: [administration]
-      description: Read the administrator-controlled gates for service creation, service run creation, and certificate issuance. Reading a gate does not change it.
-      summary: List maintenance controls
+      tags:
+        - administration
+      description: Read the administrator settings that allow or block new services, service runs, and certificate issuance.
+      summary: Get maintenance settings
       security:
         - bearerAuth: []
       responses:
@@ -111,14 +142,16 @@ paths:
                 type: array
                 items:
                   $ref: "../openapi.yaml#/components/schemas/MaintenanceControl"
+                description: The server's maintenance settings for new work.
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/admin/maintenance-controls/{control_name}:
     put:
       operationId: setMaintenanceControl
-      tags: [administration]
-      description: Change one named maintenance gate using an administrator's control session. The gate controls new work of that kind, rather than closing all existing publications.
-      summary: Set one maintenance control
+      tags:
+        - administration
+      description: Requires an administrator's control session. Allow or block new work of the selected kind. Changing the setting does not close all existing publications.
+      summary: Set a maintenance setting
       security:
         - bearerAuth: []
       parameters:

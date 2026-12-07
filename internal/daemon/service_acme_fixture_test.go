@@ -14,7 +14,7 @@ import (
 	controldns "github.com/madebyentropy/tnl/internal/control/dns"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/miekg/dns"
 )
 
@@ -33,7 +33,7 @@ type privateFixtureDNS struct {
 
 func newPrivateFixtureDNS(t *testing.T, owner *runtimeTopology) *privateFixtureDNS {
 	t.Helper()
-	listener, packet, err := transporttest.ListenTCPUDP()
+	listener, packet, err := muxsession.ListenTCPUDP()
 	if err != nil {
 		t.Fatal(err)
 	}

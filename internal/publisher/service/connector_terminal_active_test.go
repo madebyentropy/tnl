@@ -64,7 +64,8 @@ func TestConnectorTerminalAbortActiveTLSWithoutPriorStreamClose(t *testing.T) {
 		t.Fatal("real publisher visitor TLS and target were not active", err)
 	}
 	// no connector reset, close-notify, or physical close precedes Abort.
-	exchange, err := control.writer.Abort(ctx, a.terminalKey)
+	key := tunnelv1.ConnectorVisitorTerminalKey{VisitorConnectionID: entry.VisitorConnectionID, DeliveryGeneration: entry.DeliveryGeneration}
+	exchange, err := control.writer.Abort(ctx, key)
 	joined := <-forwarded
 	if failure := serviceWorkerError(joined, errConnectorAdmissionAbort); failure != nil {
 		t.Fatalf("actual publisher Abort retained an independent joined cause: %v (full result: %v)", failure, joined)

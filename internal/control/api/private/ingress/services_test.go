@@ -24,12 +24,12 @@ func TestReadIngressServicesHTTPAndDirectReturnTheSameSnapshot(t *testing.T) {
 		Runs: []controlstate.IngressServiceRun{{
 			ServiceID: "svc_" + strings.Repeat("a", 22), RunID: "srun_" + strings.Repeat("a", 22), RunNumber: 4,
 			Protocol: "http", Hostname: "app.example", Port: 443, EndpointRevision: 2, ValidUntil: now.Add(8 * time.Second),
-			RunHostname: new("r-one.example"),
-			Anonymous:   true, IP: &controlv1.VisitorPolicyIP{Key: []byte{1, 2}, Prefixes: []controlv1.HashedIPPrefix{}},
+			RunHostname: new("r-one.example"), RegionalRouting: true,
+			Anonymous: true, IP: &controlv1.VisitorPolicyIP{Key: []byte{1, 2}, Prefixes: []controlv1.HashedIPPrefix{}},
 			Traffic: trafficlimits.Limits{Connections: 12, TotalConnections: 23, UploadBytes: 1024, DownloadBytes: 2048, TotalUploadBytes: 4096, TotalDownloadBytes: 8192},
 			Relays: []controlstate.ServiceRelay{{
 				PublisherConnectionID: "pc_" + strings.Repeat("a", 22), ConnectionSlot: 1, ConnectionAssignmentRevision: 5,
-				RelayServiceID: "relay-service", RelayID: "relay-process", RelayRunID: "rr_" + strings.Repeat("a", 22),
+				RelayServiceID: "relay-service", RelayID: "relay-process", RelayRunID: "rr_" + strings.Repeat("a", 22), Region: "aws:us-west-1",
 				RelayLeaseRevision: 6, LeaseExpiresAt: now.Add(30 * time.Second), ServingUntil: now.Add(time.Minute), InternalRelayAddress: "relay.internal:443", TLSServerName: "relay.example",
 			}},
 			SourceAuthority: []byte("source evidence"), SourceKey: []byte("source key"),
@@ -70,14 +70,14 @@ func TestReadIngressServicesHTTPAndDirectReturnTheSameSnapshot(t *testing.T) {
 	run := want.Runs[0]
 	if run.ServiceId != current.Runs[0].ServiceID || run.ServiceRunId != current.Runs[0].RunID ||
 		run.RunHostname == nil || *run.RunHostname != *current.Runs[0].RunHostname ||
-		run.EndpointRevision != 2 || run.Traffic.Connections != 12 || *run.Traffic.TotalConnections != 23 ||
+		run.RegionalRouting == nil || !*run.RegionalRouting || run.EndpointRevision != 2 || run.Traffic.Connections != 12 || *run.Traffic.TotalConnections != 23 ||
 		*run.Traffic.TotalUploadBytes != 4096 || *run.Traffic.TotalDownloadBytes != 8192 ||
 		!reflect.DeepEqual(run.ConnectedRelays, privateRelayResponses(current.Runs[0].Relays)) ||
 		!reflect.DeepEqual(run.SourceKey, current.Runs[0].SourceKey) || !reflect.DeepEqual(run.SourceAuthority, current.Runs[0].SourceAuthority) {
 		t.Fatal("routing response omitted endpoint, capacity, relay, or source facts")
 	}
 	relay := run.ConnectedRelays[0]
-	if !relay.LeaseExpiresAt.Equal(now.Add(30*time.Second)) || !relay.ServingUntil.Equal(now.Add(time.Minute)) {
+	if relay.Region != "aws:us-west-1" || !relay.LeaseExpiresAt.Equal(now.Add(30*time.Second)) || !relay.ServingUntil.Equal(now.Add(time.Minute)) {
 		t.Fatal("routing response mixed availability with serving authority", relay)
 	}
 }

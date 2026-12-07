@@ -172,7 +172,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 		_, _ = io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 		if err != nil || response.StatusCode != http.StatusOK || pong.PublicURL != "https://actual.generated.tnl.dev" ||
-			pong.RequestCount != count {
+			pong.RequestCount != count || !response.Close {
 			t.Fatalf("pong %d = %+v, status %d, error %v", count, pong, response.StatusCode, err)
 		}
 		if generated, err := time.Parse(time.RFC3339Nano, pong.GeneratedAt); err != nil ||
@@ -192,7 +192,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, stateResponse.Body)
 	stateResponse.Body.Close()
-	if state.PublicURL != "https://actual.generated.tnl.dev" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest {
+	if state.PublicURL != "https://actual.generated.tnl.dev" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest || !stateResponse.Close {
 		t.Fatalf("state = %+v", state)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

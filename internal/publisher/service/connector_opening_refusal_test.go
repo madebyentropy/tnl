@@ -188,6 +188,9 @@ func newOpeningRefusalFixture(t *testing.T, ctx context.Context, protocol config
 
 func (f *openingRefusalFixture) install(t *testing.T, revision int64, subjects ...int) {
 	t.Helper()
+	// start the policy request before its simulated control observation, just
+	// as a real fetch does, so token issuance cannot run ahead of authority time.
+	request := f.bound.prepared.policy.Begin()
 	policy := f.control.policy
 	policy.VisitorPolicyRevision = revision
 	policy.ObservedAt = time.Now()
@@ -204,7 +207,6 @@ func (f *openingRefusalFixture) install(t *testing.T, revision int64, subjects .
 	}
 	// keep the original fixture's background response immutable. its older
 	// revision cannot overwrite this installed snapshot during a five-second case.
-	request := f.bound.prepared.policy.Begin()
 	update, err := visitorlease.Decode(controlv1.VisitorPolicyUpdate{Policy: policy, SnapshotRequired: true})
 	if err != nil {
 		t.Fatal(err)

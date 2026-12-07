@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -18,7 +17,7 @@ func TestForwarderQUICAndWebSocketAuthenticateBeforePooling(t *testing.T) {
 	for _, variant := range []string{"quic", "quic_after_fallback", "blocked_udp", "denied"} {
 		t.Run(variant, func(t *testing.T) {
 			material := newForwardingTestMaterial(t)
-			tcp, packet, err := transporttest.ListenTCPUDP()
+			tcp, packet, err := muxsession.ListenTCPUDP()
 			if err != nil {
 				t.Fatal(err)
 			}

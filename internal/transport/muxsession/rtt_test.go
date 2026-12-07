@@ -1,9 +1,45 @@
 package muxsession
 
 import (
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestRTTSessionSamplingSurvivesIdleWithoutVisitorReads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var observation rttObservation
+		var value atomic.Int64
+		estimate := func() (time.Duration, time.Duration) {
+			v := time.Duration(value.Load())
+			return v, v
+		}
+		observation.read(estimate)
+		stopped := make(chan struct{})
+		done := observation.watch(stopped, estimate)
+		synctest.Wait()
+		// transport keepalives continue measuring while no visitor asks for RTT.
+		for i := range 5 {
+			time.Sleep(30 * time.Second)
+			value.Store(int64(time.Millisecond + time.Duration(i)*time.Microsecond))
+			time.Sleep(2 * rttObservationInterval)
+			synctest.Wait()
+		}
+		sample := observation.read(estimate)
+		if sample.Duration <= 0 || time.Since(sample.ObservedAt) > 3*rttObservationInterval {
+			t.Fatal("first visitor after idle lost the recent transport sample", sample)
+		}
+		// a stalled estimator must still become unknown despite the worker.
+		time.Sleep(RTTMaxAge + rttObservationInterval)
+		synctest.Wait()
+		if sample := observation.read(estimate); sample != (RTTSample{}) {
+			t.Fatal("sampler renewed an unchanged estimate", sample)
+		}
+		close(stopped)
+		<-done
+	})
+}
 
 func TestRTTObservationDoesNotRenewUnchangedOrOldSamples(t *testing.T) {
 	var observation rttObservation
@@ -53,9 +89,11 @@ func TestRTTFirstObservationUsesTransportConstructorBaseline(t *testing.T) {
 			default:
 				t.Fatal("unexpected transport")
 			}
-			at := baseline.readAt
-			if at.Before(before) || at.After(time.Now()) || !baseline.observedAt.IsZero() {
-				t.Fatal("constructor missed the baseline or invented an observation", at, baseline.observedAt)
+			baseline.mu.Lock()
+			at, observedAt, initialLast, initialSmooth := baseline.readAt, baseline.observedAt, baseline.last, baseline.smooth
+			baseline.mu.Unlock()
+			if at.Before(before) || at.After(time.Now()) || !observedAt.IsZero() {
+				t.Fatal("constructor missed the baseline or invented an observation", at, observedAt)
 			}
 			// exchange normal stream bytes until the transport records an update.
 			// the application has not yet read RTT; no explicit probe is sent.
@@ -63,7 +101,7 @@ func TestRTTFirstObservationUsesTransportConstructorBaseline(t *testing.T) {
 			for {
 				assertRoundTrip(t, client, server, "authentication traffic")
 				last, smooth := estimate()
-				if last > 0 && smooth > 0 && (last != baseline.last || smooth != baseline.smooth) {
+				if last > 0 && smooth > 0 && (last != initialLast || smooth != initialSmooth) {
 					break
 				}
 				if time.Now().After(deadline) {
@@ -71,7 +109,7 @@ func TestRTTFirstObservationUsesTransportConstructorBaseline(t *testing.T) {
 				}
 			}
 			sample := client.(RTTReporter).RTT()
-			if sample.Duration <= 0 || !sample.ObservedAt.Equal(at) {
+			if sample.Duration <= 0 || sample.ObservedAt.Before(at) {
 				t.Fatal("first observation discarded an update since construction", sample, at)
 			}
 			_ = client.Close()

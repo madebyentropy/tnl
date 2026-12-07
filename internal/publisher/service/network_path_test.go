@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,10 +13,52 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+func TestDemoPingRetiresHTTPConnectionForNextPathObservation(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "http1", true: "http2"}[h2], func(t *testing.T) {
+			app := demo.New(demo.Options{Label: "test-publisher"})
+			app.SetPublicURL("https://demo.example")
+			f := newPendingHTTPFixture(t, 4, app)
+			var previous string
+			for i := range 2 {
+				client := newCompositionHTTPClient(t, f, uint8(i), h2, func(h *tunnelv1.ServiceForwardingHeader) {
+					h.NetworkPath = &tunnelv1.ServiceNetworkPath{
+						Version: 1, IngressRegion: "aws:us-east-1",
+						IngressRelayTransport: "quic", IngressRelayRTTMillis: float64(i + 1),
+						IngressRelayRTTObservedAt: time.Now(),
+					}
+				})
+				request, _ := http.NewRequestWithContext(f.ctx, http.MethodPost, "https://"+f.source.prepared.managedHostname+"/ping?challenge=fresh", nil)
+				request.Header.Set("Authorization", "Bearer unchanged-application")
+				response, err := client.roundTrip(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var state demo.State
+				err = json.NewDecoder(response.Body).Decode(&state)
+				_, drainErr := io.Copy(io.Discard, response.Body)
+				_ = response.Body.Close()
+				path := state.NetworkPath
+				if err != nil || drainErr != nil || response.StatusCode != http.StatusOK ||
+					state.Challenge != "fresh" || path == nil || path.IngressRelayRTTMillis != float64(i+1) ||
+					path.VisitorConnectionID == previous || path.VisitorConnectionID != client.visitor.header.VisitorConnectionID {
+					t.Fatal("ping did not use this visitor's fresh path", state, err, drainErr)
+				}
+				previous = path.VisitorConnectionID
+				if reused, err := client.roundTrip(request.Clone(f.ctx)); err == nil {
+					_ = reused.Body.Close()
+					t.Fatal("demo left its observation connection reusable")
+				}
+			}
+		})
+	}
+}
 
 func TestNetworkPathFollowsEachHTTPConnectionAndReplacement(t *testing.T) {
 	for _, h2 := range []bool{false, true} {

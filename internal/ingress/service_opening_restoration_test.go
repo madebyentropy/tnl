@@ -339,7 +339,7 @@ func TestServiceOpeningRestorationCommittedWriteFailureKeepsRealSession(t *testi
 		t.Fatal(err)
 	}
 	initial := restorationMaximumClientHello()
-	connection, err := p.openPrivateRelay(ingressContext(t), relay, header, proxy, initial, time.Now().Add(fixtureTimeout), nil)
+	connection, err := p.openPrivateRelay(ingressContext(t), ingressContext(t), relay, header, proxy, initial, time.Now().Add(fixtureTimeout), nil)
 	var opening *tunnel.OpeningError
 	if connection != nil || !errors.Is(err, cause) || !errors.As(err, &opening) || !opening.Committed || opening.VisitorBytes != 7 {
 		t.Fatal("accepted stream failure lost exact original error and byte commitment", err)

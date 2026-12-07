@@ -122,8 +122,8 @@
         position: relative;
         margin: 20px 0 16px;
         padding: 22px 16px 14px;
-        width: fit-content;
-        max-width: 100%;
+        width: 100%;
+        min-width: 0;
         border: 1px solid var(--rule);
       }
       .computer-label {
@@ -136,7 +136,7 @@
       }
       .values {
         display: grid;
-        grid-template-columns: auto auto;
+        grid-template-columns: auto minmax(0, 1fr);
         gap: 0 20px;
         margin: 12px 0 0;
       }
@@ -144,7 +144,9 @@
         color: var(--muted);
       }
       .values dd {
+        min-width: 0;
         margin: 0;
+        overflow-wrap: anywhere;
       }
       button {
         display: inline-flex;

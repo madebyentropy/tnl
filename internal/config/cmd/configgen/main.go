@@ -252,6 +252,8 @@ func deploymentBindingSchema() *jsonschema.Schema {
 	properties.Set("require_post_quantum", &jsonschema.Schema{Type: "boolean", Description: "Require hybrid post-quantum key agreement for visitor TLS."})
 	properties.Set("traffic", trafficLimitsSchema())
 	httpProperties := jsonschema.NewProperties()
+	httpProperties.Set("routing", &jsonschema.Schema{Type: "string", Enum: []any{"round-robin", "regional"}, Default: "regional",
+		Description: "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."})
 	httpProperties.Set("expose_path", &jsonschema.Schema{Type: "boolean", Default: false,
 		Description: "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy."})
 	httpProperties.Set("request_body_idle_timeout", &jsonschema.Schema{Type: "string", Pattern: config.DurationPattern,

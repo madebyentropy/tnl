@@ -2,111 +2,138 @@ schemas:
   CreateDeploymentPublisherEnrollmentRequest:
     type: object
     additionalProperties: false
-    required: [services]
+    required:
+      - services
     properties:
       services:
         type: array
         minItems: 1
         uniqueItems: true
-        items: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" }
-        description: Exact existing bindings to approve. Control captures their saved IDs and protocols; future names, reused names, and protocol changes never expand approval.
-      max_members: { type: integer, minimum: 1, maximum: 2147483647, default: 1 }
-      expires_in: { type: integer, minimum: 60, maximum: 86400, default: 600 }
+        items:
+          type: string
+          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.
+      max_members:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+        default: 1
+        description: Maximum number of publishers that may redeem this enrollment.
+      expires_in:
+        type: integer
+        minimum: 60
+        maximum: 86400
+        default: 600
+        description: Requested or returned lifetime in seconds.
+    description: The services, enrollment capacity, and lifetime approved for new publishers.
+    title: Create Deployment Publisher Enrollment Request
   DeploymentPublisherEnrollment:
     type: object
     additionalProperties: false
-    required: [enrollment_id, enrollment_key, deployment_id, expires_at, max_members, services]
+    required:
+      - enrollment_id
+      - enrollment_key
+      - deployment_id
+      - expires_at
+      - max_members
+      - services
     properties:
-      enrollment_id: { type: string }
-      enrollment_key: { type: string }
-      deployment_id: { type: string }
-      expires_at: { type: string, format: date-time }
-      max_members: { type: integer, minimum: 1, maximum: 2147483647 }
+      enrollment_id:
+        type: string
+        description: The ID of the approved publisher enrollment.
+      enrollment_key:
+        type: string
+        description: Private secret used to enroll a publisher signing key.
+      deployment_id:
+        type: string
+        description: The stable ID of the deployment.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+      max_members:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+        description: Maximum number of publishers that may redeem this enrollment.
       services:
         type: object
         minProperties: 1
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-    description: Privately deliver the bounded enrollment key to the publisher. deployment_id is the selected deployment ID. Recovery preserves this secret, captured scope, capacity, and expiration; it never renews or replaces exhausted setup authority.
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+        description: The services included in this request or response.
+    description: The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
+    title: Deployment Publisher Enrollment
   DeploymentPublisher:
     type: object
     additionalProperties: false
     required:
-      [
-        team_id,
-        project_key,
-        deployment_id,
-        deployment_name,
-        publisher_identity_id,
-        key_id,
-        observed_revision,
-        current_revision,
-        snapshot_at,
-        healthy,
-        services,
-      ]
+      - team_id
+      - project_key
+      - deployment_id
+      - deployment_name
+      - publisher_identity_id
+      - key_id
+      - observed_revision
+      - current_revision
+      - snapshot_at
+      - healthy
+      - services
     properties:
       team_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/team_id",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/team_id"
       project_key:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/project_key",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/project_key"
       deployment_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/deployment_id",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/deployment_id"
       deployment_name:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/deployment_name",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/deployment_name"
       publisher_identity_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/publisher_identity_id",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/publisher_identity_id"
       key_id:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/key_id",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherIdentity/properties/key_id"
       observed_revision:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/observed_revision",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/observed_revision"
       current_revision:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/current_revision",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/current_revision"
       snapshot_at:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/snapshot_at",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/snapshot_at"
       acknowledged_at:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/acknowledged_at",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/acknowledged_at"
       healthy:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/healthy",
-        }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/healthy"
       lease_expires_at:
-        {
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/lease_expires_at",
-        }
-      runtime: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeStatus" }
+        $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus/allOf/1/properties/lease_expires_at"
+      runtime:
+        $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeStatus"
       services:
         type: object
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
         description: Captured service/protocol approval, not a claim of current reachability. Services added later are not approved.
-      revoked_at: { type: string, format: date-time }
-    description: One publisher in the selected deployment (deployment_id), including its retained last observation after revocation. No enrollment secret, signing key, access token, or target is returned. Healthy reports configuration acknowledgement and a current lease, not database login or SQL readiness.
+      revoked_at:
+        type: string
+        format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
+    description: |-
+      A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
+
+      Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
+    title: Deployment Publisher
   DeploymentPublisherPage:
     type: object
     additionalProperties: false
-    required: [publishers]
+    required:
+      - publishers
     properties:
       publishers:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisher" }
-      next_cursor: { type: string }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisher"
+        description: Publishers included in this page.
+      next_cursor:
+        type: string
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
+    description: A page of publishers belonging to a deployment.
+    title: Deployment Publisher Page

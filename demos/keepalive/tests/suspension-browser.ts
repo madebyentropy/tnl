@@ -67,30 +67,34 @@ export async function verifyPublisherSuspension(
       { fixture, first: firstHost },
     );
     const hosts = [firstHost, secondHost];
-    const seed = async () => {
+    const seed = async (selected: number) => {
       await visitor.evaluate(
         ({ fixture, hosts }) => publisherSuspensionFixture.startSuspensionProxy(fixture, hosts),
         { fixture, hosts },
       );
-      const warm = await visitor.evaluate(() => publisherSuspensionFixture.suspensionSample());
+      const host = hosts[selected];
+      check(host, "missing selected suspension host");
+      const warm = await visitor.evaluate(
+        (origin) => publisherSuspensionFixture.suspensionSample(origin),
+        host.origin,
+      );
       check(
-        warm.attempts.filter((a) => a.path === "/app.js").length === 1,
+        warm.attempts.filter((a) => a.path === "/app.js").length === 1 &&
+          warm.attempts.find((a) => a.path === "/app.js")?.origin === host.origin,
         "warm proxy did not serve from its first selected host",
       );
-      const served = warm.attempts.find((a) => a.path === "/app.js")?.origin;
-      const next = hosts.findIndex((h) => h.origin !== served);
-      check(next >= 0, "could not identify the next selected host");
-      return next;
+      return selected;
     };
     phase = "seed";
-    const first = await seed();
+    const first = await seed(0);
     const firstSession = sessions[first];
     check(firstSession, "missing first host lifecycle session");
     console.info("publisher fixture phase: keepalive-frozen-headers");
     phase = "frozen-headers";
     await suspend(firstSession);
-    const beforeHeaders = await visitor.evaluate(() =>
-      publisherSuspensionFixture.suspensionSample(),
+    const beforeHeaders = await visitor.evaluate(
+      (origin) => publisherSuspensionFixture.suspensionSample(origin),
+      firstHost.origin,
     );
     check(
       beforeHeaders.attempts[0]?.origin === hosts[first]?.origin,
@@ -102,14 +106,17 @@ export async function verifyPublisherSuspension(
     );
     await resume(firstSession);
 
-    const second = await seed();
+    const second = await seed(1);
     const hostPage = pages[second],
       session = sessions[second];
     check(hostPage && session, "missing body suspension host");
     await hostPage.evaluate(() => publisherSuspensionFixture.holdSuspensionBody(true));
     console.info("publisher fixture phase: keepalive-frozen-body");
     phase = "frozen-body";
-    sample = visitor.evaluate(() => publisherSuspensionFixture.suspensionSample());
+    sample = visitor.evaluate(
+      (origin) => publisherSuspensionFixture.suspensionSample(origin),
+      secondHost.origin,
+    );
     void sample.catch(() => {});
     await hostPage.waitForFunction(() => publisherSuspensionFixture.suspensionBodyState()?.started);
     await visitor.waitForFunction(
@@ -128,7 +135,7 @@ export async function verifyPublisherSuspension(
     );
     await resume(session);
     await hostPage.evaluate(() => publisherSuspensionFixture.holdSuspensionBody(false));
-    const recovered = await seed();
+    const recovered = await seed(0);
     check(recovered >= 0, "proxy did not serve again after hosts resumed");
     result = { frozenBeforeHeaders: beforeHeaders, frozenDuringBody: duringBody, resumed: true };
   } catch (error) {

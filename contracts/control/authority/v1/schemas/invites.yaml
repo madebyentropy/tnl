@@ -2,7 +2,10 @@ schemas:
   TeamInvitationEmail:
     type: object
     additionalProperties: false
-    required: [team_display_name, secret, expires_at]
+    required:
+      - team_display_name
+      - secret
+      - expires_at
     properties:
       team_display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
@@ -10,13 +13,19 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The team name, invitation secret, and expiry included in an invitation email.
+    title: Team Invitation Email
   ServiceInvitationRequest:
     type: object
     additionalProperties: false
-    required: [identity, secret]
+    required:
+      - identity
+      - secret
     properties:
       identity:
         $ref: "../openapi.yaml#/components/schemas/ServiceIdentity"
@@ -24,10 +33,16 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: A website user's identity proof and a team invitation secret.
+    title: Service Invitation Request
   InvitationPreview:
     type: object
     additionalProperties: false
-    required: [team_display_name, initial_role, expires_at]
+    required:
+      - team_display_name
+      - initial_role
+      - expires_at
     properties:
       team_display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
@@ -36,18 +51,35 @@ schemas:
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The team, starting role, and expiry shown before joining.
+    title: Invitation Preview
   InvitationID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   InvitationState:
     type: string
-    enum: [pending, accepted, revoked, expired]
+    enum:
+      - pending
+      - accepted
+      - revoked
+      - expired
+    description: Whether an invitation is pending, accepted, expired, or revoked.
+    title: Invitation State
   Invitation:
     type: object
     additionalProperties: false
-    required: [id, team_id, member_slug, initial_role, state, created_at, expires_at]
+    required:
+      - id
+      - team_id
+      - member_slug
+      - initial_role
+      - state
+      - created_at
+      - expires_at
     properties:
       personal_account_exception:
-        { type: boolean, description: Explicit owner-approved personal-account sign-in exception }
+        type: boolean
+        description: Explicit owner-approved personal-account sign-in exception
       id:
         $ref: "../openapi.yaml#/components/schemas/InvitationID"
       team_id:
@@ -59,29 +91,40 @@ schemas:
       normalized_email_restriction:
         type: string
         format: email
+        description: The normalized verified email address required to accept this invitation.
       state:
         $ref: "../openapi.yaml#/components/schemas/InvitationState"
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: A team invitation's membership settings and lifetime.
+    title: Invitation
   InvitationPage:
     type: object
     additionalProperties: false
-    required: [invitations]
+    required:
+      - invitations
     properties:
       invitations:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/Invitation"
+        description: Invitations included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/InvitationID"
+    description: A page of team invitations.
+    title: Invitation Page
   InvitationSecret:
     type: object
     additionalProperties: false
-    required: [invitation, secret]
+    required:
+      - invitation
+      - secret
     properties:
       invitation:
         $ref: "../openapi.yaml#/components/schemas/Invitation"
@@ -89,17 +132,21 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: An invitation and the secret its recipient needs to accept it.
+    title: Invitation Secret
   CreateInvitationRequest:
     type: object
     additionalProperties: false
-    required: [member_slug, initial_role, expires_at]
+    required:
+      - member_slug
+      - initial_role
+      - expires_at
     properties:
       personal_account_exception:
-        {
-          type: boolean,
-          default: false,
-          description: Only a current team owner may explicitly allow personal-account sign-in,
-        }
+        type: boolean
+        default: false
+        description: Only a current team owner may explicitly allow personal-account sign-in
       member_slug:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
       initial_role:
@@ -107,15 +154,23 @@ schemas:
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       email_restriction:
         type: string
         format: email
+        description: Only the person with this verified email address may accept the invitation.
+    description: The invited member's slug, role, expiry, and optional email restriction.
+    title: Create Invitation Request
   AcceptInvitationRequest:
     type: object
     additionalProperties: false
-    required: [secret]
+    required:
+      - secret
     properties:
       secret:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: The secret from the invitation being accepted.
+    title: Accept Invitation Request

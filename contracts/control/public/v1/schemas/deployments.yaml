@@ -2,92 +2,190 @@ schemas:
   DeploymentTargetTLS:
     type: object
     additionalProperties: false
-    description: Verified publisher-to-target TLS. CA is system (the default), aws-rds, or PEM-encoded CA certificates; never a path or URL. aws-rds selects only the supplied endpoint's regional roots offline and requires its hostname for verification. Reads return captured CA material, not a discovery credential.
+    description: |-
+      TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
+
+      `aws-rds` selects the endpoint's regional roots locally and requires its hostname. Reads return the saved CA material. File paths, URLs, and discovery credentials are not accepted.
     properties:
-      ca: { type: string, maxLength: 1048576 }
-      hostname: { type: string, minLength: 1, maxLength: 253 }
+      ca:
+        type: string
+        maxLength: 1048576
+        description: "Use `system`, `aws-rds`, or PEM-encoded CA certificates. File paths and URLs are not accepted."
+      hostname:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The hostname to verify in the target's TLS certificate. Omit to use the address's hostname.
+    title: Deployment Target TLS
   DeploymentTarget:
     type: object
     additionalProperties: false
-    required: [address]
-    description: An explicit address and optional publisher-to-target TLS. Declared Kubernetes services require tls; an empty tls object uses verified system roots and the address hostname.
+    required:
+      - address
+    description: An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
     properties:
       address:
         type: string
         minLength: 1
         maxLength: 8192
         description: Explicit host:port, or an HTTP origin for a declared HTTP service. Does not evaluate local configuration or discover cloud resources.
-      tls: { $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS" }
+      tls:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS"
+    title: Deployment Target
   DeploymentTargets:
     type: object
     minProperties: 1
-    propertyNames: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" }
-    additionalProperties: { $ref: "../openapi.yaml#/components/schemas/DeploymentTarget" }
+    propertyNames:
+      type: string
+      pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+    additionalProperties:
+      $ref: "../openapi.yaml#/components/schemas/DeploymentTarget"
+    description: Explicit target addresses and TLS settings, keyed by service name.
+    title: Deployment Targets
   DeploymentTargetStatus:
     type: object
     additionalProperties: false
-    description: One saved explicit address/TLS binding or a publisher-side discovery declaration saved by manager apply. Runtime mutations accept explicit addresses only and never evaluate these discovery declarations on control.
+    description: A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
     properties:
       app:
         type: boolean
-        enum: [true]
+        enum:
+          - true
         description: The application supplies its bound HTTP listener at publication time.
-      address: { type: string, minLength: 1, maxLength: 8192 }
-      tls: { $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS" }
-      discovery: { $ref: "../openapi.yaml#/components/schemas/ProjectTargetDiscovery" }
+      address:
+        type: string
+        minLength: 1
+        maxLength: 8192
+        description: The target hostname or IP address and port.
+      tls:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentTargetTLS"
+      discovery:
+        $ref: "../openapi.yaml#/components/schemas/ProjectTargetDiscovery"
+    title: Deployment Target Status
   CreateDeploymentRequest:
     type: object
     additionalProperties: false
-    required: [name, targets]
+    required:
+      - name
+      - targets
     properties:
       name:
-        {
-          type: string,
-          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
-          description: Project-unique name; local is reserved for client-side selection.,
-        }
-      targets: { $ref: "../openapi.yaml#/components/schemas/DeploymentTargets" }
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: Project-unique name; local is reserved for client-side selection.
+      targets:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
+    description: A deployment name and targets for existing project service declarations.
+    title: Create Deployment Request
+    examples:
+      - name: staging
+        targets:
+          web:
+            address: http://web.internal:3000
   UpdateDeploymentRequest:
     type: object
     additionalProperties: false
-    required: [targets]
+    required:
+      - targets
     properties:
-      targets: { $ref: "../openapi.yaml#/components/schemas/DeploymentTargets" }
-    description: Update addresses and TLS for selected existing bindings. Omitted services, visitor policy, hostname ownership, service names/protocols, and publisher authority remain unchanged. Does not add or remove bindings.
+      targets:
+        $ref: "../openapi.yaml#/components/schemas/DeploymentTargets"
+    description: Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+    title: Update Deployment Request
+    examples:
+      - targets:
+          web:
+            address: http://web.internal:3001
   DeploymentService:
     type: object
     additionalProperties: false
-    required: [id, protocol, trust_revision]
+    required:
+      - id
+      - protocol
+      - trust_revision
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
         description: The bound service ID.
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-      trust_revision: { type: integer, format: int64, minimum: 1 }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
+      trust_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of the service's approved protocol and target TLS trust.
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
+    description: The saved service, protocol, trust revision, and endpoint for a deployment binding.
+    title: Deployment Service
   Deployment:
     type: object
     additionalProperties: false
-    required: [id, team_id, project_key, name, revision, targets, services]
+    required:
+      - id
+      - team_id
+      - project_key
+      - name
+      - revision
+      - targets
+      - services
     properties:
-      id: { type: string }
-      team_id: { $ref: "../openapi.yaml#/components/schemas/TeamID" }
-      project_key: { type: string }
-      name: { type: string }
-      revision: { type: integer, format: int64, minimum: 1 }
+      id:
+        type: string
+        description: The stable identifier of this record. Treat it as opaque.
+      team_id:
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+      project_key:
+        type: string
+        description: The portable project key derived from its Git origin and configuration path.
+      name:
+        type: string
+        description: The deployment's configuration key.
+      revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of this saved record. Send the observed value when making a conditional change.
       targets:
         type: object
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/DeploymentTargetStatus" }
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/DeploymentTargetStatus"
+        description: Target settings keyed by project service name.
       services:
         type: object
-        additionalProperties: { $ref: "../openapi.yaml#/components/schemas/DeploymentService" }
+        additionalProperties:
+          $ref: "../openapi.yaml#/components/schemas/DeploymentService"
+        description: The services included in this request or response.
+    description: A saved deployment with its target settings and service bindings.
+    title: Deployment
+    examples:
+      - id: deployment-staging
+        team_id: team-acme
+        project_key: example-app
+        name: staging
+        revision: 1
+        targets:
+          web:
+            address: http://web.internal:3000
+        services:
+          web:
+            id: svc_0123456789ABCDEFGHIJKL
+            protocol: http
+            trust_revision: 1
   DeploymentPage:
     type: object
     additionalProperties: false
-    required: [deployments]
+    required:
+      - deployments
     properties:
       deployments:
         type: array
         maxItems: 100
-        items: { $ref: "../openapi.yaml#/components/schemas/Deployment" }
-      next_cursor: { type: string }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/Deployment"
+        description: The deployments included in this response.
+      next_cursor:
+        type: string
+        description: Pass this value as the cursor for the next page. Omitted when there are no more results.
+    description: A page of deployments visible to the caller.
+    title: Deployment Page

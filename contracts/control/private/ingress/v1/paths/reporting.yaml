@@ -3,9 +3,9 @@ paths:
     post:
       operationId: reportIngressServiceObservations
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/IngressID" }
-        - { $ref: "../openapi.yaml#/components/parameters/IngressRunID" }
-        - { $ref: "../openapi.yaml#/components/parameters/IngressLeaseRevision" }
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
+        - $ref: "../openapi.yaml#/components/parameters/IngressRunID"
+        - $ref: "../openapi.yaml#/components/parameters/IngressLeaseRevision"
       requestBody:
         required: true
         content:
@@ -13,38 +13,34 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [events]
+              required:
+                - events
               properties:
                 events:
-                  {
-                    type: array,
-                    minItems: 1,
-                    maxItems: 256,
-                    items:
-                      {
-                        $ref: "../../../../public/v1/openapi.yaml#/components/schemas/ServiceObservation",
-                      },
-                  }
+                  type: array
+                  minItems: 1
+                  maxItems: 256
+                  items:
+                    $ref: "../../../../public/v1/openapi.yaml#/components/schemas/ServiceObservation"
+                  description: Up to 256 connection observations to record.
+              description: A batch of connection observations from this ingress process.
       responses:
         "200":
-          {
-            description: Accepted and duplicate observation counters,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      {
-                        $ref: "../../../../public/v1/openapi.yaml#/components/schemas/ServiceObservationResult",
-                      },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Accepted and duplicate observation counters
+          content:
+            application/json:
+              schema:
+                $ref: "../../../../public/v1/openapi.yaml#/components/schemas/ServiceObservationResult"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Report ingress connection results
+      description: Submit up to 256 service observations for the current ingress process and lease. The response identifies accepted observations.
+      tags:
+        - observations
   /internal/v1/ingresses/{ingress_id}/service-recovery/{recovery_episode_id}/observed:
     post:
       operationId: observeServiceRecovery
-      summary: Record the first publisher byte written to a visitor after service recovery
+      summary: Report service recovery
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/IngressID"
         - name: recovery_episode_id
@@ -54,6 +50,7 @@ paths:
             type: integer
             format: int64
             minimum: 1
+          description: The service outage and recovery episode being observed.
       requestBody:
         required: true
         content:
@@ -69,3 +66,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/ServiceRecoveryObservation"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Record when ingress first writes a publisher byte to a visitor after a service outage. Identify the recovery episode in the path.
+      tags:
+        - observations

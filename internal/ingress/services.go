@@ -352,6 +352,9 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 // validated ip policy maps are immutable; only the atomic source sequence is shared.
 func cloneServiceRoute(route *serviceRoute) *serviceRoute {
 	result := *route
+	if route.run.RegionalRouting != nil {
+		result.run.RegionalRouting = new(*route.run.RegionalRouting)
+	}
 	if route.run.RunHostname != nil {
 		result.run.RunHostname = new(*route.run.RunHostname)
 	}

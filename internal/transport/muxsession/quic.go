@@ -291,6 +291,7 @@ func quicConfig(config *quic.Config) *quic.Config {
 
 type quicSession struct {
 	rtt           rttObservation
+	rttDone       <-chan struct{}
 	connection    *quic.Conn
 	owned         *QUICTransport
 	closeOnce     sync.Once
@@ -305,6 +306,7 @@ func newQUICSession(connection *quic.Conn) *quicSession {
 	// establish the actual estimator baseline before tunnel authentication.
 	// QUIC's initial estimate can be nonzero without a measured sample.
 	_ = session.RTT()
+	session.rttDone = session.rtt.watch(session.Done(), session.rttEstimate)
 	return session
 }
 
@@ -390,6 +392,7 @@ func (s *quicSession) AcceptStream(ctx context.Context) (Stream, error) {
 func (s *quicSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeErr = normalizeQUICError(s.connection.CloseWithError(0, ""))
+		<-s.rttDone
 		// stop the connection before joining its possibly blocked datagram enqueue.
 		// seal lazy startup too, including concurrent sends after session closure.
 		s.packetOnce.Do(func() {})

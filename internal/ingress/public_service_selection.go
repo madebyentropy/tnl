@@ -71,14 +71,16 @@ func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLea
 		if len(runs) == 0 {
 			return selected, ErrServiceAdmission
 		}
-		first := int((s.nextServiceRun.Add(1) - 1) % uint64(len(runs)))
-		// visit this finite snapshot once, rotating the start for each visitor.
+		runs, result = regionalRunOrder(ctx, runs, lease.Region, hostname, s.nextServiceRun.Add(1)-1, time.Now())
+		if result != nil {
+			return selected, result
+		}
+		// visit this finite snapshot once, rotating each tier for each visitor.
 		// unusable entries do not consume a separate fixed candidate budget.
-		for attempt := range len(runs) {
+		for _, run := range runs {
 			if err := context.Cause(ctx); err != nil {
 				return selected, err
 			}
-			run := runs[(first+attempt)%len(runs)]
 			until := run.hostnameUntil(hostname)
 			if !until.After(time.Now()) {
 				continue

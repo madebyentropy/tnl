@@ -147,6 +147,7 @@ export async function stopSuspensionHost() {
 
 let proxy: ReturnType<typeof createProxy> | undefined;
 let proxyHop: ReturnType<typeof installPeerFixture> | undefined;
+let origins: string[] = [];
 let attempts: { origin: string; path: string; status: number | null }[] = [];
 export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
   const fixture = fixtureSchema.parse(input);
@@ -154,6 +155,7 @@ export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
   proxyHop = installPeerFixture(fixture);
   const known = hosts.map((host) => parseHost(host));
   check(known.length === 2 && known.every((host) => host !== undefined), "two hosts required");
+  origins = known.map((host) => host.origin);
   const manifest = await release();
   attempts = [];
   const get = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -181,14 +183,18 @@ export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
 export function suspensionAttempts() {
   return attempts;
 }
-export async function suspensionSample() {
+export async function suspensionSample(firstOrigin: string) {
   check(proxy, "suspension proxy is not running");
+  check(origins.includes(firstOrigin), "suspension requires a fixture publisher");
   attempts = [];
   const began = performance.now();
   const response = await proxy.file(
     new Request(location.origin + "/app.js", {
       signal: AbortSignal.timeout(6_000),
     }),
+    // select the publisher to freeze explicitly. every read still traverses
+    // real visitor TLS, ingress and relays; never use the production hostname.
+    firstOrigin,
   );
   const body = await response.text();
   check(response.ok && body === files.get("/app.js"), "suspension returned an incomplete file");

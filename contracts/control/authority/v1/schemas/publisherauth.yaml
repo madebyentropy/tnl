@@ -2,47 +2,138 @@ schemas:
   RedeemPublisherEnrollmentRequest:
     type: object
     additionalProperties: false
-    required: [enrollment_key, public_key]
+    required:
+      - enrollment_key
+      - public_key
     properties:
-      enrollment_key: { type: string, minLength: 1, maxLength: 256 }
+      enrollment_key:
+        type: string
+        minLength: 1
+        maxLength: 256
+        description: Private secret used to enroll a publisher signing key.
       public_key:
-        {
-          type: string,
-          minLength: 43,
-          maxLength: 43,
-          description: Base64url unpadded Ed25519 public key,
-        }
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: Base64url unpadded Ed25519 public key
+    description: A one-use enrollment key and the publisher's public signing key.
+    title: Redeem Publisher Enrollment Request
+    examples:
+      - enrollment_key: example-one-use-enrollment-key
+        public_key: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
   PublisherTokenRequest:
     type: object
     additionalProperties: false
-    required: [grant_type, client_id, grant_id, client_assertion_type, client_assertion]
+    required:
+      - grant_type
+      - client_id
+      - grant_id
+      - client_assertion_type
+      - client_assertion
     properties:
-      grant_type: { type: string, enum: [client_credentials] }
-      client_id: { type: string }
-      grant_id: { type: string }
+      grant_type:
+        type: string
+        enum:
+          - client_credentials
+        description: The OAuth grant type for this token exchange.
+      client_id:
+        type: string
+        description: The client identifier used in the corresponding token exchange.
+      grant_id:
+        type: string
+        description: The ID of the permission grant used by this credential.
       client_assertion_type:
-        { type: string, enum: ["urn:ietf:params:oauth:client-assertion-type:jwt-bearer"] }
-      client_assertion: { type: string, maxLength: 8192 }
+        type: string
+        enum:
+          - "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+        description: The JWT bearer assertion type required by this exchange.
+      client_assertion:
+        type: string
+        maxLength: 8192
+        description: |-
+          An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+
+          ```json
+          {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+          ```
+
+          Decoded payload:
+
+          ```json
+          {
+            "iss": "publisher-web",
+            "sub": "publisher-web",
+            "aud": "https://control.tnl.dev/v1/publisher-token",
+            "grant_id": "grant-web",
+            "jti": "7yQm2Rk9vT4pLs8nB6wD3hXa5cF1uZ0e",
+            "iat": 1796601600,
+            "exp": 1796601660
+          }
+          ```
+
+          Replace the example IDs and times. `iss` and `sub` must equal the request's `client_id`; `grant_id` must match too. Use the exact token endpoint URL as `aud`. `iat` and `exp` are Unix seconds: `iat` may be at most 60 seconds old or 5 seconds ahead, and `exp` must be in the future and at most 60 seconds after `iat`.
+
+          Generate a fresh random `jti` of 24–128 characters without spaces or control characters. An accepted assertion cannot be replayed.
+
+          Encode the header and payload as unpadded base64url. Sign `encoded_header + "." + encoded_payload` with the enrolled private key, then append `"." + base64url(signature)`.
+    description: A signed publisher assertion exchanged for a short-lived access token.
+    title: Publisher Token Request
   PublisherTokenResponse:
     type: object
     additionalProperties: false
-    required: [access_token, token_type, expires_in, grant_id]
+    required:
+      - access_token
+      - token_type
+      - expires_in
+      - grant_id
     properties:
-      access_token: { type: string }
-      token_type: { type: string, enum: [Bearer] }
-      expires_in: { type: integer, minimum: 1, maximum: 300 }
-      grant_id: { type: string }
+      access_token:
+        type: string
+        description: Bearer credential for the returned session or lease. Keep it private.
+      token_type:
+        type: string
+        enum:
+          - Bearer
+        description: The authorization scheme used with the access token.
+      expires_in:
+        type: integer
+        minimum: 1
+        maximum: 300
+        description: Requested or returned lifetime in seconds.
+      grant_id:
+        type: string
+        description: The ID of the permission grant used by this credential.
+    description: A publisher access token for the selected grant.
+    title: Publisher Token Response
+    examples:
+      - access_token: example-publisher-access-token
+        token_type: Bearer
+        expires_in: 300
+        grant_id: grant-web
   RotatePublisherKeyRequest:
     type: object
     additionalProperties: false
-    required: [key_id, public_key, proof, current_proof]
+    required:
+      - key_id
+      - public_key
+      - proof
+      - current_proof
     properties:
-      key_id: { type: string }
-      public_key: { type: string, minLength: 43, maxLength: 43 }
-      proof: { type: string, maxLength: 8192 }
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
+      public_key:
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: The public signing or verification key in the encoding required by this operation.
+      proof:
+        type: string
+        maxLength: 8192
+        description: The signed proof required to authorize the key replacement.
       current_proof:
-        {
-          type: string,
-          maxLength: 8192,
-          description: Current-key assertion whose audience binds the replacement key ID and public key,
-        }
+        type: string
+        maxLength: 8192
+        description: Current-key assertion whose audience binds the replacement key ID and public key
+    description: Replacement signing key material and proofs authorizing the change.
+    title: Rotate Publisher Key Request

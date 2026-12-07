@@ -1,7 +1,6 @@
 import type { ServiceProtocol } from "../project/runtime.js";
 import type { TnlFetch } from "../../project.js";
 import type { PublisherStorageHost } from "../portable/storage-host.js";
-import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { ServiceCertificate } from "../publication_certificate.js";
 
 // this is a binding boundary, not a second tunnel or credential protocol. go
@@ -57,7 +56,7 @@ export interface WasmDeployment {
 
 export interface WasmPublisherHost {
   readonly certificate?: (signal: AbortSignal) => Promise<ServiceCertificate>;
-  readonly fetch: FetchHandler;
+  readonly fetch: (request: Request) => Response | Promise<Response>;
   readonly controlFetch: TnlFetch;
   readonly storage: PublisherStorageHost;
   readonly signal: AbortSignal;

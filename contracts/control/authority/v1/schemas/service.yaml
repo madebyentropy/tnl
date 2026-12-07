@@ -2,31 +2,54 @@ schemas:
   ServiceIdentity:
     type: object
     additionalProperties: false
-    required: [subject, display_name]
+    required:
+      - subject
+      - display_name
     properties:
       subject:
         type: string
         minLength: 1
         maxLength: 256
+        description: The identity-provider subject represented by this record.
       display_name:
         type: string
         minLength: 1
         maxLength: 256
+        description: The person's name shown in the interface.
       verified_email:
         type: string
         format: email
         maxLength: 320
+        description: The email address verified by the website's identity issuer.
+    description: Website identity details verified through the configured sign-in issuer.
+    title: Service Identity
   ServiceInvitationCredential:
     $ref: "../../../public/v1/openapi.yaml#/components/schemas/ServiceInvitationCredential"
   ServiceInvitationPreview:
     type: object
     additionalProperties: false
-    required: [service_id, team_id, name, protocol, expires_at]
+    required:
+      - service_id
+      - team_id
+      - name
+      - protocol
+      - expires_at
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      team_id: { $ref: "../openapi.yaml#/components/schemas/TeamID" }
-      name: { type: string }
-      protocol: { type: string }
-      expires_at: { type: string, format: date-time }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      team_id:
+        $ref: "../openapi.yaml#/components/schemas/TeamID"
+      name:
+        type: string
+        description: The name of the service the recipient is invited to visit.
+      protocol:
+        type: string
+        description: The application protocol served by the service.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The service and expiry shown before accepting an invitation.
+    title: Service Invitation Preview
   ServiceID:
     $ref: "../../../public/v1/openapi.yaml#/components/schemas/ServiceID"

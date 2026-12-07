@@ -2,33 +2,81 @@ schemas:
   PublisherEnrollmentResult:
     type: object
     additionalProperties: false
-    required: [client_id, key_id, grant_id, kind]
-    description: Enrolled publisher key and its exact grant. Exactly one of team_id or guest_id identifies its owner. A guest receives only an exact service grant, bounded by the trial's fixed expiry; enrollment grants no service management or connector permission.
+    required:
+      - client_id
+      - key_id
+      - grant_id
+      - kind
+    description: |-
+      The enrolled publisher key and its grant. Exactly one of `team_id` or `guest_id` identifies the owner.
+
+      Guest grants cover only the trial's service and fixed expiry. They do not allow service management or connector access.
     properties:
-      client_id: { type: string }
-      key_id: { type: string }
-      grant_id: { type: string }
-      team_id: { type: string, minLength: 1, x-go-type-skip-optional-pointer: true }
+      client_id:
+        type: string
+        description: The client identifier used in the corresponding token exchange.
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
+      grant_id:
+        type: string
+        description: The ID of the permission grant used by this credential.
+      team_id:
+        type: string
+        minLength: 1
+        x-go-type-skip-optional-pointer: true
+        description: The stable ID of the team.
       guest_id:
         $ref: "../control/public/v1/openapi.yaml#/components/schemas/GuestID"
         x-go-type-skip-optional-pointer: true
-      kind: { type: string, enum: [namespace, service] }
-      service_id: { $ref: "../control/public/v1/openapi.yaml#/components/schemas/ServiceID" }
-      domain_id: { type: string }
-      namespace: { type: string }
-      expires_at: { type: string, format: date-time }
+      kind:
+        type: string
+        enum:
+          - namespace
+          - service
+        description: Whether the enrolled grant covers a namespace or one service.
+      service_id:
+        $ref: "../control/public/v1/openapi.yaml#/components/schemas/ServiceID"
+      domain_id:
+        type: string
+        description: The saved domain ID selected for the service or deployment.
+      namespace:
+        type: string
+        description: The namespace selected for the resource.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
     not:
       anyOf:
-        - required: [team_id, guest_id]
+        - required:
+            - team_id
+            - guest_id
         - not:
             anyOf:
-              - required: [team_id]
-              - required: [guest_id]
-        - required: [guest_id]
+              - required:
+                  - team_id
+              - required:
+                  - guest_id
+        - required:
+            - guest_id
           anyOf:
             - not:
-                required: [service_id, expires_at]
+                required:
+                  - service_id
+                  - expires_at
                 properties:
-                  kind: { const: service }
-            - required: [domain_id]
-            - required: [namespace]
+                  kind:
+                    const: service
+            - required:
+                - domain_id
+            - required:
+                - namespace
+    title: Publisher Enrollment Result
+    examples:
+      - client_id: publisher-web
+        key_id: key-1
+        grant_id: grant-web
+        kind: namespace
+        team_id: team-acme
+        namespace: alex.example.com

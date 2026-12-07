@@ -126,34 +126,35 @@ func (t relayTarget) key() relaySessionKey {
 type relaySessionKey relayTarget
 
 type relaySession struct {
-	ready   chan struct{}
-	cancel  context.CancelFunc
-	session *tunnel.Session
-	err     error
+	transport tunnel.Transport
+	ready     chan struct{}
+	cancel    context.CancelFunc
+	session   *tunnel.Session
+	err       error
 }
 
-func (f *Forwarder) session(ctx context.Context, target relayTarget) (*tunnel.Session, bool, error) {
+func (f *Forwarder) session(ctx context.Context, target relayTarget) (*tunnel.Session, tunnel.Transport, bool, error) {
 	key := target.key()
 	for {
 		if err := context.Cause(ctx); err != nil {
-			return nil, false, err
+			return nil, "", false, err
 		}
 		f.mu.Lock()
 		if f.closed {
 			f.mu.Unlock()
-			return nil, false, net.ErrClosed
+			return nil, "", false, net.ErrClosed
 		}
 		entry := f.sessions[key]
 		created := false
 		if entry == nil {
 			if err := context.Cause(ctx); err != nil {
 				f.mu.Unlock()
-				return nil, false, err
+				return nil, "", false, err
 			}
 			obsolete, err := f.removeSupersededLocked(key)
 			if err != nil {
 				f.mu.Unlock()
-				return nil, false, err
+				return nil, "", false, err
 			}
 			connectCtx, cancel := context.WithTimeout(f.context, relaySessionSetupTimeout)
 			entry = &relaySession{ready: make(chan struct{}), cancel: cancel}
@@ -173,17 +174,17 @@ func (f *Forwarder) session(ctx context.Context, target relayTarget) (*tunnel.Se
 		select {
 		case <-entry.ready:
 		case <-ctx.Done():
-			return nil, false, context.Cause(ctx)
+			return nil, "", false, context.Cause(ctx)
 		}
 		if entry.err != nil {
-			return nil, false, fmt.Errorf("ingress: connect to relay process: %w", entry.err)
+			return nil, "", false, fmt.Errorf("ingress: connect to relay process: %w", entry.err)
 		}
 		select {
 		case <-entry.session.Done():
 			f.invalidate(ctx, key, entry.session)
 			continue
 		default:
-			return entry.session, !created, nil
+			return entry.session, entry.transport, !created, nil
 		}
 	}
 }
@@ -200,7 +201,7 @@ func (f *Forwarder) connect(ctx context.Context, key relaySessionKey, target rel
 	fallback := muxsession.ConnectorFunc(func(ctx context.Context, _ muxsession.Endpoint) (muxsession.Session, error) {
 		return f.connector.Connect(ctx, target)
 	})
-	session, _, err := tunnel.Race(ctx,
+	session, transport, err := tunnel.Race(ctx,
 		tunnel.Candidate{Connector: quic, Endpoint: endpoint, Transport: tunnel.TransportQUIC},
 		tunnel.Candidate{Connector: fallback, Endpoint: endpoint, Transport: tunnel.TransportWSS},
 		relayTransportFallbackDelay, tunnelv1.Message{
@@ -215,6 +216,8 @@ func (f *Forwarder) connect(ctx context.Context, key relaySessionKey, target rel
 	current := !f.closed && f.sessions[key] == entry
 	if current && err == nil {
 		entry.session = session
+		entry.transport = transport
+		_ = session.RTT()
 	} else {
 		if current {
 			delete(f.sessions, key)

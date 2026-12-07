@@ -19,6 +19,9 @@ reports, asset verification, volunteering, stopping and failed lazy loads.
 against disposable control, ingress, relays, and PostgreSQL. It holds a peer copy
 and an exact-run readiness reply, copies the donor's certificate, and stops the
 donor with a visitor response still open. Independent visitors check both hosts.
+It also pauses JavaScript/WASM execution in one of two separate Chrome publisher
+contexts before headers and during a partial response. The real proxy must serve the complete verified
+file from the awake publisher, then serve again after both contexts resume.
 Only the fleet suffix and browser-to-fixture network hop are adapted; visitor
 TLS and the publication owners are real. This does not test the hosted enrollment
 endpoint or a complete unattended 15-minute browser turn.
@@ -28,12 +31,44 @@ its own certificate; this check does not qualify cross-publisher installation of
 the copied certificate. Certificate selection and authorization have separate
 unit and state integration coverage.
 
-`task js:keepalive:handoff` uses Chrome and an empty test deployment to check
+The debugger pause is a suspension regression, not iPhone or Android
+device qualification. On real devices, keep another host awake, then switch
+apps and lock the hosting phone. Check fresh visitor loads while it is asleep
+and after reopening it. No browser event or final departure report is required
+for another active host to serve.
+
+`task js:keepalive:handoff` uses Chrome and an explicitly approved empty fleet to check
 browser handoffs, certificate reuse, final-host outage, and restart.
 
 `task js:keepalive:restart` closes Chrome and reopens its saved profile on
-the ramp fleet. It checks that the seed and its next volunteer reuse the
+the production fleet. It checks that the seed and its next volunteer reuse the
 certificate. See [operations](../operations.md#load-tests).
+
+The restart harness blocks managed issuance before both page and dedicated-worker
+requests leave Chrome, including the first seed. It reserves decoded request and
+response bodies against one 128 MiB budget and stops after ten minutes.
+Its bounded HTTP fetch hop uses HTTP/1; do not report it as native Chrome HTTP/2
+qualification. WSS publisher connections still run in Chrome.
+Run `mise exec -- task js:keepalive:smoke-guards` to check these guards entirely on
+loopback before a live run.
+
+The caller still owns infrastructure observation, credential revocation, and
+endpoint-verified teardown. The harness retains the fresh volunteer profile until
+that owner verifies revocation; it never removes the production seed profile.
+
+Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
+ceiling of 16 GiB of decoded HTTP bodies and twenty minutes. The restart smoke
+retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
+before network work; neither counts multiplexed WSS overhead or provider billing.
+The campaign owner supplies smaller workload bounds and reserves time and bytes
+for cleanup.
+
+`PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
+normal recruitment. These are not actual browser visitor tabs. It keeps each UUID
+on one exact run, leaves space for real visitors, and waits for expiry before
+moving a lease. After independently proving a run closed, the owner can release
+its leases early, but must first stop and join pending presence requests.
+Count publishers only through independent exact-run asset probes.
 
 ### measure a handoff
 
@@ -41,11 +76,14 @@ To check just the instruments, run `mise exec -- task js:keepalive:measurement-c
 It uses Chrome, compressed fixture files and a loopback server. No publisher or
 provider account is needed.
 
-The separate `js:keepalive:handoff` task requires an empty test deployment and
+The separate `js:keepalive:handoff` task requires an empty fleet and
 actually starts browser publishers. For an approved run, pass `SITE`, `START`,
 and `REPORT=/path/to/new-report.ndjson`. `PEER_PROXY` optionally places the
 second browser on a different network. Both site origins must serve the same
 instrumented build. Without `REPORT`, events go to stdout.
+For production, use `SITE=https://keepthisalive.com`,
+`START=https://start.keepthisalive.com`, and `APPROVE_PRODUCTION_LIFECYCLE=1`
+only after that lifecycle check is approved. It deliberately stops the final host.
 
 Each line has a run-local ID, epoch milliseconds and a scenario phase:
 
@@ -162,13 +200,17 @@ mise exec -- task js:keepalive:load:check
 ```
 
 This runs the public load task against compressed loopback assets, checks fresh
-and reused connections, and proves corrupt transfers remain failures.
+and reused connections, and proves corrupt transfers remain failures. It also
+runs two copies of the bundled regional reader on loopback, checks their combined
+arrival count, and disconnects the controller during a held response to check
+joined cancellation.
 
-For an already-running, approved ramp fleet:
+For an already-running, approved production fleet, started through
+`https://start.keepthisalive.com`:
 
 ```sh
 mise exec -- task js:keepalive:load:readers \
-  SITE=https://ramp.keepthisalive.com ALLOW_RAMP_LOAD=1 \
+  SITE=https://keepthisalive.com ALLOW_PRODUCTION_LOAD=1 \
   MANIFEST=/path/to/pinned-release.json RELEASE=EXPECTED_RELEASE_ID \
   REPORT=/path/to/new-report.ndjson RATES=1,5,10 SECONDS=60
 ```
@@ -176,7 +218,7 @@ mise exec -- task js:keepalive:load:readers \
 The task verifies the pinned HTML then JavaScript within one six-second budget
 per scheduled open. It uses HTTP/1.1, not Chrome rendering or HTTP/2. `WORKLOAD=connection`
 fetches only the small HTML asset; `CONNECTIONS=reuse` enables keep-alive instead
-of the default fresh connections. A direct `TARGET` must be an exact ramp
+of the default fresh connections. A direct `TARGET` must be an exact production
 publisher origin with its expected service `RUN`. `CONCURRENCY` bounds in-flight
 opens. `METRICS` enables the infrastructure observer described above.
 
@@ -191,13 +233,73 @@ bytes, decoded verified bytes, connection reuse, and generator CPU/memory/event-
 delay. Encoded body bytes exclude HTTP headers and TCP/TLS framing; they are not
 provider billing measurements.
 
-Ramp hostnames have separate application state but still share production tnl
-servers. This task caps shared-backend load at 10 arrivals/second and stops if the
+The hosts and readers use production tnl servers. The static start page is only
+for bootstrapping hosts, not the reader load target.
+This task caps shared-backend load at 10 arrivals/second and stops if the
 independent tunnel probe fails. It does not start or stop publishers: the fleet
 owner must block certificate issuance, collect server monitoring through the final
 load minute, and verify every endpoint offline at teardown. Deliberate saturation,
 higher-rate server capacity tests, and server fault injection require an isolated
 backend and its own resource limits.
+
+### regional production reader campaign
+
+`js:keepalive:load:campaign` is a separate, explicitly approved production mode.
+It does not relax the existing reader task's ten-arrival limit. Both modes attach
+to an existing production browser fleet; neither owns enrollment, turns, certificate
+issuance policy, publisher revocation, or browser teardown.
+
+Copy `campaign.example.json` outside the checkout and replace the release,
+server digest, and reader instance IDs with the reviewed values. Rates are
+**global**, not per worker. Integer weights partition the original arrival slots;
+late or canceled work stays in its regional denominator and is never replayed.
+The example is a small reader smoke check with a fifteen-minute quiet period,
+not proof that autoscaling or browser turnover was exercised.
+
+Start `scripts/load-infrastructure.ts` in `tnl.dev` first. Pass its private NDJSON
+file through `INFRASTRUCTURE_REPORT`. The campaign requires fresh coverage of both
+regions and all seven serving pools, recent ECS CPU/memory samples, and the
+selected digest on every observed serving task. Missing coverage, stale samples,
+an independent uptime failure, or a failed reader ends new work.
+
+From inside the regional worker owner's controller command:
+
+```sh
+mise exec -- task js:keepalive:load:campaign \
+  CONFIG=/private/campaign.json MANIFEST=/private/release.json \
+  REPORT=/private/new-reader-report.ndjson \
+  INFRASTRUCTURE_REPORT=/private/infrastructure.ndjson \
+  APPROVE_PRODUCTION_CAMPAIGN=1
+```
+
+The owner supplies `KEEPALIVE_LOAD_WORKERS`. Reader code is bundled from this
+checkout and runs over pinned SSH connections on the selected reader machines.
+No AWS or control credential is sent to them. All readers wait for one start
+barrier. Losing stdin or fifteen seconds of controller heartbeats cancels and
+joins the reader; every job also has its original session deadline.
+
+The configuration bounds total scheduled arrivals, decoded HTML-plus-script
+bytes, per-reader concurrency, rate (at most 100 opens/second), and duration
+(at most 150 minutes). These are workload limits, not dollar billing limits.
+Probe requests, HTTP framing, retransmission, peer traffic, and browser copies
+are additional. Price those separately before approving a run.
+
+Every fifteen seconds a reader also makes a fresh nonce-bound path check.
+Each reader must pass one before the shared start barrier. Missing ingress/relay
+regions or a non-browser publisher path blocks the campaign; upgrade and qualify
+the serving release and production build before using this mode. Later path-check
+failures stop new work.
+It records the observed Cloudflare location, ingress and relay regions,
+transports, slot, run, and transport RTTs. These are separate diagnostic requests,
+not the paths or timings of preceding asset loads. Unavailable observations are
+unknown, not inferred from the reader's region.
+
+Keep the infrastructure observer running through browser cleanup and capture
+its final samples before stopping the worker owner. A completed reader report
+does not establish publisher cleanup, complete autoscaling, or readiness for a
+larger stage. Review each pool's scale decision, task/host startup, first verified
+traffic, discovery withdrawal, drain, and return to baseline separately. CPU and
+memory policies may not react before a connection or stream limit is reached.
 
 `recruitment.ts` contains an observation-only capacity rule for comparisons. Its
 tests use fixture budgets, not production capacity claims. No serving or
@@ -271,11 +373,7 @@ failure on its own.
 
 An ingress failure before it reads the ClientHello cannot be matched this way.
 Check `tnl_ingress_early_closes_total` for the reason and
-`tnl_diagnostic_samples_total` for logs dropped by the sample budget. In the
-ramp Worker, search for `keepalive_proxy_file` and the `CF-Ray` value. The
-summary separates host discovery, time to headers, and body reading or
-validation. `searchBudgetLeftMs` is the Worker's budget at the start of that
-attempt, not the browser's deadline.
+`tnl_diagnostic_samples_total` for logs dropped by the sample budget.
 
 For a control watch `503`, search separately for its response `request_id`
 in `request_ids`.

@@ -2,12 +2,12 @@ securitySchemes:
   workloadAuth:
     type: http
     scheme: bearer
-    description: "Visitor-only workload credential. It cannot manage resources or publish services."
+    description: Use the workload session's visitor credential. It is separate from a person's control session.
   bearerAuth:
     type: http
     scheme: bearer
     bearerFormat: tnl access token
-    description: "Access token for a signed-in control session."
+    description: "Use the access token from a control session in `Authorization: Bearer <token>`."
   serviceRunAuth:
     type: http
     scheme: bearer
@@ -33,53 +33,65 @@ parameters:
     name: service_id
     in: path
     required: true
-    schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ServiceID"
+    description: The ID of the saved service.
   ServiceCursor:
     name: cursor
     in: query
     required: false
-    schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ServiceID"
+    description: The position used to resume this listing or event history. Pass it unchanged.
   PublisherIdentityID:
     name: publisher_identity_id
     in: path
     required: true
-    schema: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
+    schema:
+      $ref: "../openapi.yaml#/components/schemas/ResourceID"
+    description: The enrolled publisher identity ID.
   IdempotencyKey:
     name: Idempotency-Key
     in: header
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
+    description: A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
   Cursor:
     name: cursor
     in: query
     required: false
     schema:
       $ref: "../openapi.yaml#/components/schemas/ResourceID"
+    description: The position used to resume this listing or event history. Pass it unchanged.
   TeamIDQuery:
     name: team_id
     in: query
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/TeamID"
+    description: The stable ID of the team.
   PreviewID:
     name: preview_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/PreviewID"
+    description: The preview ID.
   ShareID:
     name: share_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/ShareID"
+    description: The share ID.
   FeedbackID:
     name: feedback_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/FeedbackID"
+    description: The feedback thread ID.
   FeedbackAfterCursor:
     name: after_cursor
     in: query
@@ -88,24 +100,28 @@ parameters:
       type: string
       pattern: "^[0-9]+$"
       x-go-type: int64
+    description: Return events after this cursor. Keep it as a decimal string.
   IssuanceID:
     name: issuance_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/IssuanceID"
+    description: The certificate issuance ID returned when issuance was requested.
   RelayID:
     name: relay_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/RelayID"
+    description: The configured identity of the relay process.
   MaintenanceControlName:
     name: control_name
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/MaintenanceControlName"
+    description: The maintenance setting to change.
   DNSAuthorityReference:
     name: dns_authority_reference
     in: path
@@ -115,6 +131,7 @@ parameters:
       minLength: 1
       maxLength: 256
       pattern: "^[A-Za-z0-9_-]+$"
+    description: The saved DNS authority reference for this domain.
 responses:
   Problem:
     description: Request failed
@@ -127,77 +144,147 @@ schemas:
     type: string
     maxLength: 129
     pattern: "^(local|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$"
-    description: Exact catalog provider:region identity, such as aws:us-west-2 or fly:sjc. local makes no geographic claim.
+    description: A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
+    title: Region ID
+    examples:
+      - aws:us-west-2
   PreferredRegions:
     type: array
     maxItems: 512
     uniqueItems: true
-    description: Ordered provider-qualified preferences, not hard placement constraints. Control uses nearby eligible capacity when preferred regions are unavailable. Publishers measure deployed regions by default; explicit preferences override their measured order. Omission uses available capacity.
+    description: |-
+      Regions in preferred order. Control can use other eligible regions when these are unavailable.
+
+      Publishers normally measure deployed regions; explicit preferences replace that order. Omitting preferences allows available capacity.
     items:
       $ref: "#/schemas/RegionID"
+    title: Preferred Regions
   KubernetesAuth:
     type: object
     additionalProperties: false
-    required: [provider, cluster, region]
-    description: Approved nonsecret native client authentication hint. Contains no publisher target address, CA, or credentials.
+    required:
+      - provider
+      - cluster
+      - region
+    description: Nonsecret Kubernetes client authentication details. Targets, certificate authorities, and credentials are excluded.
     properties:
-      provider: { type: string, enum: [eks], x-enum-varnames: [KubernetesEKS] }
-      cluster: { type: string, minLength: 1, maxLength: 100 }
-      region: { type: string, minLength: 1, maxLength: 64 }
+      provider:
+        type: string
+        enum:
+          - eks
+        x-enum-varnames:
+          - KubernetesEKS
+        description: The Kubernetes authentication provider; currently Amazon EKS.
+      cluster:
+        type: string
+        minLength: 1
+        maxLength: 100
+        description: The selected Kubernetes or database cluster name.
+      region:
+        type: string
+        minLength: 1
+        maxLength: 64
+        description: The region in which this resource is located.
+    title: Kubernetes Auth
   VisitorSubject:
     type: object
     additionalProperties: false
-    required: [kind]
+    required:
+      - kind
     properties:
-      kind: { type: string, enum: [human_device, workload_session, registered_key] }
-      identity_id: { type: string }
-      device_id: { type: string }
-      workload_session_id: { type: string, pattern: "^wls_[A-Za-z0-9]{22}$" }
-      grant_id: { type: string }
-      key_id: { type: string }
-    description: Exactly identity_id and device_id for human_device; workload_session_id for workload_session; grant_id and key_id for registered_key. A machine never borrows a human device or provider identity.
+      kind:
+        type: string
+        enum:
+          - human_device
+          - workload_session
+          - registered_key
+        description: "Whether the visitor is a human device, workload session, or registered signing key."
+      identity_id:
+        type: string
+        description: The ID of the person represented by this record.
+      device_id:
+        type: string
+        description: The enrolled visitor device ID.
+      workload_session_id:
+        type: string
+        pattern: "^wls_[A-Za-z0-9]{22}$"
+        description: The workload session represented by this visitor subject.
+      grant_id:
+        type: string
+        description: The ID of the permission grant used by this credential.
+      key_id:
+        type: string
+        description: The identifier of the signing or verification key.
+    description: |-
+      The identity represented by a visitor credential.
+
+      - `human_device`: requires `identity_id` and `device_id`.
+      - `workload_session`: requires `workload_session_id`.
+      - `registered_key`: requires `grant_id` and `key_id`.
+
+      Machine credentials do not act as human devices.
+    title: Visitor Subject
   ServiceEndpoint:
     type: object
     additionalProperties: false
-    required: [hostname, port, public]
-    description: Control-owned service TLS identity. HTTP uses shared port 443 without an exclusive ingress reservation, including when public access is disabled. Other protocols use zero when no public ingress port is reserved; an allocated port remains reserved during temporary disablement. Only public enables ingress access. This port is never a machine-local connector port. Target trust is a separate publisher-side boundary.
+    required:
+      - hostname
+      - port
+      - public
+    description: |-
+      The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
+
+      Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
     properties:
-      hostname: { type: string, minLength: 1, maxLength: 253 }
-      port: { type: integer, minimum: 0, maximum: 65535 }
-      public: { type: boolean }
+      hostname:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: The service hostname visitors connect to.
+      port:
+        type: integer
+        minimum: 0
+        maximum: 65535
+        description: The port number used by this public service endpoint.
+      public:
+        type: boolean
+        description: Whether visitors can reach the service through ingress. Visitor access rules still apply.
+    title: Service Endpoint
   WebhookProvider:
     type: string
     enum:
-      [
-        amazon-sns,
-        auth0,
-        clerk,
-        custom,
-        discord,
-        github,
-        gitlab,
-        incident-io,
-        lemon-squeezy,
-        linear,
-        loops,
-        paddle,
-        postmark,
-        resend,
-        sendgrid,
-        shopify,
-        slack,
-        stripe,
-        supabase,
-        telegram,
-        twilio,
-        vercel,
-        workos,
-      ]
+      - amazon-sns
+      - auth0
+      - clerk
+      - custom
+      - discord
+      - github
+      - gitlab
+      - incident-io
+      - lemon-squeezy
+      - linear
+      - loops
+      - paddle
+      - postmark
+      - resend
+      - sendgrid
+      - shopify
+      - slack
+      - stripe
+      - supabase
+      - telegram
+      - twilio
+      - vercel
+      - workos
+    description: The webhook provider whose source policy should be used.
+    title: Webhook Provider
   ResourceID:
     type: string
     minLength: 1
     maxLength: 256
     pattern: '^\S(?:.*\S)?$'
+    description: An opaque resource identifier. Pass it unchanged between requests.
+    title: Resource ID
   IdentityID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   TeamID:
@@ -215,30 +302,45 @@ schemas:
     minLength: 1
     maxLength: 128
     pattern: '^\S(?:.*\S)?$'
+    description: A caller-chosen key for retrying the same operation. Keep the key and request unchanged when a response is lost.
+    title: Idempotency Key
   CanonicalHostname:
     type: string
     minLength: 1
     maxLength: 253
     pattern: "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"
+    description: A normalized DNS hostname.
+    title: Canonical Hostname
+    examples:
+      - app.example.com
   VisitorAccessMode:
     type: string
-    enum: [restricted, anonymous]
+    enum:
+      - restricted
+      - anonymous
+    description: Restricted access requires visitor permission. Anonymous access allows visitors without a credential, subject to any IP filter.
+    title: Visitor Access Mode
   CertificateChallengeMethod:
     type: string
-    enum: [dns-01]
+    enum:
+      - dns-01
+    description: The ACME challenge method approved for certificate issuance.
+    title: Certificate Challenge Method
   TrafficSelection:
     type: object
     additionalProperties: false
-    description: Explicit encrypted public endpoint traffic limits, resolved once against operator defaults and ceilings when the service run is prepared. Omitted values use operator defaults. Zero totals mean unlimited.
+    description: Requested public-endpoint traffic limits. Control resolves them against operator defaults and maximums when preparing the run. Omitted values use defaults; zero totals mean unlimited.
     properties:
       connections:
         type: integer
         minimum: 1
         maximum: 1048576
+        description: Maximum concurrent public endpoint connections.
       rate:
         type: integer
         minimum: 1
         maximum: 2147483648
+        description: Number of new public endpoint connections allowed per rate interval.
       rate_per:
         type: string
         minLength: 1
@@ -248,6 +350,7 @@ schemas:
         type: integer
         minimum: 1
         maximum: 2147483648
+        description: Maximum burst allowed by the rate limit.
       upload_bytes:
         type: integer
         format: int64
@@ -264,123 +367,161 @@ schemas:
         type: integer
         format: int64
         minimum: 0
+        description: Maximum total public endpoint connections during the run; zero means unlimited.
       total_upload_bytes:
         type: integer
         format: int64
         minimum: 0
+        description: Maximum total bytes received from visitors during the run; zero means unlimited.
       total_download_bytes:
         type: integer
         format: int64
         minimum: 0
+        description: Maximum total bytes sent to visitors during the run; zero means unlimited.
+    title: Traffic Selection
   TrafficLimits:
     type: object
     additionalProperties: false
-    description: Immutable public endpoint traffic approval for one exact service run, enforced independently on each ingress process. Omitted totals are unlimited. Connector capacity is independent.
-    required: [connections, rate, rate_per_ns, burst, upload_bytes, download_bytes]
+    description: Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
+    required:
+      - connections
+      - rate
+      - rate_per_ns
+      - burst
+      - upload_bytes
+      - download_bytes
     properties:
       connections:
         type: integer
         minimum: 1
         maximum: 1048576
+        description: Maximum concurrent public endpoint connections.
       rate:
         type: integer
         minimum: 1
         maximum: 2147483648
+        description: Number of new public endpoint connections allowed per rate interval.
       rate_per_ns:
         type: integer
         format: int64
         minimum: 1000000
         maximum: 86400000000000
+        description: The connection-rate interval in nanoseconds.
       burst:
         type: integer
         minimum: 1
         maximum: 2147483648
+        description: Maximum burst allowed by the rate limit.
       upload_bytes:
         type: integer
         format: int64
         minimum: 65536
         maximum: 1099511627776
+        description: Maximum upload rate, in bytes per second.
       download_bytes:
         type: integer
         format: int64
         minimum: 65536
         maximum: 1099511627776
+        description: Maximum download rate, in bytes per second.
       total_connections:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum total public endpoint connections during the run; zero means unlimited.
       total_upload_bytes:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum total bytes received from visitors during the run; zero means unlimited.
       total_download_bytes:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum total bytes sent to visitors during the run; zero means unlimited.
+    title: Traffic Limits
   ConnectionAssignment:
     type: object
     additionalProperties: false
     required:
-      [
-        connection_slot,
-        publisher_connection_id,
-        connection_assignment_revision,
-        relay_service_id,
-        relay_address,
-        tls_server_name,
-        publisher_connection_credential,
-        publisher_connection_credential_expires_at,
-        state,
-      ]
+      - connection_slot
+      - publisher_connection_id
+      - connection_assignment_revision
+      - relay_service_id
+      - relay_address
+      - tls_server_name
+      - publisher_connection_credential
+      - publisher_connection_credential_expires_at
+      - state
     properties:
       connection_slot:
         type: integer
         minimum: 0
         maximum: 1
+        description: Which of the service run's two publisher connections this entry describes.
       publisher_connection_id:
         $ref: "../openapi.yaml#/components/schemas/PublisherConnectionID"
       connection_assignment_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "connection_assignment_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "connection_assignment_revision,string"
+        description: "The version of this slot's relay assignment. It changes when the assignment is replaced. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       relay_service_id:
         $ref: "../openapi.yaml#/components/schemas/RelayServiceID"
       relay_address:
         type: string
         minLength: 1
         maxLength: 256
+        description: The relay hostname and port used by publishers or connectors.
       tls_server_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
       publisher_connection_credential:
         type: string
         minLength: 1
         maxLength: 4096
+        description: Private credential for establishing this assigned publisher connection.
       publisher_connection_credential_expires_at:
         type: string
         format: date-time
+        description: When the publisher connection credential expires.
       state:
         $ref: "../openapi.yaml#/components/schemas/PublisherConnectionState"
+    description: The relay, slot, and credential assigned to one publisher connection.
+    title: Connection Assignment
   PublisherConnectionID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   PublisherConnectionState:
     type: string
-    enum: [assigned, connected, ready, replacing]
+    enum:
+      - assigned
+      - connected
+      - ready
+      - replacing
+    description: The current state of an assigned publisher-to-relay connection.
+    title: Publisher Connection State
   CertificatePlan:
     type: object
     additionalProperties: false
-    required: [cache_key, scope, identifiers, challenge_method]
+    required:
+      - cache_key
+      - scope
+      - identifiers
+      - challenge_method
     properties:
       cache_key:
         type: string
         minLength: 1
         maxLength: 256
+        description: The key used to reuse certificates for this approved plan.
       scope:
         type: string
         minLength: 1
         maxLength: 256
+        description: The certificate cache scope approved for these hostnames.
       identifiers:
         type: array
         minItems: 1
@@ -391,82 +532,96 @@ schemas:
           minLength: 1
           maxLength: 253
           pattern: "^(?:\\*\\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"
+        description: The hostnames included in the approved certificate.
       challenge_method:
         $ref: "../openapi.yaml#/components/schemas/CertificateChallengeMethod"
+    description: The hostnames and validation method approved for a certificate.
+    title: Certificate Plan
   CertificateIssuanceState:
     type: string
     enum:
-      [
-        pending,
-        authorizing,
-        ready_to_finalize,
-        finalizing,
-        waiting_for_install,
-        installed,
-        failed,
-        canceled,
-      ]
+      - pending
+      - authorizing
+      - ready_to_finalize
+      - finalizing
+      - waiting_for_install
+      - installed
+      - failed
+      - canceled
+    description: The current step or result of a certificate issuance attempt.
+    title: Certificate Issuance State
   ProblemCode:
     type: string
     enum:
-      [
-        invalid_request,
-        traffic_selection_invalid,
-        unauthenticated,
-        forbidden,
-        guest_demo_only,
-        guest_ip_changed,
-        guest_issuance_limited,
-        guest_trial_exhausted,
-        not_found,
-        conflict,
-        credential_delivery_unavailable,
-        stale_network_binding,
-        project_managed,
-        rate_limited,
-        unavailable,
-        internal,
-        name_unavailable,
-        policy_revision_stale,
-        dns_setup_pending,
-        placement_unavailable,
-        member_hostname_depth_exceeded,
-        issuance_retry,
-      ]
+      - invalid_request
+      - traffic_selection_invalid
+      - unauthenticated
+      - forbidden
+      - guest_demo_only
+      - guest_ip_changed
+      - guest_issuance_limited
+      - guest_trial_exhausted
+      - not_found
+      - conflict
+      - credential_delivery_unavailable
+      - stale_network_binding
+      - project_managed
+      - rate_limited
+      - unavailable
+      - internal
+      - name_unavailable
+      - policy_revision_stale
+      - dns_setup_pending
+      - placement_unavailable
+      - member_hostname_depth_exceeded
+      - issuance_retry
+    description: A stable error code for programmatic handling.
+    title: Problem Code
   Problem:
     type: object
     additionalProperties: false
-    required: [type, title, status, code, detail, request_id]
+    required:
+      - type
+      - title
+      - status
+      - code
+      - detail
+      - request_id
     properties:
       type:
         type: string
         format: uri
+        description: A URI identifying this kind of problem.
       title:
         type: string
         minLength: 1
+        description: A short human-readable name for this error.
       status:
         type: integer
         minimum: 400
         maximum: 599
+        description: The HTTP status code for this error.
       code:
         $ref: "../openapi.yaml#/components/schemas/ProblemCode"
+        description: Stable error code for programmatic handling.
       request_id:
         type: string
         minLength: 1
+        description: The ID used to identify this request.
       detail:
         type: string
         minLength: 1
+        description: A human-readable explanation of this failure.
       retry_at:
         type: string
         format: date-time
+        description: The earliest time to retry the failed operation, when supplied.
       details:
         type: object
-        description: >-
-          Optional code-specific diagnostic fields. A not_found problem with HTTP
-          status 404 may include allowed_namespace, a canonical ASCII hostname of
-          at most 253 bytes from the current actor's authorized namespace. It is
-          omitted after membership loss and when the namespace denial includes
-          an independent fault. It never identifies the rejected hostname's owner
-          or whether a foreign service exists. Clients must validate this field
-          before displaying it and ignore unknown detail keys.
+        description: |-
+          Optional fields specific to the error code. Ignore unknown keys.
+
+          A `404 not_found` may include `allowed_namespace`: an authorized ASCII hostname of at most 253 bytes. Validate it before displaying it. It is omitted after membership loss or when an independent fault also caused denial. It does not reveal a rejected hostname's owner or whether another team's service exists.
         additionalProperties: true
+    description: An error response with a stable code and a human-readable explanation.
+    title: Problem

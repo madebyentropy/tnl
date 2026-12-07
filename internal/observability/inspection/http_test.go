@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/observability"
 )
 
 func TestHTTPObservationCapturesOnlySummaryAndResponseOrigin(t *testing.T) {
@@ -20,6 +22,8 @@ func TestHTTPObservationCapturesOnlySummaryAndResponseOrigin(t *testing.T) {
 				var events []Summary
 				request := httptest.NewRequest(http.MethodPost, "/"+strings.Repeat("p", 600)+"?token=secret-query", strings.NewReader("secret-body"))
 				request.Header.Set("Authorization", "secret-credential")
+				path := observability.NetworkPath{Version: 1, VisitorConnectionID: "visitor-current", RelayRegion: "aws:us-west-1"}
+				request = request.WithContext(observability.WithNetworkPath(request.Context(), path))
 				response := httptest.NewRecorder()
 				func() {
 					w, r, finish := BeginHTTP(response, request, mode, func(event Summary) { events = append(events, event) })
@@ -40,6 +44,9 @@ func TestHTTPObservationCapturesOnlySummaryAndResponseOrigin(t *testing.T) {
 					t.Fatal("request did not emit exactly one summary", len(events))
 				}
 				event := events[0]
+				if event.NetworkPath == nil || *event.NetworkPath != path {
+					t.Fatal("inspection lost its request's network path", event.NetworkPath)
+				}
 				origin := "tnl"
 				if application {
 					origin = "local_service"

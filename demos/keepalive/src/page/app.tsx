@@ -10,12 +10,13 @@ import {
   onCleanup,
   Show,
   Suspense,
+  type JSX,
 } from "solid-js";
 import { render } from "solid-js/web";
 import type { HostUpdate } from "../hosting/messages.ts";
 import type { HostState } from "../hosting/tab.ts";
 import { HEARTBEAT_MS } from "../peers/presence.ts";
-import { fleet } from "../fleets.ts";
+import { fleet } from "../fleet.ts";
 import { NoReachableHost } from "../network.ts";
 import { turnSounds, turnWarning, protectHostingTab } from "./attention.ts";
 import { createVisitorCheck, type Observation } from "./visitor.ts";
@@ -33,6 +34,7 @@ const pluralRequests = (requests: number) =>
   `${requests.toLocaleString()} ${requests === 1 ? "request" : "requests"}`;
 
 const TurnView = lazy(() => import("./turn.tsx"));
+const PathView = lazy(() => import("./path.tsx"));
 
 function loadTurn(signal: AbortSignal) {
   signal.throwIfAborted();
@@ -70,12 +72,16 @@ function HostPanel(props: {
   // a new expansion can retry a failed chunk; errors stay inside this feature.
   const Hosts = lazy(() => import("./hosts.tsx"));
   return (
-    <ErrorBoundary
-      fallback={<p>Couldn't load the host report. Close and reopen hosts to try again.</p>}
-    >
-      <Suspense fallback={<p>Loading the host report…</p>}>
-        <Hosts origin={props.origin} focus={props.focus} self={props.self} now={props.now} />
-      </Suspense>
+    <Panel>
+      <Hosts {...props} />
+    </Panel>
+  );
+}
+
+function Panel(props: { children: JSX.Element }) {
+  return (
+    <ErrorBoundary fallback={<p>Couldn't load. Reopen to retry.</p>}>
+      <Suspense>{props.children}</Suspense>
     </ErrorBoundary>
   );
 }
@@ -273,7 +279,7 @@ function App(props: { bootstrap: boolean }) {
         : labels[current.type];
     if (lifetime()) return "Loading hosting code…";
     if (!props.bootstrap && !canVolunteer()) return "Checking for a host…";
-    return message() || "You can help keep it online.";
+    return message();
   };
 
   return (
@@ -294,12 +300,17 @@ function App(props: { bootstrap: boolean }) {
         <p>Click below to volunteer, then keep this tab open. You can stop anytime.</p>
       </Show>
       <section aria-label="keepalive">
-        <p role="status">
-          <Show when={alreadyHosting()} fallback={status()}>
-            Keepalive is already running. <a href={`https://${fleet.site}`}>Visit the main site</a>{" "}
-            to volunteer.
-          </Show>
-        </p>
+        <Show when={alreadyHosting() || status()}>
+          <p role="status">
+            <Show when={alreadyHosting()} fallback={status()}>
+              Keepalive is already running.{" "}
+              <a href={`https://${fleet.site}`}>Visit the main site</a> to volunteer.
+            </Show>
+          </p>
+        </Show>
+        <Suspense>
+          <PathView />
+        </Suspense>
         <Show when={host()}>
           <Suspense>
             <TurnView host={host()} activity={activity()} now={now()} />

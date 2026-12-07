@@ -116,6 +116,8 @@ type TargetTLS struct {
 }
 
 type HTTPService struct {
+	Routing                *string                      `json:"routing,omitempty" yaml:"routing,omitempty" jsonschema:"enum=round-robin,enum=regional,default=regional" jsonschema_description:"Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."`
+	ExposePath             *bool                        `json:"expose_path,omitempty" yaml:"expose_path,omitempty" jsonschema:"default=false" jsonschema_description:"Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy."`
 	Cache                  *applicationlimits.HTTPCache `json:"cache,omitempty" yaml:"cache,omitempty" jsonschema_description:"Save app responses in publisher memory so later requests can avoid calling the app again. Off by default; app headers decide what can be cached and for how long."`
 	RequestBodyIdleTimeout *Duration                    `json:"request_body_idle_timeout,omitempty" yaml:"request_body_idle_timeout,omitempty" jsonschema:"default=30s" jsonschema_description:"Positive Go duration while awaiting incoming request body bytes; defaults to 30s. Body progress resets the timer. Target backpressure, completed uploads, responses, and WebSockets do not spend this timeout."`
 	Access                 *Access                      `json:"access,omitempty" yaml:"access,omitempty" jsonschema_description:"HTTP visitor access; restricted by default. Anonymous access and IP rules are independent of public endpoint access."`
@@ -128,10 +130,10 @@ type HTTPService struct {
 // HTTPRequestPolicy excludes publisher-only readiness, mounts, and browser opening.
 // the returned policy shares its nested values; callers must copy before editing.
 func HTTPRequestPolicy(value *HTTPService) *HTTPService {
-	if value == nil || value.Access == nil && value.Limits == nil && value.RequestBodyIdleTimeout == nil && value.Cache == nil {
+	if value == nil || value.Access == nil && value.Limits == nil && value.RequestBodyIdleTimeout == nil && value.Cache == nil && value.ExposePath == nil && value.Routing == nil {
 		return nil
 	}
-	return &HTTPService{Access: value.Access, Limits: value.Limits, RequestBodyIdleTimeout: value.RequestBodyIdleTimeout, Cache: value.Cache}
+	return &HTTPService{Access: value.Access, Limits: value.Limits, RequestBodyIdleTimeout: value.RequestBodyIdleTimeout, Cache: value.Cache, ExposePath: value.ExposePath, Routing: value.Routing}
 }
 
 func ServicePaths(service Service) map[string]PathMount {

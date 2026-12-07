@@ -629,12 +629,8 @@ func validateRequestShape(request *http.Request) diagnostic.Code {
 		strings.HasPrefix(request.RequestURI, "http://") || strings.HasPrefix(request.RequestURI, "https://") {
 		return diagnostic.RequestRejected
 	}
-	fields := 0
-	for _, values := range request.Header {
-		fields += len(values)
-		if fields > maxHeaderFields {
-			return diagnostic.RequestRejected
-		}
+	if httpstream.RequestHeaderFields(request) > maxHeaderFields {
+		return diagnostic.RequestRejected
 	}
 	return ""
 }

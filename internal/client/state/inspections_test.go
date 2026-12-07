@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
 )
 
@@ -86,6 +87,8 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 	for index, result := range []inspection.Result{inspection.ResultOK, inspection.ResultError} {
 		summary := inspection.Summary{Protocol: inspection.HTTP, ReceivedAt: now.Add(time.Duration(index) * time.Millisecond),
 			Method: http.MethodGet, Path: "/response", Status: http.StatusOK, Origin: "local_service", Result: result}
+		summary.NetworkPath = &observability.NetworkPath{Version: 1, IngressRegion: "aws:us-east-1", RelayRegion: "aws:us-west-1",
+			VisitorConnectionID: "visitor-" + string(rune('a'+index)), ConnectionSlot: uint8(index)}
 		record := InspectionRecordFromSummary(summary)
 		if record.Result != result {
 			t.Fatal("completion result was discarded before persistence")
@@ -103,6 +106,10 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 		stored, err := state.GetInspection(t.Context(), project, int64(index+1))
 		if err != nil || stored.Status != http.StatusOK || stored.Result != result {
 			t.Fatal("stored HTTP completion result changed", stored, err)
+		}
+		if stored.NetworkPath == nil || items[0].NetworkPath == nil || *stored.NetworkPath != *items[0].NetworkPath ||
+			stored.NetworkPath.ConnectionSlot != uint8(index) || stored.NetworkPath.RelayRegion != "aws:us-west-1" {
+			t.Fatal("inspection lost its per-request path", stored.NetworkPath)
 		}
 	}
 	for _, result := range []inspection.Result{"", "unknown"} {

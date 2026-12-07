@@ -213,7 +213,7 @@ func TestServiceOpeningRestorationWarmStalledAssignmentKeepsSibling(t *testing.T
 	ownIngressConn(t, warm)
 	ingressAwait(t, warmed)
 	target := restorationTarget(relay)
-	session, _, err := forwarder.session(ingressContext(t), target)
+	session, _, _, err := forwarder.session(ingressContext(t), target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestServiceOpeningRestorationCommittedWriteFailureKeepsRealSession(t *testi
 	forwarder := newTestForwarder(t, material)
 	relay, header := restorationPoolTuple(t, server.address(), material.serverName)
 	target := restorationTarget(relay)
-	session, _, err := forwarder.session(ingressContext(t), target)
+	session, _, _, err := forwarder.session(ingressContext(t), target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func TestServiceOpeningRestorationCommittedWriteFailureKeepsRealSession(t *testi
 		t.Fatal(err)
 	}
 	initial := restorationMaximumClientHello()
-	connection, err := p.openPrivateRelay(ingressContext(t), relay, header, proxy, initial, time.Now().Add(fixtureTimeout), nil)
+	connection, err := p.openPrivateRelay(ingressContext(t), ingressContext(t), relay, header, proxy, initial, time.Now().Add(fixtureTimeout), nil)
 	var opening *tunnel.OpeningError
 	if connection != nil || !errors.Is(err, cause) || !errors.As(err, &opening) || !opening.Committed || opening.VisitorBytes != 7 {
 		t.Fatal("accepted stream failure lost exact original error and byte commitment", err)

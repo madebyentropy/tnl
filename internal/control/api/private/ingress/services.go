@@ -37,6 +37,7 @@ func (s *service) ReadIngressServices(ctx context.Context, id string, body ingre
 			Ip: run.IP, Traffic: ingressTraffic(run.Traffic), ConnectedRelays: privateRelayResponses(run.Relays),
 			SourceAuthority: run.SourceAuthority, SourceKey: run.SourceKey,
 			RecoveryEpisodeId: run.RecoveryEpisodeID,
+			RegionalRouting:   new(run.RegionalRouting),
 		})
 	}
 	return result, nil

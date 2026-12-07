@@ -117,6 +117,7 @@ type Inspection struct {
 	SqlRows             int64
 	MysqlResultSets     int64
 	MysqlErrorCode      int64
+	NetworkPath         string
 }
 
 type InspectionNumberCounter struct {

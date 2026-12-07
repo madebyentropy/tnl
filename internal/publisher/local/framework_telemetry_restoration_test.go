@@ -33,6 +33,7 @@ type viteCompositionTelemetry struct {
 	wire       [][]byte
 	private    []string
 	requests   chan api.Batch
+	activity   chan struct{}
 	active     atomic.Int32
 	accepted   atomic.Bool
 	activities []api.Activity
@@ -68,6 +69,11 @@ func (c *viteCompositionTelemetry) receive(t *testing.T, w http.ResponseWriter, 
 		c.wire = append(c.wire, bytes.Clone(body))
 		c.activities = append(c.activities, activity)
 		c.mu.Unlock()
+		select {
+		case c.activity <- struct{}{}:
+		default:
+			t.Error("composed framework activity exceeded its bounded capture")
+		}
 		w.WriteHeader(204)
 		return
 	}
@@ -106,6 +112,7 @@ func (c *viteCompositionTelemetry) receive(t *testing.T, w http.ResponseWriter, 
 func newViteCompositionCollector(t *testing.T, capture *viteCompositionTelemetry) *clienttelemetry.Collector {
 	t.Helper()
 	capture.requests = make(chan api.Batch, 32)
+	capture.activity = make(chan struct{}, 1)
 	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { capture.receive(t, w, r) }))
 	t.Cleanup(receiver.Close)
 	root := filepath.Join(t.TempDir(), "telemetry")
@@ -284,6 +291,9 @@ func TestConfiguredViteRegistrationDeliversReadyFrameworkOnce(t *testing.T) {
 	}
 	unblock()
 	enabled := restoredWorkerService(t, a, "enabled", func(s publisherapp.Service) bool { return s.Routable })
+	// routable is observed inside Ready; activity is queued after Ready returns.
+	// observe the actual request before asking the collector to finish its pass.
+	restoredWorkerReceive(t, capture.activity, 2*time.Second)
 	viteCompositionBarrier(t, collector, capture)
 	if capture.activityCount() != 1 {
 		t.Fatal("actual observed publication did not send activity")

@@ -80,7 +80,10 @@ export async function readBytes(
 ): Promise<Uint8Array<ArrayBuffer>> {
   const reader = response.body?.getReader();
   if (reader === undefined) throw new Error("Response has no body.");
-  const cancel = () => void reader.cancel().catch(() => {});
+  let canceling: Promise<void> | undefined;
+  const cancel = () => {
+    canceling ??= reader.cancel().catch(() => {});
+  };
   signal?.addEventListener("abort", cancel, { once: true });
   let complete = false;
   try {
@@ -107,6 +110,7 @@ export async function readBytes(
   } finally {
     signal?.removeEventListener("abort", cancel);
     if (!complete) cancel();
+    await canceling;
     reader.releaseLock();
   }
 }

@@ -380,6 +380,9 @@ func (d *Database) publisherServiceRecord(ctx context.Context, tx pgx.Tx, row co
 		cache := *settings.Cache
 		result.HTTPCache = &cache
 	}
+	if settings != nil && settings.ExposePath != nil {
+		result.HTTPExposePath = new(*settings.ExposePath)
+	}
 	if err = serviceSource(ctx, controlstatedb.New(tx), &result); err != nil {
 		return result, err
 	}

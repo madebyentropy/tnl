@@ -1,7 +1,13 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { distribution } from "./measure.ts";
+import { networkFailure } from "./connection-diagnostics.ts";
 
-export type ArrivalResult = { ok: boolean; reason: string };
+export type ArrivalResult = {
+  ok: boolean;
+  reason: string;
+  causes?: ReturnType<typeof networkFailure>;
+  request?: { target: string; runID: string; stage: string; status?: number };
+};
 export type ArrivalEvent =
   | { slot: number; outcome: "skipped"; reason: "late" | "capacity" | "canceled"; lateMs: number }
   | { slot: number; outcome: "completed"; result: ArrivalResult; ms: number; lateMs: number };
@@ -17,6 +23,8 @@ export async function runArrivals({
   record,
   clock = () => performance.now(),
   sleep = (ms, lifetime) => delay(ms, undefined, { signal: lifetime }),
+  startAt,
+  shard,
 }: {
   rate: number;
   durationMs: number;
@@ -26,6 +34,8 @@ export async function runArrivals({
   record: (event: ArrivalEvent) => void;
   clock?: () => number;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  startAt?: number;
+  shard?: { residues: number[]; modulus: number };
 }) {
   if (
     !Number.isFinite(rate) ||
@@ -40,8 +50,27 @@ export async function runArrivals({
     concurrency > 8_192
   )
     throw new Error("invalid arrival settings");
-  const scheduled = Math.ceil((rate * durationMs) / 1_000);
-  const began = clock();
+  if (startAt !== undefined && !Number.isFinite(startAt)) throw new Error("invalid arrival start");
+  if (
+    shard &&
+    (!Number.isSafeInteger(shard.modulus) ||
+      shard.modulus < 1 ||
+      shard.modulus > 100 ||
+      !shard.residues.length ||
+      new Set(shard.residues).size !== shard.residues.length ||
+      shard.residues.some((n) => !Number.isSafeInteger(n) || n < 0 || n >= shard.modulus))
+  )
+    throw new Error("invalid arrival shard");
+  const globalSlots = Math.ceil((rate * durationMs) / 1_000);
+  const residues = shard ? new Set(shard.residues) : undefined;
+  const assigned = (slot: number) => !shard || residues?.has(slot % shard.modulus);
+  const scheduled = shard
+    ? shard.residues.reduce(
+        (sum, residue) => sum + Math.max(0, Math.ceil((globalSlots - residue) / shard.modulus)),
+        0,
+      )
+    : globalSlots;
+  const began = startAt ?? clock();
   const interval = 1_000 / rate;
   const pending = new Set<Promise<void>>();
   const errors: unknown[] = [];
@@ -60,7 +89,8 @@ export async function runArrivals({
     }
   }
   try {
-    for (let slot = 0; slot < scheduled; slot++) {
+    for (let slot = 0; slot < globalSlots; slot++) {
+      if (!assigned(slot)) continue;
       const due = began + slot * interval;
       const wait = due - clock();
       if (wait > 0 && !signal.aborted) {
@@ -90,7 +120,8 @@ export async function runArrivals({
         .then(() => issue(slot, signal))
         .catch((error: unknown): ArrivalResult => ({
           ok: false,
-          reason: error instanceof Error ? error.name : "unknown",
+          reason: networkFailure(error)[0]?.name ?? "unknown",
+          causes: networkFailure(error),
         }))
         .then((result) => {
           const ms = clock() - started;
@@ -117,7 +148,7 @@ export async function runArrivals({
     peakInFlight,
     maximumLateMs,
     successfulLatencyMs: distribution(latencies),
-    successFraction: successful / scheduled,
+    successFraction: scheduled === 0 ? 1 : successful / scheduled,
     elapsedMs: clock() - began,
   };
 }

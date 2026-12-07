@@ -26,7 +26,7 @@ func TestForwarderCloseJoinsCanceledSetup(t *testing.T) {
 		requestDone := make(chan struct{})
 		go func() {
 			defer close(requestDone)
-			_, _, _ = forwarder.session(t.Context(), relayTarget{relayID: "relay_1"})
+			_, _, _, _ = forwarder.session(t.Context(), relayTarget{relayID: "relay_1"})
 		}()
 		<-connector.started
 		closed := make(chan struct{})

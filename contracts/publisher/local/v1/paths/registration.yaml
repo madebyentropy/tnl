@@ -2,43 +2,70 @@ paths:
   /v1/prepare:
     post:
       operationId: prepare
-      description: App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+      description: |-
+        Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+
+        Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Prepare" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Prepare"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: saved HTTP address and browser-safe metadata
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Assignment" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Assignment"
+      summary: Prepare an app registration
+      tags:
+        - applications
   /v1/register:
     post:
       operationId: register
-      description: App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+      description: |-
+        Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+
+        A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: listener acknowledged }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: listener acknowledged
+      summary: Register an app listener
+      tags:
+        - applications
   /v1/renew:
     post:
       operationId: renew
-      description: Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+      description: Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: lease renewed for 20 seconds }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: lease renewed for 20 seconds
+      summary: Renew a registration
+      tags:
+        - applications
   /v1/unregister:
     post:
       operationId: unregister
-      description: Stop and join the exact registration and bound target. Target is required after register.
+      description: Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "204": { description: publication stopped and joined }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "204":
+          description: publication stopped and joined
+      summary: Stop a registration
+      tags:
+        - applications

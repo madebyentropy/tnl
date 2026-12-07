@@ -32,7 +32,7 @@ func validateFeedbackPlatform(feedback, demo bool, previewID string) error {
 }
 
 func (*HTTP) prepareNativeHTTP(context.Context) error                  { return nil }
-func (*HTTP) startNativeHTTP() error                                   { return nil }
+func (*HTTP) startNativeHTTP(context.Context, bool) error              { return nil }
 func (HTTP) closeNativeHTTP(context.Context) error                     { return nil }
 func (HTTP) refreshFeedbackRetention(context.Context, time.Time) error { return nil }
 

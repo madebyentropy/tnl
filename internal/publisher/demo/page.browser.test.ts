@@ -10,6 +10,57 @@ afterAll(async () => {
   await browser?.close();
 });
 
+test.each([320, 390, 480, 481, 768, 1440])(
+  "fills the diagram width without overflowing publisher values at %ipx",
+  async (width) => {
+    const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+    const page = await browser.newPage({ viewport: { width, height: 1000 } });
+    try {
+      await page.route("http://demo.test/**", async (route) => {
+        if (new URL(route.request().url()).pathname === "/") {
+          await route.fulfill({ contentType: "text/html", body: html });
+          return;
+        }
+        await route.fulfill({
+          json: {
+            public_url: "https://demo.mirage-flare.tnl.dev",
+            publisher_label: "aws:us-west-1",
+            request_count: 65,
+            generated_at: "2026-12-06T01:00:00.123456789Z",
+          },
+        });
+      });
+      await page.goto("http://demo.test/");
+      await expect.poll(() => page.locator("#publisher-label").textContent()).toBe("aws:us-west-1");
+      const expectFilled = async () => {
+        const bounds = await page.locator(".computer").evaluate((publisher) => {
+          const diagram = publisher.parentElement;
+          if (!diagram) throw new Error("publisher diagram is missing");
+          const style = getComputedStyle(diagram);
+          return {
+            width: publisher.getBoundingClientRect().width,
+            available:
+              diagram.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+            overflow: publisher.scrollWidth > publisher.clientWidth,
+          };
+        });
+        expect(Math.abs(bounds.width - bounds.available)).toBeLessThan(1);
+        expect(bounds.overflow).toBe(false);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      };
+      await expectFilled();
+      await page.getByRole("button", { name: "ping", exact: true }).click();
+      await expect.poll(() => page.getByRole("status").textContent()).toBe("pong");
+      expect(await page.locator("#generated-at").textContent()).toBe("01:00:00.123 UTC");
+      await expectFilled();
+    } finally {
+      await page.close();
+    }
+  },
+);
+
 test.each([320, 390, 1440])(
   "shows loading without greying out the ping button at %ipx",
   async (width) => {
@@ -76,6 +127,15 @@ test.each([320, 390, 1440])(
       expect(
         await page.locator("header svg").evaluate((node) => node.getBoundingClientRect().width),
       ).toBe(16);
+      const headerCenters = await page.locator("header").evaluate((header) =>
+        ["h1", "a span", "a svg"].map((selector) => {
+          const node = header.querySelector(selector);
+          if (!node) throw new Error(`missing header element: ${selector}`);
+          const bounds = node.getBoundingClientRect();
+          return bounds.top + bounds.height / 2;
+        }),
+      );
+      expect(Math.max(...headerCenters) - Math.min(...headerCenters)).toBeLessThan(1);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
       );
@@ -116,6 +176,82 @@ test.each(["failure", "not ready"])("can retry after startup is %s", async (kind
     await expect.poll(() => page.locator("#ping").textContent()).toBe("ping");
     expect(await page.locator("#ping").isDisabled()).toBe(false);
     expect(stateRequests).toBe(2);
+  } finally {
+    await page.close();
+  }
+});
+
+test("updates compact hop labels and clears unavailable observations", async () => {
+  const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+  const page = await browser.newPage({ viewport: { width: 320, height: 1000 } });
+  let count = 0;
+  try {
+    await page.route("http://demo.test/**", async (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      if (pathname === "/") {
+        await route.fulfill({ contentType: "text/html", body: html });
+        return;
+      }
+      if (pathname === "/ping") count++;
+      await route.fulfill({
+        json: {
+          public_url: "https://demo.example.test",
+          request_count: count,
+          generated_at: "2026-12-01T12:00:00Z",
+          publisher_label: "chase-mac.local",
+          ...(count === 2
+            ? {}
+            : {
+                network_path: {
+                  ingress_region: "aws:us-east-1",
+                  ingress_id: "<img src=x onerror=alert(1)>",
+                  ingress_run_id: "ir-east",
+                  relay_region: count === 0 ? "aws:us-west-1" : "aws:us-east-1",
+                  relay_id: "relay-" + count,
+                  relay_run_id: "rr-" + count,
+                  service_run_id: "srun-demo",
+                  connection_slot: count,
+                  publisher_connection_id: "pc-" + count,
+                  visitor_connection_id: "vc-" + count,
+                  publisher_transport: "wss",
+                  ingress_relay_transport: "quic",
+                  publisher_rtt_ms: 12.3,
+                },
+              }),
+        },
+      });
+    });
+    await page.goto("http://demo.test/");
+    const path = page.locator("#network-diagram");
+    expect(await path.textContent()).toContain("your browser");
+    await expect.poll(() => path.textContent()).toContain("relay (aws:us-west-1)");
+    expect(await path.textContent()).toContain("ingress (aws:us-east-1)");
+    expect(await path.textContent()).toContain("publisher (chase-mac.local)");
+    expect(await path.textContent()).not.toContain("<->");
+    expect(await path.textContent()).not.toContain("publisher computer");
+    expect(await path.textContent()).not.toContain("tnl -> local demo");
+    expect(await page.locator("#feedback-guide").count()).toBe(0);
+    expect(await path.textContent()).not.toContain("vc-0");
+    expect(await page.locator("#publisher-label").textContent()).toBe("chase-mac.local");
+    expect(
+      await page.locator(".computer-label").evaluate((node) => getComputedStyle(node).color),
+    ).toBe(
+      await page.locator(".diagram figcaption").evaluate((node) => getComputedStyle(node).color),
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    await page.getByRole("button", { name: "ping", exact: true }).click();
+    await expect.poll(() => page.locator("#relay-region").textContent()).toBe("aws:us-east-1");
+    expect(await path.textContent()).toContain("relay (aws:us-east-1)");
+    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 1");
+    expect(await path.textContent()).toContain("quic · RTT -- ms");
+    await page.getByRole("button", { name: "ping", exact: true }).click();
+    await expect
+      .poll(() => page.locator("#relay-publisher").textContent())
+      .toBe("-- · RTT -- ms · slot --");
+    expect(await path.textContent()).toContain("ingress (--)");
+    expect(await path.textContent()).toContain("relay (--)");
   } finally {
     await page.close();
   }

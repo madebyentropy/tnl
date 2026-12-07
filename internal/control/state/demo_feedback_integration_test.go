@@ -11,16 +11,33 @@ import (
 )
 
 func TestIntegrationDemoFeedbackUsesBrowserSignInWithoutAShare(t *testing.T) {
+	for _, ephemeral := range []bool{false, true} {
+		t.Run(map[bool]string{false: "saved", true: "ephemeral"}[ephemeral], func(t *testing.T) {
+			testDemoFeedbackUsesBrowserSignInWithoutAShare(t, ephemeral)
+		})
+	}
+}
+
+func testDemoFeedbackUsesBrowserSignInWithoutAShare(t *testing.T, ephemeral bool) {
 	f := newServiceHTTPFixture(t)
 	d, ctx, now := f.database, t.Context(), f.now
 	f.service = f.local(t, "demo", &config.HTTPService{Access: &config.Access{Mode: "anonymous"}})
-	if _, err := d.pool.Exec(ctx, "UPDATE control.services SET ephemeral=true WHERE id=$1", f.service.ID); err != nil {
+	if _, err := d.pool.Exec(ctx, "UPDATE control.services SET ephemeral=$2 WHERE id=$1", f.service.ID, ephemeral); err != nil {
 		t.Fatal(err)
 	}
 	f.run = f.publish(t, f.service)
+	wrong := f.auth()
+	wrong.Number++
+	if _, err := d.CreateServiceRunPreview(ctx, wrong, now); !errors.Is(err, ErrFeedbackAccess) {
+		t.Fatal("wrong run number created a demo preview", err)
+	}
 	preview, err := d.CreateServiceRunPreview(ctx, f.auth(), now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := d.AuthorizeReviewerFeedback(ctx, f.auth(), preview.ID, "read",
+		FeedbackActor{Kind: "reviewer", SourceIP: "2001:db8::9"}, now); !errors.Is(err, ErrVisitorSignIn) {
+		t.Fatal("anonymous demo visitor read feedback", err)
 	}
 	handoff, _ := f.browser(t, preview.ID, f.project.ActorID)
 	browser, err := d.RedeemServiceBrowserHandoff(ctx, f.auth(), handoff.Token, now)
@@ -52,6 +69,21 @@ func TestIntegrationDemoFeedbackUsesBrowserSignInWithoutAShare(t *testing.T) {
 			if decision.ContentExpiresAt == nil || !decision.ContentExpiresAt.Equal(f.run.ExpiresAt) {
 				t.Fatal("unbounded demo retention did not follow the active publisher lease", decision.ContentExpiresAt)
 			}
+		}
+	}
+	if !ephemeral {
+		if err := d.CloseServiceRun(ctx, f.service.ID, f.run.RunID, f.run.Token, now.Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GetPreview(ctx, preview.ID); !errors.Is(err, ErrPreviewNotFound) {
+			t.Fatal("closed run retained its demo preview", err)
+		}
+		saved, err := d.GetService(ctx, f.service.ID, f.project.ActorID)
+		if err != nil || saved.Ephemeral || !saved.Enabled || saved.Endpoint == nil || *saved.Endpoint != *f.service.Endpoint {
+			t.Fatal("closing demo removed or changed the saved service", saved, err)
+		}
+		if _, err := d.CreateServiceRunPreview(ctx, f.auth(), now.Add(time.Second)); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("closed run recreated its demo preview", err)
 		}
 	}
 }

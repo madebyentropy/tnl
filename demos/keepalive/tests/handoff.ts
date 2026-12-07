@@ -3,7 +3,7 @@ import { openSync, closeSync, writeSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { chromium, type Page } from "playwright";
-import { fleets } from "../src/fleets.ts";
+import { fleet } from "../src/fleet.ts";
 import { readPeers } from "../src/peers/http.ts";
 import { HOST_TURN_MS, REPLACE_BEFORE_MS } from "../src/policy.ts";
 import { HOST_PARENT, hostOrigin, type Host } from "../src/peers/host.ts";
@@ -28,19 +28,21 @@ const { values } = parseArgs({
     report: { type: "string" },
     metrics: { type: "string" },
     "visitor-interval-ms": { type: "string", default: "2000" },
+    "approve-production-lifecycle": { type: "boolean", default: false },
   },
 });
 assert(values.site && values.start, "Pass --site and --start for a site with no hosts.");
 const site = new URL(values.site);
 const start = new URL(values.start);
-const selectedFleet = Object.values(fleets).find(
-  (f) => site.hostname === f.site || start.hostname === f.start,
-);
-if (selectedFleet) {
-  assert.equal(site.origin, `https://${selectedFleet.site}`);
-  assert.equal(start.origin, `https://${selectedFleet.start}`);
+if (site.hostname === fleet.site || start.hostname === fleet.start) {
+  assert.equal(site.origin, `https://${fleet.site}`);
+  assert.equal(start.origin, `https://${fleet.start}`);
+  assert(
+    values["approve-production-lifecycle"],
+    "explicitly approve the production lifecycle check",
+  );
 }
-const parent = selectedFleet?.parent ?? HOST_PARENT;
+const parent = HOST_PARENT;
 const interval = Number(values["visitor-interval-ms"]);
 assert(
   Number.isSafeInteger(interval) && interval >= 250 && interval <= 60_000,

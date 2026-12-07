@@ -2,7 +2,7 @@ paths:
   /v1/teams/{team_id}/memberships:
     get:
       operationId: listTeamMemberships
-      summary: List team memberships
+      summary: List team members
       security:
         - bearerAuth: []
       parameters:
@@ -16,10 +16,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/MembershipPage"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Return the team's memberships, including each member's role and slug.
+      tags:
+        - memberships
   /v1/teams/{team_id}/memberships/{membership_id}:
     patch:
       operationId: setMembershipRole
-      summary: Change one membership's team role
+      summary: Change a member's role
       security:
         - bearerAuth: []
       parameters:
@@ -40,9 +43,12 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Membership"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Assign the selected membership a new team role. The response contains the updated membership.
+      tags:
+        - memberships
     delete:
       operationId: removeMembership
-      summary: Remove one membership
+      summary: Remove a team member
       security:
         - bearerAuth: []
       parameters:
@@ -53,3 +59,6 @@ paths:
           description: Membership removed
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Remove the selected membership from the team.
+      tags:
+        - memberships

@@ -63,6 +63,9 @@ jobs:
       - name: Check packages
         run: task js:check
 
+      - name: Check bounded reader controllers on loopback
+        run: task js:keepalive:load:check
+
       - name: Check first-run framework setup
         run: task go:test:integration:cli:init:run
 
@@ -74,6 +77,9 @@ jobs:
 
       - name: Show toolbar test browser
         run: google-chrome --version
+
+      - name: Check production smoke guards on loopback
+        run: task js:keepalive:smoke-guards
 
       - name: Execute browser Go/WASM bridge tests
         run: task go:test:wasm:optimized PACKAGES=./packages/ts/wasm RUNTIME=chrome TAGS=tnlsdk
@@ -218,7 +224,8 @@ jobs:
         run: task go:format-check
 
       - name: Check generated files
-        run: task generate-check
+        # validate the authored contracts before generating their clients.
+        run: task openapi:lint generate-check
 
       - name: Run static analysis
         run: task go:lint

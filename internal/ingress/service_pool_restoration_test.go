@@ -32,6 +32,17 @@ func restorationSameForwardingHeader(got, want tunnelv1.ServiceForwardingHeader)
 	// representation. normalize only those representations, then compare all fields.
 	got.ExpiresAt, want.ExpiresAt = got.ExpiresAt.UTC(), want.ExpiresAt.UTC()
 	got.ServingUntil, want.ServingUntil = got.ServingUntil.UTC(), want.ServingUntil.UTC()
+	// these fixtures use the winning WSS session for every forwarded request.
+	if got.NetworkPath == nil || got.NetworkPath.IngressRelayTransport != "wss" {
+		return false
+	}
+	path := tunnelv1.ServiceNetworkPath{}
+	if want.NetworkPath != nil {
+		path = *want.NetworkPath
+	}
+	path.IngressRelayTransport = "wss"
+	path.IngressRelayRTTMillis, path.IngressRelayRTTObservedAt = got.NetworkPath.IngressRelayRTTMillis, got.NetworkPath.IngressRelayRTTObservedAt
+	want.NetworkPath = &path
 	return reflect.DeepEqual(got, want)
 }
 
@@ -298,7 +309,7 @@ func TestServicePoolRestorationStaleProjectionPreservesLiveReplacement(t *testin
 		t.Fatal(err)
 	}
 	ownIngressConn(t, live)
-	session, _, err := forwarder.session(ingressContext(t), restorationTarget(relay))
+	session, _, _, err := forwarder.session(ingressContext(t), restorationTarget(relay))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +398,7 @@ func TestServicePoolRestorationCanceledAndClosedOpens(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(t.Context())
 			cause := errors.New("visitor already canceled")
 			cancel(cause)
-			_, _, err := forwarder.session(ctx, relayTarget{relayID: "relay"})
+			_, _, _, err := forwarder.session(ctx, relayTarget{relayID: "relay"})
 			synctest.Wait()
 			if !errors.Is(err, cause) || connector.calls.Load() != 0 {
 				t.Fatalf("already canceled open: error=%v connects=%d", err, connector.calls.Load())
@@ -404,13 +415,13 @@ func TestServicePoolRestorationCanceledAndClosedOpens(t *testing.T) {
 				defer forwarder.Close()
 				target := relayTarget{relayID: "relay"}
 				owner := ingressWorker(t, func() { _ = forwarder.Close() }, func() error {
-					_, _, err := forwarder.session(t.Context(), target)
+					_, _, _, err := forwarder.session(t.Context(), target)
 					return err
 				})
 				ingressAwait(t, connector.started)
 				waitCtx, cancel := context.WithCancelCause(t.Context())
 				waiter := ingressWorker(t, func() { cancel(context.Canceled) }, func() error {
-					_, _, err := forwarder.session(waitCtx, target)
+					_, _, _, err := forwarder.session(waitCtx, target)
 					return err
 				})
 				synctest.Wait()
@@ -423,7 +434,7 @@ func TestServicePoolRestorationCanceledAndClosedOpens(t *testing.T) {
 							t.Fatal("pool close lost setup cancellation", err)
 						}
 					}
-					if _, _, err := forwarder.session(t.Context(), target); !errors.Is(err, net.ErrClosed) {
+					if _, _, _, err := forwarder.session(t.Context(), target); !errors.Is(err, net.ErrClosed) {
 						t.Fatal("open after close", err)
 					}
 				} else {
@@ -487,7 +498,7 @@ func TestServicePoolRestorationVisitorFailureKeepsBorrowedSession(t *testing.T) 
 	forwarder.connector = restorationStreamFailureConnector{forwarder.connector, cause}
 	relay, header := restorationPoolTuple(t, server.address(), material.serverName)
 	target := restorationTarget(relay)
-	session, _, err := forwarder.session(ingressContext(t), target)
+	session, _, _, err := forwarder.session(ingressContext(t), target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -561,7 +572,7 @@ func TestServicePoolRestorationRetryReusesConcurrentReplacement(t *testing.T) {
 	relay, header := restorationPoolTuple(t, server.address(), material.serverName)
 	target := restorationTarget(relay)
 	ctx := ingressContext(t)
-	first, reused, err := forwarder.session(ctx, target)
+	first, _, reused, err := forwarder.session(ctx, target)
 	if err != nil || reused {
 		t.Fatal("initial session", reused, err)
 	}
@@ -575,7 +586,7 @@ func TestServicePoolRestorationRetryReusesConcurrentReplacement(t *testing.T) {
 	if err := forwarder.invalidate(ctx, target.key(), first); err != nil {
 		t.Fatal(err)
 	}
-	second, reused, err := forwarder.session(ctx, target)
+	second, _, reused, err := forwarder.session(ctx, target)
 	if err != nil || reused || second == first {
 		t.Fatal("concurrent replacement", reused, err)
 	}
@@ -641,7 +652,7 @@ func TestServicePoolRestorationUnexpectedCloseHasExactIdentityAndCause(t *testin
 	closed := make(chan closure, 2)
 	forwarder.onSessionClosed = func(service, relay, origin string, cause error) { closed <- closure{service, relay, origin, cause} }
 	relay, _ := restorationPoolTuple(t, server.address(), material.serverName)
-	if _, _, err := forwarder.session(ingressContext(t), restorationTarget(relay)); err != nil {
+	if _, _, _, err := forwarder.session(ingressContext(t), restorationTarget(relay)); err != nil {
 		t.Fatal(err)
 	}
 	if err := ingressAwait(t, peers).Close(); err != nil {

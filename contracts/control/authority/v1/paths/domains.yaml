@@ -2,7 +2,7 @@ paths:
   /v1/domain-transfers:
     post:
       operationId: transferDomain
-      summary: Offer, accept, or complete a verified custom domain transfer
+      summary: Transfer a custom domain
       security:
         - bearerAuth: []
       requestBody:
@@ -11,6 +11,18 @@ paths:
           application/json:
             schema:
               $ref: "../openapi.yaml#/components/schemas/DomainTransferRequest"
+            examples:
+              offer:
+                summary: Source owner offers the domain
+                value:
+                  domain: preview.example.com
+                  destination_team_id: team-design
+              accept:
+                summary: Destination owner accepts the offer
+                value:
+                  domain: preview.example.com
+                  destination_team_id: team-design
+                  accept: true
       responses:
         "200":
           description: Transfer outcome
@@ -18,12 +30,49 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/DomainTransfer"
+              examples:
+                offered:
+                  summary: Waiting for the destination owner
+                  value:
+                    state: offered
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                    expires_at: "2026-12-14T12:00:00Z"
+                transferred:
+                  summary: Transfer completed
+                  value:
+                    state: transferred
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                blocked:
+                  summary: Source team must clear a service first
+                  value:
+                    state: blocked
+                    domain: preview.example.com
+                    source_team_id: team-engineering
+                    destination_team_id: team-design
+                    blockers:
+                      - "service: web.preview.example.com"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: |-
+        Transfer a verified custom domain between teams.
+
+        1. A source-team owner sends the **offer** request.
+        2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+        3. The transfer is complete only when `state` is `transferred`.
+
+        If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+
+        HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
+      tags:
+        - domains
   /v1/teams/{team_id}/domains:
     get:
       operationId: listTeamDomains
-      summary: List domains available to the team
+      summary: List team domains
       security:
         - bearerAuth: []
       parameters:
@@ -37,9 +86,12 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/DomainPage"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Return managed and custom domains available to the selected team.
+      tags:
+        - domains
     post:
       operationId: claimTeamDomain
-      summary: Begin claiming one domain
+      summary: Add a custom domain
       security:
         - bearerAuth: []
       parameters:
@@ -60,10 +112,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Domain"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Start a domain claim. Follow the returned DNS verification steps to prove the team controls the domain.
+      tags:
+        - domains
   /v1/teams/{team_id}/domains/{domain_id}/default:
     post:
       operationId: setTeamDefaultDomain
-      summary: Select a ready default domain
+      summary: Set the default domain
       security:
         - bearerAuth: []
       parameters:
@@ -78,11 +133,17 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Team"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Choose a ready domain for commands that do not specify one. Return the updated team.
+      tags:
+        - domains
   /v1/teams/{team_id}/domains/{domain_id}:
     get:
       operationId: getTeamDomain
-      summary: Read one team domain and its current release observations
-      description: Requires current team access. Includes a released custom domain's final owner confirmation without making it available for domain selection. A missing domain is not proof of completed release.
+      summary: Get a team domain
+      description: |-
+        Read the domain and its current release status. Requires current team access.
+
+        A released custom domain can still report its final ownership confirmation, but cannot be selected for new services. A missing domain does not prove that release has finished.
       security:
         - bearerAuth: []
       parameters:
@@ -97,9 +158,11 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Domain"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      tags:
+        - domains
     delete:
       operationId: releaseTeamDomain
-      summary: Begin releasing one custom domain
+      summary: Release a custom domain
       security:
         - bearerAuth: []
       parameters:
@@ -107,6 +170,9 @@ paths:
         - $ref: "../openapi.yaml#/components/parameters/DomainID"
       responses:
         "204":
-          description: Domain release requested, not completed. Read the domain by its exact ID for blockers and final owner confirmation. The default domain must be switched first.
+          description: Release has started. Read the domain by ID for remaining blockers and final confirmation. Choose another default domain before requesting release.
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Begin removing the team's claim to a custom domain. Read the domain afterward to check release progress.
+      tags:
+        - domains

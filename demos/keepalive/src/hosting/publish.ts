@@ -1,7 +1,6 @@
 import { publish, publisher, type ServiceCertificateSource } from "@madebyentropy/tnl/browser";
 import type * as z from "zod/mini";
 import { parseHost } from "../peers/host.ts";
-import { fleetName } from "../fleets.ts";
 import type { hostingConfig } from "../enrollment.ts";
 
 export async function startPublisher(
@@ -12,7 +11,7 @@ export async function startPublisher(
   certificate?: ServiceCertificateSource,
 ) {
   const owner = await publisher({
-    instance: `keepalive-${fleetName}`,
+    instance: "keepalive-prod",
     controlUrl: config.controlURL,
     enrollment,
     signal,

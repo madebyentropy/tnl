@@ -298,7 +298,9 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 			return err
 		}
 		defer incoming.Stream().Close()
-		if !reflect.DeepEqual(incoming.Header, f.header) {
+		header := incoming.Header
+		header.NetworkPath = nil
+		if !reflect.DeepEqual(header, f.header) {
 			return errors.New("canonical forwarding rewrote service, source, or lease facts")
 		}
 		if err := incoming.Accept(); err != nil {

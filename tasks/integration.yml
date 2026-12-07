@@ -10,6 +10,11 @@ tasks:
           PACKAGES: ./internal/security/publisherproof
           RUN: ^TestMLDSA65Runtime$
 
+  transport-rtt:
+    desc: Check the first RTT read after more than a minute idle on real QUIC and WSS sessions
+    cmds:
+      - go test -race -v ./internal/transport/muxsession -run='^TestIntegrationRTTFirstReadAfterIdle$' -count=1 -timeout=3m -args -tnl-test-tier=integration
+
   state-keychain:
     desc: Check real macOS Keychain state across native subprocesses without changing login Keychain settings
     preconditions:
@@ -34,7 +39,7 @@ tasks:
       - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationNativePublisherRelayTraffic$' -count=1 -timeout=8m -args -tnl-test-tier=integration
 
   keepalive:
-    desc: Check Keepalive peer copy, readiness, certificate transfer, and donor drain through real browser publishers
+    desc: Check Keepalive handoff, drain, and suspended-host fallback through real browser publishers
     cmds:
       - task: :js:build
       - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationPublisherWASMFixture$' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command='["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"]'

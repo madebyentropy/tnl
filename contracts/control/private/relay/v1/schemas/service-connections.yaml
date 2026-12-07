@@ -2,76 +2,127 @@ schemas:
   ServiceID:
     type: string
     pattern: "^svc_[A-Za-z0-9]{22}$"
+    description: The unique ID of a saved service. It stays the same across service runs.
+    title: Service ID
   ServiceRunID:
     type: string
     pattern: "^srun_[A-Za-z0-9]{22}$"
+    description: The unique ID of one active publication of a service.
+    title: Service Run ID
   ServicePublisherConnectionClaim:
     type: object
     additionalProperties: false
     required:
-      [
-        service_id,
-        service_run_id,
-        run_number,
-        connection_assignment_revision,
-        relay_id,
-        relay_run_id,
-        relay_lease_revision,
-        credential,
-        observed_source_ip,
-      ]
+      - service_id
+      - service_run_id
+      - run_number
+      - connection_assignment_revision
+      - relay_id
+      - relay_run_id
+      - relay_lease_revision
+      - credential
+      - observed_source_ip
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
-      run_number: { type: integer, format: int64, minimum: 1 }
-      connection_assignment_revision: { type: integer, format: int64, minimum: 1 }
-      relay_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      relay_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      relay_lease_revision: { type: integer, format: int64, minimum: 1 }
-      credential: { type: string, minLength: 1, maxLength: 4096 }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+      run_number:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The service's increasing publication counter. Each new run receives the next number.
+      connection_assignment_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of this slot's relay assignment. It changes when the assignment is replaced.
+      relay_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+      relay_run_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+      relay_lease_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The revision identifying the relay process's current lease.
+      credential:
+        type: string
+        minLength: 1
+        maxLength: 4096
+        description: The publisher connection credential supplied by the publisher for this exact assignment.
       observed_source_ip:
         type: string
         minLength: 2
         maxLength: 45
-        description: Canonical original publisher peer IP observed by the authenticated relay transport. Never a client-declared source, forwarded header, CIDR, or the relay's own address.
+        description: The original publisher peer IP observed by the authenticated relay transport. Use the socket address, not a forwarded header, caller-supplied address, network prefix, or the relay's own address.
+    description: Proof that the publisher connection and current relay lease match their assignment.
+    title: Service Publisher Connection Claim
   ServicePublisherConnection:
     type: object
     additionalProperties: false
     required:
-      [
-        service_id,
-        service_run_id,
-        run_number,
-        publisher_connection_id,
-        connection_assignment_revision,
-        relay_service_id,
-      ]
+      - service_id
+      - service_run_id
+      - run_number
+      - publisher_connection_id
+      - connection_assignment_revision
+      - relay_service_id
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
-      run_number: { type: integer, format: int64, minimum: 1 }
-      publisher_connection_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      connection_assignment_revision: { type: integer, format: int64, minimum: 1 }
-      relay_service_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+      run_number:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The service's increasing publication counter. Each new run receives the next number.
+      publisher_connection_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+      connection_assignment_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of this slot's relay assignment. It changes when the assignment is replaced.
+      relay_service_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The service run and relay assignment for a claimed publisher connection.
+    title: Service Publisher Connection
   ServicePublisherConnectionTransition:
     type: object
     additionalProperties: false
     required:
-      [
-        service_run_id,
-        run_number,
-        connection_assignment_revision,
-        relay_id,
-        relay_run_id,
-        relay_lease_revision,
-      ]
+      - service_run_id
+      - run_number
+      - connection_assignment_revision
+      - relay_id
+      - relay_run_id
+      - relay_lease_revision
     properties:
       unexpected:
         type: boolean
-        description: Required for disconnect and absent for readiness. True only for an unexpected loss of an admitted publisher connection; intentional drain and failed setup use false.
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
-      run_number: { type: integer, format: int64, minimum: 1 }
-      connection_assignment_revision: { type: integer, format: int64, minimum: 1 }
-      relay_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      relay_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      relay_lease_revision: { type: integer, format: int64, minimum: 1 }
+        description: Required when disconnecting and absent when marking ready. True only for an unexpected loss of an admitted connection. Use false for intentional draining or failed setup.
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+      run_number:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The service's increasing publication counter. Each new run receives the next number.
+      connection_assignment_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The version of this slot's relay assignment. It changes when the assignment is replaced.
+      relay_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+      relay_run_id:
+        $ref: "../openapi.yaml#/components/schemas/Identifier"
+      relay_lease_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The revision identifying the relay process's current lease.
+    description: The current connection assignment used to mark it ready or disconnected.
+    title: Service Publisher Connection Transition

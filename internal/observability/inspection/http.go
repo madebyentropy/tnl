@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/observability"
 )
 
 type responseOriginKey struct{}
@@ -40,7 +42,11 @@ func BeginHTTP(w http.ResponseWriter, r *http.Request, mode Mode, observe Observ
 		if interrupted != nil || writer.err != nil || original.Context().Err() != nil {
 			result = ResultError
 		}
-		observe(Summary{Protocol: HTTP, ReceivedAt: started.UTC(), Method: original.Method,
+		var networkPath *observability.NetworkPath
+		if path, ok := observability.NetworkPathFromContext(original.Context()); ok {
+			networkPath = &path
+		}
+		observe(Summary{NetworkPath: networkPath, Protocol: HTTP, ReceivedAt: started.UTC(), Method: original.Method,
 			Path: path, Status: status, Result: result, Duration: time.Since(started), Origin: origin})
 		if interrupted != nil {
 			panic(interrupted)

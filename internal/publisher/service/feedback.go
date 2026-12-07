@@ -56,11 +56,17 @@ func (f *HTTP) prepareNativeHTTP(ctx context.Context) error {
 	return nil
 }
 
-func (f *HTTP) startNativeHTTP() error {
+func (f *HTTP) startNativeHTTP(ctx context.Context, primary bool) error {
 	f.browser.PreviewID = f.PreviewID
 	runtime, err := newFeedbackRuntime(*f)
 	if err != nil || runtime == nil {
 		return err
+	}
+	runtime.alias = !primary
+	if f.Demo && primary {
+		if err := runtime.startDemo(ctx, f.DemoReset); err != nil {
+			return err
+		}
 	}
 	f.feedback = runtime
 	f.ResponseHooks = runtime.responseHooks(f.ResponseHooks)

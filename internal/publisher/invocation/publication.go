@@ -286,7 +286,7 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 		return err
 	}
 	if flags.Demo {
-		cfg.Demo, cfg.Feedback, cfg.ProjectService = true, true, "demo"
+		publisherservice.ConfigureDemo(&cfg, localDemo)
 		if guest != nil {
 			cfg.RelayIPv4Only = true
 			trial, err := clientcontrol.New(server, guestHTTP, credentials.AccessToken(guest.AccessToken))

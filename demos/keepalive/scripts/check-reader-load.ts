@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import { parseArgs } from "node:util";
-import { fleets } from "../src/fleets.ts";
+import { fleet } from "../src/fleet.ts";
 import { hostOrigin, runIDSchema } from "../src/peers/host.ts";
 import { parseRelease, readBytes } from "../src/release.ts";
 import { runArrivals } from "../tests/arrivals.ts";
@@ -26,7 +26,7 @@ const { values } = parseArgs({
     connections: { type: "string", default: "fresh" },
     workload: { type: "string", default: "page" },
     metrics: { type: "string" },
-    "allow-ramp-load": { type: "boolean", default: false },
+    "allow-production-load": { type: "boolean", default: false },
   },
 });
 assert(
@@ -36,16 +36,16 @@ assert(
 const site = new URL(values.site);
 const local = site.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(site.hostname);
 assert(
-  local || (values["allow-ramp-load"] && site.origin === `https://${fleets.ramp.site}`),
-  "only loopback or an explicitly approved ramp origin is allowed",
+  local || (values["allow-production-load"] && site.origin === `https://${fleet.site}`),
+  "only loopback or the explicitly approved production origin is allowed",
 );
 assert.equal(site.href, site.origin + "/", "site must be an origin");
 const target = new URL(values.target ?? site);
 assert.equal(target.href, target.origin + "/", "target must be an origin");
 assert(
   target.origin === site.origin ||
-    (!local && hostOrigin(target.origin, fleets.ramp.parent) && values.run),
-  "a direct target needs an exact ramp hostname and --run",
+    (!local && hostOrigin(target.origin, fleet.parent) && values.run),
+  "a direct target needs an exact production hostname and --run",
 );
 if (values.run) runIDSchema.parse(values.run);
 const rates = values.rates.split(",").map(Number);

@@ -53,6 +53,11 @@ settings.
 Ingress may try another eligible relay before sending the first visitor byte.
 After that byte, it never retries the connection against another relay.
 
+For public HTTP, ingress normally prefers runs with a ready relay in its own
+region, rotating among them before considering other regions. Control supplies
+the connected relay regions and the service's routing setting. Exact publisher
+hostnames still select one run; existing visitor connections keep their publisher.
+
 ### services through a connector
 
 A local `tnl` connector reaches a service without ingress:

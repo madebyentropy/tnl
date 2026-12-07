@@ -27,6 +27,7 @@ type ServiceVisitorValidity struct {
 }
 
 type ServiceRelay struct {
+	Region                       string    `json:"region,omitempty"`
 	TLSServerName                string    `json:"tls_server_name"`
 	PublisherConnectionID        string    `json:"publisher_connection_id"`
 	ConnectionSlot               int16     `json:"connection_slot"`

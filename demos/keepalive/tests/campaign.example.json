@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "site": "https://keepthisalive.com",
+  "release": "0000000000000000000000000000000000000000000000000000000000000000",
+  "serverDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "maxArrivals": 960,
+  "maxDecodedBytes": 134217728,
+  "concurrencyPerReader": 32,
+  "connections": "fresh",
+  "stages": [
+    { "rate": 1, "seconds": 60 },
+    { "rate": 5, "seconds": 60 },
+    { "rate": 10, "seconds": 60 },
+    { "rate": 0, "seconds": 900 }
+  ],
+  "readers": [
+    { "id": "i-00000000000000001", "region": "us-east-1", "weight": 1 },
+    { "id": "i-00000000000000002", "region": "us-west-1", "weight": 1 }
+  ]
+}

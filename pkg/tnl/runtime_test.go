@@ -184,6 +184,11 @@ func TestOpenTotalBudgetWaitJoinsFinalLoopbackResponse(t *testing.T) {
 		if err != nil || host != "127.0.0.1" || r.TLS != nil {
 			t.Error("SDK handler was moved out of its owned HTTP loopback listener", address, err)
 		}
+		if r.Header.Get("Tnl-Visitor-Connection-Id") == "" || r.Header.Get("Tnl-Publisher-Connection-Id") == "" ||
+			r.Header.Get("Tnl-Relay-Id") == "" || r.Header.Get("Tnl-Ingress-Id") == "" ||
+			r.Header.Get("Tnl-Publisher-Transport") != "wss" || r.Header.Get("Tnl-Local-Network-Path") != "" {
+			t.Error("SDK lost request path headers across its loopback listener", r.Header)
+		}
 		_, _ = io.WriteString(w, "first")
 		if err := http.NewResponseController(w).Flush(); err != nil {
 			t.Error(err)

@@ -1,40 +1,110 @@
 schemas:
-  EventID: { type: string, pattern: "^tev_[A-Za-z0-9]{22}$" }
+  EventID:
+    type: string
+    pattern: "^tev_[A-Za-z0-9]{22}$"
+    description: A unique event ID. Keep it unchanged when retrying delivery.
+    title: Event ID
   Client:
     type: object
     additionalProperties: false
-    required: [version, os, arch, ci]
+    required:
+      - version
+      - os
+      - arch
+      - ci
     properties:
-      version: { type: string, minLength: 1, maxLength: 64 }
-      os: { type: string, enum: [darwin, linux, windows, other] }
-      arch: { type: string, enum: [amd64, arm64, other] }
-      ci: { type: boolean }
+      version:
+        type: string
+        minLength: 1
+        maxLength: 64
+        description: The tnl client version.
+      os:
+        type: string
+        enum:
+          - darwin
+          - linux
+          - windows
+          - other
+        description: The client's operating system.
+      arch:
+        type: string
+        enum:
+          - amd64
+          - arm64
+          - other
+        description: The client's CPU architecture.
+      ci:
+        type: boolean
+        description: Whether the client is running in a continuous integration environment.
+    description: Client version, operating system, architecture, and CI status.
+    title: Client
+    examples:
+      - version: 0.2.0
+        os: linux
+        arch: arm64
+        ci: false
   Batch:
     type: object
     additionalProperties: false
-    required: [schema_version, installation_id, events]
+    required:
+      - schema_version
+      - installation_id
+      - events
     properties:
-      schema_version: { type: integer, enum: [1] }
-      installation_id: { type: string, pattern: "^inst_[A-Za-z0-9]{22}$" }
+      schema_version:
+        type: integer
+        enum:
+          - 1
+        description: The data format version. Send the supported value shown by the schema.
+      installation_id:
+        type: string
+        pattern: "^inst_[A-Za-z0-9]{22}$"
+        description: "The client's pseudonymous installation ID, independent of an account."
       events:
         type: array
         minItems: 1
         maxItems: 25
-        items: { $ref: "#/schemas/CollectedEvent" }
+        items:
+          $ref: "#/schemas/CollectedEvent"
+        description: Client events in this batch, each with its own retry-stable event ID.
+    description: Up to 25 client events, identified for safe retries.
+    title: Batch
+    examples:
+      - schema_version: 1
+        installation_id: inst_0123456789ABCDEFGHIJKL
+        events:
+          - client:
+              version: 0.2.0
+              os: linux
+              arch: arm64
+              ci: false
+            event:
+              event_id: tev_0123456789ABCDEFGHIJKL
+              event_version: 1
+              name: command.outcome
+              payload:
+                command: login
+                outcome: succeeded
   CollectedEvent:
     type: object
     additionalProperties: false
-    required: [client, event]
+    required:
+      - client
+      - event
     properties:
-      client: { $ref: "#/schemas/Client" }
-      event: { $ref: "#/schemas/Event" }
+      client:
+        $ref: "#/schemas/Client"
+      event:
+        $ref: "#/schemas/Event"
+    description: A telemetry event paired with the client that recorded it.
+    title: Collected Event
   Event:
     oneOf:
-      - { $ref: "#/schemas/CommandEvent" }
-      - { $ref: "#/schemas/ReadyEvent" }
-      - { $ref: "#/schemas/DemoEvent" }
-      - { $ref: "#/schemas/IntegrationEvent" }
-      - { $ref: "#/schemas/TransportEvent" }
+      - $ref: "#/schemas/CommandEvent"
+      - $ref: "#/schemas/ReadyEvent"
+      - $ref: "#/schemas/DemoEvent"
+      - $ref: "#/schemas/IntegrationEvent"
+      - $ref: "#/schemas/TransportEvent"
     discriminator:
       propertyName: name
       mapping:
@@ -43,167 +113,359 @@ schemas:
         demo.first_ping: "#/components/schemas/DemoEvent"
         integration.outcome: "#/components/schemas/IntegrationEvent"
         transport.report: "#/components/schemas/TransportEvent"
+    description: A recorded event and the data associated with it.
+    title: Event
   CommandEvent:
     type: object
     additionalProperties: false
-    required: [event_id, event_version, name, payload]
+    required:
+      - event_id
+      - event_version
+      - name
+      - payload
     properties:
-      event_id: { $ref: "#/schemas/EventID" }
-      event_version: { type: integer, enum: [1] }
-      name: { type: string, enum: [command.outcome] }
-      payload: { $ref: "#/schemas/CommandOutcome" }
+      event_id:
+        $ref: "#/schemas/EventID"
+      event_version:
+        type: integer
+        enum:
+          - 1
+        description: The payload format version for this event type.
+      name:
+        type: string
+        enum:
+          - command.outcome
+        description: Event type for a completed CLI command.
+      payload:
+        $ref: "#/schemas/CommandOutcome"
+    description: The outcome of a CLI command.
+    title: Command Event
   ReadyEvent:
     type: object
     additionalProperties: false
-    required: [event_id, event_version, name, payload]
+    required:
+      - event_id
+      - event_version
+      - name
+      - payload
     properties:
-      event_id: { $ref: "#/schemas/EventID" }
-      event_version: { type: integer, enum: [1] }
-      name: { type: string, enum: [tunnel.ready] }
-      payload: { $ref: "#/schemas/PublicationReady" }
+      event_id:
+        $ref: "#/schemas/EventID"
+      event_version:
+        type: integer
+        enum:
+          - 1
+        description: The payload format version for this event type.
+      name:
+        type: string
+        enum:
+          - tunnel.ready
+        description: Event type for a publication becoming ready.
+      payload:
+        $ref: "#/schemas/PublicationReady"
+    description: An observation that a service publication became ready.
+    title: Ready Event
   DemoEvent:
     type: object
     additionalProperties: false
-    required: [event_id, event_version, name, payload]
+    required:
+      - event_id
+      - event_version
+      - name
+      - payload
     properties:
-      event_id: { $ref: "#/schemas/EventID" }
-      event_version: { type: integer, enum: [1] }
-      name: { type: string, enum: [demo.first_ping] }
-      payload: { type: object, additionalProperties: false }
+      event_id:
+        $ref: "#/schemas/EventID"
+      event_version:
+        type: integer
+        enum:
+          - 1
+        description: The payload format version for this event type.
+      name:
+        type: string
+        enum:
+          - demo.first_ping
+        description: Event type for the demo's first successful ping.
+      payload:
+        type: object
+        additionalProperties: false
+        description: Data for the selected event type.
+    description: An observation that a demo received its first ping.
+    title: Demo Event
   IntegrationEvent:
     type: object
     additionalProperties: false
-    required: [event_id, event_version, name, payload]
+    required:
+      - event_id
+      - event_version
+      - name
+      - payload
     properties:
-      event_id: { $ref: "#/schemas/EventID" }
-      event_version: { type: integer, enum: [1] }
-      name: { type: string, enum: [integration.outcome] }
-      payload: { $ref: "#/schemas/IntegrationOutcome" }
+      event_id:
+        $ref: "#/schemas/EventID"
+      event_version:
+        type: integer
+        enum:
+          - 1
+        description: The payload format version for this event type.
+      name:
+        type: string
+        enum:
+          - integration.outcome
+        description: Event type for an OAuth or webhook outcome.
+      payload:
+        $ref: "#/schemas/IntegrationOutcome"
+    description: The outcome of an OAuth or webhook integration.
+    title: Integration Event
   TransportEvent:
     type: object
     additionalProperties: false
-    required: [event_id, event_version, name, payload]
+    required:
+      - event_id
+      - event_version
+      - name
+      - payload
     properties:
-      event_id: { $ref: "#/schemas/EventID" }
-      event_version: { type: integer, enum: [1] }
-      name: { type: string, enum: [transport.report] }
-      payload: { $ref: "#/schemas/TransportReport" }
+      event_id:
+        $ref: "#/schemas/EventID"
+      event_version:
+        type: integer
+        enum:
+          - 1
+        description: The payload format version for this event type.
+      name:
+        type: string
+        enum:
+          - transport.report
+        description: Event type for aggregated transport measurements.
+      payload:
+        $ref: "#/schemas/TransportReport"
+    description: Aggregated connection setup, fallback, and recovery measurements.
+    title: Transport Event
   CommandOutcome:
     type: object
     additionalProperties: false
-    required: [command, outcome]
+    required:
+      - command
+      - outcome
     properties:
       command:
         type: string
         enum:
-          [
-            init,
-            login,
-            logout,
-            publish,
-            status,
-            watch,
-            wait,
-            connect,
-            inspect,
-            alias,
-            webhook,
-            config,
-            team,
-            domain,
-            url,
-            share,
-            feedback,
-            publisher,
-            apply,
-            admin,
-            other,
-          ]
+          - init
+          - login
+          - logout
+          - publish
+          - status
+          - watch
+          - wait
+          - connect
+          - inspect
+          - alias
+          - webhook
+          - config
+          - team
+          - domain
+          - url
+          - share
+          - feedback
+          - publisher
+          - apply
+          - admin
+          - other
+        description: The top-level CLI command that ran.
       action:
         type: string
         enum:
-          [
-            list,
-            show,
-            inspect,
-            create,
-            update,
-            delete,
-            get,
-            set,
-            add,
-            remove,
-            use,
-            release,
-            revoke,
-            current,
-            members,
-            join,
-            leave,
-            accept,
-            path,
-            check,
-            generate,
-            set-role,
-            reply,
-            resolve,
-            reopen,
-            watch,
-            status,
-            drain,
-            allow,
-            block,
-            start,
-            stop,
-            install,
-            uninstall,
-            other,
-          ]
-      outcome: { $ref: "#/schemas/Outcome" }
+          - list
+          - show
+          - inspect
+          - create
+          - update
+          - delete
+          - get
+          - set
+          - add
+          - remove
+          - use
+          - release
+          - revoke
+          - current
+          - members
+          - join
+          - leave
+          - accept
+          - path
+          - check
+          - generate
+          - set-role
+          - reply
+          - resolve
+          - reopen
+          - watch
+          - status
+          - drain
+          - allow
+          - block
+          - start
+          - stop
+          - install
+          - uninstall
+          - other
+        description: The CLI subcommand or action that ran.
+      outcome:
+        $ref: "#/schemas/Outcome"
       failure_stage:
-        { type: string, enum: [setup, command, authentication, local_service, public_url] }
-      diagnostic_code: { type: string, pattern: "^TNL_[A-Z_]{1,64}$" }
+        type: string
+        enum:
+          - setup
+          - command
+          - authentication
+          - local_service
+          - public_url
+        description: The stage at which the command failed.
+      diagnostic_code:
+        type: string
+        pattern: "^TNL_[A-Z_]{1,64}$"
+        description: Stable `TNL_*` diagnostic code describing the failure.
+    description: The command, action, result, and optional failure classification.
+    title: Command Outcome
   PublicationReady:
     type: object
     additionalProperties: false
-    required: [server_kind, publish_mode]
+    required:
+      - server_kind
+      - publish_mode
     properties:
-      server_kind: { type: string, enum: [hosted, self_hosted] }
-      publish_mode: { type: string, enum: [app, demo] }
-      framework: { type: string, enum: [vite, next, other] }
+      server_kind:
+        type: string
+        enum:
+          - hosted
+          - self_hosted
+        description: Whether the publication uses hosted tnl or a self-hosted server.
+      publish_mode:
+        type: string
+        enum:
+          - app
+          - demo
+        description: Whether publication was started by an app or a demo.
+      framework:
+        type: string
+        enum:
+          - vite
+          - next
+          - other
+        description: The framework or runtime serving the local application.
+    description: The server and publication mode of a newly ready service.
+    title: Publication Ready
   IntegrationOutcome:
     type: object
     additionalProperties: false
-    required: [kind, outcome]
+    required:
+      - kind
+      - outcome
     properties:
-      kind: { type: string, enum: [oauth, webhook] }
-      outcome: { type: string, enum: [ready, redirected, reached_receiver] }
-      delivery: { type: string, enum: [fanout, selected] }
+      kind:
+        type: string
+        enum:
+          - oauth
+          - webhook
+        description: Whether the observation concerns OAuth or a webhook.
+      outcome:
+        type: string
+        enum:
+          - ready
+          - redirected
+          - reached_receiver
+        description: The integration step that completed.
+      delivery:
+        type: string
+        enum:
+          - fanout
+          - selected
+        description: Whether webhook delivery uses all publishers or the selected one.
+    description: The integration type and how far it progressed.
+    title: Integration Outcome
   TransportReport:
     type: object
     additionalProperties: false
-    required: [role, measurements]
+    required:
+      - role
+      - measurements
     properties:
-      role: { type: string, enum: [publisher, connector] }
+      role:
+        type: string
+        enum:
+          - publisher
+          - connector
+        description: Whether the measurements came from a publisher or connector.
       measurements:
         type: array
         minItems: 1
         maxItems: 144
-        items: { $ref: "#/schemas/Measurement" }
+        items:
+          $ref: "#/schemas/Measurement"
+        description: Aggregated outcomes grouped by operation, transport, and duration.
+    description: Aggregated connection measurements from a publisher or connector.
+    title: Transport Report
   Measurement:
     type: object
     additionalProperties: false
-    required: [operation, path, outcome, count]
+    required:
+      - operation
+      - path
+      - outcome
+      - count
     properties:
-      operation: { $ref: "#/schemas/Operation" }
-      path: { $ref: "#/schemas/Path" }
-      outcome: { $ref: "#/schemas/Outcome" }
+      operation:
+        $ref: "#/schemas/Operation"
+      path:
+        $ref: "#/schemas/Path"
+      outcome:
+        $ref: "#/schemas/Outcome"
       duration:
         $ref: "#/schemas/Duration"
         x-go-type-skip-optional-pointer: true
         description: Measured setup or recovery duration. Omitted for fallback counts.
-      count: { type: integer, format: int64, minimum: 1, maximum: 1000000000 }
-  Operation: { type: string, enum: [relay_connect, direct_connect, fallback, recovery] }
-  Path: { type: string, enum: [quic, wss, direct_udp] }
-  Outcome: { type: string, enum: [succeeded, failed, canceled] }
-  Duration: { type: string, enum: [lt_1s, lt_10s, lt_1m, longer] }
+      count:
+        type: integer
+        format: int64
+        minimum: 1
+        maximum: 1000000000
+        description: Number of observations represented by this measurement.
+    description: The count of connection outcomes in one operation, transport, and duration group.
+    title: Measurement
+  Operation:
+    type: string
+    enum:
+      - relay_connect
+      - direct_connect
+      - fallback
+      - recovery
+    description: The connection operation being measured.
+    title: Operation
+  Path:
+    type: string
+    enum:
+      - quic
+      - wss
+      - direct_udp
+    description: The transport used for the connection.
+    title: Path
+  Outcome:
+    type: string
+    enum:
+      - succeeded
+      - failed
+      - canceled
+    description: "Whether the operation succeeded, failed, or was canceled."
+    title: Outcome
+  Duration:
+    type: string
+    enum:
+      - lt_1s
+      - lt_10s
+      - lt_1m
+      - longer
+    description: "The elapsed-time group: under 1 second, under 10 seconds, under 1 minute, or longer."
+    title: Duration

@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/transport/httpstream"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -208,6 +209,9 @@ func AuthorizeRequest(w http.ResponseWriter, r *http.Request, policy *visitorlea
 				}
 			}
 		}
+	}
+	if result.permission.Valid() {
+		httpstream.AllowResponsePathDetails(guarded)
 	}
 	return result, guard, guarded, nil
 }

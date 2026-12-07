@@ -4,7 +4,6 @@ import { build } from "vite";
 export async function pageBundle() {
   const result = await build({
     configFile: fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
-    define: { KEEPALIVE_FLEET: JSON.stringify("prod") },
     build: { write: false },
     logLevel: "silent",
   });

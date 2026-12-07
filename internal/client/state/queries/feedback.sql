@@ -19,6 +19,9 @@ SELECT count(*) FROM feedback_clocks WHERE expires_at IS NOT NULL AND expires_at
 -- name: DiscardDemoFeedback :exec
 DELETE FROM feedback_clocks WHERE server_origin=? AND project_root=? AND preview_id=?;
 
+-- name: ResetDemoFeedbackThreads :exec
+DELETE FROM feedback_threads WHERE server_origin=? AND project_root=? AND preview_id=?;
+
 -- name: ReserveLocalFeedbackCursor :one
 UPDATE feedback_clocks SET cursor=cursor+1
 WHERE server_origin=? AND project_root=? AND preview_id=? AND cursor<9223372036854775807

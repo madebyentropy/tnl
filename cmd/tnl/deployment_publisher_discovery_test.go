@@ -23,7 +23,7 @@ func TestDeploymentPublisherDiscoveryForegroundUsesNativeTLS(t *testing.T) {
 	var result error
 	go func() {
 		defer close(done)
-		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil)
+		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
 	}()
 	defer func() { cancel(); <-done }()
 	deadline := time.NewTimer(5 * time.Second)
@@ -73,7 +73,7 @@ func TestDeploymentPublisherDiscoveryRetainsHeartbeatFailureBeforeCancellation(t
 	var result error
 	go func() {
 		defer close(done)
-		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil)
+		result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
 	}()
 	defer func() { cancel(); <-done }()
 	select {
@@ -158,13 +158,13 @@ func TestDeploymentPublisherDiscoveryShutdownJoinsAWSLookupsAndWorkers(t *testin
 					if err != nil {
 						return err
 					}
-					return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, fixture, deadline, shutdown)
+					return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, fixture, deadline, shutdown, nil)
 				}}
 				go func() { defer close(done); result = engine.Serve(ctx) }()
 			} else {
 				go func() {
 					defer close(done)
-					result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil)
+					result = serveDeploymentPublisherWithDiscovery(ctx, fixture.Job, fixture.Profile, fixture.Key, nil, nil, fixture, nil, nil, nil)
 				}()
 			}
 			defer func() { cancel(); <-done }()

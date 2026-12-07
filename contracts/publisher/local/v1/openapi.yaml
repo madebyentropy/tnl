@@ -2,7 +2,16 @@ openapi: 3.0.3
 info:
   title: tnl local publisher API
   version: 1.0.0
-  description: Private capability-authenticated HTTP API. Host placement binds a numeric loopback address. Every request rejects Origin and requires the exact endpoint authority. Capabilities and readiness proofs never enter project metadata or the journal.
+  description: |-
+    SDKs and the CLI use this private API to register local apps and track their service runs.
+
+    - **App integration:** [prepare](#tag/applications/POST/v1/prepare) → bind your listener → [register](#tag/applications/POST/v1/register) → [renew](#tag/applications/POST/v1/renew) → [unregister](#tag/applications/POST/v1/unregister).
+    - **Configured CLI service:** use the owner capability to [acquire a lease](#tag/publications/POST/v1/leases) → [renew](#tag/applications/POST/v1/renew) → [unregister](#tag/applications/POST/v1/unregister). Acquiring the lease starts publication.
+    - **CLI HTTP invocation:** [issue an invocation capability](#tag/discovery/POST/v1/capabilities) → [register the publication](#tag/publications/POST/v1/publications/register) with the matching `invocation_id` → renew → unregister.
+
+    Poll [publication status](#tag/observations/GET/v1/status) for the service's `ready` flag and current `public_url`. Only the owner capability can run [fresh readiness checks](#tag/observations/POST/v1/check).
+
+    Use the endpoint and capability token supplied by the publisher. The token is limited to an owner, app, or invocation.
 security:
   - capability: []
 paths:
@@ -34,9 +43,18 @@ components:
   responses:
     Problem:
       $ref: "./schemas/common.yaml#/responses/Problem"
+      description: |-
+        A local publisher error.
+
+        - `400`: invalid request.
+        - `401`: missing or invalid capability token.
+        - `403`: capability does not allow this operation.
+        - `409`: conflicting or stale registration.
+        - `410`: event cursor expired.
   securitySchemes:
     capability:
       $ref: "./schemas/common.yaml#/securitySchemes/capability"
+      description: Use the private capability token supplied with the local publisher endpoint. Requests must use that exact endpoint authority and omit `Origin`. Host-local endpoints bind a numeric loopback address.
   requestBodies:
     Registration:
       $ref: "./schemas/common.yaml#/requestBodies/Registration"
@@ -75,3 +93,16 @@ components:
       $ref: "./schemas/invocations.yaml#/schemas/Invocation"
     Check:
       $ref: "./schemas/observations.yaml#/schemas/Check"
+tags:
+  - name: discovery
+    x-displayName: Discovery
+    description: Check the publisher and issue limited credentials.
+  - name: applications
+    x-displayName: Applications
+    description: Prepare and register an application's local listener.
+  - name: publications
+    x-displayName: Publications
+    description: Publish a service for a CLI invocation.
+  - name: observations
+    x-displayName: Status and readiness
+    description: Read status, follow events, and check readiness.

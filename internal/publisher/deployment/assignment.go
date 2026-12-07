@@ -12,6 +12,7 @@ import (
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
+	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
@@ -27,6 +28,7 @@ import (
 // installed jobs and foreground callers compose this operation without giving it
 // a registry or transferring their process lifetime to it.
 type AssignmentPublisher struct {
+	Demo            *demo.Options
 	Telemetry       *clienttelemetry.Collector
 	Member          controlv1.DeploymentPublisherIdentity
 	Private         ed25519.PrivateKey
@@ -95,6 +97,22 @@ func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.D
 		}
 	}}
 	run.Discovery = discovery
+	if p.Demo != nil {
+		if service.Protocol != controlv1.ServiceProtocolHTTP || service.TargetTls != nil || assignment.Configuration.TargetTls != nil || assignment.Configuration.TargetDiscovery != nil {
+			return ErrAssignment
+		}
+		app := demo.New(*p.Demo)
+		run.Handler = app
+		publisherservice.ConfigureDemo(&run, app)
+		run.Prepared = func(ready controlv1.ServiceRunPreparation) error {
+			app.SetPublicURL("https://" + ready.Hostname)
+			return nil
+		}
+		if assignment.PreferredRegions != nil {
+			run.PreferredRegions = slices.Clone(*assignment.PreferredRegions)
+		}
+		return publisherservice.Publish(ctx, run)
+	}
 	if assignment.PreferredRegions != nil {
 		run.PreferredRegions = slices.Clone(*assignment.PreferredRegions)
 	}

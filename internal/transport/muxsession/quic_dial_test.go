@@ -242,7 +242,7 @@ func TestSharedQUICDualStackResolutionUsesBorrowedIPv4Socket(t *testing.T) {
 			if err != nil {
 				t.Fatal("dual-stack resolution did not reach the available IPv4 peer", err)
 			}
-			client := &quicSession{connection: connection}
+			client := newQUICSession(connection)
 			defer client.Close()
 			server, err := listener.Accept(ctx)
 			if err != nil {

@@ -26,6 +26,7 @@ type IngressServiceRun struct {
 	Port                                 int
 	ValidUntil                           time.Time
 	Anonymous                            bool
+	RegionalRouting                      bool
 	IP                                   *controlv1.VisitorPolicyIP
 	Traffic                              trafficlimits.Limits
 	Relays                               []ServiceRelay
@@ -109,6 +110,7 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			RelayID: slot.RelayID, RelayRunID: slot.RelayRunID, RelayLeaseRevision: slot.RelayLeaseRevision,
 			InternalRelayAddress: slot.InternalRelayAddress, TLSServerName: slot.TlsServerName,
 			LeaseExpiresAt: slot.LeaseExpiresAt.Time, ServingUntil: slot.ServingUntil.Time,
+			Region: slot.Region,
 		})
 	}
 	for _, run := range live {
@@ -158,6 +160,7 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 		if declaration != nil {
 			settings = declaration.HTTP
 		}
+		entry.RegionalRouting = row.Protocol == "http" && (settings == nil || settings.Routing == nil || *settings.Routing != "round-robin")
 		if settings != nil && settings.Access != nil {
 			entry.Anonymous = row.Protocol == "http" && settings.Access.VisitorMode() == "anonymous"
 			if len(settings.Access.IP) != 0 {

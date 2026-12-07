@@ -9,37 +9,40 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/client/state/clientstatedb"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
 )
 
 type InspectionRecord struct {
-	Number              int64                `json:"number"`
-	TunnelID            string               `json:"tunnel_id"`
-	PrimaryCheckoutRoot string               `json:"primary_checkout_root"`
-	Project             string               `json:"project_root"`
-	SharedProjectRoot   string               `json:"shared_project_root"`
-	Service             string               `json:"service,omitempty"`
-	Protocol            inspection.Protocol  `json:"protocol"`
-	ReceivedAt          time.Time            `json:"received_at"`
-	Method              string               `json:"method,omitempty"`
-	Path                string               `json:"path,omitempty"`
-	Status              int                  `json:"status,omitempty"`
-	DurationMS          int64                `json:"duration_ms"`
-	Origin              string               `json:"origin"`
-	Operation           inspection.Operation `json:"operation,omitempty"`
-	Result              inspection.Result    `json:"result,omitempty"`
-	RedisCommand        string               `json:"redis_command,omitempty"`
-	SQLState            string               `json:"sql_state,omitempty"`
-	Rows                int64                `json:"rows,omitempty"`
-	ResultSets          int64                `json:"result_sets,omitempty"`
-	MySQLErrorCode      int64                `json:"mysql_error_code,omitempty"`
+	NetworkPath         *observability.NetworkPath `json:"network_path,omitempty"`
+	Number              int64                      `json:"number"`
+	TunnelID            string                     `json:"tunnel_id"`
+	PrimaryCheckoutRoot string                     `json:"primary_checkout_root"`
+	Project             string                     `json:"project_root"`
+	SharedProjectRoot   string                     `json:"shared_project_root"`
+	Service             string                     `json:"service,omitempty"`
+	Protocol            inspection.Protocol        `json:"protocol"`
+	ReceivedAt          time.Time                  `json:"received_at"`
+	Method              string                     `json:"method,omitempty"`
+	Path                string                     `json:"path,omitempty"`
+	Status              int                        `json:"status,omitempty"`
+	DurationMS          int64                      `json:"duration_ms"`
+	Origin              string                     `json:"origin"`
+	Operation           inspection.Operation       `json:"operation,omitempty"`
+	Result              inspection.Result          `json:"result,omitempty"`
+	RedisCommand        string                     `json:"redis_command,omitempty"`
+	SQLState            string                     `json:"sql_state,omitempty"`
+	Rows                int64                      `json:"rows,omitempty"`
+	ResultSets          int64                      `json:"result_sets,omitempty"`
+	MySQLErrorCode      int64                      `json:"mysql_error_code,omitempty"`
 }
 
 // InspectionRecordFromSummary preserves completion outcomes, including an HTTP
 // response interrupted after successful headers were already sent.
 func InspectionRecordFromSummary(summary inspection.Summary) InspectionRecord {
 	record := InspectionRecord{
-		Protocol: summary.Protocol, ReceivedAt: summary.ReceivedAt,
+		NetworkPath: summary.NetworkPath,
+		Protocol:    summary.Protocol, ReceivedAt: summary.ReceivedAt,
 		Method: summary.Method, Path: summary.Path, Status: summary.Status,
 		DurationMS: summary.Duration.Milliseconds(), Origin: summary.Origin,
 		Operation: summary.Operation, Result: summary.Result, RedisCommand: summary.Command,
@@ -199,6 +202,7 @@ func (d *Database) saveInspection(ctx context.Context, tunnelID, primary, projec
 		Origin: record.Origin, SqlOperation: string(record.Operation), Result: string(record.Result),
 		RedisCommand: record.RedisCommand, SqlState: record.SQLState, SqlRows: record.Rows,
 		MysqlResultSets: record.ResultSets, MysqlErrorCode: record.MySQLErrorCode,
+		NetworkPath: inspectionNetworkPathJSON(record.NetworkPath),
 	}); err != nil {
 		return err
 	}
@@ -252,7 +256,7 @@ func (d *Database) ListInspections(ctx context.Context, filter InspectionFilter)
 	}
 	query := `SELECT number, primary_checkout_root, tunnel_id, project_root, shared_project_root,
 		service, service_protocol, received_at, method, path, status, duration_ms, origin,
-		sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code
+		sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code, network_path
 		FROM inspections WHERE ` + column + ` = ? AND expires_at > ? AND (? = '' OR service = ?)
 		AND (? = '' OR service_protocol = ?) AND (? = '' OR method = ?) AND (? = 0 OR status = ?)
 		AND (? = '' OR result = ?)
@@ -284,14 +288,21 @@ type inspectionScanner interface{ Scan(...any) error }
 func scanInspection(row inspectionScanner) (InspectionRecord, error) {
 	var item InspectionRecord
 	var nanos int64
+	var networkPath string
 	err := row.Scan(&item.Number, &item.PrimaryCheckoutRoot, &item.TunnelID, &item.Project,
 		&item.SharedProjectRoot, &item.Service, &item.Protocol, &nanos, &item.Method, &item.Path, &item.Status,
 		&item.DurationMS, &item.Origin,
-		&item.Operation, &item.Result, &item.RedisCommand, &item.SQLState, &item.Rows, &item.ResultSets, &item.MySQLErrorCode)
+		&item.Operation, &item.Result, &item.RedisCommand, &item.SQLState, &item.Rows, &item.ResultSets, &item.MySQLErrorCode, &networkPath)
 	if err != nil {
 		return item, fmt.Errorf("clientstate: read inspection: %w", err)
 	}
 	item.ReceivedAt = time.Unix(0, nanos).UTC()
+	if networkPath != "" {
+		var path observability.NetworkPath
+		if json.Unmarshal([]byte(networkPath), &path) == nil {
+			item.NetworkPath = &path
+		}
+	}
 	return item, nil
 }
 
@@ -299,8 +310,16 @@ func (d *Database) GetInspection(ctx context.Context, primary string, number int
 	_ = d.pruneInspections(ctx)
 	row := d.db.QueryRowContext(ctx, `SELECT number, primary_checkout_root, tunnel_id, project_root,
 		shared_project_root, service, service_protocol, received_at, method, path, status, duration_ms, origin,
-		sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code
+		sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code, network_path
 		FROM inspections WHERE primary_checkout_root = ? AND number = ? AND expires_at > ?`,
 		primary, number, d.now().UnixNano())
 	return scanInspection(row)
+}
+
+func inspectionNetworkPathJSON(path *observability.NetworkPath) string {
+	if path == nil {
+		return ""
+	}
+	wire, _ := json.Marshal(path)
+	return string(wire)
 }

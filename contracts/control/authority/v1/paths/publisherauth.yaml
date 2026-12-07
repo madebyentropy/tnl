@@ -7,14 +7,24 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RedeemPublisherEnrollmentRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RedeemPublisherEnrollmentRequest"
       responses:
         "200":
           description: Registered client key and initial grant
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherEnrollmentResult" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherEnrollmentResult"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Enroll a publisher
+      description: |-
+        Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+
+        Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
+      tags:
+        - publishers
   /v1/publisher-token:
     post:
       operationId: exchangePublisherAssertion
@@ -23,23 +33,54 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherTokenRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherTokenRequest"
       responses:
         "200":
           description: Short-lived token scoped to one current grant
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublisherTokenResponse" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublisherTokenResponse"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Get a publisher token
+      description: |-
+        Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+
+        Send JSON, not a form-encoded OAuth request:
+
+        ```sh
+        curl "$AUTHORITY_URL/v1/publisher-token" \
+          -H 'Content-Type: application/json' \
+          --data "$(jq -n \
+            --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+            --arg assertion "$CLIENT_ASSERTION" \
+            '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+              client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+              client_assertion: $assertion}')"
+        ```
+
+        Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
+      tags:
+        - publishers
   /v1/publisher-keys/rotate:
     post:
       operationId: rotatePublisherKey
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RotatePublisherKeyRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RotatePublisherKeyRequest"
       responses:
-        "204": { description: Current key retired and replacement registered }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Current key retired and replacement registered
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Rotate a publisher signing key
+      description: Replace a publisher's signing key using an authorized control session and the key material in the request.
+      tags:
+        - publishers

@@ -40,7 +40,7 @@ func TestForwarderPooledSetupRetainsOwnerNotVisitorContext(t *testing.T) {
 	sid, _ := trace.SpanIDFromHex("0123456789abcdef")
 	visitor = trace.ContextWithSpanContext(visitor, trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid}))
 	result := ingressWorker(t, stopVisitor, func() error {
-		_, _, err := forwarder.session(visitor, relayTarget{address: "relay:443", relayID: "relay"})
+		_, _, _, err := forwarder.session(visitor, relayTarget{address: "relay:443", relayID: "relay"})
 		return err
 	})
 	connecting := ingressAwait(t, connector.contexts)

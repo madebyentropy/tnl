@@ -23,6 +23,8 @@ func (target HTTPTarget) Serve(ctx context.Context, client net.Conn, hostname st
 	if client == nil || wrap == nil {
 		return ErrEndpoint
 	}
+	admit := wrap
+	wrap = func(next http.Handler) http.Handler { return httpstream.NetworkPathHeaders(admit(next)) }
 	if target.Handler != nil {
 		if target.Address != "" || target.Transport.TLS != nil || len(target.Mounts) != 0 || target.ResolveTarget != nil || target.proxy != nil {
 			return ErrEndpoint

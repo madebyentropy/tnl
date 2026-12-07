@@ -526,6 +526,21 @@ func (q *Queries) ReserveLocalFeedbackCursor(ctx context.Context, arg ReserveLoc
 	return cursor, err
 }
 
+const resetDemoFeedbackThreads = `-- name: ResetDemoFeedbackThreads :exec
+DELETE FROM feedback_threads WHERE server_origin=? AND project_root=? AND preview_id=?
+`
+
+type ResetDemoFeedbackThreadsParams struct {
+	ServerOrigin string
+	ProjectRoot  string
+	PreviewID    string
+}
+
+func (q *Queries) ResetDemoFeedbackThreads(ctx context.Context, arg ResetDemoFeedbackThreadsParams) error {
+	_, err := q.db.ExecContext(ctx, resetDemoFeedbackThreads, arg.ServerOrigin, arg.ProjectRoot, arg.PreviewID)
+	return err
+}
+
 const setDemoFeedbackRetention = `-- name: SetDemoFeedbackRetention :exec
 UPDATE feedback_clocks SET expires_at=MAX(COALESCE(expires_at,0),CAST(?1 AS INTEGER))
 WHERE server_origin=?2 AND project_root=?3 AND preview_id=?4

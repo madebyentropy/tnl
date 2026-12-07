@@ -2,14 +2,38 @@ openapi: 3.1.0
 info:
   title: tnl authority API
   version: 1.0.0
-  description: "Manage identities, teams, domains, company access, and workload sessions. API revisions and renewal sequences are decimal strings in JSON, including mutation preconditions and the connection revision in tnl_team_contexts. Values range from 0 through 9223372036854775807, subject to each operation's positive-value rules. Keep them as strings in JavaScript, or use BigInt for comparison and arithmetic. Standard identity-provider timestamps remain numeric Unix seconds."
+  description: |-
+    Sign in and manage teams, members, and domains.
+
+    1. [Start device sign-in](#tag/sign-in/POST/v1/auth/device) and open the returned `approval_url`.
+    2. [Poll with the device credential](#tag/sign-in/POST/v1/auth/device/poll). After approval, use `session.access_token`.
+    3. [List your teams](#tag/teams/GET/v1/teams) or [manage a deployment through control](https://tnl.dev/docs/control-api).
+
+    For hosted tnl, use `https://control.tnl.dev`. For self-hosted tnl with the built-in authority, use your control URL. A separately hosted authority uses its configured URL.
+
+    Publishers use [enrollment and signed assertions](#tag/publishers). CI workloads use [workload sessions](#tag/workloads). Website integration operations require the configured website credential and user assertions.
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://control.example
+    description: Example authority URL; hosted tnl uses https://control.tnl.dev.
 paths:
+  /v1/auth/device:
+    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device"
+  /v1/auth/device/poll:
+    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1poll"
+  /v1/identity:
+    $ref: "./paths/login.yaml#/paths/~1v1~1identity"
+  /v1/auth/refresh:
+    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1refresh"
+  /v1/auth/logout:
+    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1logout"
+  /v1/teams:
+    $ref: "./paths/teams.yaml#/paths/~1v1~1teams"
+  /v1/teams/{team_id}:
+    $ref: "./paths/teams.yaml#/paths/~1v1~1teams~1{team_id}"
   /v1/service/teams/{team_id}/services:
     $ref: "./paths/service.yaml#/paths/~1v1~1service~1teams~1{team_id}~1services"
   /v1/service/services/{service_id}:
@@ -82,26 +106,12 @@ paths:
     $ref: "./paths/invites.yaml#/paths/~1v1~1service~1invitations~1preview"
   /v1/service/invitations/accept:
     $ref: "./paths/invites.yaml#/paths/~1v1~1service~1invitations~1accept"
-  /v1/auth/device:
-    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device"
-  /v1/auth/device/poll:
-    $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1poll"
   /v1/auth/device/approve:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1approve"
   /v1/auth/device/callback:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1callback"
-  /v1/auth/refresh:
-    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1refresh"
   /v1/auth/device/cancel:
     $ref: "./paths/login.yaml#/paths/~1v1~1auth~1device~1cancel"
-  /v1/auth/logout:
-    $ref: "./paths/sessions.yaml#/paths/~1v1~1auth~1logout"
-  /v1/identity:
-    $ref: "./paths/login.yaml#/paths/~1v1~1identity"
-  /v1/teams:
-    $ref: "./paths/teams.yaml#/paths/~1v1~1teams"
-  /v1/teams/{team_id}:
-    $ref: "./paths/teams.yaml#/paths/~1v1~1teams~1{team_id}"
   /v1/teams/{team_id}/memberships:
     $ref: "./paths/memberships.yaml#/paths/~1v1~1teams~1{team_id}~1memberships"
   /v1/teams/{team_id}/memberships/{membership_id}:
@@ -124,17 +134,33 @@ components:
   securitySchemes:
     workloadAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/workloadAuth"
+      description: Use the workload session's visitor credential. It is separate from a person's control session.
     webServiceAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/webServiceAuth"
+      description: Use the scoped website credential. Signed user details must come from the server's configured identity issuer.
     bearerAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/bearerAuth"
+      description: "Use the access token from a control session in `Authorization: Bearer <token>`."
   parameters:
     ServiceID:
       $ref: "./schemas/common.yaml#/parameters/ServiceID"
     ServiceActorToken:
       $ref: "./schemas/common.yaml#/parameters/ServiceActorToken"
+      description: |-
+        A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+
+        Compute the nonce as unpadded base64url of:
+
+        ```text
+        SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+          + escaped_path_and_raw_query + "\n"
+          + base64url(SHA256(exact_body_bytes)))
+        ```
+
+        Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
     CompanyActorToken:
       $ref: "./schemas/common.yaml#/parameters/CompanyActorToken"
+      description: A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
     IdempotencyKey:
       $ref: "./schemas/common.yaml#/parameters/IdempotencyKey"
     TeamID:
@@ -303,3 +329,65 @@ components:
       $ref: "./schemas/common.yaml#/schemas/CertificatePlan"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: sign-in
+    x-displayName: Sign-in
+    description: Sign in through a browser and manage control sessions.
+  - name: teams
+    x-displayName: Teams
+    description: Manage teams and their feedback policy.
+  - name: memberships
+    x-displayName: Memberships
+    description: List team members and change their roles.
+  - name: invitations
+    x-displayName: Invitations
+    description: Invite people to a team.
+  - name: domains
+    x-displayName: Domains
+    description: Add, transfer, and release team domains.
+  - name: company-access
+    x-displayName: Company access
+    description: Connect a company identity provider and manage access.
+  - name: website-services
+    x-displayName: Website services
+    description: |-
+      Manage service access on behalf of a signed-in website user. Send the website credential and an `X-Tnl-Actor-Token` issuer ID token.
+
+      Bind the token to the exact request with this nonce:
+
+      ```text
+      base64url(SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+        + escaped_path_and_raw_query + "\n"
+        + base64url(SHA256(exact_body_bytes))))
+      ```
+
+      Use unpadded base64url, an uppercase method, and an empty body for GET and DELETE. The token needs a fresh `jti` and a lifetime of at most five minutes. Each assertion is accepted once.
+  - name: website-identity
+    x-displayName: Website identity
+    description: Read a website user's identity and accept team invitations.
+  - name: publishers
+    x-displayName: Publisher credentials
+    description: |-
+      [Create an enrollment in control](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) → [redeem its key](#tag/publishers/POST/v1/publisher-enrollments/redeem) → [get a publisher token](#tag/publishers/POST/v1/publisher-token).
+
+      Redemption returns `client_id`, `key_id`, and a grant. Sign the token request with the matching private key. Send the resulting access token to control's publishing operations.
+  - name: workloads
+    x-displayName: Workload sessions
+    description: Exchange workload identity proofs for service access.
+x-tagGroups:
+  - name: Sign-in and teams
+    tags:
+      - sign-in
+      - teams
+      - memberships
+      - invitations
+      - domains
+  - name: Publisher and workload credentials
+    tags:
+      - publishers
+      - workloads
+  - name: Website integration
+    tags:
+      - website-identity
+      - website-services
+      - company-access

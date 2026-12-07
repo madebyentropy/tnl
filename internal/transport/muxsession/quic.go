@@ -124,7 +124,7 @@ func connectQUIC(ctx context.Context, endpoint Endpoint, roots *tls.Config, tran
 		_ = connection.CloseWithError(1, "unexpected publisher transport protocol")
 		return nil, err
 	}
-	return &quicSession{connection: connection}, nil
+	return newQUICSession(connection), nil
 }
 
 // QUICListener accepts QUIC multiplexed sessions.
@@ -234,7 +234,9 @@ func (l *QUICListener) Accept(ctx context.Context) (Session, error) {
 		_ = connection.CloseWithError(1, "unexpected publisher transport protocol")
 		return nil, err
 	}
-	return &quicSession{connection: connection, remoteIPBound: l.sources != nil}, nil
+	session := newQUICSession(connection)
+	session.remoteIPBound = l.sources != nil
+	return session, nil
 }
 
 func (l *QUICListener) Addr() net.Addr {
@@ -288,6 +290,8 @@ func quicConfig(config *quic.Config) *quic.Config {
 }
 
 type quicSession struct {
+	rtt           rttObservation
+	rttDone       <-chan struct{}
 	connection    *quic.Conn
 	owned         *QUICTransport
 	closeOnce     sync.Once
@@ -295,6 +299,15 @@ type quicSession struct {
 	packetOnce    sync.Once
 	packets       *quicDatagramSender
 	remoteIPBound bool
+}
+
+func newQUICSession(connection *quic.Conn) *quicSession {
+	session := &quicSession{connection: connection}
+	// establish the actual estimator baseline before tunnel authentication.
+	// QUIC's initial estimate can be nonzero without a measured sample.
+	_ = session.RTT()
+	session.rttDone = session.rtt.watch(session.Done(), session.rttEstimate)
+	return session
 }
 
 // AdoptQUIC owns an established v1 QUIC connection without taking ownership of
@@ -307,7 +320,7 @@ func AdoptQUIC(connection *quic.Conn) (Session, error) {
 		_ = connection.CloseWithError(1, "unexpected peer transport protocol")
 		return nil, err
 	}
-	return &quicSession{connection: connection}, nil
+	return newQUICSession(connection), nil
 }
 
 // DatagramSession is an opted-in QUIC session's bounded packet delivery
@@ -379,6 +392,7 @@ func (s *quicSession) AcceptStream(ctx context.Context) (Stream, error) {
 func (s *quicSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeErr = normalizeQUICError(s.connection.CloseWithError(0, ""))
+		<-s.rttDone
 		// stop the connection before joining its possibly blocked datagram enqueue.
 		// seal lazy startup too, including concurrent sends after session closure.
 		s.packetOnce.Do(func() {})

@@ -46,7 +46,7 @@ ORDER BY service.id,run.run_number;
 -- name: ListIngressServiceRelays :many
 SELECT slot.service_run_id,slot.publisher_connection_id,slot.connection_slot,slot.connection_assignment_revision,
     slot.relay_service_id,lease.relay_id,lease.relay_run_id,lease.relay_lease_revision,
-    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name
+    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name,lease.region
 FROM control.service_connection_slots slot
 JOIN control.relay_services service ON service.relay_service_id=slot.relay_service_id
 JOIN control.relay_leases lease ON lease.relay_id=slot.relay_id

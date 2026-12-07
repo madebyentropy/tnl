@@ -2,112 +2,251 @@ schemas:
   VisitorTokenSource:
     x-go-type: json.RawMessage
     oneOf:
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenControlSessionSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenBrowserSessionSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenRegisteredKeySource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenShareSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenShareSessionSource" }
-      - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenGrantSource" }
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenControlSessionSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenBrowserSessionSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenRegisteredKeySource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenShareSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenShareSessionSource"
+      - $ref: "../openapi.yaml#/components/schemas/VisitorTokenGrantSource"
+    description: The credential or signed-in session used to request visitor access.
+    title: Visitor Token Source
   VisitorTokenControlSessionSource:
     type: object
     additionalProperties: false
-    required: [kind]
+    required:
+      - kind
     properties:
-      kind: { type: string, enum: [control_session], x-enum-varnames: [VisitorTokenControlSession] }
-      preview_id: { $ref: "../openapi.yaml#/components/schemas/PreviewID" }
+      kind:
+        type: string
+        enum:
+          - control_session
+        x-enum-varnames:
+          - VisitorTokenControlSession
+        description: Use the control-session bearer token.
+      preview_id:
+        $ref: "../openapi.yaml#/components/schemas/PreviewID"
+    description: Use the control-session bearer token, optionally for a preview.
+    title: Visitor Token Control Session Source
   VisitorTokenBrowserSessionSource:
     type: object
     additionalProperties: false
-    required: [kind, secret]
+    required:
+      - kind
+      - secret
     properties:
-      kind: { type: string, enum: [browser_session], x-enum-varnames: [VisitorTokenBrowserSession] }
-      secret: { type: string, minLength: 43, maxLength: 43 }
+      kind:
+        type: string
+        enum:
+          - browser_session
+        x-enum-varnames:
+          - VisitorTokenBrowserSession
+        description: Use a browser identity session.
+      secret:
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: "Private secret from the corresponding invitation, share, or browser session."
+    description: Use a browser identity session supplied in the request body.
+    title: Visitor Token Browser Session Source
   VisitorTokenDeviceSource:
     type: object
     additionalProperties: false
-    required: [kind, device_id]
+    required:
+      - kind
+      - device_id
     properties:
-      kind: { type: string, enum: [device], x-enum-varnames: [VisitorTokenDevice] }
-      device_id: { type: string, pattern: "^vdev_[A-Za-z0-9]{22}$" }
+      kind:
+        type: string
+        enum:
+          - device
+        x-enum-varnames:
+          - VisitorTokenDevice
+        description: Use an enrolled device and matching control session.
+      device_id:
+        type: string
+        pattern: "^vdev_[A-Za-z0-9]{22}$"
+        description: The enrolled visitor device ID.
+    description: Use an enrolled device with the matching control session.
+    title: Visitor Token Device Source
   VisitorTokenWorkloadSource:
     type: object
     additionalProperties: false
-    required: [kind, credential]
+    required:
+      - kind
+      - credential
     properties:
-      kind: { type: string, enum: [workload], x-enum-varnames: [VisitorTokenWorkload] }
-      credential: { type: string, minLength: 5, maxLength: 256 }
+      kind:
+        type: string
+        enum:
+          - workload
+        x-enum-varnames:
+          - VisitorTokenWorkload
+        description: Use a workload session credential.
+      credential:
+        type: string
+        minLength: 5
+        maxLength: 256
+        description: The private credential required by this operation.
+    description: Use a workload credential supplied in the request body.
+    title: Visitor Token Workload Source
   VisitorTokenRegisteredKeySource:
     type: object
     additionalProperties: false
-    required: [kind, credential]
+    required:
+      - kind
+      - credential
     properties:
-      kind: { type: string, enum: [registered_key], x-enum-varnames: [VisitorTokenRegisteredKey] }
-      credential: { type: string, minLength: 47, maxLength: 47 }
-    description: Access token from the existing signed publisher-token exchange. A connect approval and proof of its exact signing key are required for connector ownership.
+      kind:
+        type: string
+        enum:
+          - registered_key
+        x-enum-varnames:
+          - VisitorTokenRegisteredKey
+        description: Use a registered signing key's access token.
+      credential:
+        type: string
+        minLength: 47
+        maxLength: 47
+        description: The private credential required by this operation.
+    description: Use an access token from the publisher-token exchange. Connector ownership also requires connect permission and proof from the token's signing key.
+    title: Visitor Token Registered Key Source
   VisitorTokenShareSource:
     type: object
     additionalProperties: false
-    required: [kind, share_id, secret]
+    required:
+      - kind
+      - share_id
+      - secret
     properties:
-      kind: { type: string, enum: [share], x-enum-varnames: [VisitorTokenShare] }
-      share_id: { $ref: "../openapi.yaml#/components/schemas/ShareID" }
-      secret: { type: string, minLength: 43, maxLength: 43 }
+      kind:
+        type: string
+        enum:
+          - share
+        x-enum-varnames:
+          - VisitorTokenShare
+        description: Use an original share link's secret.
+      share_id:
+        $ref: "../openapi.yaml#/components/schemas/ShareID"
+      secret:
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: "Private secret from the corresponding invitation, share, or browser session."
+    description: Use the original share ID and secret.
+    title: Visitor Token Share Source
   VisitorTokenGrantSource:
     type: object
     additionalProperties: false
-    required: [kind, credential]
+    required:
+      - kind
+      - credential
     properties:
-      kind: { type: string, enum: [grant], x-enum-varnames: [VisitorTokenGrant] }
-      credential: { type: string, minLength: 5, maxLength: 128 }
+      kind:
+        type: string
+        enum:
+          - grant
+        x-enum-varnames:
+          - VisitorTokenGrant
+        description: Use an issued visitor grant credential.
+      credential:
+        type: string
+        minLength: 5
+        maxLength: 128
+        description: The private credential required by this operation.
+    description: Use an issued visitor credential supplied in the request body.
+    title: Visitor Token Grant Source
   VisitorTokenShareSessionSource:
     type: object
     additionalProperties: false
-    required: [kind, share_id, secret]
+    required:
+      - kind
+      - share_id
+      - secret
     properties:
-      kind: { type: string, enum: [share_session], x-enum-varnames: [VisitorTokenShareSession] }
-      share_id: { $ref: "../openapi.yaml#/components/schemas/ShareID" }
-      secret: { type: string, minLength: 43, maxLength: 43 }
+      kind:
+        type: string
+        enum:
+          - share_session
+        x-enum-varnames:
+          - VisitorTokenShareSession
+        description: Use a redeemed share's session cookie.
+      share_id:
+        $ref: "../openapi.yaml#/components/schemas/ShareID"
+      secret:
+        type: string
+        minLength: 43
+        maxLength: 43
+        description: "Private secret from the corresponding invitation, share, or browser session."
+    description: Use the share ID and secret from a redeemed share session.
+    title: Visitor Token Share Session Source
   VisitorTokenRequest:
     type: object
     additionalProperties: false
-    required: [resource, source]
+    required:
+      - resource
+      - source
     properties:
-      resource: { $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope" }
-      source: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenSource" }
+      resource:
+        $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope"
+      source:
+        $ref: "../openapi.yaml#/components/schemas/VisitorTokenSource"
       hostname:
         type: string
         minLength: 1
         maxLength: 253
         x-go-type-skip-optional-pointer: true
-        description: Select the canonical or a current exact-run HTTP hostname. Only browser, share, and HTTP grant sources support this selection; connector sources remain canonical.
+        description: Select the primary hostname or a current exact-run HTTP hostname. Supported by browser, share, and HTTP-grant sources. Connector sources use the primary hostname.
+    description: The service, hostname, and credential for a visitor-token request.
+    title: Visitor Token Request
   VisitorTokenResponse:
     type: object
     additionalProperties: false
-    required: [resource, hostname, port, visitor_token, visitor_policy_revision, expires_at]
+    required:
+      - resource
+      - hostname
+      - port
+      - visitor_token
+      - visitor_policy_revision
+      - expires_at
     properties:
-      resource: { $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope" }
-      hostname: { type: string, maxLength: 253 }
+      resource:
+        $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope"
+      hostname:
+        type: string
+        maxLength: 253
+        description: The exact service hostname authorized by the visitor token.
       port:
         type: integer
         minimum: 0
         maximum: 65535
         description: Exact signed resource port binding. Zero is permitted only for a service without a public reservation and is never a wildcard.
-      visitor_token: { type: string, maxLength: 2048 }
+      visitor_token:
+        type: string
+        maxLength: 2048
+        description: The signed token authorizing visits to this exact resource.
       visitor_policy_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "visitor_policy_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "visitor_policy_revision,string"
+        description: "The visitor-access policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       service_trust_revision:
-        {
-          type: string,
-          description: "Current service metadata revision, present only for service permissions.",
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "service_trust_revision,omitempty,string" },
-        }
-      expires_at: { type: string, format: date-time }
+        type: string
+        description: "Current service metadata revision, present only for service permissions. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "service_trust_revision,omitempty,string"
+        examples:
+          - "1"
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: A signed visitor permission and the revisions and expiry it covers.
+    title: Visitor Token Response

@@ -1,5 +1,8 @@
 :host {
   all: initial;
+  position: relative;
+  z-index: 2147483647;
+  isolation: isolate;
   color-scheme: inherit;
   --paper: light-dark(#ffffff, #161b22);
   --ink: light-dark(#242b32, #f0f6fc);
@@ -231,7 +234,7 @@ a {
 .sheet-viewport {
   position: fixed;
   inset: 0;
-  z-index: 2147483647;
+  z-index: 2147483646;
   display: flex;
   align-items: flex-end;
   pointer-events: none;
@@ -250,6 +253,9 @@ a {
 }
 .sheet:has(textarea:focus) {
   max-height: calc(100dvh - 12px);
+}
+.account-menu-positioner {
+  z-index: 2147483647;
 }
 .menu {
   width: 220px;

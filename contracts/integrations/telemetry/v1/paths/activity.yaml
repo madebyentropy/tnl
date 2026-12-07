@@ -1,11 +1,17 @@
 post:
   operationId: reportActivity
-  summary: Update one installation's latest activity snapshot
+  summary: Report client activity
   requestBody:
     required: true
     content:
       application/json:
-        schema: { $ref: "../schemas/activity.yaml#/schemas/Activity" }
+        schema:
+          $ref: "../schemas/activity.yaml#/schemas/Activity"
   responses:
-    "204": { description: Activity accepted }
-    "400": { description: Invalid activity snapshot }
+    "204":
+      description: Activity accepted
+    "400":
+      description: Invalid activity snapshot
+  description: Update an installation's latest activity snapshot with its client details and server kind. Use the installation ID assigned by the client.
+  tags:
+    - activity

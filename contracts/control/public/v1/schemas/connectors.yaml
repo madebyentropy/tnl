@@ -2,166 +2,241 @@ schemas:
   ConnectorPeerRelayLease:
     type: object
     additionalProperties: false
-    required: [relay_service_id, relay_id, relay_run_id, relay_lease_revision]
+    required:
+      - relay_service_id
+      - relay_id
+      - relay_run_id
+      - relay_lease_revision
     properties:
-      relay_service_id: { type: string, minLength: 1 }
-      relay_id: { type: string, minLength: 1 }
-      relay_run_id: { type: string, minLength: 1 }
+      relay_service_id:
+        type: string
+        minLength: 1
+        description: The relay service to which this process belongs.
+      relay_id:
+        type: string
+        minLength: 1
+        description: The configured identity of the relay process.
+      relay_run_id:
+        type: string
+        minLength: 1
+        description: The unique ID for this start of the relay process.
       relay_lease_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "relay_lease_revision,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "relay_lease_revision,string"
+        description: "The revision identifying the relay process's current lease. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+    description: The relay process and lease revision selected for a connector connection.
+    title: Connector Peer Relay Lease
   ConnectorPeerPairRelay:
     type: object
     additionalProperties: false
     required:
-      [publisher_connection_id, assignment_revision, relay_lease, relay_address, tls_server_name]
+      - publisher_connection_id
+      - assignment_revision
+      - relay_lease
+      - relay_address
+      - tls_server_name
     properties:
-      publisher_connection_id: { type: string, minLength: 1 }
+      publisher_connection_id:
+        type: string
+        minLength: 1
+        description: The unique ID of one publisher-to-relay connection.
       assignment_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "assignment_revision,string" },
-        }
-      relay_lease: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerRelayLease" }
-      relay_address: { type: string, minLength: 1 }
-      tls_server_name: { type: string, minLength: 1 }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "assignment_revision,string"
+        description: "The selected publisher connection assignment revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      relay_lease:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerRelayLease"
+      relay_address:
+        type: string
+        minLength: 1
+        description: The relay hostname and port used by publishers or connectors.
+      tls_server_name:
+        type: string
+        minLength: 1
+        description: The hostname to verify in the relay's TLS certificate.
+    description: A publisher connection assignment and the relay address used to reach it.
+    title: Connector Peer Pair Relay
   ConnectorPeerPairReady:
     type: object
     additionalProperties: false
     description: A short-lived, credential-free snapshot for signing an exact pair request. It never grants a relay claim.
-    required: [publisher_identity_id, relays]
+    required:
+      - publisher_identity_id
+      - relays
     properties:
-      publisher_identity_id: { type: string, minLength: 1 }
+      publisher_identity_id:
+        type: string
+        minLength: 1
+        description: The enrolled publisher identity ID.
       relays:
         type: array
         minItems: 2
         maxItems: 2
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
+        description: The relay processes or assignments included in this response.
+    title: Connector Peer Pair Ready
   ConnectorPeerPairRequest:
     type: object
     additionalProperties: false
-    description: "Sign the v1 ConnectorPeerPairProofMessage array, not this HTTP JSON object. Device sources require their control session; workload sources use the body credential and omit Authorization. Keep one idempotency key for the connector owner's lifetime. Replacement names the exact predecessor and creates a new pair; IDs and generations do not prove ownership. After an uncertain response, resend the identical signed request, including timestamp, action, and owner key."
+    description: |-
+      Sign the v1 `ConnectorPeerPairProofMessage` array defined by the tunnel protocol, rather than this HTTP object.
+
+      Device sources use a control session. Workload sources put the credential in the body and omit `Authorization`. Keep one idempotency key for the connector owner's lifetime.
+
+      Replacement names the previous pair and creates a new one; IDs and revisions alone do not prove ownership. If a response is lost, resend the identical signed request, including its timestamp, action, and owner key.
     required:
-      [
-        service_run_id,
-        run_number,
-        publisher_identity_id,
-        subject,
-        source,
-        action,
-        idempotency_key,
-        requested_at,
-        expected_relays,
-        signature,
-      ]
+      - service_run_id
+      - run_number
+      - publisher_identity_id
+      - subject
+      - source
+      - action
+      - idempotency_key
+      - requested_at
+      - expected_relays
+      - signature
     properties:
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      publisher_identity_id: { type: string, minLength: 1 }
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorSubject" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      publisher_identity_id:
+        type: string
+        minLength: 1
+        description: The enrolled publisher identity ID.
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorSubject"
       source:
         x-go-type: json.RawMessage
         oneOf:
-          - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource" }
-          - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource" }
-      action: { type: string, enum: [create, replace, renew] }
-      idempotency_key: { $ref: "../openapi.yaml#/components/schemas/IdempotencyKey" }
+          - $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource"
+          - $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource"
+        description: The device or workload credential used to request the pair.
+      action:
+        type: string
+        enum:
+          - create
+          - replace
+          - renew
+        description: "Whether to create, replace, or renew the connector pair."
+      idempotency_key:
+        $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
       requested_at:
         type: string
         format: date-time
-        description: Retain this timestamp on an uncertain reply retry. A successful fresh renewal supersedes earlier create or replace reply proofs; those proofs cannot recover the later renewal's bound.
-      previous_pair_id: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+        description: Keep this timestamp unchanged after a lost response. A fresh successful renewal replaces earlier create or replace response proofs; those old proofs cannot recover the later renewal.
+      previous_pair_id:
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The exact connector pair being replaced.
       previous_generation:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "previous_generation,omitempty,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "previous_generation,omitempty,string"
+        description: "The prior pair's network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       expected_relays:
         type: array
         minItems: 2
         maxItems: 2
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
+        description: The exact relay assignments from the selected ready service run.
       signature:
-        {
-          type: string,
-          description: Unpadded base64url Ed25519 signature over ConnectorPeerPairProofMessage.,
-        }
+        type: string
+        description: Unpadded base64url Ed25519 signature over ConnectorPeerPairProofMessage.
+    title: Connector Peer Pair Request
   ConnectorPeerPair:
     type: object
     additionalProperties: false
     required:
-      [
-        pair_id,
-        service_id,
-        service_run_id,
-        run_number,
-        publisher_identity_id,
-        subject,
-        delivery_id,
-        delivery_generation,
-        key,
-        relays,
-        observed_at,
-        expires_at,
-      ]
+      - pair_id
+      - service_id
+      - service_run_id
+      - run_number
+      - publisher_identity_id
+      - subject
+      - delivery_id
+      - delivery_generation
+      - key
+      - relays
+      - observed_at
+      - expires_at
     properties:
-      pair_id: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      pair_id:
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The ID of the connector pair being read or changed.
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      publisher_identity_id: { type: string, minLength: 1 }
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorSubject" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      publisher_identity_id:
+        type: string
+        minLength: 1
+        description: The enrolled publisher identity ID.
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorSubject"
       delivery_id:
-        {
-          type: string,
-          pattern: "^[A-Za-z0-9_-]{21}[AQgw]$",
-          description: Canonical unpadded base64url of the nonzero 16-byte delivery header identifier; not an access grant.,
-        }
+        type: string
+        pattern: "^[A-Za-z0-9_-]{21}[AQgw]$"
+        description: Canonical unpadded base64url of the nonzero 16-byte delivery header identifier; not an access grant.
       delivery_generation:
-        {
-          type: string,
-          description: "Current network binding revision; aborted revisions are never reused.",
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "delivery_generation,string" },
-        }
+        type: string
+        description: "Current network binding revision; aborted revisions are never reused. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "delivery_generation,string"
+        examples:
+          - "1"
       key:
-        {
-          type: string,
-          description: Per-binding delivery credential; never use it as the retained endpoint frame key.,
-        }
+        type: string
+        description: Per-binding delivery credential; never use it as the retained endpoint frame key.
       session_key:
         type: string
         x-go-type-skip-optional-pointer: true
         description: Stable endpoint frame key, returned only to the authorized connector and publisher, never a relay.
       trust_revision:
-        {
-          type: string,
-          x-go-type-skip-optional-pointer: true,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,omitempty,string" },
-        }
+        type: string
+        x-go-type-skip-optional-pointer: true
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,omitempty,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       operation_id:
         type: string
         x-go-type-skip-optional-pointer: true
@@ -170,14 +245,18 @@ schemas:
         type: string
         pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
         x-go-type-skip-optional-pointer: true
+        description: The challenge identifying the network binding being prepared.
       binding_state:
         $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairBindingState"
         x-go-type-skip-optional-pointer: true
-      source_ip: { type: string, maxLength: 45 }
+      source_ip:
+        type: string
+        maxLength: 45
+        description: The original visitor source IP verified by the serving process.
       publisher_proved_until:
         type: string
         format: date-time
-        description: Independent publisher path-proof freshness, at most five seconds and capped by installation, claim, pending-operation and owner bounds. Used only for activation, not a serving lease. Inspect, exact proof retries and owner renewal cannot extend it; fresh proofs use the prepared operation in service-runs.yaml.
+        description: The publisher's path proofs remain fresh until this time, for at most five seconds and within installation, relay claim, pending-operation, and owner deadlines. Used for activation only. Inspection, exact retries, and owner renewal do not extend it; submit fresh path proofs.
       observed_at:
         type: string
         format: date-time
@@ -185,65 +264,99 @@ schemas:
       publisher_prepared_until:
         type: string
         format: date-time
-        description: The publisher reported its exact packet registration and inner listener installed through this bound. This startup barrier is not visitor permission or a guarantee of continued process liveness.
+        description: The publisher confirmed its packet registration and inner listener are installed until this time. This allows startup to continue but does not grant visitor permission or prove the process is still alive.
       relays:
         type: array
         minItems: 2
         maxItems: 2
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
+        description: The relay processes or assignments included in this response.
       expires_at:
         type: string
         format: date-time
-        description: Owner authority deadline, conservatively capped for a pending snapshot by pending_until. Independent relay claims and publisher installation retain their confirmed bounds; see ConnectorPeerPairPrepared.binding_expires_at in service-runs.yaml. Only a fresh authorized owner renewal extends owner authority; inspect and exact lifecycle retries do not.
+        description: The connector owner's access deadline. Pending snapshots are also capped by `pending_until`. Relay claims and publisher installation have separate deadlines. Only a fresh authorized renewal extends owner access; inspection and exact retries do not.
+    description: A connector pair's service run, network binding, credentials, and expiry.
+    title: Connector Peer Pair
   ConnectorPeerPairRenewal:
     type: object
     additionalProperties: false
-    description: One authenticated authority decision for the pinned run, pair lease and signed visitor permission. All deadlines share pair.observed_at; install local bounds from request start so transit spends the interval. Publisher installation and relay claims retain their independently confirmed deadlines.
-    required: [pair, run_valid_until, protocol, trust_revision, endpoint, visitor_permission]
+    description: |-
+      One access decision covering the selected run, pair lease, and signed visitor permission. Deadlines use `pair.observed_at`; measure the remaining lifetime from the local request start so network delay counts against it.
+
+      Publisher installation and relay claims keep their separate deadlines.
+    required:
+      - pair
+      - run_valid_until
+      - protocol
+      - trust_revision
+      - endpoint
+      - visitor_permission
     properties:
-      pair: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair" }
-      run_valid_until: { type: string, format: date-time }
-      protocol: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
+      pair:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair"
+      run_valid_until:
+        type: string
+        format: date-time
+        description: The deadline for the selected service run's current serving permission.
+      protocol:
+        $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-        }
-      endpoint: { $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint" }
-      visitor_permission: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      endpoint:
+        $ref: "../openapi.yaml#/components/schemas/ServiceEndpoint"
+      visitor_permission:
+        $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse"
+    title: Connector Peer Pair Renewal
   ConnectorPeerPairRetireRequest:
     type: object
     additionalProperties: false
-    description: "Negative-only proof for the exact path service/pair and stored run, publisher, delivery identifier, and original owner key. Both the original enrolled-key signature and stable session-key MAC are required. The source, key snapshot, and session key are never supplied by the caller. Network rebind does not change this proof scope. Reuse the identical body after reply loss; neither a new timestamp nor a new key can confirm an earlier uncertain retirement."
+    description: |-
+      Proof to retire the exact service and pair in the path, using their saved run, publisher, delivery ID, and original owner key. Both the original key's signature and the stable session-key MAC are required.
+
+      Control uses the saved source and keys; callers do not supply replacements. Network changes do not change the proof's scope. After a lost response, retry the identical body. A new timestamp or key cannot confirm that earlier retirement.
     required:
-      [
-        service_run_id,
-        run_number,
-        publisher_identity_id,
-        delivery_id,
-        idempotency_key,
-        requested_at,
-        session_proof,
-        signature,
-      ]
+      - service_run_id
+      - run_number
+      - publisher_identity_id
+      - delivery_id
+      - idempotency_key
+      - requested_at
+      - session_proof
+      - signature
     properties:
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      publisher_identity_id: { type: string, pattern: "^pub_[A-Za-z0-9]{22}$" }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      publisher_identity_id:
+        type: string
+        pattern: "^pub_[A-Za-z0-9]{22}$"
+        description: The enrolled publisher identity ID.
       delivery_id:
         type: string
         pattern: "^[A-Za-z0-9_-]{21}[AQgw]$"
         description: Canonical unpadded base64url of the exact nonzero 16-byte stable delivery identifier.
-      idempotency_key: { $ref: "../openapi.yaml#/components/schemas/IdempotencyKey" }
-      requested_at: { type: string, format: date-time }
+      idempotency_key:
+        $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
+      requested_at:
+        type: string
+        format: date-time
+        description: The timestamp included in the signed request. Keep it unchanged on an exact retry.
       session_proof:
         type: string
         pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
@@ -252,159 +365,220 @@ schemas:
         type: string
         pattern: "^[A-Za-z0-9_-]{85}[AQgw]$"
         description: Ed25519 signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC.
+    title: Connector Peer Pair Retire Request
   ConnectorPeerPairRetirement:
     type: object
     additionalProperties: false
-    description: Exact committed negative-only retirement. The scope must match the request, disposition must be retired, and owner_revision must be 2. It proves neither publisher observation nor remote join or terminal-result consumption.
+    description: |-
+      Confirmation that this exact pair's retirement was saved. The scope must match the request, `disposition` must be `retired`, and `owner_revision` must be `2`.
+
+      This does not confirm that the publisher observed retirement or that remote cleanup finished.
     required:
-      [
-        service_id,
-        service_run_id,
-        run_number,
-        publisher_identity_id,
-        pair_id,
-        delivery_id,
-        idempotency_key,
-        disposition,
-        owner_revision,
-        retirement,
-      ]
+      - service_id
+      - service_run_id
+      - run_number
+      - publisher_identity_id
+      - pair_id
+      - delivery_id
+      - idempotency_key
+      - disposition
+      - owner_revision
+      - retirement
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[1-9][0-9]*$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      publisher_identity_id: { type: string, pattern: "^pub_[A-Za-z0-9]{22}$" }
-      pair_id: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
-      delivery_id: { type: string, pattern: "^[A-Za-z0-9_-]{21}[AQgw]$" }
-      idempotency_key: { $ref: "../openapi.yaml#/components/schemas/IdempotencyKey" }
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      publisher_identity_id:
+        type: string
+        pattern: "^pub_[A-Za-z0-9]{22}$"
+        description: The enrolled publisher identity ID.
+      pair_id:
+        type: string
+        pattern: "^cpp_[A-Za-z0-9]{22}$"
+        description: The ID of the connector pair being read or changed.
+      delivery_id:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{21}[AQgw]$"
+        description: The delivery header identifier for this connector pair.
+      idempotency_key:
+        $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
       disposition:
         $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairDisposition"
         const: retired
       owner_revision:
-        {
-          type: string,
-          pattern: "^2$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "owner_revision,string" },
-        }
+        type: string
+        pattern: "^2$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "owner_revision,string"
+        description: "The connector owner's state revision: `1` for a candidate or `2` for a retired pair. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "2"
       retirement:
         $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRetirementObservation"
+    title: Connector Peer Pair Retirement
   ConnectorPeerPairRebindPhase:
     type: string
-    enum: [inspect, prepare, activate, abort]
+    enum:
+      - inspect
+      - prepare
+      - activate
+      - abort
     x-enum-varnames:
-      [
-        ConnectorPeerPairInspect,
-        ConnectorPeerPairPrepare,
-        ConnectorPeerPairActivate,
-        ConnectorPeerPairAbort,
-      ]
+      - ConnectorPeerPairInspect
+      - ConnectorPeerPairPrepare
+      - ConnectorPeerPairActivate
+      - ConnectorPeerPairAbort
+    description: "The requested step: inspect, prepare, activate, or abort a network binding."
+    title: Connector Peer Pair Rebind Phase
   ConnectorPeerPairBindingState:
     type: string
-    enum: [active, suspended, prepared, installed, proved]
+    enum:
+      - active
+      - suspended
+      - prepared
+      - installed
+      - proved
     x-enum-varnames:
-      [
-        ConnectorPeerPairBindingActive,
-        ConnectorPeerPairBindingSuspended,
-        ConnectorPeerPairBindingPrepared,
-        ConnectorPeerPairBindingInstalled,
-        ConnectorPeerPairBindingProved,
-      ]
+      - ConnectorPeerPairBindingActive
+      - ConnectorPeerPairBindingSuspended
+      - ConnectorPeerPairBindingPrepared
+      - ConnectorPeerPairBindingInstalled
+      - ConnectorPeerPairBindingProved
+    description: The network binding's current preparation or activation state.
+    title: Connector Peer Pair Binding State
   ConnectorPeerPairRebindOperationStatus:
     type: string
-    enum: [pending, active, aborted, expired]
+    enum:
+      - pending
+      - active
+      - aborted
+      - expired
     x-enum-varnames:
-      [
-        ConnectorPeerPairOperationPending,
-        ConnectorPeerPairOperationActive,
-        ConnectorPeerPairOperationAborted,
-        ConnectorPeerPairOperationExpired,
-      ]
+      - ConnectorPeerPairOperationPending
+      - ConnectorPeerPairOperationActive
+      - ConnectorPeerPairOperationAborted
+      - ConnectorPeerPairOperationExpired
+    description: The last network-binding operation's current result.
+    title: Connector Peer Pair Rebind Operation Status
   ConnectorPeerPairPathProof:
     type: object
     additionalProperties: false
-    description: A revision-bound probe reply from the opposite endpoint, not an application permission. Runtime also checks that its physical carrier is still current.
-    required: [connection_slot, probe_nonce, reply_frame]
+    description: A probe reply from the other endpoint for this network revision. Its physical connection must still be current. The proof does not authorize application traffic.
+    required:
+      - connection_slot
+      - probe_nonce
+      - reply_frame
     properties:
-      connection_slot: { type: integer, minimum: 0, maximum: 1 }
-      probe_nonce: { type: string, pattern: "^[A-Za-z0-9_-]{21}[AQgw]$" }
+      connection_slot:
+        type: integer
+        minimum: 0
+        maximum: 1
+        description: Which of the service run's two publisher connections this entry describes.
+      probe_nonce:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{21}[AQgw]$"
+        description: The nonce used to match a probe with its reply.
       reply_frame:
         type: string
         minLength: 1
         maxLength: 342
         pattern: "^[A-Za-z0-9_-]+$"
         description: Canonical unpadded base64url of a bounded binary PeerProbeReply authenticated with SessionKey.
+    title: Connector Peer Pair Path Proof
   ConnectorPeerPairRebindRequest:
     type: object
     additionalProperties: false
-    description: One signed lifecycle operation for an existing owner and exact run. Inspect never selects a run or renews authority. Retain each phase's exact signed request after an uncertain response. Empty phase-specific strings and arrays are explicit; source credentials are not signed.
+    description: |-
+      A signed network-binding operation for the existing owner and service run. Inspection does not select a new run or renew permission.
+
+      If a response is lost, retry that phase with the identical signed request. Send empty phase-specific strings and arrays explicitly. Source credentials are excluded from the signature.
     required:
-      [
-        phase,
-        idempotency_key,
-        operation_id,
-        expected_generation,
-        requested_at,
-        service_run_id,
-        run_number,
-        publisher_identity_id,
-        trust_revision,
-        subject,
-        source,
-        expected_relays,
-        binding_challenge,
-        path_proofs,
-        signature,
-      ]
+      - phase
+      - idempotency_key
+      - operation_id
+      - expected_generation
+      - requested_at
+      - service_run_id
+      - run_number
+      - publisher_identity_id
+      - trust_revision
+      - subject
+      - source
+      - expected_relays
+      - binding_challenge
+      - path_proofs
+      - signature
     properties:
-      phase: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindPhase" }
-      idempotency_key: { $ref: "../openapi.yaml#/components/schemas/IdempotencyKey" }
+      phase:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindPhase"
+      idempotency_key:
+        $ref: "../openapi.yaml#/components/schemas/IdempotencyKey"
       operation_id:
         type: string
         maxLength: 25
         description: Empty for inspect; otherwise an ik_ opaque id retained across all phases of one operation.
       expected_generation:
-        {
-          type: string,
-          description: "Known high-water for inspect, exact high-water CAS for prepare, exact pending revision for activate or abort.",
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "expected_generation,string" },
-        }
-      requested_at: { type: string, format: date-time }
-      service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+        type: string
+        description: "Known high-water for inspect, exact high-water CAS for prepare, exact pending revision for activate or abort. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "expected_generation,string"
+        examples:
+          - "1"
+      requested_at:
+        type: string
+        format: date-time
+        description: The timestamp included in the signed request. Keep it unchanged on an exact retry.
+      service_run_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      publisher_identity_id: { type: string, pattern: "^pub_[A-Za-z0-9]{22}$" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      publisher_identity_id:
+        type: string
+        pattern: "^pub_[A-Za-z0-9]{22}$"
+        description: The enrolled publisher identity ID.
       trust_revision:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "trust_revision,string" },
-        }
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorSubject" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "The version of the service's approved protocol and target TLS trust. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorSubject"
       source:
         x-go-type: json.RawMessage
         oneOf:
-          - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource" }
-          - { $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource" }
+          - $ref: "../openapi.yaml#/components/schemas/VisitorTokenDeviceSource"
+          - $ref: "../openapi.yaml#/components/schemas/VisitorTokenWorkloadSource"
+        description: The device or workload credential authorizing this existing pair.
       expected_relays:
         type: array
         maxItems: 2
         description: Exactly two ordered relay slots for prepare; empty for every other phase.
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
       binding_challenge:
         type: string
         maxLength: 43
@@ -413,81 +587,165 @@ schemas:
         type: array
         maxItems: 2
         description: Exactly two ordered connector-initiated proofs for activate; empty otherwise.
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairPathProof" }
-      signature: { type: string, minLength: 86, maxLength: 86 }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairPathProof"
+      signature:
+        type: string
+        minLength: 86
+        maxLength: 86
+        description: The signature over the operation's defined proof message.
+    title: Connector Peer Pair Rebind Request
   ConnectorPeerPairRebindOperation:
     type: object
     additionalProperties: false
-    required: [operation_id, delivery_generation, status]
+    required:
+      - operation_id
+      - delivery_generation
+      - status
     properties:
-      operation_id: { type: string, pattern: "^ik_[A-Za-z0-9]{22}$" }
+      operation_id:
+        type: string
+        pattern: "^ik_[A-Za-z0-9]{22}$"
+        description: The ID of the network-binding operation.
       delivery_generation:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "delivery_generation,string" },
-        }
-      status: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindOperationStatus" }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "delivery_generation,string"
+        description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      status:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindOperationStatus"
+    description: The operation ID, delivery revision, and result of a network-binding change.
+    title: Connector Peer Pair Rebind Operation
   ConnectorPeerPairRebindState:
     type: object
     additionalProperties: false
-    description: At most one active and one pending binding for the same retained owner. High-water and the last operation survive abort or expiry; observations never extend authority. Snapshot observed_at values agree. Ready relays are a credential-free hint for this saved run, never a new selection.
-    required: [high_water_generation, ready_relays]
+    description: |-
+      At most one active and one pending network binding for the same owner. The highest revision and last operation are kept after abort or expiry. All snapshot observation times agree.
+
+      Reading this state does not extend access. Ready relays are connection hints for the saved run, not a new run selection.
+    required:
+      - high_water_generation
+      - ready_relays
     properties:
-      active: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair" }
-      pending: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair" }
+      active:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair"
+      pending:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair"
       high_water_generation:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "high_water_generation,string" },
-        }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "high_water_generation,string"
+        description: "The highest assigned network binding revision, even if that binding was aborted. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
       pending_until:
         type: string
         format: date-time
-        description: Fixed pending-operation deadline, at most ten seconds from preparation and capped by the existing owner authority. Inspect, exact retries and owner renewal cannot extend it. Publisher installation and path proofs in service-runs.yaml cannot outlive this deadline while pending.
+        description: "The fixed deadline for the pending operation: at most ten seconds after preparation and no later than owner expiry. Inspection, retries, and owner renewal do not extend it. Pending installation and path proofs must also end by this time."
       ready_relays:
         type: array
         maxItems: 2
-        items: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay" }
-      operation: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindOperation" }
+        items:
+          $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
+        description: Current ready relay assignments for this same saved service run.
+      operation:
+        $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindOperation"
+    title: Connector Peer Pair Rebind State
   VisitorDevice:
     type: object
     additionalProperties: false
-    required: [id, identity_id, public_key, created_at]
+    required:
+      - id
+      - identity_id
+      - public_key
+      - created_at
     properties:
-      id: { type: string, pattern: "^vdev_[A-Za-z0-9]{22}$" }
-      identity_id: { $ref: "../openapi.yaml#/components/schemas/IdentityID" }
-      public_key: { type: string, pattern: "^[0-9a-f]{64}$" }
-      created_at: { type: string, format: date-time }
-      revoked_at: { type: string, format: date-time }
+      id:
+        type: string
+        pattern: "^vdev_[A-Za-z0-9]{22}$"
+        description: The stable identifier of this record. Treat it as opaque.
+      identity_id:
+        $ref: "../openapi.yaml#/components/schemas/IdentityID"
+      public_key:
+        type: string
+        pattern: "^[0-9a-f]{64}$"
+        description: The public signing or verification key in the encoding required by this operation.
+      created_at:
+        type: string
+        format: date-time
+        description: When this record was created.
+      revoked_at:
+        type: string
+        format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
+    description: A visitor's enrolled device and public signing key.
+    title: Visitor Device
   IssueServiceClientCertificateRequest:
     type: object
     additionalProperties: false
-    required: [device_id, csr]
+    required:
+      - device_id
+      - csr
     properties:
-      device_id: { type: string, pattern: "^vdev_[A-Za-z0-9]{22}$" }
-      csr: { type: string, format: byte, maxLength: 10924 }
+      device_id:
+        type: string
+        pattern: "^vdev_[A-Za-z0-9]{22}$"
+        description: The enrolled visitor device ID.
+      csr:
+        type: string
+        format: byte
+        maxLength: 10924
+        description: A certificate signing request for the client's existing private key.
+    description: An enrolled device and its certificate signing request for this service.
+    title: Issue Service Client Certificate Request
   ServiceClientCertificate:
     type: object
     additionalProperties: false
-    required: [service_id, certificate_pem, issuer_pem, expires_at]
+    required:
+      - service_id
+      - certificate_pem
+      - issuer_pem
+      - expires_at
     properties:
-      service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
-      certificate_pem: { type: string, maxLength: 16384 }
-      issuer_pem: { type: string, maxLength: 16384 }
-      expires_at: { type: string, format: date-time }
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      certificate_pem:
+        type: string
+        maxLength: 16384
+        description: The certificate chain in PEM format.
+      issuer_pem:
+        type: string
+        maxLength: 16384
+        description: The client certificate issuer chain in PEM format.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: A client certificate and issuer chain for connecting to one service.
+    title: Service Client Certificate
   ServiceClientCertificateDecision:
     type: object
     additionalProperties: false
-    required: [allowed, admitted, valid_until]
+    required:
+      - allowed
+      - admitted
+      - valid_until
     properties:
-      allowed: { type: boolean }
+      allowed:
+        type: boolean
+        description: Whether the visitor has current service access.
       admitted:
-        {
-          type: boolean,
-          description: Ingress has reserved ordinary capacity. The publisher must wait for this before sending application bytes to the target.,
-        }
-      valid_until: { type: string, format: date-time }
+        type: boolean
+        description: Ingress has reserved ordinary capacity. The publisher must wait for this before sending application bytes to the target.
+      valid_until:
+        type: string
+        format: date-time
+        description: The deadline after which this observation or permission must no longer be used.
+    description: The visitor access decision and whether ingress has admitted connection capacity.
+    title: Service Client Certificate Decision

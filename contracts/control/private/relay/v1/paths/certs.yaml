@@ -2,7 +2,7 @@ paths:
   /internal/v1/relay-services/{relay_service_id}/certificate:
     get:
       operationId: getRelayTransportCertificate
-      summary: Retrieve the current relay transport certificate and private key
+      summary: Get the relay TLS certificate
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/RelayServiceID"
         - name: relay_id
@@ -10,11 +10,13 @@ paths:
           required: true
           schema:
             $ref: "../openapi.yaml#/components/schemas/Identifier"
+          description: The configured identity of the relay process.
         - name: relay_run_id
           in: query
           required: true
           schema:
             $ref: "../openapi.yaml#/components/schemas/Identifier"
+          description: The unique ID for this start of the relay process.
         - name: relay_lease_revision
           in: query
           required: true
@@ -22,6 +24,7 @@ paths:
             type: integer
             format: int64
             minimum: 1
+          description: The revision identifying the relay process's current lease.
       responses:
         "200":
           description: Current relay transport certificate and private key
@@ -31,9 +34,13 @@ paths:
               schema:
                 type: string
                 const: no-store
+              description: Caching rules for this response. `no-store` means it must not be saved.
           content:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/RelayTransportCertificate"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Read the current certificate and private key for this relay service. Supply the relay process run and current lease revision. Do not cache the response.
+      tags:
+        - certificates

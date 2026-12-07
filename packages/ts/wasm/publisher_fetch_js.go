@@ -205,7 +205,9 @@ func (h *publisherFetchHandler) serve(ctx context.Context, w http.ResponseWriter
 		interrupt()
 		result = errors.Join(result, closeRequest())
 	}()
-	pending, err := publisherJS(func() js.Value { return h.fetch.Invoke(request) })
+	pending, err := publisherJS(func() js.Value {
+		return h.fetch.Invoke(request)
+	})
 	if err != nil {
 		return false, err
 	}

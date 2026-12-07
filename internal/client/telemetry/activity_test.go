@@ -47,6 +47,13 @@ func TestReportingMinimalContextsSendOnlyImmediateActivity(t *testing.T) {
 						delivered <- struct{}{}
 						return &http.Response{StatusCode: 204, Body: http.NoBody}, nil
 					})}})
+				// measure the activity wake-up independently of first-use disk writes.
+				if _, err := c.state.InstallationID(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if !c.ensureNotice(t.Context()) {
+					t.Fatal("activity notice setup failed")
+				}
 				s := c.BeginScope("publisher")
 				s.Bind(test.server)
 				s.Record(api.RelayConnect, api.Quic, api.Succeeded, time.Second)

@@ -29,7 +29,7 @@ SELECT sqlc.arg(id), u.team_id, u.guest_id, u.created_by_identity_id, 'demo/' ||
 FROM control.service_runs r JOIN control.services u ON u.id = r.service_id
 WHERE r.id = sqlc.arg(service_run_id) AND r.service_id=sqlc.arg(service_id) AND r.run_number = sqlc.arg(run_number)
     AND r.closed_at IS NULL AND r.publisher_expires_at > sqlc.arg(now)
-    AND u.ephemeral AND u.enabled AND u.deleted_at IS NULL AND u.protocol='http'
+    AND u.enabled AND u.deleted_at IS NULL AND u.protocol='http'
 ON CONFLICT (demo_service_run_id) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
 RETURNING *;
 

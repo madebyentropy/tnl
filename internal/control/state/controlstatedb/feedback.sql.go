@@ -36,7 +36,7 @@ SELECT $1, u.team_id, u.guest_id, u.created_by_identity_id, 'demo/' || r.id,
 FROM control.service_runs r JOIN control.services u ON u.id = r.service_id
 WHERE r.id = $3 AND r.service_id=$4 AND r.run_number = $5
     AND r.closed_at IS NULL AND r.publisher_expires_at > $2
-    AND u.ephemeral AND u.enabled AND u.deleted_at IS NULL AND u.protocol='http'
+    AND u.enabled AND u.deleted_at IS NULL AND u.protocol='http'
 ON CONFLICT (demo_service_run_id) DO UPDATE SET idempotency_key = EXCLUDED.idempotency_key
 RETURNING id, schema_version, team_id, guest_id, created_by_identity_id, idempotency_key, created_at, demo_service_run_id, team_access_enabled
 `

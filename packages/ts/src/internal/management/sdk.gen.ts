@@ -70,9 +70,11 @@ export type Options<
   };
 
 /**
- * List authorized deployments
+ * List deployments
  *
- * List authorized deployments in bytewise ID order. Current managers see this project's deployments. Management credentials see only approved deployments containing approved services, with other targets/services omitted; filtering precedes pagination. No publisher credentials or enrollment secrets are returned.
+ * List deployments in ID order. Team managers see all deployments for this project. Scoped management credentials see only approved deployments and services, with unrelated services and targets excluded before pagination.
+ *
+ * Publisher credentials and enrollment secrets are excluded.
  */
 export const listDeployments = <ThrowOnError extends boolean = false>(
   options: Options<ListDeploymentsData, ThrowOnError>,
@@ -95,9 +97,13 @@ export const listDeployments = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Create a saved deployment
+ * Create a deployment
  *
- * Create a deployment using existing logical project declarations. Requires a current team manager or a deployment-management credential explicitly approving all current/future deployments and every submitted service. The original Idempotency-Key is scoped to the acting person or machine identity and recovers the same committed deployment; a deleted deployment is never recreated by replay. Does not grant connect or publish capabilities.
+ * Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
+ *
+ * The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+ *
+ * First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
  */
 export const createDeployment = <ThrowOnError extends boolean = false>(
   options: Options<CreateDeploymentData, ThrowOnError>,
@@ -124,7 +130,9 @@ export const createDeployment = <ThrowOnError extends boolean = false>(
 /**
  * Retire a deployment
  *
- * Retire this deployment's saved services, enrollments, and publishers. Requires a current manager or management approval for the deployment and every binding it removes, plus the latest strong ETag. A filtered read is not permission to delete unapproved services. Sibling deployments and logical declarations are preserved.
+ * Retire the deployment's services, enrollments, and publishers. Requires the latest strong `ETag` and management permission for the deployment and every service being removed. Permission to read a filtered deployment is not enough to delete its other services.
+ *
+ * Other deployments and the project's service declarations are kept.
  */
 export const deleteDeployment = <ThrowOnError extends boolean = false>(
   options: Options<DeleteDeploymentData, ThrowOnError>,
@@ -147,9 +155,11 @@ export const deleteDeployment = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Read one deployment
+ * Get a deployment
  *
- * Read a saved deployment with current manager or scoped deployment-management authority. Management credentials see only approved services/targets and cannot read unrelated deployments. The ETag still represents the whole deployment.
+ * Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+ *
+ * Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
  */
 export const getDeployment = <ThrowOnError extends boolean = false>(
   options: Options<GetDeploymentData, ThrowOnError>,
@@ -172,9 +182,24 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Update selected deployment targets
+ * Update deployment targets
  *
- * Update selected existing targets/TLS on the same records used by manager apply. Requires a current manager or management approval for this deployment and every submitted service, plus the latest strong ETag. Omitted targets and policies remain unchanged. Stale conditions fail with 412; a missing condition fails with 428.
+ * Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
+ *
+ * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+ *
+ * If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+ *
+ * ```http
+ * If-Match: "7"
+ * Content-Type: application/json
+ * ```
+ *
+ * ```json
+ * {"targets":{"web":{"address":"http://web.internal:3001"}}}
+ * ```
+ *
+ * Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
  */
 export const updateDeployment = <ThrowOnError extends boolean = false>(
   options: Options<UpdateDeploymentData, ThrowOnError>,
@@ -199,9 +224,13 @@ export const updateDeployment = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Approve scoped publisher enrollment
+ * Create a deployment publisher enrollment
  *
- * Approve bounded publisher setup for selected existing services. Requires a current team manager or management approval for this deployment and every selected service. Setup cannot outlive the management grant. The original request key is scoped to the acting person or machine and recovers the same secret only while current authority, captured bindings, deadline, and remaining capacity are valid. Does not create AWS resources or grant general management/connect/namespace authority. Redeem through the existing deployment-publisher enrollment exchange.
+ * Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
+ *
+ * The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
+ *
+ * Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
  */
 export const createDeploymentPublisherEnrollment = <ThrowOnError extends boolean = false>(
   options: Options<CreateDeploymentPublisherEnrollmentData, ThrowOnError>,
@@ -235,9 +264,11 @@ export const createDeploymentPublisherEnrollment = <ThrowOnError extends boolean
   });
 
 /**
- * List a deployment's publishers
+ * List deployment publishers
  *
- * List authorized publishers in this deployment, including revoked identities and retained observations. A management credential sees only scoped publishers whose entire captured service/protocol approval it covers; filtering precedes pagination. Legacy whole-deployment publishers require a current manager. No enrollment secrets or targets are returned.
+ * Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
+ *
+ * Enrollment secrets and targets are excluded.
  */
 export const listDeploymentPublishers = <ThrowOnError extends boolean = false>(
   options: Options<ListDeploymentPublishersData, ThrowOnError>,
@@ -265,9 +296,11 @@ export const listDeploymentPublishers = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Revoke one deployment publisher
+ * Revoke a deployment publisher
  *
- * Revoke exactly this publisher identity, its grants, leases, and current publications. Requires a current manager or management approval covering this deployment and the publisher's entire captured service/protocol scope. Legacy whole-deployment publishers require a manager. Repetition is safe; the last observation is retained. Siblings and shared enrollment capacity are unchanged. Apply and enrollment replay cannot restore the revoked identity.
+ * Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
+ *
+ * Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
  */
 export const revokeDeploymentPublisher = <ThrowOnError extends boolean = false>(
   options: Options<RevokeDeploymentPublisherData, ThrowOnError>,
@@ -299,9 +332,9 @@ export const revokeDeploymentPublisher = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * Read one deployment publisher
+ * Get a deployment publisher
  *
- * Read one publisher's captured scope and observation with exact deployment ownership. Requires a current manager or management approval covering this deployment and the publisher's entire captured service/protocol scope. Legacy whole-deployment publishers require a manager.
+ * Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
  */
 export const getDeploymentPublisher = <ThrowOnError extends boolean = false>(
   options: Options<GetDeploymentPublisherData, ThrowOnError>,

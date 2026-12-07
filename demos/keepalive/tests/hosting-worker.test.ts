@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { HOST_PARENT } from "../src/peers/host.ts";
 import { digest, WASM_PATH, WORKER_PATH } from "../src/release.ts";
 import { hostUpdate, type HostUpdate } from "../src/hosting/messages.ts";
+import { BOOTSTRAP_TURN_MS } from "../src/policy.ts";
 
 vi.mock("../src/hosting/publish.ts", () => ({ startPublisher: vi.fn() }));
 
@@ -11,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("the hosting worker drains admitted callbacks and joins its certificate refresh before stopping", async () => {
+async function verifyWorkerStop(trigger: "stop" | "resume") {
   vi.resetModules();
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "setInterval", "clearTimeout", "clearInterval"],
@@ -112,12 +113,13 @@ test("the hosting worker drains admitted callbacks and joins its certificate ref
     ]);
     await vi.advanceTimersByTimeAsync(34_000);
     await refreshing.promise;
-    stop();
-    expect(publicationSignal?.aborted).toBe(true);
     if (application === undefined) throw new Error("missing publisher application");
+    if (trigger === "resume") vi.setSystemTime(Date.now() + BOOTSTRAP_TURN_MS);
+    else stop();
     // only the real publisher admits work; this models its callback reaching
     // the application after admission but before joined drain.
     const response = await application(new Request(host.origin + "/index.html"));
+    expect(publicationSignal?.aborted).toBe(true);
     expect(response.status).toBe(200);
     expect(await response.text()).toBe("ok");
     drained.resolve();
@@ -125,7 +127,10 @@ test("the hosting worker drains admitted callbacks and joins its certificate ref
     expect(finished).toBe(false);
     expect(close).not.toHaveBeenCalled();
     refreshed.resolve();
-    expect(await stopped.promise).toMatchObject({ type: "stopped" });
+    expect(await stopped.promise).toMatchObject({
+      type: "stopped",
+      expired: trigger === "resume",
+    });
     expect(close).toHaveBeenCalledOnce();
   } finally {
     stop();
@@ -133,4 +138,9 @@ test("the hosting worker drains admitted callbacks and joins its certificate ref
     refreshed.resolve();
     await stopped.promise;
   }
-});
+}
+
+test.each(["stop", "resume"] as const)(
+  "the hosting worker drains and joins on %s without extending its turn",
+  verifyWorkerStop,
+);

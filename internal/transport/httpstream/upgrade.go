@@ -36,7 +36,16 @@ func ServeProxy(configured *httputil.ReverseProxy, w http.ResponseWriter, r *htt
 			}
 		}()
 		if configured.ModifyResponse != nil {
-			return configured.ModifyResponse(response)
+			if err := configured.ModifyResponse(response); err != nil {
+				return err
+			}
+		}
+		if response.StatusCode == http.StatusSwitchingProtocols {
+			// ReverseProxy writes 101 directly after hijacking, bypassing the
+			// response writer's normal header boundary.
+			if state, ok := r.Context().Value(pathResponseKey{}).(*pathResponseState); ok {
+				state.apply(response.Header)
+			}
 		}
 		return nil
 	}

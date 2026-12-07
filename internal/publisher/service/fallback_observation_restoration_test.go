@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -27,7 +26,7 @@ type observationRelay struct {
 func newObservationRelay(t *testing.T, cfg *RunConfig, control *lifecycleControl, transport tunnel.Transport, before func(tunnelv1.ServicePublisherConnectionRef)) *observationRelay {
 	t.Helper()
 	serverTLS, roots := privateTransportTLS(t)
-	listener, packet, err := transporttest.ListenTCPUDP()
+	listener, packet, err := muxsession.ListenTCPUDP()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ export function publisherHandler(runtime: string) {
     calls++;
     const path = new URL(request.url).pathname;
     check(request.headers.get("Tnl-Access-Token") === null, "visitor credential reached handler");
+    if (path === "/network-path") return Response.json(Object.fromEntries(request.headers));
     if (path === "/evidence") return Response.json({ canceled, requestAborted, calls });
     if (path === "/release") {
       check(release !== undefined, "response was not streaming before release");

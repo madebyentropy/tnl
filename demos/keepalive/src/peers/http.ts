@@ -34,6 +34,7 @@ import { readBytes, readJSON } from "../release.ts";
 import { INVITATION_PATH, READY_HEADER, invitationSchema } from "../enrollment.ts";
 import { hostTarget, INVITATION_ACK_MS, STARTUP_MS, UPLOAD_BYTES, UPLOAD_MS } from "../policy.ts";
 import type { ExportedCertificate } from "@madebyentropy/tnl";
+import { PATH_CHECK, validPathChallenge, observePath } from "../path.ts";
 import {
   CERTIFICATE_PATH,
   CERTIFICATE_PROOF_PATH,
@@ -48,14 +49,11 @@ import {
 import {
   NoReachableHost,
   PEER_REQUEST_MS,
-  TransportFailure,
   noReachableHost,
   request as sendRequest,
   requireStatus,
   retryOnce,
 } from "../network.ts";
-
-declare const KEEPALIVE_RAMP_UPLOAD_TRACE: boolean;
 
 const CHECK_PATH = "/__keepalive/check";
 const WAIT_PATH = "/__keepalive/wait";
@@ -333,6 +331,14 @@ export function peerServer(
       fallback: hints,
     });
   });
+  app.get(PATH_CHECK, (c) => {
+    const params = new URL(c.req.url).searchParams;
+    const challenge = params.get("challenge");
+    if (c.req.method !== "GET" || params.size !== 1 || !validPathChallenge(challenge))
+      return c.body(null, 400);
+    if (gossip === undefined || signal.aborted || Date.now() >= endsAt) return c.body(null, 503);
+    return c.json(observePath(c.req.raw.headers, releaseID, gossip.self.runID, challenge));
+  });
   app.get(TREE_PATH, (c) => {
     if (gossip === undefined || signal.aborted) return c.body(null, 503);
     const hostRunID = gossip.self.runID;
@@ -452,56 +458,20 @@ export function peerServer(
     const readTimeout = AbortSignal.timeout(UPLOAD_MS);
     const requestSignal = c.req.raw.signal;
     const deadline = AbortSignal.any([signal, requestSignal, readTimeout]);
-    let bytes = 0;
-    let outcome = "ok";
-    const tracing =
-      typeof KEEPALIVE_RAMP_UPLOAD_TRACE !== "undefined" && KEEPALIVE_RAMP_UPLOAD_TRACE;
-    const started = tracing ? performance.now() : 0;
     try {
-      await readBytes(
-        new Response(c.req.raw.body),
-        UPLOAD_BYTES,
-        deadline,
-        UPLOAD_BYTES,
-        tracing
-          ? (received) => {
-              bytes = received;
-            }
-          : undefined,
-      );
+      await readBytes(new Response(c.req.raw.body), UPLOAD_BYTES, deadline, UPLOAD_BYTES);
       const now = Date.now();
       if (promotion !== pending || pending.endsAt <= now || deadline.aborted) {
-        outcome = "invitation_no_longer_current";
         return c.body(null, 409);
       }
       pending.uploadPassed = true;
       pending.endsAt = Math.min(now + STARTUP_MS, endsAt);
       gossip?.confirmStart(pending.endsAt);
       return c.body(null, 204);
-    } catch (error) {
-      if (tracing) {
-        if (readTimeout.aborted && deadline.reason === readTimeout.reason) outcome = "read_timeout";
-        else if (requestSignal.aborted && deadline.reason === requestSignal.reason)
-          outcome = "request_canceled";
-        else if (signal.aborted) outcome = "donor_stopped";
-        else if (error instanceof TransportFailure) outcome = "transport_error";
-        else outcome = "body_read_failed";
-      }
+    } catch {
       return c.body(null, 422);
     } finally {
       pending.reading = false;
-      if (typeof KEEPALIVE_RAMP_UPLOAD_TRACE !== "undefined" && KEEPALIVE_RAMP_UPLOAD_TRACE) {
-        console.info(
-          "keepalive_donor_upload " +
-            JSON.stringify({
-              host: gossip?.self.origin,
-              runID: gossip?.self.runID,
-              outcome,
-              bytes,
-              elapsedMs: Math.round(performance.now() - started),
-            }),
-        );
-      }
     }
   });
   app.post(PEERS_PATH, async (c) => {

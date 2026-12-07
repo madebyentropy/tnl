@@ -1,24 +1,27 @@
 openapi: 3.1.0
 info:
-  title: tnl publisher API
+  title: tnl browser publisher API
   version: 1.0.0
-  license: { name: BSD-3-Clause, identifier: BSD-3-Clause }
-  description: >-
-    Same-origin browser feedback endpoints served by the local publisher on a
-    service endpoint. The publisher supplies the preview, service, service run,
-    run number, and current source state. Visitors cannot select that scope or supply
-    control credentials. Current visitor access, including a sign-in, share,
-    token, or explicitly anonymous service, grants visitor access; an optional IP
-    filter never grants access by itself. The browser tracking cookie only selects a short failed-request
-    trail. Control rechecks current feedback access from browser and share proofs
-    and the validated visitor source; a local visit_allowed observation is not authority.
-    Reading feedback also requires a verified browser sign-in. Writing additionally
-    requires eligibility under the team's feedback author policy.
-    Requests and responses use Cache-Control no-store. Errors are plain
-    text diagnostics and never include upstream response bodies or credentials.
+  license:
+    name: BSD-3-Clause
+    identifier: BSD-3-Clause
+  description: |-
+    The feedback toolbar uses these endpoints on the service's hostname.
+
+    1. [Check browser access](#tag/access/GET/__tnl/access) and [feedback permissions](#tag/access/GET/__tnl/feedback/session).
+    2. [List feedback](#tag/feedback/GET/__tnl/feedback) or [post a report](#tag/feedback/POST/__tnl/feedback).
+    3. [Reply, resolve, or reopen](#tag/feedback/POST/__tnl/feedback/{feedback_id}/events) a thread.
+
+    Complete browser sign-in on the service hostname. Same-origin requests send the HttpOnly `__Host-tnl-browser` identity cookie automatically. A share grants visitor access but does not identify a feedback author. Posting also requires the team's feedback permission.
+
+    Send same-origin requests with `Cache-Control: no-store`. Responses also use `no-store`.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
-servers: [{ url: / }]
-security: [{}, { shareCookie: [] }]
+servers:
+  - url: /
+security:
+  - {}
+  - shareCookie: []
+  - browserIdentity: []
 paths:
   /__tnl/access:
     $ref: "./paths/browser-access.yaml#/paths/~1__tnl~1access"
@@ -34,8 +37,14 @@ paths:
     $ref: "./paths/feedback.yaml#/paths/~1__tnl~1feedback~1evidence"
 components:
   securitySchemes:
+    browserIdentity:
+      type: apiKey
+      in: cookie
+      name: __Host-tnl-browser
+      description: Set by browser sign-in on this service hostname. The browser sends this HttpOnly cookie on same-origin requests. Feedback requires this identity and current preview access; a share cookie alone is not enough.
     shareCookie:
       $ref: "./schemas/common.yaml#/securitySchemes/shareCookie"
+      description: The cookie from a redeemed share. A share proves visitor access; feedback also requires browser sign-in and current feedback permission.
   parameters:
     FeedbackID:
       $ref: "./schemas/common.yaml#/parameters/FeedbackID"
@@ -44,6 +53,18 @@ components:
   responses:
     FeedbackError:
       $ref: "./schemas/common.yaml#/responses/FeedbackError"
+      description: |-
+        A plain-text diagnostic. The browser shows its own message rather than an upstream body.
+
+        - `400`: invalid input.
+        - `403`: missing or expired preview access.
+        - `404`: thread or path unavailable.
+        - `405`: unsupported method.
+        - `409`: state or idempotency conflict.
+        - `429`: rate limit reached.
+        - `503`: control unavailable.
+
+        Retry writes with the same idempotency key and body.
   schemas:
     BrowserFeedbackSession:
       $ref: "./schemas/feedback.yaml#/schemas/BrowserFeedbackSession"
@@ -57,3 +78,13 @@ components:
       $ref: "./schemas/feedback.yaml#/schemas/BrowserFailedRequest"
     BrowserFeedbackEvidence:
       $ref: "./schemas/feedback.yaml#/schemas/BrowserFeedbackEvidence"
+tags:
+  - name: access
+    x-displayName: Access
+    description: Check the current browser's visitor and feedback permissions.
+  - name: feedback
+    x-displayName: Feedback
+    description: Read feedback, create reports, and reply to threads.
+  - name: evidence
+    x-displayName: Evidence
+    description: Read recent failed requests that can accompany a report.

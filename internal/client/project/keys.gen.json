@@ -1,6 +1,7 @@
 {
   "certificate_scope": "certificateScope",
   "download_bytes": "downloadBytes",
+  "expose_path": "exposePath",
   "jwks_url": "jwksUrl",
   "machine_id": "machineId",
   "max_bytes": "maxBytes",

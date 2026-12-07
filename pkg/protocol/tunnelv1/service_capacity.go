@@ -37,8 +37,8 @@ func ReadServiceCapacityRequest(r io.Reader) (ServiceCapacityRequest, error) {
 	return request, request.Validate()
 }
 
-// SameServiceStream compares the complete forwarding identity. trace context
-// describes telemetry, not authority; decoding also creates new pointer values.
+// SameServiceStream compares the complete forwarding identity. trace context and
+// network path describe telemetry, not authority.
 func SameServiceStream(a, b ServiceForwardingHeader) bool {
 	if a.PublicService == nil || b.PublicService == nil || *a.PublicService != *b.PublicService {
 		return false
@@ -48,6 +48,7 @@ func SameServiceStream(a, b ServiceForwardingHeader) bool {
 	}
 	a.PublicService, b.PublicService = nil, nil
 	a.TraceContext, b.TraceContext = TraceContext{}, TraceContext{}
+	a.NetworkPath, b.NetworkPath = nil, nil
 	a.ExpiresAt, b.ExpiresAt = time.Time{}, time.Time{}
 	a.ServingUntil, b.ServingUntil = time.Time{}, time.Time{}
 	return a == b

@@ -20,6 +20,17 @@ import { chooseCertificate } from "../src/hosting/certificate.ts";
 import { digest, readAssetResponse } from "../src/release.ts";
 import { startupDeadline } from "../src/policy.ts";
 import { HTTPFailure, TransportFailure } from "../src/network.ts";
+import { installPeerFixture } from "./peer-fixture.ts";
+import { PATH_CHECK, observePath, parsePathObservation } from "../src/path.ts";
+export {
+  startSuspensionHost,
+  holdSuspensionBody,
+  suspensionBodyState,
+  stopSuspensionHost,
+  startSuspensionProxy,
+  suspensionSample,
+  suspensionAttempts,
+} from "./suspension-fixture.ts";
 
 function classifyFailure(cause: unknown, phase: string): unknown[] {
   if (cause instanceof AggregateError)
@@ -34,31 +45,8 @@ export async function smoke(input: unknown) {
   const fixture = fixtureSchema.parse(input);
   check(globalThis.isSecureContext, "Keepalive must run in a secure browser context");
   installPublisherFixtureHost(fixture);
-  const nativeFetch = globalThis.fetch.bind(globalThis);
-  const peerStatuses: { method: string; status: number }[] = [];
-  // only the browser-to-fixture hop is adapted. Go verifies visitor TLS and
-  // sends every peer request through real ingress, WSS relays and publishers.
-  globalThis.fetch = async (input, init) => {
-    const request = new Request(input, init);
-    if (!new URL(request.url).hostname.endsWith("." + fixture.publisher_alias_parent))
-      return nativeFetch(request);
-    const headers = new Headers(request.headers);
-    headers.set("X-Tnl-Fixture-Token", fixture.api_token);
-    headers.set("X-Tnl-Fixture-URL", request.url);
-    const body = request.method === "POST" ? await request.arrayBuffer() : undefined;
-    request.signal.throwIfAborted();
-    const response = await nativeFetch(fixture.api_url + "/peer", {
-      method: request.method,
-      headers,
-      ...(body === undefined ? {} : { body }),
-      signal: request.signal,
-      credentials: "omit",
-      redirect: "error",
-    });
-    if (peerStatuses.length === 32) peerStatuses.shift();
-    peerStatuses.push({ method: request.method, status: response.status });
-    return response;
-  };
+  const peers = installPeerFixture(fixture);
+  const peerStatuses = peers.statuses;
   const donorLife = new AbortController();
   const successorLife = new AbortController();
   const copied = Promise.withResolvers<void>();
@@ -149,6 +137,39 @@ export async function smoke(input: unknown) {
       () => {},
       () => true,
       { endsAt: donorEndsAt },
+    );
+    const challenge = crypto.randomUUID();
+    const pathResponse = await fetch(`${donorHost.origin}${PATH_CHECK}?challenge=${challenge}`, {
+      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
+      signal: donorLife.signal,
+    });
+    const path = parsePathObservation(await pathResponse.json());
+    check(
+      path?.challenge === challenge &&
+        path.runID === donorHost.runID &&
+        path.releaseID === releaseID &&
+        path.publisherTransport === "wss" &&
+        path.slot !== null,
+      "path check omitted the current real publisher path or trusted a visitor header",
+    );
+    const pageResponse = await fetch(`${donorHost.origin}/`, {
+      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
+      signal: donorLife.signal,
+    });
+    const pagePath = observePath(
+      pageResponse.headers,
+      releaseID,
+      donorHost.runID,
+      crypto.randomUUID(),
+    );
+    check(
+      (await pageResponse.text()) === "keepalive-donor" &&
+        pagePath?.runID === donorHost.runID &&
+        pagePath.releaseID === releaseID &&
+        pagePath.publisherTransport === "wss" &&
+        pagePath.slot !== null &&
+        pageResponse.headers.get("Tnl-Publisher-Version") !== null,
+      "HTML response omitted its real publisher path or changed the page bytes",
     );
     const invitation = await waitForWork(donorHost, donorLife.signal);
     check(
@@ -317,7 +338,7 @@ export async function smoke(input: unknown) {
     donorOwner.close(),
     successorOwner.close(),
   ]);
-  globalThis.fetch = nativeFetch;
+  peers.restore();
   const failures = [
     ...(result?.status === "rejected" ? [result.reason as unknown] : []),
     ...cleanup.flatMap((result) =>

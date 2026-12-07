@@ -25,7 +25,7 @@ func TestLoadUsesImplicitVersionAndFactoryContext(t *testing.T) {
   inspection: {mode: "none"},
   services: {api: {}, site: {}},
   deployments: {local: {targets: {
-     api: {domain: "routes.example.test", address: 3000, inspection: {mode: "summary"}, name: worktree.label.fullLabel, http: {cache: {enabled: true, maxBytes: 67108864, maxEntryBytes: 2097152, maxEntries: 2048}, requestBodyIdleTimeout: "45s", readiness: {path: "/status"}, limits: {total: 20, rate: {count: 5, per: "1m"}, concurrency: 750}}},
+      api: {domain: "routes.example.test", address: 3000, inspection: {mode: "summary"}, name: worktree.label.fullLabel, http: {exposePath: true, cache: {enabled: true, maxBytes: 67108864, maxEntryBytes: 2097152, maxEntries: 2048}, requestBodyIdleTimeout: "45s", readiness: {path: "/status"}, limits: {total: 20, rate: {count: 5, per: "1m"}, concurrency: 750}}},
     site: {hostname: "site.example.test", http: {open: true, paths: {"/api": "api", "/v1": {service: "api", stripPrefix: true}}}},
   }}},
 });`
@@ -44,6 +44,9 @@ func TestLoadUsesImplicitVersionAndFactoryContext(t *testing.T) {
 	}
 	if cache := value.Services["api"].HTTP.Cache; cache == nil || !cache.Enabled || cache.MaxBytes == nil || *cache.MaxBytes != 64<<20 || *cache.MaxEntryBytes != 2<<20 || *cache.MaxEntries != 2048 {
 		t.Fatal("TypeScript cache keys did not reach configuration", cache)
+	}
+	if exposed := value.Services["api"].HTTP.ExposePath; exposed == nil || !*exposed {
+		t.Fatal("TypeScript response path option did not reach configuration")
 	}
 	if value.Server == nil || *value.Server != "https://control.example.com" || value.Feedback == nil || !*value.Feedback || value.Services["api"].Domain == nil ||
 		!slices.Equal(value.PreferredRegions, []string{"aws:us-west-1", "aws:us-east-1"}) ||

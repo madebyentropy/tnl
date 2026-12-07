@@ -35,7 +35,7 @@ func TestDemoHeaderAndFont(t *testing.T) {
 		`aria-hidden="true"`,
 		`M11 5H5v2h6V5ZM5 7H3v12h2V7Zm12 12H5v2h12v-2Zm2-6h-2v6h2v-6Zm-8 0H9v2h2v-2Zm2-2h-2v2h2v-2Zm2-2h-2v2h2V9Zm2-2h-2v2h2V7Zm2-2h-2v2h2V5Zm2-2h-2v8h2V3Z`,
 		`M21 3h-8v2h8V3Z`,
-		"align-items: baseline",
+		"header {\n        display: flex;\n        align-items: center",
 		"min-height: 44px",
 		`<button id="ping" type="button" disabled aria-busy="true">connecting...</button>`,
 		"14px/1.75 ui-monospace",
@@ -59,8 +59,8 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 	html := strings.Join(strings.Fields(string(page)), " ")
 	for _, want := range []string{
 		"<dt>response</dt>",
-		"this app runs on your computer, published with",
-		"click ping to send a request through its public URL and see the response.",
+		"click ping to see how your browser reaches this app and how fast it responds.",
+		"try it on your computer with <code>tnl publish --demo</code>.",
 		"border: 1px solid #525252",
 		"border-radius: 0",
 		"background: #242424",
@@ -68,17 +68,20 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 		"outline: 2px solid var(--primary)",
 		"cursor: progress",
 		`busy(true, "pinging...")`,
+		`ingress (<span id="ingress-region" class="path-label">--</span>)`,
+		`relay (<span id="relay-region" class="path-label">--</span>)`,
+		`publisher (<span id="publisher-label">your computer</span>)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("demo page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"browser pong", "↓"} {
+	for _, unwanted := range []string{"browser pong", "↓", `id="feedback-guide"`, "open the feedback toolbar and sign in", "demo activity resets at midnight Pacific time.", "tnl -> local demo"} {
 		if strings.Contains(html, unwanted) {
 			t.Errorf("demo page still contains %q", unwanted)
 		}
 	}
-	for _, connector := range []string{"\n  | ping over HTTPS\n  v", "\n  |\n  v", "\n  | encrypted traffic\n  v"} {
+	for _, connector := range []string{"\n your browser\n  | ping over HTTPS\n  v", "\n  |\n  v", `id="ingress-relay"`, `id="relay-publisher"`} {
 		if !strings.Contains(string(page), connector) {
 			t.Errorf("demo diagram missing aligned connector %q", connector)
 		}
@@ -126,7 +129,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 	data, err := io.ReadAll(page.Body)
 	page.Body.Close()
 	if err != nil || page.StatusCode != http.StatusOK ||
-		!strings.Contains(string(data), "tnl server") || !strings.Contains(string(data), "round trip") ||
+		!strings.Contains(string(data), "ingress") || !strings.Contains(string(data), "round trip") ||
 		!strings.Contains(string(data), "generated at") ||
 		page.Header.Get("Cache-Control") != "no-store" ||
 		page.Header.Get("X-Frame-Options") != "DENY" ||
@@ -169,7 +172,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 		_, _ = io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 		if err != nil || response.StatusCode != http.StatusOK || pong.PublicURL != "https://actual.generated.tnl.dev" ||
-			pong.RequestCount != count {
+			pong.RequestCount != count || !response.Close {
 			t.Fatalf("pong %d = %+v, status %d, error %v", count, pong, response.StatusCode, err)
 		}
 		if generated, err := time.Parse(time.RFC3339Nano, pong.GeneratedAt); err != nil ||
@@ -189,7 +192,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, stateResponse.Body)
 	stateResponse.Body.Close()
-	if state.PublicURL != "https://actual.generated.tnl.dev" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest {
+	if state.PublicURL != "https://actual.generated.tnl.dev" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest || !stateResponse.Close {
 		t.Fatalf("state = %+v", state)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

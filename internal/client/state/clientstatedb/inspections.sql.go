@@ -23,14 +23,14 @@ INSERT INTO inspections (
     number, primary_checkout_root, tunnel_id, project_root, shared_project_root,
     service, service_protocol, received_at, expires_at, stored_bytes,
     method, path, status, duration_ms, origin,
-    sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code
+    sql_operation, result, redis_command, sql_state, sql_rows, mysql_result_sets, mysql_error_code, network_path
 ) VALUES (
     ?1, ?2, ?3,
     ?4, ?5, ?6, ?7,
     ?8, ?9, ?10,
     ?11, ?12, ?13, ?14, ?15,
     ?16, ?17, ?18, ?19,
-    ?20, ?21, ?22
+    ?20, ?21, ?22, ?23
 )
 `
 
@@ -57,6 +57,7 @@ type InsertInspectionParams struct {
 	SqlRows             int64
 	MysqlResultSets     int64
 	MysqlErrorCode      int64
+	NetworkPath         string
 }
 
 func (q *Queries) InsertInspection(ctx context.Context, arg InsertInspectionParams) error {
@@ -83,6 +84,7 @@ func (q *Queries) InsertInspection(ctx context.Context, arg InsertInspectionPara
 		arg.SqlRows,
 		arg.MysqlResultSets,
 		arg.MysqlErrorCode,
+		arg.NetworkPath,
 	)
 	return err
 }

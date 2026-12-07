@@ -43,25 +43,23 @@ Once a new volunteer enrolls and serves, revoke the old Worker identity with
 
 ## Load tests
 
-Use the separate `ramp` deployment for load tests. It has its own Worker
-(`wrangler.ramp.jsonc`), credential, and certificate under
-`*.ramp.hosts.keepthisalive.com`. Production deploys do not use it.
-These application boundaries do not isolate server capacity: ramp still uses
-production control, ingress, and relays. Use a separate backend for saturation or
-server-process fault tests. See [load checks](tests/readme.md#reader-and-connection-load).
+The page shows the HTML response's ingress, relay, and transport path using
+navigation response metadata. Missing observations stay unknown. This does not
+send a separate diagnostic request or change the pinned HTML bytes.
+The production deployment sets `http.exposePath: true` so anonymous readers
+receive tnl's full response-path headers. Apply that configuration and restart
+the publishers after upgrading control and publisher binaries.
 
-For a failed asset fetch, look for `keepalive_proxy_file` in the ramp Worker's
-logs. Filter by the browser's `CF-Ray` value. The entry shows how many hosts the
-Worker could try and the outcome and timing for each attempt, including when it
-recovered by using another host. Requests that succeed without an upstream
-failure don't emit an entry. This tracing is temporary and is disabled in
-production builds.
-
-On upstream `5xx` responses, the trace also records the upstream Ray ID,
-`Tnl-Error-Code`, Cloudflare error headers, and whether a ramp browser marked
-the response. It reports an error body category without logging the body.
-When a diagnostic browser build provides a visitor connection ID, the trace
-also includes it for matching the ingress and relay logs.
+Use the regular production fleet for approved load tests. Start hosts at
+`https://start.keepthisalive.com`; readers load `https://keepthisalive.com`
+or an exact active publisher URL under `prod.hosts.keepthisalive.com`.
+Loading the static start page alone does not exercise tnl forwarding.
+Use a separate backend for saturation or server-process fault tests.
+See [load checks](tests/readme.md#reader-and-connection-load).
+The separate [regional reader campaign](tests/readme.md#regional-production-reader-campaign)
+requires a reviewed aggregate workload, running infrastructure observation,
+and an explicit production opt-in. It does not authorize saturation or server
+fault injection.
 
 A canceled HTTP/2 request can leave its connection's admission running. The
 next request must use that decision, even after the setup deadline passes.
@@ -70,16 +68,14 @@ the request waiting to report it may have been canceled. A failed connection
 decision closes the connection after its response; canceling one request does
 not close its siblings.
 
-For volunteer admissions on ramp, capture `keepalive_donor_upload` from the
-inviter's browser console. It records the exact inviter run, bytes received,
-elapsed time, and outcome, without recording the invitation or upload body.
-
-To check certificate reuse on an empty ramp fleet, run from the repo root:
+To check certificate reuse on an explicitly approved empty production fleet,
+run from the repo root:
 
 ```sh
 mise exec -- task js:keepalive:restart \
-  RELEASE="$(jq -er .id demos/keepalive/dist-ramp/release.json)" \
-  PROFILE_DIR="$HOME/Library/Application Support/keepalive-tests"
+  RELEASE="$(jq -er .id demos/keepalive/dist/release.json)" \
+  PROFILE_DIR="$HOME/Library/Application Support/keepalive-tests" \
+  APPROVE_PRODUCTION_LIFECYCLE=1
 ```
 
 The test reopens the seed's Chrome profile and invites a fresh browser. Both

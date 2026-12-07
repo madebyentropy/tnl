@@ -28,7 +28,6 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/testutil"
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	quic "github.com/quic-go/quic-go"
 )
@@ -283,10 +282,15 @@ func (f *privateSeparatedFixture) startFixtureRelay(t *testing.T, id string) *pr
 	return f.runFixtureRelay(t, p)
 }
 func planFixtureRelay(t *testing.T, owner *runtimeTopology, config daemonconfig.Config, ca *testCertificateAuthority, id string) relayProcessSettings {
-	name := id + ".private.integration.test"
-	internal, forwarding := fixtureRelaySockets(t, owner)
 	// relay discovery uses the same advertised address for TCP, QUIC and STUN.
 	publisher, packet := fixtureRelaySockets(t, owner)
+	return planFixtureRelaySockets(t, owner, config, ca, id, publisher, packet)
+}
+
+func planFixtureRelaySockets(t *testing.T, owner *runtimeTopology, config daemonconfig.Config, ca *testCertificateAuthority, id string, publisher net.Listener, packet net.PacketConn) relayProcessSettings {
+	t.Helper()
+	name := id + ".private.integration.test"
+	internal, forwarding := fixtureRelaySockets(t, owner)
 	_, port, err := net.SplitHostPort(publisher.Addr().String())
 	if err != nil {
 		t.Fatal(err)
@@ -301,7 +305,7 @@ func planFixtureRelay(t *testing.T, owner *runtimeTopology, config daemonconfig.
 
 func fixtureRelaySockets(t *testing.T, owner *runtimeTopology) (net.Listener, net.PacketConn) {
 	t.Helper()
-	listener, packet, err := transporttest.ListenTCPUDP()
+	listener, packet, err := muxsession.ListenTCPUDP()
 	if err != nil {
 		t.Fatal(err)
 	}

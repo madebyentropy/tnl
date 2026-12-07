@@ -41,6 +41,9 @@ type feedbackRuntime struct {
 	demo        bool
 	handlerOnce sync.Once
 	handler     http.Handler
+	stopDemo    context.CancelFunc
+	demoDone    chan struct{}
+	alias       bool
 }
 
 func newFeedbackRuntime(config HTTP) (*feedbackRuntime, error) {
@@ -95,8 +98,12 @@ func (f *feedbackRuntime) authorize(ctx context.Context, access controlv1.Feedba
 }
 
 func (f *feedbackRuntime) close(ctx context.Context) error {
-	if f == nil || !f.demo {
+	if f == nil || !f.demo || f.alias {
 		return nil
+	}
+	if f.stopDemo != nil {
+		f.stopDemo()
+		<-f.demoDone
 	}
 	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()

@@ -417,12 +417,21 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 	}
 	defer a.releaseStream()
 	header := incoming.Header
-	connection, ok := a.registry.candidate(header, a.currentLease(), a.now())
+	lease := a.currentLease()
+	connection, ok := a.registry.candidate(header, lease, a.now())
 	if !ok {
 		a.streamRejected("stale_assignment")
 		rejected = &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
 	}
+	path := tunnelv1.ServiceNetworkPath{Version: 1}
+	if header.NetworkPath != nil {
+		path = *header.NetworkPath
+	}
+	// this exact relay lease passed the candidate check. never echo a region
+	// supplied for a different relay or inferred from its public address.
+	path.RelayRegion = lease.Region
+	header.NetworkPath = &path
 	if err := connection.paths.beginOpen(); err != nil {
 		a.streamRejected("publisher_unavailable")
 		rejected = err

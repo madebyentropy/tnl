@@ -211,7 +211,7 @@ func runServiceServeWithUserJobs(ctx context.Context, flags serviceServeCommand,
 			if err != nil {
 				return err
 			}
-			return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, deadline, shutdown)
+			return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, deadline, shutdown, nil)
 		}
 	}
 	return engine.Serve(ctx)

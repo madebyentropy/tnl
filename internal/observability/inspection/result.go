@@ -3,6 +3,8 @@ package inspection
 import (
 	"errors"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/observability"
 )
 
 const (
@@ -78,6 +80,7 @@ func (m Mode) Valid() bool { return m == "" || m == None || m == SummaryMode }
 // Summary is the only publisher observation contract. it cannot carry SQL,
 // arguments, headers, credentials, or reply bodies. callbacks must return quickly.
 type Summary struct {
+	NetworkPath    *observability.NetworkPath
 	Protocol       Protocol
 	ReceivedAt     time.Time
 	Duration       time.Duration

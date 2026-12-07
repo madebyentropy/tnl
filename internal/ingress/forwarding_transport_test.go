@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -18,7 +17,7 @@ func TestForwarderQUICAndWebSocketAuthenticateBeforePooling(t *testing.T) {
 	for _, variant := range []string{"quic", "quic_after_fallback", "blocked_udp", "denied"} {
 		t.Run(variant, func(t *testing.T) {
 			material := newForwardingTestMaterial(t)
-			tcp, packet, err := transporttest.ListenTCPUDP()
+			tcp, packet, err := muxsession.ListenTCPUDP()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +117,7 @@ func TestForwarderQUICAndWebSocketAuthenticateBeforePooling(t *testing.T) {
 				workers.Wait()
 			}()
 			target := relayTarget{address: tcp.Addr().String(), serverName: material.serverName, relayServiceID: "relay", relayID: "process", relayRunID: "run", relayLeaseRevision: 1}
-			session, reused, err := forwarder.session(ctx, target)
+			session, transport, reused, err := forwarder.session(ctx, target)
 			close(selected)
 			if variant == "denied" {
 				var rejection *tunnel.ProtocolError
@@ -142,9 +141,12 @@ func TestForwarderQUICAndWebSocketAuthenticateBeforePooling(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			same, reused, err := forwarder.session(ctx, target)
+			same, actual, reused, err := forwarder.session(ctx, target)
 			if err != nil || !reused || same != session {
 				t.Fatal("visitor did not reuse selected session", err)
+			}
+			if string(actual) != want || actual != transport {
+				t.Fatal("reused session lost actual transport", actual, transport, want)
 			}
 		})
 	}

@@ -8,6 +8,23 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 )
 
+func TestHTTPRegionalRoutingIsExplicitAndValidated(t *testing.T) {
+	for _, policy := range []string{"round-robin", "regional"} {
+		settings := &HTTPService{Routing: new(policy)}
+		if err := ValidateRemoteHTTP(settings); err != nil {
+			t.Fatal(err)
+		}
+		if projected := HTTPRequestPolicy(settings); projected == nil || projected.Routing == nil || *projected.Routing != policy {
+			t.Fatal("routing-only policy was discarded", projected)
+		}
+	}
+	for _, policy := range []string{"", "REGIONAL", "nearest", " regional"} {
+		if ValidateServiceHTTP(&HTTPService{Routing: new(policy)}) == nil {
+			t.Fatal("invalid routing policy accepted", policy)
+		}
+	}
+}
+
 func TestHTTPCachePolicyAndValidation(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		settings := &HTTPService{Cache: &applicationlimits.HTTPCache{Enabled: enabled, MaxBytes: new(int64(64 << 20)), MaxEntryBytes: new(int64(2 << 20)), MaxEntries: new(2000)}}
@@ -22,6 +39,29 @@ func TestHTTPCachePolicyAndValidation(t *testing.T) {
 		settings.Cache.MaxBytes = new(int64(0))
 		if ValidateServiceHTTP(settings) == nil {
 			t.Fatal("zero cache budget accepted")
+		}
+	}
+}
+
+func TestHTTPExposePathRequiresAnExplicitBoolean(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		settings := &HTTPService{ExposePath: new(enabled)}
+		for _, validate := range []func(*HTTPService) error{ValidateServiceHTTP, ValidateRemoteHTTP} {
+			if err := validate(settings); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if policy := HTTPRequestPolicy(settings); policy == nil || policy.ExposePath == nil || *policy.ExposePath != enabled {
+			t.Fatal("saved HTTP policy lost response path opt-in", policy)
+		}
+	}
+	if policy := HTTPRequestPolicy(&HTTPService{}); policy != nil {
+		t.Fatal("omitted option became enabled", policy)
+	}
+	for _, invalid := range []string{`"true"`, `1`, `{}`} {
+		var settings HTTPService
+		if json.Unmarshal([]byte(`{"expose_path":`+invalid+`}`), &settings) == nil {
+			t.Fatal("accepted a non-boolean path option", invalid)
 		}
 	}
 }

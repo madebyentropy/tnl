@@ -238,6 +238,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -542,6 +553,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -849,6 +871,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -1149,6 +1182,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -1431,6 +1475,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -1719,6 +1774,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",
@@ -2008,6 +2074,17 @@
                         },
                         "http": {
                           "properties": {
+                            "routing": {
+                              "type": "string",
+                              "enum": ["round-robin", "regional"],
+                              "description": "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run.",
+                              "default": "regional"
+                            },
+                            "expose_path": {
+                              "type": "boolean",
+                              "description": "Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy.",
+                              "default": false
+                            },
                             "request_body_idle_timeout": {
                               "type": "string",
                               "pattern": "^([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h)(([0-9]+(\\.[0-9]+)?|\\.[0-9]+)(ns|us|\\u00b5s|ms|s|m|h))*$",

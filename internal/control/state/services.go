@@ -35,6 +35,7 @@ type ServiceRecord struct {
 	HTTPLimits                          *ProjectHTTPApplicationLimits
 	HTTPRequestBodyIdleTimeout          *string
 	HTTPCache                           *applicationlimits.HTTPCache
+	HTTPExposePath                      *bool
 	Enabled                             bool
 	Ephemeral, RequirePostQuantum       bool
 	ExpiresAt                           *time.Time

@@ -261,11 +261,8 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			return err
 		}
 	}
-	first := int((p.nextBackend.Add(1) - 1) % uint64(len(selected.relays)))
-	relays := make([]ingressv1.ServiceRelay, len(selected.relays))
-	for index := range relays {
-		relays[index] = selected.relays[(first+index)%len(selected.relays)]
-	}
+	regional := selected.http != nil && prefersRegion(selected.http.run)
+	relays := regionalRelayOrder(selected.relays, lease.Region, regional, p.nextBackend.Add(1)-1)
 	refreshedRelays := false
 	var openingErr error
 	openingStarted := time.Now()
@@ -281,11 +278,12 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ServiceForwardingStream, ServiceID: selected.serviceID, ServiceRunID: selected.runID, RunNumber: uint64(selected.number),
 			PublicService: &tunnelv1.PublicServiceAdmission{IngressID: lease.IngressId, IngressRunID: lease.IngressRunId, IngressLeaseRevision: uint64(lease.IngressLeaseRevision), DestinationPort: destination.Port()},
 			SourceIP:      source.Addr().Unmap().String(), VisitorConnectionID: selected.visitorID, PublisherConnectionID: relay.PublisherConnectionId, ConnectionAssignmentRevision: uint64(relay.ConnectionAssignmentRevision), ExpiresAt: deadline,
-		}, ConnectionSlot: uint8(relay.ConnectionSlot), RelayServiceID: relay.RelayServiceId, RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, RelayLeaseRevision: uint64(relay.RelayLeaseRevision), ServingUntil: relay.ServingUntil}
+		}, ConnectionSlot: uint8(relay.ConnectionSlot), RelayServiceID: relay.RelayServiceId, RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, RelayLeaseRevision: uint64(relay.RelayLeaseRevision), ServingUntil: relay.ServingUntil,
+			NetworkPath: &tunnelv1.ServiceNetworkPath{Version: 1, IngressRegion: lease.Region}}
 		attemptCtx, stopAttempt := backendAttemptContext(setup, len(relays)-attempt)
 		attemptStarted := time.Now()
 		attemptUntil, _ := attemptCtx.Deadline()
-		backend, err := p.openPrivateRelay(attemptCtx, relay, header, proxy, initial, deadline, func(call context.Context) error {
+		backend, err := p.openPrivateRelay(setup, attemptCtx, relay, header, proxy, initial, deadline, func(call context.Context) error {
 			return reserveCapacity(call, relay)
 		})
 		stopAttempt()
@@ -336,7 +334,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 				if refreshErr != nil {
 					return errors.Join(ErrServiceAdmission, openingErr, refreshErr)
 				}
-				relays = append(relays, replacementRelays(selected.relays, replacement.run.ConnectedRelays)...)
+				relays = append(relays, regionalRelayOrder(replacementRelays(selected.relays, replacement.run.ConnectedRelays), lease.Region, regional, 0)...)
 				replacementUntil := replacement.hostnameUntil(selected.http.selectedHostname)
 				deadline = privateMinTime(deadline, replacementUntil)
 				selected.expiresAt = privateMinTime(selected.expiresAt, replacementUntil)
@@ -649,11 +647,11 @@ func validateServiceRelays(relays []ingressv1.ServiceRelay, now time.Time) error
 	return nil
 }
 
-func (p *Server) openPrivateRelay(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, proxy, initial []byte, deadline time.Time, reserveCapacity func(context.Context) error) (net.Conn, error) {
+func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, proxy, initial []byte, deadline time.Time, reserveCapacity func(context.Context) error) (net.Conn, error) {
 	if header.Validate() != nil {
 		return nil, ErrServiceAdmission
 	}
-	connection, err := p.config.Forwarder.OpenService(ctx, relay, header, reserveCapacity)
+	connection, err := p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)
 	if err != nil {
 		return nil, err
 	}
@@ -663,9 +661,11 @@ func (p *Server) openPrivateRelay(ctx context.Context, relay ingressv1.ServiceRe
 	}
 	setup, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	boundedAttempt, stop := context.WithDeadline(attempt, deadline)
+	defer stop()
 	// metadata is retryable, but any inspected visitor byte commits this relay.
 	// join setup cancellation before the successful stream enters live copying.
-	written, err := writeSetup(setup, connection, proxy, initial)
+	written, err := writeSetup(setup, boundedAttempt, connection, proxy, initial)
 	if err != nil {
 		return nil, &tunnel.OpeningError{Step: "write_visitor_setup", Committed: written > 0, VisitorBytes: written, Err: errors.Join(err, connection.Close())}
 	}

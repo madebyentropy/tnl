@@ -28,11 +28,20 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 	target := relayTarget{address: relay.InternalRelayAddress, serverName: relay.TlsServerName, relayServiceID: relay.RelayServiceId,
 		relayID: relay.RelayId, relayRunID: relay.RelayRunId, relayLeaseRevision: uint64(relay.RelayLeaseRevision)}
 	for attempt := 0; ; attempt++ {
-		session, reused, err := f.session(ctx, target)
+		session, transport, reused, err := f.session(ctx, target)
 		if err != nil {
 			return nil, &tunnel.OpeningError{Step: "get_relay_session", Err: err}
 		}
 		started := time.Now()
+		path := tunnelv1.ServiceNetworkPath{}
+		if header.NetworkPath != nil {
+			path = *header.NetworkPath
+		}
+		path.IngressRelayTransport = string(transport)
+		sample := session.RTT()
+		path.IngressRelayRTTMillis = float64(sample.Duration) / float64(time.Millisecond)
+		path.IngressRelayRTTObservedAt = sample.ObservedAt
+		header.NetworkPath = &path
 		unregister := func() {}
 		if reserve != nil {
 			unregister, err = session.RegisterServiceCapacity(f.context, header, reserve)

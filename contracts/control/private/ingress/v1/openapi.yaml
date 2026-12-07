@@ -5,9 +5,16 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
+  description: |-
+    Ingress processes use this internal control API to register listeners and route visitor connections.
+
+    [Enroll](https://tnl.dev/docs/api/process/v1#tag/enrollment/POST/internal/v1/processes/enroll) → bind the returned ports → [register](#tag/processes/POST/internal/v1/ingresses/register) → [renew](#tag/processes/POST/internal/v1/ingresses/{ingress_id}/renew).
+
+    Use the process credential from enrollment in `Authorization: Bearer <credential>`. Send requests to the configured internal control URL; the server URL below is a placeholder.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://ingress-control.internal
+    description: Replace with the ingress process's configured internal control URL.
 security:
   - ingressControlAuth: []
 paths:
@@ -39,6 +46,7 @@ components:
   securitySchemes:
     ingressControlAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/ingressControlAuth"
+      description: Use the ingress process credential returned by process enrollment.
   parameters:
     IngressID:
       $ref: "./schemas/common.yaml#/parameters/IngressID"
@@ -102,3 +110,16 @@ components:
       $ref: "./schemas/common.yaml#/schemas/ProblemCode"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: processes
+    x-displayName: Processes
+    description: Register ingress processes and renew or drain their leases.
+  - name: services
+    x-displayName: Service routing
+    description: Read service addresses and routing information.
+  - name: visitors
+    x-displayName: Visitors
+    description: Track visitor connections admitted through ingress.
+  - name: observations
+    x-displayName: Observations
+    description: Report connection results and service recovery.

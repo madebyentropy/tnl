@@ -434,6 +434,7 @@ func (s Stream) Forward(ctx context.Context, visitor net.Conn) (result error) {
 					DenyHTTP(w, r, HTTPDecisionStatus(err))
 					return
 				}
+				httpstream.AllowResponsePathDetails(r)
 				if strings.HasPrefix(r.URL.Path, "/__tnl/") {
 					if httpProof == nil || s.ConnectorHTTP == nil {
 						DenyHTTP(w, r, http.StatusForbidden)

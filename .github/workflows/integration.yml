@@ -144,6 +144,8 @@ jobs:
             shard: 1/1
           - suite: keepalive
             shard: 1/1
+          - suite: transport-rtt
+            shard: 1/1
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,7 +203,23 @@ jobs:
     steps:
       - name: Install completion shells
         if: matrix.suite == 'cli:contract'
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends bash-completion zsh fish
+        timeout-minutes: 3
+        run: |
+          sudo sed --in-place --regexp-extended \
+            -e 's|mirror[+]file:/etc/apt/apt-mirrors[.]txt|https://archive.ubuntu.com/ubuntu/|g' \
+            -e 's|https?://(azure\.)?archive\.ubuntu\.com/ubuntu/?|https://archive.ubuntu.com/ubuntu/|g' \
+            -e 's|http://security\.ubuntu\.com/ubuntu/?|https://security.ubuntu.com/ubuntu/|g' \
+            /etc/apt/sources.list.d/ubuntu.sources
+          # completion shells only need ubuntu's repositories, not third-party sources.
+          apt_options=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+            -o Acquire::Retries=2
+            -o Acquire::http::Timeout=15
+            -o Acquire::https::Timeout=15
+          )
+          sudo apt-get "${apt_options[@]}" -o APT::Update::Error-Mode=any update
+          sudo apt-get "${apt_options[@]}" install --yes --no-install-recommends bash-completion zsh fish
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

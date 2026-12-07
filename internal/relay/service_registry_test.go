@@ -290,6 +290,7 @@ func TestPrivateRelayPreservesOriginalProxyAndRejectsStaleAssignment(t *testing.
 	publisher, relayPublisher := privateRelayPair(t, tunnelv1.Message{Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version, Role: tunnelv1.Publisher, Credential: "assigned-publisher", ServiceConnection: &ref})
 	paths := newStreamLifetime(relayPublisher)
 	lease := relayv1.RelayLease{RelayServiceId: ref.RelayServiceID, RelayId: "relay-process", RelayRunId: privateRelayID(opaqueid.RelayRunPrefix), RelayLeaseRevision: 4, ServingUntil: time.Now().Add(time.Minute), ConnectionCapacity: 4}
+	lease.Region = "aws:us-west-1"
 	registry := NewServiceRegistry()
 	metrics := observability.New("relay")
 	registry.Instrument(metrics)
@@ -312,6 +313,7 @@ func TestPrivateRelayPreservesOriginalProxyAndRejectsStaleAssignment(t *testing.
 		PublicService: &tunnelv1.PublicServiceAdmission{IngressID: "ingress-a", IngressRunID: privateRelayID(opaqueid.IngressRunPrefix), IngressLeaseRevision: 7, DestinationPort: 25443},
 		SourceIP:      "192.0.2.4", VisitorConnectionID: privateRelayID(opaqueid.VisitorConnectionPrefix), ExpiresAt: time.Now().Add(time.Minute)},
 		ConnectionSlot: 0, RelayServiceID: lease.RelayServiceId, RelayID: lease.RelayId, RelayRunID: lease.RelayRunId, RelayLeaseRevision: 4, ServingUntil: lease.ServingUntil}
+	header.NetworkPath = &tunnelv1.ServiceNetworkPath{Version: 1, IngressRegion: "aws:us-east-1", RelayRegion: "wrong"}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	forwarded := relayWorker(t, cancel, func() error {
@@ -328,6 +330,10 @@ func TestPrivateRelayPreservesOriginalProxyAndRejectsStaleAssignment(t *testing.
 		}
 		if *incoming.Header.PublicService != *header.PublicService || incoming.Header.VisitorConnectionID != header.VisitorConnectionID {
 			return errors.New("relay rewrote authorized private identity")
+		}
+		if incoming.Header.NetworkPath == nil || incoming.Header.NetworkPath.IngressRegion != "aws:us-east-1" ||
+			incoming.Header.NetworkPath.RelayRegion != "aws:us-west-1" {
+			return errors.New("relay did not report its actual serving region")
 		}
 		if err := incoming.Accept(); err != nil {
 			return err

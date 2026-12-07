@@ -2,88 +2,174 @@ schemas:
   VisitorResourceScope:
     type: object
     additionalProperties: false
-    required: [kind, id]
+    required:
+      - kind
+      - id
     properties:
-      kind: { type: string, enum: [service] }
-      id: { type: string, maxLength: 64 }
-    description: An exact service authorization scope.
+      kind:
+        type: string
+        enum:
+          - service
+        description: The resource being authorized; currently `service`.
+      id:
+        type: string
+        maxLength: 64
+        description: The stable identifier of this record. Treat it as opaque.
+    description: The exact saved service covered by a visitor permission.
+    title: Visitor Resource Scope
   CreateVisitorCredentialRequest:
     type: object
     additionalProperties: false
-    required: [kind, expires_at]
+    required:
+      - kind
+      - expires_at
     properties:
-      kind: { type: string, enum: [token] }
-      expires_at: { type: string, format: date-time }
+      kind:
+        type: string
+        enum:
+          - token
+        description: The kind of visitor credential to issue; currently `token`.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The requested kind and expiry of an HTTP visitor credential.
+    title: Create Visitor Credential Request
   VisitorCredential:
     type: object
     additionalProperties: false
-    required: [grant_id, kind, permission, refresh_credential, expires_at]
+    required:
+      - grant_id
+      - kind
+      - permission
+      - refresh_credential
+      - expires_at
     properties:
-      grant_id: { type: string, pattern: "^shg_[A-Za-z0-9]{22}$" }
-      kind: { type: string, enum: [token] }
-      permission: { $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse" }
-      refresh_credential: { type: string, maxLength: 128 }
-      expires_at: { type: string, format: date-time }
+      grant_id:
+        type: string
+        pattern: "^shg_[A-Za-z0-9]{22}$"
+        description: The ID of the permission grant used by this credential.
+      kind:
+        type: string
+        enum:
+          - token
+        description: The issued visitor credential type; currently `token`.
+      permission:
+        $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse"
+      refresh_credential:
+        type: string
+        maxLength: 128
+        description: Private credential used only to request another visitor token.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: An HTTP visitor permission and its private refresh credential.
+    title: Visitor Credential
   ServiceHTTPGrantSummary:
     type: object
     additionalProperties: false
-    required: [subject, id, kind, expires_at]
+    required:
+      - subject
+      - id
+      - kind
+      - expires_at
     properties:
-      subject: { $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope" }
-      id: { type: string, pattern: "^shg_[A-Za-z0-9]{22}$" }
-      kind: { type: string, enum: [token] }
-      expires_at: { type: string, format: date-time }
-      revoked_at: { type: string, format: date-time }
+      subject:
+        $ref: "../openapi.yaml#/components/schemas/VisitorResourceScope"
+      id:
+        type: string
+        pattern: "^shg_[A-Za-z0-9]{22}$"
+        description: The stable identifier of this record. Treat it as opaque.
+      kind:
+        type: string
+        enum:
+          - token
+        description: The HTTP visitor credential type; currently `token`.
+      expires_at:
+        type: string
+        format: date-time
+        description: The time after which this value or permission is no longer valid.
+      revoked_at:
+        type: string
+        format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
+    description: An HTTP visitor grant's identity, scope, and lifetime, without its secret.
+    title: Service HTTP Grant Summary
   ServiceBrowserRequest:
     type: object
     additionalProperties: false
-    required: [run_number, secret]
+    required:
+      - run_number
+      - secret
     properties:
       run_number:
-        {
-          type: string,
-          pattern: "^[0-9]+$",
-          x-go-type: int64,
-          x-oapi-codegen-extra-tags: { json: "run_number,string" },
-        }
-      secret: { type: string, maxLength: 256 }
+        type: string
+        pattern: "^[0-9]+$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "run_number,string"
+        description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      secret:
+        type: string
+        maxLength: 256
+        description: "Private secret from the corresponding invitation, share, or browser session."
       hostname:
         type: string
         minLength: 1
         maxLength: 253
         x-go-type-skip-optional-pointer: true
         description: Exact HTTP hostname receiving this browser credential. Omission selects the canonical service hostname.
-      share_id: { $ref: "../openapi.yaml#/components/schemas/ShareID" }
+      share_id:
+        $ref: "../openapi.yaml#/components/schemas/ShareID"
       share_cookie_secret:
         type: string
         pattern: "^[A-Za-z0-9_-]{43}$"
-    description: The secret is a handoff ticket or browser session cookie. Optional share_id and share_cookie_secret must be supplied together; they prove visitor permission independently of browser identity.
+        description: The cookie secret from a redeemed share. Supply it together with `share_id`.
+    description: The browser handoff or session secret to check for this run. To prove share access too, supply both `share_id` and `share_cookie_secret`. Browser identity and visitor access are checked separately.
+    title: Service Browser Request
   BrowserHandoffResponse:
     type: object
     additionalProperties: false
-    required: [cookie_secret, return_path, expires_at]
+    required:
+      - cookie_secret
+      - return_path
+      - expires_at
     properties:
       cookie_secret:
         type: string
         pattern: "^[A-Za-z0-9_-]{43}$"
+        description: Private cookie value returned by the corresponding browser or share handoff.
       permission:
         $ref: "../openapi.yaml#/components/schemas/VisitorTokenResponse"
         description: Present only when current browser or supplied share permission allows visiting. Identity-only sign-in still returns the browser cookie.
       return_path:
         type: string
         pattern: "^/"
+        description: The relative path to visit after browser sign-in.
       next_url:
         type: string
         pattern: "^https://"
+        description: The next URL the browser should visit to finish the handoff.
       bridge:
         type: boolean
+        description: Whether the browser must continue a handoff to another hostname.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The browser cookie and next navigation step after a sign-in handoff.
+    title: Browser Handoff Response
   BrowserAccessResponse:
     type: object
     additionalProperties: false
-    required: [identity_id, display_name, team_member, visit_allowed]
+    required:
+      - identity_id
+      - display_name
+      - team_member
+      - visit_allowed
     properties:
       identity_id:
         $ref: "../openapi.yaml#/components/schemas/IdentityID"
@@ -91,7 +177,12 @@ schemas:
         type: string
         minLength: 1
         maxLength: 256
+        description: The person's name shown in the interface.
       team_member:
         type: boolean
+        description: Whether the signed-in identity is a current member of the service's team.
       visit_allowed:
         type: boolean
+        description: Whether current checks allow visiting the service. This observation is not itself a credential.
+    description: The verified browser identity and its current service access.
+    title: Browser Access Response

@@ -50,7 +50,7 @@
       }
       header {
         display: flex;
-        align-items: baseline;
+        align-items: center;
         justify-content: space-between;
         gap: 16px;
         min-height: 44px;
@@ -122,8 +122,8 @@
         position: relative;
         margin: 20px 0 16px;
         padding: 22px 16px 14px;
-        width: fit-content;
-        max-width: 100%;
+        width: 100%;
+        min-width: 0;
         border: 1px solid var(--rule);
       }
       .computer-label {
@@ -132,10 +132,11 @@
         left: 10px;
         padding: 0 6px;
         background: var(--paper);
+        color: var(--muted);
       }
       .values {
         display: grid;
-        grid-template-columns: auto auto;
+        grid-template-columns: auto minmax(0, 1fr);
         gap: 0 20px;
         margin: 12px 0 0;
       }
@@ -143,7 +144,9 @@
         color: var(--muted);
       }
       .values dd {
+        min-width: 0;
         margin: 0;
+        overflow-wrap: anywhere;
       }
       button {
         display: inline-flex;
@@ -181,6 +184,11 @@
         white-space: nowrap;
         overflow: hidden;
         font-size: 12px;
+      }
+      .path-label {
+        color: var(--muted);
+        font-size: 12px;
+        overflow-wrap: anywhere;
       }
       @media (max-width: 480px) {
         .site {
@@ -225,28 +233,33 @@
       </header>
       <main>
         <p class="intro muted">
-          this app runs on your computer, published with <code>tnl publish --demo</code>. click ping
-          to send a request through its public URL and see the response.
+          click ping to see how your browser reaches this app and how fast it responds. try it on
+          your computer with <code>tnl publish --demo</code>.
         </p>
         <figure
+          id="network-diagram"
           class="diagram"
           aria-label="a browser reaches this local demo through a public URL and the tnl server"
         >
           <figcaption>[ ping / pong ]</figcaption>
           <pre>
- browser
+ your browser
   | ping over HTTPS
   v</pre>
           <a id="public-url" class="url" href="#">tnl.dev</a>
           <pre>
   |
-  v
- tnl server
-  | encrypted traffic
+  v</pre>
+          <div>ingress (<span id="ingress-region" class="path-label">--</span>)</div>
+          <pre class="path-label">  | <span id="ingress-relay">-- · RTT -- ms</span>
+  v</pre>
+          <div>relay (<span id="relay-region" class="path-label">--</span>)</div>
+          <pre class="path-label">  | <span id="relay-publisher">-- · RTT -- ms · slot --</span>
   v</pre>
           <div class="computer">
-            <div class="computer-label">[ your computer ]</div>
-            <pre>tnl -> local demo</pre>
+            <div class="computer-label">
+              publisher (<span id="publisher-label">your computer</span>)
+            </div>
             <dl class="values">
               <dt>count</dt>
               <dd id="request-count">0</dd>
@@ -283,6 +296,16 @@
         url.href = state.public_url;
         document.getElementById("request-count").textContent = state.request_count;
         document.getElementById("sign-in").hidden = !state.guest;
+        const path = state.network_path || {};
+        const rtt = (value) => (Number.isFinite(value) && value > 0 ? value.toFixed(1) : "--");
+        document.getElementById("ingress-region").textContent = path.ingress_region || "--";
+        document.getElementById("relay-region").textContent = path.relay_region || "--";
+        document.getElementById("publisher-label").textContent =
+          state.publisher_label || "your computer";
+        document.getElementById("ingress-relay").textContent =
+          `${path.ingress_relay_transport || "--"} · RTT ${rtt(path.ingress_relay_rtt_ms)} ms`;
+        document.getElementById("relay-publisher").textContent =
+          `${path.publisher_transport || "--"} · RTT ${rtt(path.publisher_rtt_ms)} ms · slot ${path.connection_slot ?? "--"}`;
       }
       async function request(path, options) {
         const response = await fetch(path, options);

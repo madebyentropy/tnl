@@ -19,6 +19,9 @@ func (f publisherServeCommand) fixedList() bool {
 }
 
 func validateFixedDeploymentRuntime(f publisherServeCommand) error {
+	if err := validatePublisherDemo(f); err != nil {
+		return err
+	}
 	if len(f.IdentityFile) < 1 || len(f.BindingFile) > len(f.IdentityFile) {
 		return publisherCLIError("select at least one --identity-file and at most one --binding-file per identity")
 	}
@@ -86,6 +89,7 @@ func readFixedDeploymentRuntime(f publisherServeCommand) ([]fixedDeploymentInput
 		if err != nil {
 			return nil, err
 		}
+		runner.Demo = f.demoOptions()
 		job := installedjobs.Job{Kind: installedjobs.KindDeployment, Name: value.Member.DeploymentName + "-" + value.Instance, Server: value.ControlURL, PublisherIdentityID: value.Member.PublisherIdentityId, DeploymentMember: &value.Member, DeploymentInstance: value.Instance, ServerCAPEM: trust}
 		inputs = append(inputs, fixedDeploymentInput{value, runner, job})
 	}

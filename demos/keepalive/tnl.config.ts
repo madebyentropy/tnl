@@ -1,26 +1,21 @@
 import { defineConfig } from "@madebyentropy/tnl/config";
-import { fleets } from "./src/fleets.ts";
-
-function deployment(parent: string) {
-  return {
-    domain: "hosts.keepthisalive.com",
-    targets: {
-      production: {
-        type: "app",
-        public: true,
-        http: { access: "anonymous" },
-        hostname: `site.${parent}`,
-        publisherAliasParent: parent,
-        certificateScope: parent,
-      },
-    },
-  } as const;
-}
+import { fleet } from "./src/fleet.ts";
 
 export default defineConfig({
   services: { production: { protocol: "http" } },
   deployments: {
-    prod: deployment(fleets.prod.parent),
-    ramp: deployment(fleets.ramp.parent),
+    prod: {
+      domain: "hosts.keepthisalive.com",
+      targets: {
+        production: {
+          type: "app",
+          public: true,
+          http: { access: "anonymous", exposePath: true },
+          hostname: `site.${fleet.parent}`,
+          publisherAliasParent: fleet.parent,
+          certificateScope: fleet.parent,
+        },
+      },
+    },
   },
 });

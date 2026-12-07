@@ -162,7 +162,7 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 	for slot := range uint8(2) {
 		// reserve UDP even for TCP fallback: the connector races both transports,
 		// so an unrelated QUIC listener must not acquire this fixture's address.
-		listener, packet, err := transporttest.ListenTCPUDP()
+		listener, packet, err := muxsession.ListenTCPUDP()
 		if err != nil {
 			t.Fatal(err)
 		}

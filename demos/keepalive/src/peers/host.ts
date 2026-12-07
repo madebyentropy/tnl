@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { fleet } from "../fleets.ts";
+import { fleet } from "../fleet.ts";
 
 export const HOST_PARENT: string = fleet.parent;
 export const SHARED_HOST = `https://site.${HOST_PARENT}`;

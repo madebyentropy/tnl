@@ -73,7 +73,6 @@ tasks:
     cmds:
       - task: build
       - node demos/keepalive/scripts/build.ts
-      - node demos/keepalive/scripts/build.ts --fleet ramp
 
   keepalive:dev:
     desc: Run the Keepalive proxy locally with Wrangler
@@ -106,23 +105,32 @@ tasks:
       - pnpm exec vitest run --config vitest.browser.config.ts demos/keepalive/tests/page.browser.test.ts
 
   keepalive:restart:
-    desc: Check certificate reuse after restarting Chrome on the empty ramp fleet
+    desc: Check certificate reuse after restarting Chrome on the approved empty production fleet
     requires:
-      vars: [RELEASE, PROFILE_DIR]
+      vars: [RELEASE, PROFILE_DIR, APPROVE_PRODUCTION_LIFECYCLE]
+    preconditions:
+      - sh: 'test "{{.APPROVE_PRODUCTION_LIFECYCLE}}" = 1'
+        msg: Set APPROVE_PRODUCTION_LIFECYCLE=1 only for the reviewed production lifecycle check
     cmds:
-      - node demos/keepalive/scripts/check-restart.ts --release "{{.RELEASE}}" --profile-dir "{{.PROFILE_DIR}}"
+      - node demos/keepalive/scripts/check-restart.ts --release "{{.RELEASE}}" --profile-dir "{{.PROFILE_DIR}}" --approve-production-lifecycle
 
   keepalive:handoff:
-    desc: Check a real browser handoff against an empty Keepalive test deployment
+    desc: Check a real browser handoff against an explicitly approved empty fleet
     requires:
       vars: [SITE, START]
     cmds:
-      - node demos/keepalive/tests/handoff.ts --site "{{.SITE}}" --start "{{.START}}" {{if .PEER_PROXY}}--peer-proxy "{{.PEER_PROXY}}"{{end}} {{if .REPORT}}--report "{{.REPORT}}"{{end}} {{if .METRICS}}--metrics "{{.METRICS}}"{{end}} {{if .VISITOR_INTERVAL_MS}}--visitor-interval-ms "{{.VISITOR_INTERVAL_MS}}"{{end}}
+      - node demos/keepalive/tests/handoff.ts --site "{{.SITE}}" --start "{{.START}}" {{if .PEER_PROXY}}--peer-proxy "{{.PEER_PROXY}}"{{end}} {{if .REPORT}}--report "{{.REPORT}}"{{end}} {{if .METRICS}}--metrics "{{.METRICS}}"{{end}} {{if .VISITOR_INTERVAL_MS}}--visitor-interval-ms "{{.VISITOR_INTERVAL_MS}}"{{end}} {{if eq .APPROVE_PRODUCTION_LIFECYCLE "1"}}--approve-production-lifecycle{{end}}
 
   keepalive:measurement-check:
     desc: Check the Keepalive observers with Chrome and a loopback fixture
     cmds:
       - node demos/keepalive/tests/measurement-browser.ts
+
+  keepalive:smoke-guards:
+    desc: Check bounded smoke HTTP and dedicated-worker issuance blocking on loopback
+    cmds:
+      - pnpm exec vitest run demos/keepalive/tests/bounded-network.test.ts
+      - node demos/keepalive/tests/bounded-network-browser.ts
 
   keepalive:coordination:
     desc: Simulate real gossip and invitation decisions without browsers or external services
@@ -145,7 +153,7 @@ tasks:
       - node demos/keepalive/tests/coordination-check.ts
 
   keepalive:load:readers:
-    desc: Opt-in bounded reader/connection load on an existing ramp fleet (no fleet ownership)
+    desc: Opt-in bounded reader/connection load on existing production hosts (no fleet ownership)
     requires:
       vars: [SITE, MANIFEST, RELEASE, REPORT]
     vars:
@@ -155,12 +163,23 @@ tasks:
       CONNECTIONS: '{{default "fresh" .CONNECTIONS}}'
       WORKLOAD: '{{default "page" .WORKLOAD}}'
     cmds:
-      - node demos/keepalive/scripts/check-reader-load.ts --site "{{.SITE}}" --manifest "{{.MANIFEST}}" --release "{{.RELEASE}}" --report "{{.REPORT}}" --rates "{{.RATES}}" --seconds "{{.SECONDS}}" --concurrency "{{.CONCURRENCY}}" --connections "{{.CONNECTIONS}}" --workload "{{.WORKLOAD}}" {{if .ALLOW_RAMP_LOAD}}--allow-ramp-load{{end}} {{if .TARGET}}--target "{{.TARGET}}" --run "{{.RUN}}"{{end}} {{if .METRICS}}--metrics "{{.METRICS}}"{{end}}
+      - node demos/keepalive/scripts/check-reader-load.ts --site "{{.SITE}}" --manifest "{{.MANIFEST}}" --release "{{.RELEASE}}" --report "{{.REPORT}}" --rates "{{.RATES}}" --seconds "{{.SECONDS}}" --concurrency "{{.CONCURRENCY}}" --connections "{{.CONNECTIONS}}" --workload "{{.WORKLOAD}}" {{if eq .ALLOW_PRODUCTION_LOAD "1"}}--allow-production-load{{end}} {{if .TARGET}}--target "{{.TARGET}}" --run "{{.RUN}}"{{end}} {{if .METRICS}}--metrics "{{.METRICS}}"{{end}}
 
   keepalive:load:check:
     desc: Check the reader load task against a loopback compressed fixture
     cmds:
       - node demos/keepalive/tests/reader-load-check.ts
+      - node demos/keepalive/tests/campaign-check.ts
+
+  keepalive:load:campaign:
+    desc: Run an explicitly approved aggregate regional reader campaign against production hosts
+    requires:
+      vars: [CONFIG, MANIFEST, REPORT, INFRASTRUCTURE_REPORT, APPROVE_PRODUCTION_CAMPAIGN]
+    preconditions:
+      - sh: 'test "{{.APPROVE_PRODUCTION_CAMPAIGN}}" = 1'
+        msg: Set APPROVE_PRODUCTION_CAMPAIGN=1 only for the reviewed production campaign
+    cmds:
+      - node demos/keepalive/scripts/check-campaign.ts --config "{{.CONFIG}}" --manifest "{{.MANIFEST}}" --report "{{.REPORT}}" --infrastructure-report "{{.INFRASTRUCTURE_REPORT}}" --approve-production-campaign
 
   wasm:build:
     desc: Build the SDK's Go/WASM module and matching Go runtime

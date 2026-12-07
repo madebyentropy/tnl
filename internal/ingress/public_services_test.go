@@ -324,6 +324,8 @@ func publicServiceActiveStream(t *testing.T, p *Server, forwarder *publicService
 
 func TestPublicServiceVisitorAuthorizesBeforeForwardingAndPreservesProxy(t *testing.T) {
 	p, control, forwarder, lease := publicServiceTestSetup(t)
+	lease.Region = "aws:us-east-1"
+	p.config.CurrentLease = func() ingressv1.IngressLease { return lease }
 	control.claimStarted, control.claimGate = make(chan struct{}, 1), make(chan struct{})
 	forwarder.failFirst = true
 	visitor, _, _ := publicServiceTestConnect(t, p)
@@ -345,6 +347,10 @@ func TestPublicServiceVisitorAuthorizesBeforeForwardingAndPreservesProxy(t *test
 		t.Fatalf("forwarding = %q: %v", reply, err)
 	}
 	header, meta := <-forwarder.observed, <-forwarder.metadata
+	if header.NetworkPath == nil || header.NetworkPath.IngressRegion != "aws:us-east-1" ||
+		header.PublisherConnectionID != control.relays[1].PublisherConnectionId || header.ConnectionSlot != 1 {
+		t.Fatal("retry reported the failed path instead of the winning connection", header)
+	}
 	if header.ServiceID != control.service || header.ServiceRunID != control.run || header.RunNumber != 1 || header.PublicService.IngressRunID != lease.IngressRunId || header.PublicService.IngressLeaseRevision != 1 || header.SourceIP != "192.0.2.4" || header.VisitorConnectionID == "" {
 		t.Fatalf("lost direct binding: %+v", header)
 	}

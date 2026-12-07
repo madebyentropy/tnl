@@ -106,7 +106,7 @@ func TestForwarderRetiresRemoteSessionFailureWithoutLosingCleanup(t *testing.T) 
 				defer release()
 				forwarder.connector = &terminalRelayConnector{relayConnector: forwarder.connector, transport: transport}
 				target := relayTarget{address: server.address(), serverName: material.serverName, relayServiceID: "relay", relayID: "process", relayRunID: "run", relayLeaseRevision: 1}
-				first, _, err := forwarder.session(ingressContext(t), target)
+				first, _, _, err := forwarder.session(ingressContext(t), target)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -124,7 +124,7 @@ func TestForwarderRetiresRemoteSessionFailureWithoutLosingCleanup(t *testing.T) 
 					t.Fatal("session loss was not reported", cause)
 				}
 				if !canceled {
-					next, reused, err := forwarder.session(ingressContext(t), target)
+					next, _, reused, err := forwarder.session(ingressContext(t), target)
 					if err != nil || reused || next == first {
 						t.Fatal("failed session prevented a fresh authenticated connection", err, reused)
 					}

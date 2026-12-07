@@ -70,19 +70,23 @@ func TestServiceProjectionsPreserveSavedPostQuantumPolicy(t *testing.T) {
 
 func TestServiceProjectionKeepsBodyTimeoutPublisherOnly(t *testing.T) {
 	record := controlstate.ServiceRecord{HTTPRequestBodyIdleTimeout: new("45s"),
-		HTTPCache: &applicationlimits.HTTPCache{Enabled: true, MaxEntries: new(42)}}
+		HTTPExposePath: new(true),
+		HTTPCache:      &applicationlimits.HTTPCache{Enabled: true, MaxEntries: new(42)}}
 	if service := Service(record); service.HttpCache == nil || service.HttpCache.Enabled == nil || !*service.HttpCache.Enabled || *service.HttpCache.MaxEntries != 42 {
 		t.Fatal("publisher projection lost approved response cache settings")
 	}
 	if service := Service(record); service.HttpRequestBodyIdleTimeout == nil || *service.HttpRequestBodyIdleTimeout != "45s" {
 		t.Fatal("publisher projection lost the configured HTTP body timeout")
 	}
+	if service := Service(record); service.HttpExposePath == nil || !*service.HttpExposePath {
+		t.Fatal("publisher projection lost response path opt-in")
+	}
 	encoded, err := json.Marshal(Summary(record))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(encoded, &fields); err != nil || fields["http_request_body_idle_timeout"] != nil || fields["http_cache"] != nil {
+	if err := json.Unmarshal(encoded, &fields); err != nil || fields["http_request_body_idle_timeout"] != nil || fields["http_cache"] != nil || fields["http_expose_path"] != nil {
 		t.Fatal("inventory exposed publisher-only HTTP settings", string(encoded), err)
 	}
 }

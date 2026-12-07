@@ -24,6 +24,7 @@ type feedbackState interface {
 	DemoFeedback(context.Context, string, clientstate.FeedbackAuthorize) (*clientstate.FeedbackStore, error)
 	DiscardDemoFeedback(context.Context, string) error
 	RefreshDemoFeedbackRetention(context.Context, string, time.Time) error
+	ResetDemoFeedback(context.Context, controlv1.FeedbackScope, string, []controlv1.FeedbackThread) (bool, error)
 }
 
 type nativeHTTPControl interface {

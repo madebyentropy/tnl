@@ -67,7 +67,7 @@ func TestQUICHeldAndFreshStreamsWithPacketLoss(t *testing.T) {
 	var server Session
 	select {
 	case conn := <-accepted:
-		server = &quicSession{connection: conn}
+		server = newQUICSession(conn)
 	case err := <-acceptErrors:
 		t.Fatal(err)
 	case <-ctx.Done():
@@ -528,6 +528,10 @@ func newQUICPair(t *testing.T) (Session, Session) {
 }
 
 func newQUICPairWithConfig(t *testing.T, serverConfig, clientConfig *quic.Config) (Session, Session) {
+	return newQUICPairLifetime(t, serverConfig, clientConfig, 10*time.Second)
+}
+
+func newQUICPairLifetime(t *testing.T, serverConfig, clientConfig *quic.Config, lifetime time.Duration) (Session, Session) {
 	t.Helper()
 	serverTLS, clientTLS := testTLSConfigs(t)
 	listener, err := ListenQUIC("127.0.0.1:0", serverTLS, QUICConfig{Config: serverConfig})
@@ -535,7 +539,7 @@ func newQUICPairWithConfig(t *testing.T, serverConfig, clientConfig *quic.Config
 		t.Fatalf("ListenQUIC: %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), lifetime)
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); _ = listener.Close(); muxAwait(t, done) })
 
@@ -577,6 +581,10 @@ func newQUICPairWithConfig(t *testing.T, serverConfig, clientConfig *quic.Config
 }
 
 func newWebSocketPair(t *testing.T) (Session, Session) {
+	return newWebSocketPairLifetime(t, 10*time.Second)
+}
+
+func newWebSocketPairLifetime(t *testing.T, lifetime time.Duration) (Session, Session) {
 	t.Helper()
 	serverTLS, clientTLS := testTLSConfigs(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -584,7 +592,7 @@ func newWebSocketPair(t *testing.T) (Session, Session) {
 		t.Fatalf("listen TCP: %v", err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), lifetime)
 	done := make(chan struct{})
 	t.Cleanup(func() { cancel(); _ = listener.Close(); muxAwait(t, done) })
 

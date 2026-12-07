@@ -7,6 +7,50 @@ import {
   focusWithin,
 } from "./browser.fixture.ts";
 
+test("page code headers cannot cover feedback or intercept its controls", async ({
+  page,
+  feedback,
+}) => {
+  await feedback.open();
+  await feedback.openList();
+  const dialog = page.getByRole("dialog");
+  const bounds = await dialog.boundingBox();
+  if (!bounds) throw new Error("feedback dialog has no bounds");
+  await page.evaluate((top) => {
+    const style = document.createElement("style");
+    style.nonce = "toolbar-test";
+    style.textContent = `
+      #code-header {
+        position: fixed; top: ${top}px; left: 0; right: 0;
+        height: 48px; z-index: 11; background: red;
+      }
+    `;
+    const header = document.createElement("button");
+    header.id = "code-header";
+    header.textContent = "Copy code";
+    header.addEventListener("click", () => {
+      header.dataset.clicked = "true";
+    });
+    document.head.append(style);
+    document.body.append(header);
+  }, bounds.y);
+  const close = page.getByRole("button", { name: "Close feedback" });
+  const control = await close.boundingBox();
+  if (!control) throw new Error("feedback close button has no bounds");
+  await expect
+    .poll(() =>
+      page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.matches("[data-tnl-feedback]"), {
+        x: control.x + control.width / 2,
+        y: control.y + control.height / 2,
+      }),
+    )
+    .toBe(true);
+  await close.click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Copy code", exact: true }).click();
+  await expect(page.locator("#code-header")).toHaveAttribute("data-clicked", "true");
+});
+
 test("an element comment can be posted, dismissed, reopened, replied to, and resolved", async ({
   page,
   feedback,

@@ -61,12 +61,14 @@ type HTTP struct {
 	PrepareRequest        func(*http.Request) (func(context.Context) error, error)
 	ReadinessProof        *httpaccess.ReadinessProof
 	ResponseHooks         httpstream.ResponseHooks
+	ExposePath            bool
 	Feedback              bool
 	PreviewID             string
 	ProjectService        string
 	ProjectRoot           string
 	FeedbackProjectID     string
 	Demo                  bool
+	DemoReset             func()
 	PublicEndpoint        bool
 	BrowserLoginAvailable *bool
 	Control               HTTPControl
@@ -148,7 +150,7 @@ func prepareHTTP(ctx context.Context, f HTTP, primary *HTTP) (HTTP, func() error
 	}
 	f.Policy = policy.Lease()
 	f.browser = &httpaccess.Browser{Subject: f.Subject, Client: f.Control, RunID: f.RunID, Number: f.Number, Token: f.Token, Hostname: f.Hostname, ControlURL: controlURL, Policy: policy, Tokens: tokens}
-	if err := f.startNativeHTTP(); err != nil {
+	if err := f.startNativeHTTP(ctx, primary == nil); err != nil {
 		tokens.Close()
 		policy.Close()
 		return HTTP{}, nil, err
@@ -304,6 +306,9 @@ func (f HTTP) Forward(ctx context.Context, client *tls.Conn, target servicestrea
 				return
 			}
 			defer guard.Finish()
+			if f.ExposePath {
+				httpstream.AllowResponsePathDetails(guarded)
+			}
 			w, r = guard, guarded
 			reservation, ok := f.Requests.Reserve(w, r)
 			if !ok {

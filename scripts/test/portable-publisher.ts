@@ -23,6 +23,7 @@ import {
   publisherChromeArguments,
   publisherWorkerdConfiguration,
 } from "./portable-publisher-config.ts";
+import { verifyPublisherSuspension } from "../../demos/keepalive/tests/suspension-browser.ts";
 
 const { values } = parseArgs({
   options: {
@@ -111,15 +112,12 @@ async function chromeSmoke(configuration: PublisherFixture, keepalive = false) {
           if (!keepalive) return;
           // only the peer trust suffix changes to the disposable deployment.
           // the production peer server, publication and handoff code are real.
-          builder.onLoad({ filter: /\/demos\/keepalive\/src\/fleets\.ts$/ }, () => ({
-            contents: `export const fleetName = "prod";
-              const fixture = ${JSON.stringify({
-                site: "fixture.invalid",
-                start: "start.fixture.invalid",
-                parent: configuration.publisher_alias_parent,
-              })};
-              export const fleets = {prod: fixture, ramp: fixture};
-              export const fleet = fixture;`,
+          builder.onLoad({ filter: /\/demos\/keepalive\/src\/fleet\.ts$/ }, () => ({
+            contents: `export const fleet = ${JSON.stringify({
+              site: "fixture.invalid",
+              start: "start.fixture.invalid",
+              parent: configuration.publisher_alias_parent,
+            })};`,
             loader: "ts",
           }));
         },
@@ -202,14 +200,23 @@ async function chromeSmoke(configuration: PublisherFixture, keepalive = false) {
       const observation = new AbortController();
       try {
         return await Promise.race([
-          page.evaluate(async (input) => {
-            const host = globalThis as typeof globalThis & {
-              publisherFixture?: { smoke(input: unknown): Promise<unknown> };
-            };
-            if (host.publisherFixture === undefined)
-              throw new Error("publisher fixture module is missing");
-            return host.publisherFixture.smoke(input);
-          }, configuration),
+          page
+            .evaluate(async (input) => {
+              const host = globalThis as typeof globalThis & {
+                publisherFixture?: { smoke(input: unknown): Promise<unknown> };
+              };
+              if (host.publisherFixture === undefined)
+                throw new Error("publisher fixture module is missing");
+              return host.publisherFixture.smoke(input);
+            }, configuration)
+            .then(async (proof) =>
+              keepalive
+                ? {
+                    handoff: proof,
+                    suspension: await verifyPublisherSuspension(browser, page.url(), configuration),
+                  }
+                : proof,
+            ),
           // playwright does not apply its default timeout to page.evaluate.
           // capture diagnostics before the outer fixture closes the browser.
           pause(120_000, undefined, { signal: observation.signal }).then(() => {

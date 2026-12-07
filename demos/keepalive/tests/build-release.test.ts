@@ -9,7 +9,7 @@ import { startPage } from "../scripts/page.ts";
 import { hostWordsEsbuild } from "../scripts/host-words.ts";
 import { first, second } from "../src/peers/host-words.ts";
 import { hostNameSchema } from "../src/peers/host-names.ts";
-import { fleets } from "../src/fleets.ts";
+import { fleet } from "../src/fleet.ts";
 import { verifyAsset, WORKER_PATH, WASM_PATH } from "../src/release.ts";
 import { pageBundle } from "./page-bundle.ts";
 
@@ -45,18 +45,15 @@ it("pins all built chunks and public files, but never the bootstrap document", a
   }
 });
 
-it.each(["prod", "ramp"] as const)(
-  "keeps the %s bootstrap text and hostname in static HTML",
-  async (fleet) => {
-    const html = await readFile(new URL("../src/page/index.html", import.meta.url), "utf8");
-    const start = startPage(html, fleets[fleet].site);
-    expect(start).toContain('id="app" data-start');
-    expect(start).toContain("<h1>start keepalive</h1>");
-    expect(start).toContain(`href="https://${fleets[fleet].site}"`);
-    expect(start).toContain("up to one hour");
-    expect(start).not.toContain("This site is served from people's browsers.");
-  },
-);
+it("keeps the production bootstrap text and hostname in static HTML", async () => {
+  const html = await readFile(new URL("../src/page/index.html", import.meta.url), "utf8");
+  const start = startPage(html, fleet.site);
+  expect(start).toContain('id="app" data-start');
+  expect(start).toContain("<h1>start keepalive</h1>");
+  expect(start).toContain(`href="https://${fleet.site}"`);
+  expect(start).toContain("up to one hour");
+  expect(start).not.toContain("This site is served from people's browsers.");
+});
 
 it("packs exactly the existing word lists and retains saved-name validation", async () => {
   const result = await build({

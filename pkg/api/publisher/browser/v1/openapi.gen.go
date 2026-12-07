@@ -99,79 +99,126 @@ func (e ListBrowserFeedbackParamsOrder) Valid() bool {
 	}
 }
 
-// BrowserAccessStatus defines model for BrowserAccessStatus.
+// BrowserAccessStatus Whether this browser may visit the current service run.
 type BrowserAccessStatus struct {
+	// AccessMethod How the browser obtained visitor access.
 	AccessMethod *BrowserAccessStatusAccessMethod `json:"access_method,omitempty"`
-	Allowed      bool                             `json:"allowed"`
-	ExpiresAt    *time.Time                       `json:"expires_at,omitempty"`
-	PreviewId    externalRef0.PreviewID           `json:"preview_id"`
-	Reason       *BrowserAccessStatusReason       `json:"reason,omitempty"`
-	RunNumber    int64                            `json:"run_number,string"`
 
-	// SchemaVersion Review data format version; writers currently emit 1. Separate from revisions and service run numbers.
+	// Allowed Whether current visitor checks allow this browser to access the service.
+	Allowed bool `json:"allowed"`
+
+	// ExpiresAt The time after which this value or permission is no longer valid.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+
+	// PreviewId An opaque resource identifier. Pass it unchanged between requests.
+	PreviewId externalRef0.PreviewID `json:"preview_id"`
+
+	// Reason The diagnostic code explaining denied visitor access.
+	Reason *BrowserAccessStatusReason `json:"reason,omitempty"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
+	//
+	// Examples: 1
+	RunNumber int64 `json:"run_number,string"`
+
+	// SchemaVersion The feedback data format version. Writers currently send `1`; this is separate from revisions and service run numbers.
 	SchemaVersion externalRef0.ReviewSchemaVersion `json:"schema_version"`
-	ServiceId     externalRef0.ServiceID           `json:"service_id"`
-	ServiceRunId  externalRef0.ServiceRunID        `json:"service_run_id"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId externalRef0.ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId externalRef0.ServiceRunID `json:"service_run_id"`
 }
 
-// BrowserAccessStatusAccessMethod defines model for BrowserAccessStatus.AccessMethod.
+// BrowserAccessStatusAccessMethod How the browser obtained visitor access.
 type BrowserAccessStatusAccessMethod string
 
-// BrowserAccessStatusReason defines model for BrowserAccessStatus.Reason.
+// BrowserAccessStatusReason The diagnostic code explaining denied visitor access.
 type BrowserAccessStatusReason string
 
-// BrowserFailedRequest defines model for BrowserFailedRequest.
+// BrowserFailedRequest A recent failed HTTP request, excluding query strings, headers, and bodies.
 type BrowserFailedRequest struct {
-	DurationMs int    `json:"duration_ms"`
-	Method     string `json:"method"`
-	Path       string `json:"path"`
+	// DurationMs Elapsed request time in milliseconds.
+	DurationMs int `json:"duration_ms"`
+
+	// Method The HTTP request method.
+	Method string `json:"method"`
+
+	// Path The failed request's path, excluding its query string.
+	Path string `json:"path"`
 
 	// Status Zero for a forwarding failure, otherwise an HTTP failure status from 400 through 599
 	Status int `json:"status"`
 }
 
-// BrowserFeedbackEventRequest defines model for BrowserFeedbackEventRequest.
+// BrowserFeedbackEventRequest A reply, resolution, or reopening of an existing feedback thread.
 type BrowserFeedbackEventRequest struct {
-	// SchemaVersion Review data format version; writers currently emit 1. Separate from revisions and service run numbers.
+	// SchemaVersion The feedback data format version. Writers currently send `1`; this is separate from revisions and service run numbers.
 	SchemaVersion externalRef0.ReviewSchemaVersion `json:"schema_version"`
-	Text          *string                          `json:"text,omitempty"`
-	Type          BrowserFeedbackEventRequestType  `json:"type"`
+
+	// Text The text of the report, reply, or optional note.
+	Text *string `json:"text,omitempty"`
+
+	// Type Reply to, resolve, or reopen the thread.
+	Type BrowserFeedbackEventRequestType `json:"type"`
 }
 
-// BrowserFeedbackEventRequestType defines model for BrowserFeedbackEventRequest.Type.
+// BrowserFeedbackEventRequestType Reply to, resolve, or reopen the thread.
 type BrowserFeedbackEventRequestType string
 
-// BrowserFeedbackEvidence defines model for BrowserFeedbackEvidence.
+// BrowserFeedbackEvidence Recent failed requests that this browser may include with a report.
 type BrowserFeedbackEvidence struct {
+	// FailedRequests Recent failed requests, without query strings, headers, or bodies.
 	FailedRequests []BrowserFailedRequest `json:"failed_requests"`
 
-	// SchemaVersion Review data format version; writers currently emit 1. Separate from revisions and service run numbers.
+	// SchemaVersion The feedback data format version. Writers currently send `1`; this is separate from revisions and service run numbers.
 	SchemaVersion externalRef0.ReviewSchemaVersion `json:"schema_version"`
 }
 
-// BrowserFeedbackReportRequest Submit feedback with a current signed-in browser session and preview permission. Control derives the verified author; a share or visitor token alone cannot author feedback.
+// BrowserFeedbackReportRequest A new report from a signed-in browser with preview access. The server derives the verified author; a share or visitor token alone cannot identify the author.
 type BrowserFeedbackReportRequest struct {
-	Anchor    *externalRef0.FeedbackAnchor  `json:"anchor,omitempty"`
-	Evidence  externalRef0.FeedbackEvidence `json:"evidence"`
-	PagePath  string                        `json:"page_path"`
-	PageTitle *string                       `json:"page_title,omitempty"`
+	// Anchor The element, coordinates, and optional text selection attached to a report.
+	Anchor *externalRef0.FeedbackAnchor `json:"anchor,omitempty"`
 
-	// SchemaVersion Review data format version; writers currently emit 1. Separate from revisions and service run numbers.
+	// Evidence Reviewed element details, user actions, and failed requests attached to a report.
+	Evidence externalRef0.FeedbackEvidence `json:"evidence"`
+
+	// PagePath The page path to which the feedback refers.
+	PagePath string `json:"page_path"`
+
+	// PageTitle The page title captured when the feedback was submitted.
+	PageTitle *string `json:"page_title,omitempty"`
+
+	// SchemaVersion The feedback data format version. Writers currently send `1`; this is separate from revisions and service run numbers.
 	SchemaVersion externalRef0.ReviewSchemaVersion `json:"schema_version"`
-	Text          string                           `json:"text"`
+
+	// Text The text of the report, reply, or optional note.
+	Text string `json:"text"`
 }
 
-// BrowserFeedbackSession defines model for BrowserFeedbackSession.
+// BrowserFeedbackSession The browser's signed-in identity and current feedback permissions.
 type BrowserFeedbackSession struct {
-	DisplayName  *string                `json:"display_name,omitempty"`
-	IdentityId   *string                `json:"identity_id,omitempty"`
-	ReadAllowed  bool                   `json:"read_allowed"`
-	ServiceId    externalRef0.ServiceID `json:"service_id"`
-	SignedIn     bool                   `json:"signed_in"`
-	WriteAllowed bool                   `json:"write_allowed"`
+	// DisplayName The person's name shown in the interface.
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// IdentityId The ID of the person represented by this record.
+	IdentityId *string `json:"identity_id,omitempty"`
+
+	// ReadAllowed Whether the signed-in browser may currently read feedback.
+	ReadAllowed bool `json:"read_allowed"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId externalRef0.ServiceID `json:"service_id"`
+
+	// SignedIn Whether the browser has a verified signed-in identity.
+	SignedIn bool `json:"signed_in"`
+
+	// WriteAllowed Whether the signed-in browser may currently post feedback.
+	WriteAllowed bool `json:"write_allowed"`
 }
 
-// FeedbackID defines model for FeedbackID.
+// FeedbackID An opaque resource identifier. Pass it unchanged between requests.
 type FeedbackID = externalRef0.FeedbackID
 
 // IdempotencyKey defines model for IdempotencyKey.
@@ -179,10 +226,17 @@ type IdempotencyKey = string
 
 // ListBrowserFeedbackParams defines parameters for ListBrowserFeedback.
 type ListBrowserFeedbackParams struct {
-	Order  *ListBrowserFeedbackParamsOrder   `form:"order,omitempty" json:"order,omitempty"`
-	Path   *string                           `form:"path,omitempty" json:"path,omitempty"`
-	State  *externalRef0.FeedbackThreadState `form:"state,omitempty" json:"state,omitempty"`
-	Cursor *externalRef0.FeedbackID          `form:"cursor,omitempty" json:"cursor,omitempty"`
+	// Order Sort by feedback ID, or use `newest` for newest reports first.
+	Order *ListBrowserFeedbackParamsOrder `form:"order,omitempty" json:"order,omitempty"`
+
+	// Path Filter to one page path. Omit to include all pages on this hostname.
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+
+	// State Filter to open or resolved threads. Omit to include both.
+	State *externalRef0.FeedbackThreadState `form:"state,omitempty" json:"state,omitempty"`
+
+	// Cursor The position used to resume this listing or event history. Pass it unchanged.
+	Cursor *externalRef0.FeedbackID `form:"cursor,omitempty" json:"cursor,omitempty"`
 }
 
 // ListBrowserFeedbackParamsOrder defines parameters for ListBrowserFeedback.
@@ -196,6 +250,7 @@ type CreateBrowserFeedbackReportParams struct {
 
 // ListBrowserFeedbackEventsParams defines parameters for ListBrowserFeedbackEvents.
 type ListBrowserFeedbackEventsParams struct {
+	// AfterCursor Return events after this cursor. Keep it as a decimal string.
 	AfterCursor *int64 `form:"after_cursor,omitempty" json:"after_cursor,omitempty"`
 }
 
@@ -285,78 +340,108 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// GetBrowserAccessStatus Check whether this browser can visit the current service run
+	// GetBrowserAccessStatus Check browser access
 	//
-	// Uses the same prepared visitor permission, anonymous policy, and IP filter as forwarding on this hostname. The response contains no share or session secrets. This endpoint does not reach the local service.
+	// Check whether this browser may visit the current service run. Apply the same visitor permissions, anonymous-access setting, and IP filter used for requests to this hostname.
+	//
+	// This check does not contact the local service or return share and session secrets.
 	//
 	// Corresponds with GET /__tnl/access (the `GetBrowserAccessStatus` operationId).
 	GetBrowserAccessStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListBrowserFeedback List feedback on the current hostname
+	// ListBrowserFeedback List feedback
 	//
-	// Omitting path lists all pages on this hostname. Omitting state includes open and resolved threads. Results default to feedback ID order. order=newest uses immutable creation order, newest first; replies do not move threads between pages. Each page has up to 100 threads. next_cursor is a feedback ID to use with the same order and filters; event_cursor is a separate numeric activity watermark.
+	// List threads for the current hostname. Omit `path` to include all pages, and omit `state` to include both open and resolved threads.
+	//
+	// Each page contains up to 100 threads. The default order is feedback ID. Use `order=newest` for newest reports first; replies do not change that order.
+	//
+	// Pass `next_cursor` with the same order and filters to continue. `event_cursor` tracks activity separately and is not a page cursor.
 	//
 	// Corresponds with GET /__tnl/feedback (the `ListBrowserFeedback` operationId).
 	ListBrowserFeedback(ctx context.Context, params *ListBrowserFeedbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateBrowserFeedbackReportWithBody Create a report and its first history event
+	// CreateBrowserFeedbackReportWithBody Create a feedback report
 	//
-	// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+	// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+	//
+	// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+	//
+	// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /__tnl/feedback (the `CreateBrowserFeedbackReport` operationId).
 	CreateBrowserFeedbackReportWithBody(ctx context.Context, params *CreateBrowserFeedbackReportParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateBrowserFeedbackReport Create a report and its first history event
+	// CreateBrowserFeedbackReport Create a feedback report
 	//
-	// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+	// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+	//
+	// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+	//
+	// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 	//
 	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /__tnl/feedback (the `CreateBrowserFeedbackReport` operationId).
 	CreateBrowserFeedbackReport(ctx context.Context, params *CreateBrowserFeedbackReportParams, body CreateBrowserFeedbackReportJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetBrowserFeedbackEvidence Read this browser's recent failed-request trail
+	// GetBrowserFeedbackEvidence Get recent failed requests
 	//
-	// Return at most 20 failures from the last 15 minutes, selected by the publisher's HttpOnly __Host-tnl-feedback-browser cookie. Missing or expired browser state returns an empty trail. Only methods, paths, statuses, and bounded durations are included; query strings, headers, and bodies are omitted. This cookie does not grant preview access. A verified browser sign-in and current feedback read permission are required.
+	// Return up to 20 failures from the last 15 minutes for this browser. Missing or expired browser tracking state returns an empty list.
+	//
+	// Results include methods, paths, statuses, and durations. They exclude query strings, headers, and bodies.
+	//
+	// The publisher's HttpOnly `__Host-tnl-feedback-browser` cookie selects the history; it does not grant access. Reading it requires browser sign-in and current feedback permission.
 	//
 	// Corresponds with GET /__tnl/feedback/evidence (the `GetBrowserFeedbackEvidence` operationId).
 	GetBrowserFeedbackEvidence(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetBrowserFeedbackSession Check the current feedback identity and capabilities
+	// GetBrowserFeedbackSession Get feedback permissions
 	//
-	// Control checks the browser sign-in and current preview access. These capabilities are UI hints, not credentials. Each feedback operation rechecks authorization. No comments, counts, or credentials are returned.
+	// Check the browser's sign-in and current preview access. Return the identity and actions the UI may offer, without comments, counts, or credentials.
+	//
+	// These flags are hints for the UI. Every feedback request checks access again.
 	//
 	// Corresponds with GET /__tnl/feedback/session (the `GetBrowserFeedbackSession` operationId).
 	GetBrowserFeedbackSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetBrowserFeedbackThread Read the immutable report and current thread state
+	// GetBrowserFeedbackThread Get a feedback thread
 	//
-	// The thread must belong to this publisher's preview and service.
+	// Return the original report and the thread's current state. The thread must belong to this publisher's preview and service.
 	//
 	// Corresponds with GET /__tnl/feedback/{feedback_id} (the `GetBrowserFeedbackThread` operationId).
 	GetBrowserFeedbackThread(ctx context.Context, feedbackId FeedbackID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListBrowserFeedbackEvents Read ordered history after an event cursor
+	// ListBrowserFeedbackEvents Read feedback history
 	//
-	// Return up to 25 events with cursor greater than after_cursor. Follow next_cursor to read more; event_cursor is the current high-water mark. Cursors may have gaps and do not identify pages or publish runs. An aborted browser request may be retried from the last processed cursor.
+	// Return up to 25 events after `after_cursor`. Use `next_cursor` to continue; `event_cursor` is the latest activity position.
+	//
+	// Cursors may have gaps and do not identify pages or service runs. After an interrupted request, retry from the last cursor you processed.
 	//
 	// Corresponds with GET /__tnl/feedback/{feedback_id}/events (the `ListBrowserFeedbackEvents` operationId).
 	ListBrowserFeedbackEvents(ctx context.Context, feedbackId FeedbackID, params *ListBrowserFeedbackEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AppendBrowserFeedbackEventWithBody Reply, resolve, or reopen a thread through current preview access
+	// AppendBrowserFeedbackEventWithBody Reply to or update a feedback thread
 	//
-	// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+	// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+	//
+	// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+	//
+	// For retries, keep the same `Idempotency-Key` and body.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /__tnl/feedback/{feedback_id}/events (the `AppendBrowserFeedbackEvent` operationId).
 	AppendBrowserFeedbackEventWithBody(ctx context.Context, feedbackId FeedbackID, params *AppendBrowserFeedbackEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AppendBrowserFeedbackEvent Reply, resolve, or reopen a thread through current preview access
+	// AppendBrowserFeedbackEvent Reply to or update a feedback thread
 	//
-	// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+	// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+	//
+	// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+	//
+	// For retries, keep the same `Idempotency-Key` and body.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -364,9 +449,11 @@ type ClientInterface interface {
 	AppendBrowserFeedbackEvent(ctx context.Context, feedbackId FeedbackID, params *AppendBrowserFeedbackEventParams, body AppendBrowserFeedbackEventJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// GetBrowserAccessStatus Check whether this browser can visit the current service run
+// GetBrowserAccessStatus Check browser access
 //
-// Uses the same prepared visitor permission, anonymous policy, and IP filter as forwarding on this hostname. The response contains no share or session secrets. This endpoint does not reach the local service.
+// Check whether this browser may visit the current service run. Apply the same visitor permissions, anonymous-access setting, and IP filter used for requests to this hostname.
+//
+// This check does not contact the local service or return share and session secrets.
 //
 // Corresponds with GET /__tnl/access (the `GetBrowserAccessStatus` operationId).
 func (c *Client) GetBrowserAccessStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -381,9 +468,13 @@ func (c *Client) GetBrowserAccessStatus(ctx context.Context, reqEditors ...Reque
 	return c.Client.Do(req)
 }
 
-// ListBrowserFeedback List feedback on the current hostname
+// ListBrowserFeedback List feedback
 //
-// Omitting path lists all pages on this hostname. Omitting state includes open and resolved threads. Results default to feedback ID order. order=newest uses immutable creation order, newest first; replies do not move threads between pages. Each page has up to 100 threads. next_cursor is a feedback ID to use with the same order and filters; event_cursor is a separate numeric activity watermark.
+// List threads for the current hostname. Omit `path` to include all pages, and omit `state` to include both open and resolved threads.
+//
+// Each page contains up to 100 threads. The default order is feedback ID. Use `order=newest` for newest reports first; replies do not change that order.
+//
+// Pass `next_cursor` with the same order and filters to continue. `event_cursor` tracks activity separately and is not a page cursor.
 //
 // Corresponds with GET /__tnl/feedback (the `ListBrowserFeedback` operationId).
 func (c *Client) ListBrowserFeedback(ctx context.Context, params *ListBrowserFeedbackParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -398,9 +489,13 @@ func (c *Client) ListBrowserFeedback(ctx context.Context, params *ListBrowserFee
 	return c.Client.Do(req)
 }
 
-// CreateBrowserFeedbackReportWithBody Create a report and its first history event
+// CreateBrowserFeedbackReportWithBody Create a feedback report
 //
-// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+//
+// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+//
+// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 //
 // Takes any type of body and a specified content type.
 //
@@ -417,9 +512,13 @@ func (c *Client) CreateBrowserFeedbackReportWithBody(ctx context.Context, params
 	return c.Client.Do(req)
 }
 
-// CreateBrowserFeedbackReport Create a report and its first history event
+// CreateBrowserFeedbackReport Create a feedback report
 //
-// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+//
+// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+//
+// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -436,9 +535,13 @@ func (c *Client) CreateBrowserFeedbackReport(ctx context.Context, params *Create
 	return c.Client.Do(req)
 }
 
-// GetBrowserFeedbackEvidence Read this browser's recent failed-request trail
+// GetBrowserFeedbackEvidence Get recent failed requests
 //
-// Return at most 20 failures from the last 15 minutes, selected by the publisher's HttpOnly __Host-tnl-feedback-browser cookie. Missing or expired browser state returns an empty trail. Only methods, paths, statuses, and bounded durations are included; query strings, headers, and bodies are omitted. This cookie does not grant preview access. A verified browser sign-in and current feedback read permission are required.
+// Return up to 20 failures from the last 15 minutes for this browser. Missing or expired browser tracking state returns an empty list.
+//
+// Results include methods, paths, statuses, and durations. They exclude query strings, headers, and bodies.
+//
+// The publisher's HttpOnly `__Host-tnl-feedback-browser` cookie selects the history; it does not grant access. Reading it requires browser sign-in and current feedback permission.
 //
 // Corresponds with GET /__tnl/feedback/evidence (the `GetBrowserFeedbackEvidence` operationId).
 func (c *Client) GetBrowserFeedbackEvidence(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -453,9 +556,11 @@ func (c *Client) GetBrowserFeedbackEvidence(ctx context.Context, reqEditors ...R
 	return c.Client.Do(req)
 }
 
-// GetBrowserFeedbackSession Check the current feedback identity and capabilities
+// GetBrowserFeedbackSession Get feedback permissions
 //
-// Control checks the browser sign-in and current preview access. These capabilities are UI hints, not credentials. Each feedback operation rechecks authorization. No comments, counts, or credentials are returned.
+// Check the browser's sign-in and current preview access. Return the identity and actions the UI may offer, without comments, counts, or credentials.
+//
+// These flags are hints for the UI. Every feedback request checks access again.
 //
 // Corresponds with GET /__tnl/feedback/session (the `GetBrowserFeedbackSession` operationId).
 func (c *Client) GetBrowserFeedbackSession(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -470,9 +575,9 @@ func (c *Client) GetBrowserFeedbackSession(ctx context.Context, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// GetBrowserFeedbackThread Read the immutable report and current thread state
+// GetBrowserFeedbackThread Get a feedback thread
 //
-// The thread must belong to this publisher's preview and service.
+// Return the original report and the thread's current state. The thread must belong to this publisher's preview and service.
 //
 // Corresponds with GET /__tnl/feedback/{feedback_id} (the `GetBrowserFeedbackThread` operationId).
 func (c *Client) GetBrowserFeedbackThread(ctx context.Context, feedbackId FeedbackID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -487,9 +592,11 @@ func (c *Client) GetBrowserFeedbackThread(ctx context.Context, feedbackId Feedba
 	return c.Client.Do(req)
 }
 
-// ListBrowserFeedbackEvents Read ordered history after an event cursor
+// ListBrowserFeedbackEvents Read feedback history
 //
-// Return up to 25 events with cursor greater than after_cursor. Follow next_cursor to read more; event_cursor is the current high-water mark. Cursors may have gaps and do not identify pages or publish runs. An aborted browser request may be retried from the last processed cursor.
+// Return up to 25 events after `after_cursor`. Use `next_cursor` to continue; `event_cursor` is the latest activity position.
+//
+// Cursors may have gaps and do not identify pages or service runs. After an interrupted request, retry from the last cursor you processed.
 //
 // Corresponds with GET /__tnl/feedback/{feedback_id}/events (the `ListBrowserFeedbackEvents` operationId).
 func (c *Client) ListBrowserFeedbackEvents(ctx context.Context, feedbackId FeedbackID, params *ListBrowserFeedbackEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -504,9 +611,13 @@ func (c *Client) ListBrowserFeedbackEvents(ctx context.Context, feedbackId Feedb
 	return c.Client.Do(req)
 }
 
-// AppendBrowserFeedbackEventWithBody Reply, resolve, or reopen a thread through current preview access
+// AppendBrowserFeedbackEventWithBody Reply to or update a feedback thread
 //
-// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+//
+// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+//
+// For retries, keep the same `Idempotency-Key` and body.
 //
 // Takes any type of body and a specified content type.
 //
@@ -523,9 +634,13 @@ func (c *Client) AppendBrowserFeedbackEventWithBody(ctx context.Context, feedbac
 	return c.Client.Do(req)
 }
 
-// AppendBrowserFeedbackEvent Reply, resolve, or reopen a thread through current preview access
+// AppendBrowserFeedbackEvent Reply to or update a feedback thread
 //
-// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+//
+// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+//
+// For retries, keep the same `Idempotency-Key` and body.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -965,90 +1080,120 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// GetBrowserAccessStatusWithResponse Check whether this browser can visit the current service run
+	// GetBrowserAccessStatusWithResponse Check browser access
 	//
-	// Uses the same prepared visitor permission, anonymous policy, and IP filter as forwarding on this hostname. The response contains no share or session secrets. This endpoint does not reach the local service.
+	// Check whether this browser may visit the current service run. Apply the same visitor permissions, anonymous-access setting, and IP filter used for requests to this hostname.
+	//
+	// This check does not contact the local service or return share and session secrets.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/access (the `GetBrowserAccessStatus` operationId).
 	GetBrowserAccessStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBrowserAccessStatusResponse, error)
 
-	// ListBrowserFeedbackWithResponse List feedback on the current hostname
+	// ListBrowserFeedbackWithResponse List feedback
 	//
-	// Omitting path lists all pages on this hostname. Omitting state includes open and resolved threads. Results default to feedback ID order. order=newest uses immutable creation order, newest first; replies do not move threads between pages. Each page has up to 100 threads. next_cursor is a feedback ID to use with the same order and filters; event_cursor is a separate numeric activity watermark.
+	// List threads for the current hostname. Omit `path` to include all pages, and omit `state` to include both open and resolved threads.
+	//
+	// Each page contains up to 100 threads. The default order is feedback ID. Use `order=newest` for newest reports first; replies do not change that order.
+	//
+	// Pass `next_cursor` with the same order and filters to continue. `event_cursor` tracks activity separately and is not a page cursor.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/feedback (the `ListBrowserFeedback` operationId).
 	ListBrowserFeedbackWithResponse(ctx context.Context, params *ListBrowserFeedbackParams, reqEditors ...RequestEditorFn) (*ListBrowserFeedbackResponse, error)
 
-	// CreateBrowserFeedbackReportWithBodyWithResponse Create a report and its first history event
+	// CreateBrowserFeedbackReportWithBodyWithResponse Create a feedback report
 	//
-	// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+	// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+	//
+	// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+	//
+	// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /__tnl/feedback (the `CreateBrowserFeedbackReport` operationId).
 	CreateBrowserFeedbackReportWithBodyWithResponse(ctx context.Context, params *CreateBrowserFeedbackReportParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateBrowserFeedbackReportResponse, error)
 
-	// CreateBrowserFeedbackReportWithResponse Create a report and its first history event
+	// CreateBrowserFeedbackReportWithResponse Create a feedback report
 	//
-	// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+	// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+	//
+	// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+	//
+	// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /__tnl/feedback (the `CreateBrowserFeedbackReport` operationId).
 	CreateBrowserFeedbackReportWithResponse(ctx context.Context, params *CreateBrowserFeedbackReportParams, body CreateBrowserFeedbackReportJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateBrowserFeedbackReportResponse, error)
 
-	// GetBrowserFeedbackEvidenceWithResponse Read this browser's recent failed-request trail
+	// GetBrowserFeedbackEvidenceWithResponse Get recent failed requests
 	//
-	// Return at most 20 failures from the last 15 minutes, selected by the publisher's HttpOnly __Host-tnl-feedback-browser cookie. Missing or expired browser state returns an empty trail. Only methods, paths, statuses, and bounded durations are included; query strings, headers, and bodies are omitted. This cookie does not grant preview access. A verified browser sign-in and current feedback read permission are required.
+	// Return up to 20 failures from the last 15 minutes for this browser. Missing or expired browser tracking state returns an empty list.
+	//
+	// Results include methods, paths, statuses, and durations. They exclude query strings, headers, and bodies.
+	//
+	// The publisher's HttpOnly `__Host-tnl-feedback-browser` cookie selects the history; it does not grant access. Reading it requires browser sign-in and current feedback permission.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/feedback/evidence (the `GetBrowserFeedbackEvidence` operationId).
 	GetBrowserFeedbackEvidenceWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBrowserFeedbackEvidenceResponse, error)
 
-	// GetBrowserFeedbackSessionWithResponse Check the current feedback identity and capabilities
+	// GetBrowserFeedbackSessionWithResponse Get feedback permissions
 	//
-	// Control checks the browser sign-in and current preview access. These capabilities are UI hints, not credentials. Each feedback operation rechecks authorization. No comments, counts, or credentials are returned.
+	// Check the browser's sign-in and current preview access. Return the identity and actions the UI may offer, without comments, counts, or credentials.
+	//
+	// These flags are hints for the UI. Every feedback request checks access again.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/feedback/session (the `GetBrowserFeedbackSession` operationId).
 	GetBrowserFeedbackSessionWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBrowserFeedbackSessionResponse, error)
 
-	// GetBrowserFeedbackThreadWithResponse Read the immutable report and current thread state
+	// GetBrowserFeedbackThreadWithResponse Get a feedback thread
 	//
-	// The thread must belong to this publisher's preview and service.
+	// Return the original report and the thread's current state. The thread must belong to this publisher's preview and service.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/feedback/{feedback_id} (the `GetBrowserFeedbackThread` operationId).
 	GetBrowserFeedbackThreadWithResponse(ctx context.Context, feedbackId FeedbackID, reqEditors ...RequestEditorFn) (*GetBrowserFeedbackThreadResponse, error)
 
-	// ListBrowserFeedbackEventsWithResponse Read ordered history after an event cursor
+	// ListBrowserFeedbackEventsWithResponse Read feedback history
 	//
-	// Return up to 25 events with cursor greater than after_cursor. Follow next_cursor to read more; event_cursor is the current high-water mark. Cursors may have gaps and do not identify pages or publish runs. An aborted browser request may be retried from the last processed cursor.
+	// Return up to 25 events after `after_cursor`. Use `next_cursor` to continue; `event_cursor` is the latest activity position.
+	//
+	// Cursors may have gaps and do not identify pages or service runs. After an interrupted request, retry from the last cursor you processed.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /__tnl/feedback/{feedback_id}/events (the `ListBrowserFeedbackEvents` operationId).
 	ListBrowserFeedbackEventsWithResponse(ctx context.Context, feedbackId FeedbackID, params *ListBrowserFeedbackEventsParams, reqEditors ...RequestEditorFn) (*ListBrowserFeedbackEventsResponse, error)
 
-	// AppendBrowserFeedbackEventWithBodyWithResponse Reply, resolve, or reopen a thread through current preview access
+	// AppendBrowserFeedbackEventWithBodyWithResponse Reply to or update a feedback thread
 	//
-	// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+	// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+	//
+	// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+	//
+	// For retries, keep the same `Idempotency-Key` and body.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /__tnl/feedback/{feedback_id}/events (the `AppendBrowserFeedbackEvent` operationId).
 	AppendBrowserFeedbackEventWithBodyWithResponse(ctx context.Context, feedbackId FeedbackID, params *AppendBrowserFeedbackEventParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AppendBrowserFeedbackEventResponse, error)
 
-	// AppendBrowserFeedbackEventWithResponse Reply, resolve, or reopen a thread through current preview access
+	// AppendBrowserFeedbackEventWithResponse Reply to or update a feedback thread
 	//
-	// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+	// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+	//
+	// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+	//
+	// For retries, keep the same `Idempotency-Key` and body.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1391,9 +1536,11 @@ func (r AppendBrowserFeedbackEventResponse) ContentType() string {
 	return ""
 }
 
-// GetBrowserAccessStatusWithResponse Check whether this browser can visit the current service run
+// GetBrowserAccessStatusWithResponse Check browser access
 //
-// Uses the same prepared visitor permission, anonymous policy, and IP filter as forwarding on this hostname. The response contains no share or session secrets. This endpoint does not reach the local service.
+// Check whether this browser may visit the current service run. Apply the same visitor permissions, anonymous-access setting, and IP filter used for requests to this hostname.
+//
+// This check does not contact the local service or return share and session secrets.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1406,9 +1553,13 @@ func (c *ClientWithResponses) GetBrowserAccessStatusWithResponse(ctx context.Con
 	return ParseGetBrowserAccessStatusResponse(rsp)
 }
 
-// ListBrowserFeedbackWithResponse List feedback on the current hostname
+// ListBrowserFeedbackWithResponse List feedback
 //
-// Omitting path lists all pages on this hostname. Omitting state includes open and resolved threads. Results default to feedback ID order. order=newest uses immutable creation order, newest first; replies do not move threads between pages. Each page has up to 100 threads. next_cursor is a feedback ID to use with the same order and filters; event_cursor is a separate numeric activity watermark.
+// List threads for the current hostname. Omit `path` to include all pages, and omit `state` to include both open and resolved threads.
+//
+// Each page contains up to 100 threads. The default order is feedback ID. Use `order=newest` for newest reports first; replies do not change that order.
+//
+// Pass `next_cursor` with the same order and filters to continue. `event_cursor` tracks activity separately and is not a page cursor.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1421,9 +1572,13 @@ func (c *ClientWithResponses) ListBrowserFeedbackWithResponse(ctx context.Contex
 	return ParseListBrowserFeedbackResponse(rsp)
 }
 
-// CreateBrowserFeedbackReportWithBodyWithResponse Create a report and its first history event
+// CreateBrowserFeedbackReportWithBodyWithResponse Create a feedback report
 //
-// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+//
+// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+//
+// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1436,9 +1591,13 @@ func (c *ClientWithResponses) CreateBrowserFeedbackReportWithBodyWithResponse(ct
 	return ParseCreateBrowserFeedbackReportResponse(rsp)
 }
 
-// CreateBrowserFeedbackReportWithResponse Create a report and its first history event
+// CreateBrowserFeedbackReportWithResponse Create a feedback report
 //
-// The body is bounded to 64 KiB. Reuse the same Idempotency-Key and frozen body after an uncertain response; a different body with the same key conflicts. The publisher captures source state and control sanitizes submitted evidence. A report without an anchor refers to the page. The toolbar automatically includes bounded activity and available request context. API clients can still submit empty activity. The publisher does not add activity to the submitted body.
+// Create a thread and its first report. Without an anchor, the report refers to the whole page. The request body may be at most 64 KiB.
+//
+// If a response is lost, retry with the same `Idempotency-Key` and unchanged body. Reusing the key with a different body returns a conflict.
+//
+// The publisher captures source state. The toolbar includes available activity and request context; other clients may send empty activity. The publisher does not add activity to the submitted body.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1451,9 +1610,13 @@ func (c *ClientWithResponses) CreateBrowserFeedbackReportWithResponse(ctx contex
 	return ParseCreateBrowserFeedbackReportResponse(rsp)
 }
 
-// GetBrowserFeedbackEvidenceWithResponse Read this browser's recent failed-request trail
+// GetBrowserFeedbackEvidenceWithResponse Get recent failed requests
 //
-// Return at most 20 failures from the last 15 minutes, selected by the publisher's HttpOnly __Host-tnl-feedback-browser cookie. Missing or expired browser state returns an empty trail. Only methods, paths, statuses, and bounded durations are included; query strings, headers, and bodies are omitted. This cookie does not grant preview access. A verified browser sign-in and current feedback read permission are required.
+// Return up to 20 failures from the last 15 minutes for this browser. Missing or expired browser tracking state returns an empty list.
+//
+// Results include methods, paths, statuses, and durations. They exclude query strings, headers, and bodies.
+//
+// The publisher's HttpOnly `__Host-tnl-feedback-browser` cookie selects the history; it does not grant access. Reading it requires browser sign-in and current feedback permission.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1466,9 +1629,11 @@ func (c *ClientWithResponses) GetBrowserFeedbackEvidenceWithResponse(ctx context
 	return ParseGetBrowserFeedbackEvidenceResponse(rsp)
 }
 
-// GetBrowserFeedbackSessionWithResponse Check the current feedback identity and capabilities
+// GetBrowserFeedbackSessionWithResponse Get feedback permissions
 //
-// Control checks the browser sign-in and current preview access. These capabilities are UI hints, not credentials. Each feedback operation rechecks authorization. No comments, counts, or credentials are returned.
+// Check the browser's sign-in and current preview access. Return the identity and actions the UI may offer, without comments, counts, or credentials.
+//
+// These flags are hints for the UI. Every feedback request checks access again.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1481,9 +1646,9 @@ func (c *ClientWithResponses) GetBrowserFeedbackSessionWithResponse(ctx context.
 	return ParseGetBrowserFeedbackSessionResponse(rsp)
 }
 
-// GetBrowserFeedbackThreadWithResponse Read the immutable report and current thread state
+// GetBrowserFeedbackThreadWithResponse Get a feedback thread
 //
-// The thread must belong to this publisher's preview and service.
+// Return the original report and the thread's current state. The thread must belong to this publisher's preview and service.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1496,9 +1661,11 @@ func (c *ClientWithResponses) GetBrowserFeedbackThreadWithResponse(ctx context.C
 	return ParseGetBrowserFeedbackThreadResponse(rsp)
 }
 
-// ListBrowserFeedbackEventsWithResponse Read ordered history after an event cursor
+// ListBrowserFeedbackEventsWithResponse Read feedback history
 //
-// Return up to 25 events with cursor greater than after_cursor. Follow next_cursor to read more; event_cursor is the current high-water mark. Cursors may have gaps and do not identify pages or publish runs. An aborted browser request may be retried from the last processed cursor.
+// Return up to 25 events after `after_cursor`. Use `next_cursor` to continue; `event_cursor` is the latest activity position.
+//
+// Cursors may have gaps and do not identify pages or service runs. After an interrupted request, retry from the last cursor you processed.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -1511,9 +1678,13 @@ func (c *ClientWithResponses) ListBrowserFeedbackEventsWithResponse(ctx context.
 	return ParseListBrowserFeedbackEventsResponse(rsp)
 }
 
-// AppendBrowserFeedbackEventWithBodyWithResponse Reply, resolve, or reopen a thread through current preview access
+// AppendBrowserFeedbackEventWithBodyWithResponse Reply to or update a feedback thread
 //
-// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+//
+// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+//
+// For retries, keep the same `Idempotency-Key` and body.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1526,9 +1697,13 @@ func (c *ClientWithResponses) AppendBrowserFeedbackEventWithBodyWithResponse(ctx
 	return ParseAppendBrowserFeedbackEventResponse(rsp)
 }
 
-// AppendBrowserFeedbackEventWithResponse Reply, resolve, or reopen a thread through current preview access
+// AppendBrowserFeedbackEventWithResponse Reply to or update a feedback thread
 //
-// Reuse the same Idempotency-Key and body when retrying. Replies require text and may be appended to open or resolved threads without changing their state. Resolution and reopening require an explicit event and accept an optional note. Browser visitors cannot post an implementer update or select its source state. The body is bounded to 64 KiB.
+// Post a reply, resolve a thread, or reopen it. The request body may be at most 64 KiB.
+//
+// Replies require text and do not change the thread's open or resolved state. Resolve and reopen events may include a note. Browser clients cannot post implementer updates or choose their source state.
+//
+// For retries, keep the same `Idempotency-Key` and body.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -1758,28 +1933,28 @@ func ParseAppendBrowserFeedbackEventResponse(rsp *http.Response) (*AppendBrowser
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// GetBrowserAccessStatus Check whether this browser can visit the current service run
+	// GetBrowserAccessStatus Check browser access
 	// (GET /__tnl/access)
 	GetBrowserAccessStatus(w http.ResponseWriter, r *http.Request)
-	// ListBrowserFeedback List feedback on the current hostname
+	// ListBrowserFeedback List feedback
 	// (GET /__tnl/feedback)
 	ListBrowserFeedback(w http.ResponseWriter, r *http.Request, params ListBrowserFeedbackParams)
-	// CreateBrowserFeedbackReport Create a report and its first history event
+	// CreateBrowserFeedbackReport Create a feedback report
 	// (POST /__tnl/feedback)
 	CreateBrowserFeedbackReport(w http.ResponseWriter, r *http.Request, params CreateBrowserFeedbackReportParams)
-	// GetBrowserFeedbackEvidence Read this browser's recent failed-request trail
+	// GetBrowserFeedbackEvidence Get recent failed requests
 	// (GET /__tnl/feedback/evidence)
 	GetBrowserFeedbackEvidence(w http.ResponseWriter, r *http.Request)
-	// GetBrowserFeedbackSession Check the current feedback identity and capabilities
+	// GetBrowserFeedbackSession Get feedback permissions
 	// (GET /__tnl/feedback/session)
 	GetBrowserFeedbackSession(w http.ResponseWriter, r *http.Request)
-	// GetBrowserFeedbackThread Read the immutable report and current thread state
+	// GetBrowserFeedbackThread Get a feedback thread
 	// (GET /__tnl/feedback/{feedback_id})
 	GetBrowserFeedbackThread(w http.ResponseWriter, r *http.Request, feedbackId FeedbackID)
-	// ListBrowserFeedbackEvents Read ordered history after an event cursor
+	// ListBrowserFeedbackEvents Read feedback history
 	// (GET /__tnl/feedback/{feedback_id}/events)
 	ListBrowserFeedbackEvents(w http.ResponseWriter, r *http.Request, feedbackId FeedbackID, params ListBrowserFeedbackEventsParams)
-	// AppendBrowserFeedbackEvent Reply, resolve, or reopen a thread through current preview access
+	// AppendBrowserFeedbackEvent Reply to or update a feedback thread
 	// (POST /__tnl/feedback/{feedback_id}/events)
 	AppendBrowserFeedbackEvent(w http.ResponseWriter, r *http.Request, feedbackId FeedbackID, params AppendBrowserFeedbackEventParams)
 }

@@ -67,12 +67,13 @@ func validPrivateSourceIP(value string) bool {
 // admission. it never accepts a connector admission.
 type ServiceForwardingHeader struct {
 	ServiceStreamHeader
-	ConnectionSlot     uint8     `json:"connection_slot"`
-	RelayServiceID     string    `json:"relay_service_id"`
-	RelayID            string    `json:"relay_id"`
-	RelayRunID         string    `json:"relay_run_id"`
-	RelayLeaseRevision uint64    `json:"relay_lease_revision"`
-	ServingUntil       time.Time `json:"serving_until"`
+	NetworkPath        *ServiceNetworkPath `json:"network_path,omitempty"`
+	ConnectionSlot     uint8               `json:"connection_slot"`
+	RelayServiceID     string              `json:"relay_service_id"`
+	RelayID            string              `json:"relay_id"`
+	RelayRunID         string              `json:"relay_run_id"`
+	RelayLeaseRevision uint64              `json:"relay_lease_revision"`
+	ServingUntil       time.Time           `json:"serving_until"`
 }
 
 func (h ServiceForwardingHeader) Validate() error {

@@ -3,13 +3,22 @@
 import * as z from "zod";
 
 /**
- * Verified publisher-to-target TLS. CA is system (the default), aws-rds, or PEM-encoded CA certificates; never a path or URL. aws-rds selects only the supplied endpoint's regional roots offline and requires its hostname for verification. Reads return captured CA material, not a discovery credential.
+ * Deployment Target TLS
+ *
+ * TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
+ *
+ * `aws-rds` selects the endpoint's regional roots locally and requires its hostname. Reads return the saved CA material. File paths, URLs, and discovery credentials are not accepted.
  */
 export const deploymentTargetTlsSchema = z.strictObject({
   ca: z.string().max(1048576).optional(),
   hostname: z.string().min(1).max(253).optional(),
 });
 
+/**
+ * Create Deployment Publisher Enrollment Request
+ *
+ * The services, enrollment capacity, and lifetime approved for new publishers.
+ */
 export const createDeploymentPublisherEnrollmentRequestSchema = z.strictObject({
   services: z.array(z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/)).min(1),
   max_members: z.int().gte(1).lte(2147483647).optional().default(1),
@@ -17,29 +26,45 @@ export const createDeploymentPublisherEnrollmentRequestSchema = z.strictObject({
 });
 
 /**
- * An explicit address and optional publisher-to-target TLS. Declared Kubernetes services require tls; an empty tls object uses verified system roots and the address hostname.
+ * Deployment Target
+ *
+ * An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
  */
 export const deploymentTargetSchema = z.strictObject({
   address: z.string().min(1).max(8192),
   tls: deploymentTargetTlsSchema.optional(),
 });
 
+/**
+ * Deployment Targets
+ *
+ * Explicit target addresses and TLS settings, keyed by service name.
+ */
 export const deploymentTargetsSchema = z.record(z.string(), deploymentTargetSchema);
 
+/**
+ * Create Deployment Request
+ *
+ * A deployment name and targets for existing project service declarations.
+ */
 export const createDeploymentRequestSchema = z.strictObject({
   name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
   targets: deploymentTargetsSchema,
 });
 
 /**
- * Update addresses and TLS for selected existing bindings. Omitted services, visitor policy, hostname ownership, service names/protocols, and publisher authority remain unchanged. Does not add or remove bindings.
+ * Update Deployment Request
+ *
+ * Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
  */
 export const updateDeploymentRequestSchema = z.strictObject({
   targets: deploymentTargetsSchema,
 });
 
 /**
- * Exact provider selector resolved by the assigned publisher with its own AWS credentials. Control does not discover targets or credentials. EKS requires kubernetes; RDS requires postgres or mysql, verified against provider metadata.
+ * Project Target Discovery
+ *
+ * An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
  */
 export const projectTargetDiscoverySchema = z.strictObject({
   type: z.enum(["eks", "rds"]),
@@ -50,7 +75,9 @@ export const projectTargetDiscoverySchema = z.strictObject({
 });
 
 /**
- * One saved explicit address/TLS binding or a publisher-side discovery declaration saved by manager apply. Runtime mutations accept explicit addresses only and never evaluate these discovery declarations on control.
+ * Deployment Target Status
+ *
+ * A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
  */
 export const deploymentTargetStatusSchema = z.strictObject({
   app: z.literal(true).optional(),
@@ -60,7 +87,11 @@ export const deploymentTargetStatusSchema = z.strictObject({
 });
 
 /**
- * Deployment metadata reported by a deployment publisher and covered by its signed runtime assertion. It is not cloud attestation or permission. Values cannot change within a process run; deployment, provider, replica, and instance remain bound to the publisher identity across restarts.
+ * Publisher Deployment Report
+ *
+ * Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
+ *
+ * Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
  */
 export const publisherDeploymentReportSchema = z.strictObject({
   deployment_id: z
@@ -95,7 +126,9 @@ export const publisherDeploymentReportSchema = z.strictObject({
 });
 
 /**
- * An accepted publisher deployment report, with control receipt times and a control-derived deployment_id. It does not prove cloud state, image identity, or target health. The deployment/deployment/replica combination belongs to this publisher identity.
+ * Publisher Deployment Observation
+ *
+ * A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
  */
 export const publisherDeploymentObservationSchema = z.strictObject({
   report: publisherDeploymentReportSchema,
@@ -106,7 +139,11 @@ export const publisherDeploymentObservationSchema = z.strictObject({
 });
 
 /**
- * Last explicitly started runtime for this publisher identity, retained after stop or lease expiry. Active means its lease is live, not that the target is reachable or its egress IP is fixed. The source address seen by control can differ from the address used to reach targets and grants no access.
+ * Publisher Runtime Status
+ *
+ * The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
+ *
+ * This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
  */
 export const publisherRuntimeStatusSchema = z.strictObject({
   publisher_identity_id: z.string(),
@@ -124,10 +161,17 @@ export const publisherRuntimeStatusSchema = z.strictObject({
   deployment: publisherDeploymentObservationSchema.optional(),
 });
 
+/**
+ * Service Protocol
+ *
+ * The application protocol served by the service.
+ */
 export const serviceProtocolSchema = z.enum(["http", "tcp", "mysql", "postgres", "kubernetes"]);
 
 /**
- * Privately deliver the bounded enrollment key to the publisher. deployment_id is the selected deployment ID. Recovery preserves this secret, captured scope, capacity, and expiration; it never renews or replaces exhausted setup authority.
+ * Deployment Publisher Enrollment
+ *
+ * The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
  */
 export const deploymentPublisherEnrollmentSchema = z.strictObject({
   enrollment_id: z.string(),
@@ -139,7 +183,11 @@ export const deploymentPublisherEnrollmentSchema = z.strictObject({
 });
 
 /**
- * One publisher in the selected deployment (deployment_id), including its retained last observation after revocation. No enrollment secret, signing key, access token, or target is returned. Healthy reports configuration acknowledgement and a current lease, not database login or SQL readiness.
+ * Deployment Publisher
+ *
+ * A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
+ *
+ * Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
  */
 export const deploymentPublisherSchema = z.strictObject({
   team_id: z.string(),
@@ -159,13 +207,22 @@ export const deploymentPublisherSchema = z.strictObject({
   revoked_at: z.iso.datetime({ offset: true }).optional(),
 });
 
+/**
+ * Deployment Publisher Page
+ *
+ * A page of publishers belonging to a deployment.
+ */
 export const deploymentPublisherPageSchema = z.strictObject({
   publishers: z.array(deploymentPublisherSchema).max(100),
   next_cursor: z.string().optional(),
 });
 
 /**
- * Control-owned service TLS identity. HTTP uses shared port 443 without an exclusive ingress reservation, including when public access is disabled. Other protocols use zero when no public ingress port is reserved; an allocated port remains reserved during temporary disablement. Only public enables ingress access. This port is never a machine-local connector port. Target trust is a separate publisher-side boundary.
+ * Service Endpoint
+ *
+ * The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
+ *
+ * Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
  */
 export const serviceEndpointSchema = z.strictObject({
   hostname: z.string().min(1).max(253),
@@ -173,12 +230,22 @@ export const serviceEndpointSchema = z.strictObject({
   public: z.boolean(),
 });
 
+/**
+ * Resource ID
+ *
+ * An opaque resource identifier. Pass it unchanged between requests.
+ */
 export const resourceIdSchema = z
   .string()
   .min(1)
   .max(256)
   .regex(/^\S(?:.*\S)?$/);
 
+/**
+ * Deployment Service
+ *
+ * The saved service, protocol, trust revision, and endpoint for a deployment binding.
+ */
 export const deploymentServiceSchema = z.strictObject({
   id: resourceIdSchema,
   protocol: serviceProtocolSchema,
@@ -186,6 +253,11 @@ export const deploymentServiceSchema = z.strictObject({
   endpoint: serviceEndpointSchema.optional(),
 });
 
+/**
+ * Deployment
+ *
+ * A saved deployment with its target settings and service bindings.
+ */
 export const deploymentSchema = z.strictObject({
   id: z.string(),
   team_id: resourceIdSchema,
@@ -196,11 +268,21 @@ export const deploymentSchema = z.strictObject({
   services: z.record(z.string(), deploymentServiceSchema),
 });
 
+/**
+ * Deployment Page
+ *
+ * A page of deployments visible to the caller.
+ */
 export const deploymentPageSchema = z.strictObject({
   deployments: z.array(deploymentSchema).max(100),
   next_cursor: z.string().optional(),
 });
 
+/**
+ * Problem Code
+ *
+ * A stable error code for programmatic handling.
+ */
 export const problemCodeSchema = z.enum([
   "invalid_request",
   "traffic_selection_invalid",
@@ -226,6 +308,11 @@ export const problemCodeSchema = z.enum([
   "issuance_retry",
 ]);
 
+/**
+ * Problem
+ *
+ * An error response with a stable code and a human-readable explanation.
+ */
 export const problemSchema = z.strictObject({
   type: z.url(),
   title: z.string().min(1),
@@ -237,6 +324,9 @@ export const problemSchema = z.strictObject({
   details: z.record(z.string(), z.unknown()).optional(),
 });
 
+/**
+ * The stable ID of the team.
+ */
 export const teamIdQuerySchema = resourceIdSchema;
 
 /**

@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
+	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
@@ -38,6 +39,7 @@ type publisherServeCommand struct {
 	IdentityDir       string           `name:"identity-dir" env:"TNL_IDENTITY_DIR" type:"path" help:"Durable publisher identity and TLS files; defaults to identities beneath the state directory. Keep SQLite task-local when using a network mount."`
 	Instance          string           `name:"instance" default:"default" help:"Replica identity name; must match the portable identity when supplied."`
 	Foreground        bool             `name:"foreground" help:"Run in this terminal (the default)."`
+	Demo              bool             `name:"demo" help:"Serve the built-in demo inline for assigned HTTP services; foreground only."`
 	Background        bool             `name:"bg" help:"Run independently of this terminal without automatic restart."`
 	Install           bool             `name:"install" help:"Run durably with the user publisher supervisor."`
 	System            bool             `name:"system" hidden:""`
@@ -49,6 +51,9 @@ type publisherServeCommand struct {
 }
 
 func validatePublisherServe(flags publisherServeCommand) error {
+	if err := validatePublisherDemo(flags); err != nil {
+		return err
+	}
 	if flags.fixedList() {
 		return validateFixedDeploymentRuntime(flags)
 	}
@@ -66,6 +71,23 @@ func validatePublisherServe(flags publisherServeCommand) error {
 	}
 	_, err := publisherprovenance.ReadEnvironment(os.LookupEnv, flags.Instance, buildinfo.Version)
 	return err
+}
+
+func validatePublisherDemo(flags publisherServeCommand) error {
+	if flags.Demo && (flags.Background || flags.Install) {
+		return publisherCLIError("use --demo in the foreground")
+	}
+	if flags.Demo {
+		return demo.ValidateLabel(os.Getenv("TNL_DEMO_LABEL"))
+	}
+	return nil
+}
+
+func (flags publisherServeCommand) demoOptions() *demo.Options {
+	if flags.Demo {
+		return &demo.Options{Label: os.Getenv("TNL_DEMO_LABEL")}
+	}
+	return nil
 }
 
 func runPublisherServe(ctx context.Context, flags publisherServeCommand, project projectConfiguration, output, diagnostics io.Writer) error {
@@ -257,7 +279,7 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	if err := lock.Close(); err != nil {
 		return err
 	}
-	return serveDeploymentPublisher(ctx, job, profile, private, flags.telemetry, func(revision int64, healthy bool) error {
+	return serveDeploymentPublisher(ctx, job, profile, private, flags.telemetry, flags.demoOptions(), func(revision int64, healthy bool) error {
 		if !healthy {
 			background.Reconnecting(ctx)
 		}
@@ -279,11 +301,11 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	})
 }
 
-func serveDeploymentPublisher(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, observe func(int64, bool) error) error {
-	return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, nil, nil)
+func serveDeploymentPublisher(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, demoConfig *demo.Options, observe func(int64, bool) error) error {
+	return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, nil, nil, demoConfig)
 }
 
-func serveDeploymentPublisherWithDiscovery(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, provider publisherdiscovery.Provider, deadline func() time.Time, shutdown context.Context) error {
+func serveDeploymentPublisherWithDiscovery(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, provider publisherdiscovery.Provider, deadline func() time.Time, shutdown context.Context, demoConfig *demo.Options) error {
 	deployment, err := publisherprovenance.ReadEnvironment(os.LookupEnv, job.DeploymentInstance, buildinfo.Version)
 	if err != nil {
 		return err
@@ -291,5 +313,5 @@ func serveDeploymentPublisherWithDiscovery(ctx context.Context, job installedjob
 	if provider == nil {
 		provider = publisherdiscovery.AWS{}
 	}
-	return (installedjobs.DeploymentRunner{Telemetry: telemetry, Discovery: provider, Deployment: deployment, ShutdownDeadline: deadline, ShutdownContext: shutdown}).Serve(ctx, job, profile, private, observe)
+	return (installedjobs.DeploymentRunner{Demo: demoConfig, Telemetry: telemetry, Discovery: provider, Deployment: deployment, ShutdownDeadline: deadline, ShutdownContext: shutdown}).Serve(ctx, job, profile, private, observe)
 }

@@ -140,6 +140,7 @@ type RunConfig struct {
 	Resources        ResourceLimits
 	Healthy          func(context.Context) bool
 	ObserveReadiness func(RunStatus)
+	DemoReset        func()
 }
 
 // RunStatus separates current readiness from the one-time Ready notification.

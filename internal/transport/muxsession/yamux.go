@@ -77,6 +77,8 @@ type acceptResult struct {
 }
 
 type yamuxSession struct {
+	rtt        rttObservation
+	rttDone    <-chan struct{}
 	session    *yamux.Session
 	network    net.Conn
 	owned      *yamuxNetwork
@@ -100,6 +102,9 @@ func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, e
 	// shutdown. TLS close-notify can block there and make OpenStream ignore its
 	// context while waiting for shutdown; close the owned socket without an alert.
 	owned := &yamuxNetwork{Conn: network}
+	// a new yamux estimator is zero. record that baseline before its own
+	// measurement worker can complete the initial exchange.
+	started := time.Now()
 	if client {
 		session, err = yamux.Client(owned, yamuxConfig(maxIncoming), nil)
 	} else {
@@ -110,6 +115,7 @@ func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, e
 		return nil, fmt.Errorf("muxsession: start yamux: %w", err)
 	}
 	result := &yamuxSession{
+		rtt:        rttObservation{readAt: started},
 		session:    session,
 		network:    network,
 		owned:      owned,
@@ -117,6 +123,7 @@ func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, e
 		acceptDone: make(chan struct{}),
 		done:       session.CloseChan(),
 	}
+	result.rttDone = result.rtt.watch(result.done, result.rttEstimate)
 	go result.acceptLoop()
 	return result, nil
 }
@@ -176,6 +183,7 @@ func (s *yamuxSession) Close() error {
 		// socket close wakes the reader. yamux joins I/O but discards the
 		// result of closing the socket; read that result from the owner.
 		s.closeErr = errors.Join(s.session.Close(), s.owned.Close())
+		<-s.rttDone
 		<-s.acceptDone
 		s.recordError(s.closeErr)
 	})

@@ -320,6 +320,7 @@ type ProjectContext struct {
 }
 
 var typeScriptKeyMappings = map[string]string{
+	"expose_path":               "exposePath",
 	"request_body_idle_timeout": "requestBodyIdleTimeout",
 	"source_ips":                "sourceIPs",
 	"max_bytes":                 "maxBytes",

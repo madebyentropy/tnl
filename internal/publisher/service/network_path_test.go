@@ -1,0 +1,176 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/publisher/demo"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+)
+
+func TestDemoPingRetiresHTTPConnectionForNextPathObservation(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "http1", true: "http2"}[h2], func(t *testing.T) {
+			app := demo.New(demo.Options{Label: "test-publisher"})
+			app.SetPublicURL("https://demo.example")
+			f := newPendingHTTPFixture(t, 4, app)
+			var previous string
+			for i := range 2 {
+				client := newCompositionHTTPClient(t, f, uint8(i), h2, func(h *tunnelv1.ServiceForwardingHeader) {
+					h.NetworkPath = &tunnelv1.ServiceNetworkPath{
+						Version: 1, IngressRegion: "aws:us-east-1",
+						IngressRelayTransport: "quic", IngressRelayRTTMillis: float64(i + 1),
+						IngressRelayRTTObservedAt: time.Now(),
+					}
+				})
+				request, _ := http.NewRequestWithContext(f.ctx, http.MethodPost, "https://"+f.source.prepared.managedHostname+"/ping?challenge=fresh", nil)
+				request.Header.Set("Authorization", "Bearer unchanged-application")
+				response, err := client.roundTrip(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var state demo.State
+				err = json.NewDecoder(response.Body).Decode(&state)
+				_, drainErr := io.Copy(io.Discard, response.Body)
+				_ = response.Body.Close()
+				path := state.NetworkPath
+				if err != nil || drainErr != nil || response.StatusCode != http.StatusOK ||
+					state.Challenge != "fresh" || path == nil || path.IngressRelayRTTMillis != float64(i+1) ||
+					path.VisitorConnectionID == previous || path.VisitorConnectionID != client.visitor.header.VisitorConnectionID {
+					t.Fatal("ping did not use this visitor's fresh path", state, err, drainErr)
+				}
+				previous = path.VisitorConnectionID
+				if reused, err := client.roundTrip(request.Clone(f.ctx)); err == nil {
+					_ = reused.Body.Close()
+					t.Fatal("demo left its observation connection reusable")
+				}
+			}
+		})
+	}
+}
+
+func TestNetworkPathFollowsEachHTTPConnectionAndReplacement(t *testing.T) {
+	for _, h2 := range []bool{false, true} {
+		t.Run(map[bool]string{false: "http1", true: "http2"}[h2], func(t *testing.T) {
+			paths := make(chan observability.NetworkPath, 16)
+			f := newPendingHTTPFixture(t, 4, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				path, ok := observability.NetworkPathFromContext(r.Context())
+				if !ok {
+					t.Error("accepted request lost its network path")
+				}
+				if r.Header.Get("Tnl-Visitor-Connection-Id") != path.VisitorConnectionID ||
+					r.Header.Get("Tnl-Relay-Region") != path.RelayRegion ||
+					r.Header.Get("Tnl-Publisher-Connection-Slot") != strconv.Itoa(int(path.ConnectionSlot)) ||
+					r.Header.Get("Tnl-Network-Path") != "" || r.Header.Get("Traceparent") != "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01" {
+					t.Error("application path headers differ from accepted path", r.Header)
+				}
+				paths <- path
+				_, _ = io.WriteString(w, "unchanged application response")
+			}))
+			open := func(slot uint8, region string) *compositionHTTPClient {
+				return newCompositionHTTPClient(t, f, slot, h2, func(h *tunnelv1.ServiceForwardingHeader) {
+					h.NetworkPath = &tunnelv1.ServiceNetworkPath{Version: 1, IngressRegion: "aws:us-east-1", RelayRegion: region}
+				})
+			}
+			first, second := open(0, "aws:us-west-1"), open(1, "aws:us-east-1")
+			request := func(c *compositionHTTPClient) observability.NetworkPath {
+				t.Helper()
+				r, _ := http.NewRequestWithContext(f.ctx, http.MethodGet, "https://"+f.source.prepared.managedHostname+"/", nil)
+				r.Header.Set("Authorization", "Bearer unchanged-application")
+				r.Header.Set("Tnl-Network-Path", `{"relay_region":"forged"}`)
+				r.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
+				response, err := c.roundTrip(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil || string(body) != "unchanged application response" {
+					t.Fatal(string(body), err)
+				}
+				path := claimedAwait(t, paths)
+				h := c.visitor.header
+				if path.IngressRegion != "aws:us-east-1" || path.RelayRegion != h.NetworkPath.RelayRegion ||
+					path.ConnectionSlot != h.ConnectionSlot || path.PublisherConnectionID != h.PublisherConnectionID ||
+					path.VisitorConnectionID != h.VisitorConnectionID || path.PublisherTransport != "wss" ||
+					path.IngressID != h.PublicService.IngressID || path.RelayID != h.RelayID ||
+					path.ConnectionAssignmentRevision != h.ConnectionAssignmentRevision || path.TraceParent == r.Header.Get("Traceparent") {
+					t.Error("request path was inferred, forged, or shared across connections", path, h)
+				}
+				return path
+			}
+			firstPath := request(first)
+			secondPath := request(second)
+			if firstPath.VisitorConnectionID == secondPath.VisitorConnectionID || request(first).VisitorConnectionID != firstPath.VisitorConnectionID {
+				t.Fatal("keep-alive requests did not retain their own connection path")
+			}
+			if h2 {
+				var workers sync.WaitGroup
+				for range 4 {
+					workers.Go(func() { request(first) })
+				}
+				workers.Wait()
+			}
+			first.visitor.close()
+			first.visitor.join(t)
+			next := f.source.bound.connections
+			next[0].PublisherConnectionId, _ = opaqueid.New(opaqueid.PublisherConnectionPrefix)
+			next[0].ConnectionAssignmentRevision++
+			if err := f.source.bound.ApplyHeartbeat(controlv1.ServiceRunState{
+				ServiceId: f.source.prepared.Preparation.ServiceId, ServiceRunId: f.source.prepared.Preparation.ServiceRunId,
+				RunNumber: f.source.prepared.Preparation.RunNumber, State: "ready", PublisherExpiresAt: time.Now().Add(time.Minute),
+				PublisherConnections: []controlv1.ConnectionAssignment{next[0], next[1]},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.current[0] = f.connect(t, 0)
+			replacement := request(open(0, "aws:us-east-1"))
+			if replacement.PublisherConnectionID == firstPath.PublisherConnectionID ||
+				replacement.ConnectionAssignmentRevision <= firstPath.ConnectionAssignmentRevision {
+				t.Fatal("reconnection reused stale path metadata")
+			}
+		})
+	}
+}
+
+func TestNetworkPathOmitsExpiredIngressRTTOnRequestSnapshot(t *testing.T) {
+	for _, age := range []time.Duration{time.Second, 2 * muxsession.RTTMaxAge, -time.Minute} {
+		h := tunnelv1.ServiceForwardingHeader{NetworkPath: &tunnelv1.ServiceNetworkPath{IngressRelayRTTMillis: 3.5, IngressRelayRTTObservedAt: time.Now().Add(-age)}}
+		h.PublicService = &tunnelv1.PublicServiceAdmission{}
+		ctx := withNetworkPath(context.Background(), h)
+		path, ok := observability.NetworkPathFromContext(ctx)
+		if !ok || (path.IngressRelayRTTMillis > 0) != (age == time.Second) {
+			t.Fatal(age, path, ok)
+		}
+	}
+}
+
+func TestNetworkPathExpiresIngressRTTOnSameVisitor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := tunnelv1.ServiceForwardingHeader{
+			PublicService: &tunnelv1.PublicServiceAdmission{},
+			NetworkPath:   &tunnelv1.ServiceNetworkPath{IngressRelayTransport: "quic", IngressRelayRTTMillis: 3.5, IngressRelayRTTObservedAt: time.Now()},
+		}
+		ctx := withNetworkPath(t.Context(), h)
+		first, _ := observability.NetworkPathFromContext(ctx)
+		if first.IngressRelayRTTMillis != 3.5 {
+			t.Fatal(first)
+		}
+		time.Sleep(muxsession.RTTMaxAge + time.Nanosecond)
+		later, _ := observability.NetworkPathFromContext(ctx)
+		if later.IngressRelayRTTMillis != 0 || !later.IngressRelayRTTObservedAt.IsZero() || later.IngressRelayTransport != "quic" {
+			t.Fatal("long-lived visitor retained stale RTT or lost transport", later)
+		}
+	})
+}

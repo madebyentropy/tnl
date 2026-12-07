@@ -26,6 +26,7 @@ func TestIntegrationLocalServiceHTTPPolicySurvivesRealizationAndApply(t *testing
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{"web": {
 		Target: "app", Traffic: &trafficlimits.Selection{Connections: new(7), Rate: new(2), RatePer: new("2s")}, HTTP: &config.HTTPService{
+			ExposePath:             new(true),
 			RequestBodyIdleTimeout: new(config.Duration(45 * time.Second)),
 			Cache:                  &applicationlimits.HTTPCache{Enabled: true, MaxBytes: new(int64(64 << 20)), MaxEntryBytes: new(int64(2 << 20)), MaxEntries: new(2048)},
 			Access:                 &config.Access{IP: []string{"192.0.2.10"}}, Limits: &config.WorkLimits{Total: new(100)},
@@ -70,6 +71,9 @@ func TestIntegrationLocalServiceHTTPPolicySurvivesRealizationAndApply(t *testing
 	}
 	if approved.HTTPCache == nil || !approved.HTTPCache.Enabled || *approved.HTTPCache.MaxBytes != 64<<20 || *approved.HTTPCache.MaxEntryBytes != 2<<20 || *approved.HTTPCache.MaxEntries != 2048 {
 		t.Fatal("local publisher did not receive saved cache settings", approved.HTTPCache)
+	}
+	if approved.HTTPExposePath == nil || !*approved.HTTPExposePath {
+		t.Fatal("local publisher did not receive saved response path opt-in")
 	}
 	for _, selection := range []*trafficlimits.Selection{
 		{Connections: new(6)},

@@ -150,3 +150,9 @@ footer {
   margin-block: 0.75rem 0;
   font-size: 0.875rem;
 }
+
+.network-path {
+  overflow-x: auto;
+  font: inherit;
+  font-size: 0.8rem;
+}

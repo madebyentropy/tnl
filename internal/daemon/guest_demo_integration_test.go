@@ -901,16 +901,14 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	if readErr != nil || unsigned.StatusCode != http.StatusUnauthorized || string(unsignedBody) != "feedback requires sign-in; sign in and retry\n" {
 		t.Fatalf("unsigned guest feedback = %d, %q, %v", unsigned.StatusCode, unsignedBody, readErr)
 	}
-	localFeedback, err := store.DemoFeedback(t.Context(), previewID, func(context.Context, string, string) (controlv1.FeedbackAuthorization, error) {
-		t.Error("absent demo content requested authorization")
-		return controlv1.FeedbackAuthorization{}, errors.New("unexpected authorization")
-	})
+	unsigned, err = visitor.client.Get(serviceHTTPAddress(ready) + "/__tnl/feedback")
 	if err != nil {
 		t.Fatal(err)
 	}
-	unsignedReports, err := localFeedback.List(t.Context(), "", "", "", "")
-	if err != nil || len(unsignedReports.Threads) != 0 || unsignedReports.EventCursor != 0 {
-		t.Fatalf("unsigned guest created local feedback: %+v, %v", unsignedReports, err)
+	unsignedBody, readErr = io.ReadAll(unsigned.Body)
+	unsigned.Body.Close()
+	if readErr != nil || unsigned.StatusCode != http.StatusUnauthorized || string(unsignedBody) != "feedback requires sign-in; sign in and retry\n" {
+		t.Fatalf("unsigned guest read examples = %d, %q, %v", unsigned.StatusCode, unsignedBody, readErr)
 	}
 	privateState, err := controlstate.Open(t.Context(), databaseURL, testStorageKey, "", naming.ManagedURLModeGenerated)
 	if err != nil {
@@ -946,6 +944,22 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	if signedIn.StatusCode != http.StatusSeeOther || strings.TrimSuffix(signedIn.Header.Get("Location"), "/") != serviceHTTPAddress(ready) {
 		t.Fatalf("guest reviewer handoff = %d", signedIn.StatusCode)
 	}
+	examples, err := visitor.client.Get(serviceHTTPAddress(ready) + "/__tnl/feedback")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var examplePage controlv1.FeedbackThreadPage
+	decodeErr = json.NewDecoder(examples.Body).Decode(&examplePage)
+	examples.Body.Close()
+	if decodeErr != nil || examples.StatusCode != http.StatusOK || len(examplePage.Threads) != 3 || examplePage.EventCursor != 3 {
+		t.Fatalf("unsigned guest changed seeded feedback: %d, %+v, %v", examples.StatusCode, examplePage, decodeErr)
+	}
+	for _, example := range examplePage.Threads {
+		author := example.Report.Author
+		if author == nil || author.Verified || author.IdentityId != nil || author.DisplayName != "tnl demo — example" {
+			t.Fatal("example acquired a verified author", author)
+		}
+	}
 	reported := report()
 	var thread controlv1.FeedbackThread
 	decodeErr = json.NewDecoder(reported.Body).Decode(&thread)
@@ -961,7 +975,7 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	if err := authenticated.Control.DeleteGuestService(t.Context(), service.Id); err != nil && !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatalf("remove guest demo URL after publication drains: %v", err)
 	}
-	localFeedback, err = store.DemoFeedback(t.Context(), previewID, func(context.Context, string, string) (controlv1.FeedbackAuthorization, error) {
+	localFeedback, err := store.DemoFeedback(t.Context(), previewID, func(context.Context, string, string) (controlv1.FeedbackAuthorization, error) {
 		t.Error("deleted demo content requested authorization")
 		return controlv1.FeedbackAuthorization{}, errors.New("unexpected authorization")
 	})
@@ -970,6 +984,9 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	}
 	if _, err := localFeedback.GetFeedbackThread(t.Context(), thread.Id); !errors.Is(err, clientstate.ErrFeedbackNotFound) {
 		t.Fatal("demo comments retained after stop", err)
+	}
+	if page, err := localFeedback.List(t.Context(), "", "", "", ""); err != nil || len(page.Threads) != 0 {
+		t.Fatal("demo examples retained after stop", page, err)
 	}
 	var deleted bool
 	if err := inspect.QueryRow(`SELECT deleted_at IS NOT NULL AND NOT enabled

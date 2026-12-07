@@ -1,16 +1,11 @@
-package transporttest
+package muxsession
 
 import (
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"net"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/madebyentropy/tnl/internal/testutil"
-	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
 func TestListenTCPUDPClosesCollisionAndRetainsQUICHandoff(t *testing.T) {
@@ -67,12 +62,11 @@ func TestListenTCPUDPClosesCollisionAndRetainsQUICHandoff(t *testing.T) {
 			assertUDPReserved(t, occupiedUDP.LocalAddr().String())
 			address := packet.LocalAddr().String()
 			assertUDPReserved(t, address)
-			_, certificate := testutil.TLSCertificate(t, []string{"relay.test"}, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth})
-			server := &tls.Config{Certificates: []tls.Certificate{certificate}}
+			server, _ := testTLSConfigs(t)
 			if !valid {
 				server = nil
 			}
-			listener, err := muxsession.ListenQUICPacket(packet, server, muxsession.QUICConfig{})
+			listener, err := ListenQUICPacket(packet, server, QUICConfig{})
 			if valid {
 				if err != nil {
 					t.Fatal(err)

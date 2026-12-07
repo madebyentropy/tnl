@@ -136,6 +136,11 @@ and have no direct UDP path. Browsers and Durable Objects can own publishers;
 ordinary Workers own request-scoped connectors. `packages/ts/wasm` composes these
 owners rather than implementing another tunnel engine.
 
+Ingress measurement is an anonymous SDK operation in the caller's runtime.
+`pkg/protocol/ingressv1` owns its WebSocket exchange, shared by ingress and the Go
+SDK; TypeScript and Python bindings exercise that exchange against the same
+ingress fixture. It needs no publisher or connector owner.
+
 ## find the code
 
 ```text

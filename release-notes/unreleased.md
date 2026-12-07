@@ -15,6 +15,9 @@ known region, such as anycast ingress. The URL's hostname is its TLS server name
 and an omitted port means 443.
 
 Node, Bun, browser, and Cloudflare TypeScript entrypoints add `tnl.ingress()`.
+Python adds `await tnl.ingress(control_url=...)`; Go adds
+`tnl.Ingress(ctx, tnl.IngressOptions{ControlURL: ...})`. They use the caller's
+runtime and return the same measurement with language-native types and cancellation.
 It discovers the advertised origins, compares successful median RTTs, and
 returns `{url, region, rttMs, ingressId, ingressRunId, measuredAt}` after closing
 its probes. Pass `controlUrl` for self-hosting and an `AbortSignal` to cancel.

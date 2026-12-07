@@ -1,5 +1,10 @@
 import { TnlError } from "../errors.js";
-import { createIngress, type IngressProbeSocket, type IngressFetch } from "./ingress.js";
+import {
+  createIngress,
+  closeIngressBody,
+  type IngressProbeSocket,
+  type IngressFetch,
+} from "./ingress.js";
 
 interface WorkerSocket extends IngressProbeSocket {
   accept(): void;
@@ -36,7 +41,7 @@ export function createCloudflareIngress(fetchConnection: IngressFetch = fetch) {
     });
     const socket: unknown = Reflect.get(response, "webSocket");
     if (response.status !== 101 || !isWorkerSocket(socket)) {
-      await response.body?.cancel();
+      await closeIngressBody(response.body);
       throw new TnlError("sdk.ingress_unavailable");
     }
     return {

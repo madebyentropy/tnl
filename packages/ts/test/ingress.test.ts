@@ -1,4 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { TnlError } from "../src/errors.js";
 import {
   createIngress,
@@ -9,6 +10,10 @@ import {
 import { createCloudflareIngress } from "../src/internal/ingress_cloudflare.js";
 
 const run = `ir_${"a".repeat(22)}`;
+const wireFixture = readFileSync(
+  new URL("../../../pkg/protocol/ingressv1/testdata/measurement.json", import.meta.url),
+  "utf8",
+);
 const payload = (rtt = 12) =>
   JSON.stringify({
     schema: 1,
@@ -83,6 +88,17 @@ function fixture(
 }
 
 describe("ingress measurement", () => {
+  test("accepts the shared ingress protocol fixture", async () => {
+    const value = wireFixture.replace(
+      /"measured_at"\s*:\s*"[^"]+"/,
+      `"measured_at":"${new Date().toISOString()}"`,
+    );
+    await expect(fixture(origins(), [value]).measure()).resolves.toMatchObject({
+      ingressId: "ingress-fixture",
+      ingressRunId: run,
+      rttMs: 12.5,
+    });
+  });
   test("uses only discovery origins, ranks successful medians, and closes every candidate", async () => {
     const urls = origins(16);
     const f = fixture(urls);
@@ -197,6 +213,36 @@ describe("ingress measurement", () => {
     await rejected;
     expect(f.active()).toBe(0);
     expect(f.open).toHaveBeenCalledTimes(4);
+  });
+
+  test("stalled candidates leave time for a healthy queued origin", async () => {
+    const f = fixture(origins(5), [undefined, undefined, undefined, undefined, payload()]);
+    const result = await f.measure();
+    expect(result.url).toBe(origins(5)[4]);
+    expect(f.open).toHaveBeenCalledTimes(5);
+    expect(f.peak()).toBe(4);
+    expect(f.active()).toBe(0);
+  }, 12_000);
+
+  test("failed closure stops admission instead of replacing occupied slots", async () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture(origins(16));
+      // hold closure before delivery so each of the four slots stays occupied.
+      f.open.mockImplementation(async () => {
+        const socket = new ProbeSocket();
+        socket.holdClose = true;
+        f.sockets.push(socket);
+        return { socket, subprotocol: () => "tnl-ingress-v1", start: () => socket.accept() };
+      });
+      const failed = expect(f.measure()).rejects.toMatchObject({ code: "sdk.cleanup_failed" });
+      await vi.advanceTimersByTimeAsync(2001);
+      await failed;
+      expect(f.open).toHaveBeenCalledTimes(4);
+      for (const socket of f.sockets) socket.finishClose();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("waits for the close event, not just a close request", async () => {
@@ -345,6 +391,35 @@ describe("ingress measurement", () => {
     expect(stream.locked).toBe(false);
     expect(open).not.toHaveBeenCalled();
   });
+
+  test.each(["reject", "stall"])(
+    "bounds and retains discovery cleanup failure: %s",
+    async (kind) => {
+      vi.useFakeTimers();
+      const controller = new AbortController();
+      const reason = new Error("caller stopped");
+      const stream = new ReadableStream<Uint8Array>({
+        cancel() {
+          if (kind === "reject") throw new Error("independent cleanup failure");
+          return new Promise(() => {});
+        },
+      });
+      try {
+        const measure = createIngress(vi.fn(), async () => new Response(stream));
+        const failed = expect(measure({ signal: controller.signal })).rejects.toMatchObject({
+          code: "sdk.cleanup_failed",
+          errors: [reason, expect.objectContaining({ code: "sdk.ingress_cleanup_failed" })],
+        });
+        await vi.advanceTimersByTimeAsync(1);
+        controller.abort(reason);
+        await vi.advanceTimersByTimeAsync(2001);
+        await failed;
+        expect(stream.locked).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   test("rejects the wrong WebSocket subprotocol and closes before returning", async () => {
     const socket = new ProbeSocket();

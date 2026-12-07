@@ -35,6 +35,26 @@ const assertion = `
       !(result.rttMs > 0 && result.rttMs <= 2000) ||
       !Number.isFinite(Date.parse(result.measuredAt))) throw new Error("invalid ingress measurement");
 `;
+const cancellation = `
+  const origin = ${JSON.stringify(input.origin)};
+  await fetch(origin + "/fixture/cancel");
+  const controller = new AbortController();
+  const reason = new Error("caller canceled");
+  const canceled = tnl.ingress({controlUrl: origin, signal: controller.signal}).then(
+    () => { throw new Error("lost cancellation"); },
+    error => { if (error !== reason) throw error; },
+  );
+  await fetch(origin + "/fixture/started");
+  controller.abort(reason);
+  await canceled;
+  await fetch(origin + "/fixture/normal");
+  await fetch(origin + "/fixture/invalid");
+  await tnl.ingress({controlUrl: origin}).then(
+    () => { throw new Error("accepted invalid measurement"); },
+    error => { if (error?.code !== "sdk.ingress_unavailable") throw error; },
+  );
+  await fetch(origin + "/fixture/normal");
+`;
 const browserBundle = join(directory, "browser.js");
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 const server = createServer(async (request, response) => {
@@ -48,6 +68,47 @@ const server = createServer(async (request, response) => {
 });
 let failure: unknown;
 try {
+  await writeFile(join(directory, "fixture.pem"), input.certificate);
+  for (const runtime of ["node", "bun"] as const) {
+    const source = join(root, "packages/ts", `dist/${runtime}.js`);
+    await promisify(execFile)(
+      runtime,
+      [
+        "--input-type=module",
+        "--eval",
+        `
+        import {tnl} from ${JSON.stringify(source)};
+        const result = await tnl.ingress({controlUrl: ${JSON.stringify(input.origin)}});
+        ${assertion}
+        ${cancellation}
+      `,
+      ],
+      {
+        timeout: 15_000,
+        killSignal: "SIGKILL",
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, NODE_EXTRA_CA_CERTS: join(directory, "fixture.pem") },
+      },
+    );
+  }
+  await promisify(execFile)(
+    "uv",
+    [
+      "run",
+      "--frozen",
+      "--project",
+      join(root, "packages/py"),
+      "python",
+      join(root, "packages/py/tests/ingress_fixture.py"),
+      input.origin,
+    ],
+    {
+      timeout: 15_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 1024 * 1024,
+      env: { ...process.env, SSL_CERT_FILE: join(directory, "fixture.pem") },
+    },
+  );
   await build({
     stdin: {
       contents: `
@@ -55,6 +116,7 @@ try {
       try {
         const result = await tnl.ingress({controlUrl: ${JSON.stringify(input.origin)}});
         ${assertion}
+        ${cancellation}
         globalThis.ingressTestResult = "ok";
       } catch { globalThis.ingressTestResult = "failed"; }
     `,
@@ -93,6 +155,7 @@ try {
       export default {async test() {
         const result = await tnl.ingress({controlUrl: ${JSON.stringify(input.origin)}});
         ${assertion}
+        ${cancellation}
       }};
     `,
       resolveDir: join(root, "packages/ts"),
@@ -106,7 +169,6 @@ try {
     loader: { ".wasm": "file" },
     outfile: join(directory, "worker.js"),
   });
-  await writeFile(join(directory, "fixture.pem"), input.certificate);
   await writeFile(
     join(directory, "config.capnp"),
     `using Workerd = import "/workerd/workerd.capnp";

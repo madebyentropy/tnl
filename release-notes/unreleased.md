@@ -14,6 +14,13 @@ Both contain `{url, region}`; `region` can be `null` when an origin has no singl
 known region, such as anycast ingress. The URL's hostname is its TLS server name,
 and an omitted port means 443.
 
+Node, Bun, browser, and Cloudflare TypeScript entrypoints add `tnl.ingress()`.
+It discovers the advertised origins, compares successful median RTTs, and
+returns `{url, region, rttMs, ingressId, ingressRunId, measuredAt}` after closing
+its probes. Pass `controlUrl` for self-hosting and an `AbortSignal` to cancel.
+The returned origin does not reroute ordinary requests or existing connections.
+No measurable candidate returns the typed `sdk.ingress_unavailable` error.
+
 ### approved discovery break
 
 `regional_relays` and its `RegionalRelay` API model are replaced by

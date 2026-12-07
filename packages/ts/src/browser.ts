@@ -1,5 +1,6 @@
 import { parseRuntimePayload } from "./internal/project/runtime.js";
 import { TnlError } from "./errors.js";
+import { ingress } from "./internal/ingress.js";
 import { serviceMetadata } from "./internal/project/service_metadata.js";
 import type { TnlRuntime } from "./internal/project/native_runtime.js";
 import type { TnlStreamConnectionRegistry } from "./project.js";
@@ -84,6 +85,7 @@ const runtime = parseRuntimePayload(
 
 /** Browser-safe project metadata; listener registration is server-only. */
 export const tnl = Object.freeze({
+  ingress,
   ...runtime,
   get services() {
     return serviceMetadata(runtime);

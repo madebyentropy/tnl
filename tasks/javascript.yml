@@ -126,6 +126,12 @@ tasks:
     cmds:
       - node demos/keepalive/tests/measurement-browser.ts
 
+  keepalive:smoke-guards:
+    desc: Check bounded smoke HTTP and dedicated-worker issuance blocking on loopback
+    cmds:
+      - pnpm exec vitest run demos/keepalive/tests/bounded-network.test.ts
+      - node demos/keepalive/tests/bounded-network-browser.ts
+
   keepalive:coordination:
     desc: Simulate real gossip and invitation decisions without browsers or external services
     vars:

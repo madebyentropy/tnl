@@ -44,6 +44,18 @@ browser handoffs, certificate reuse, final-host outage, and restart.
 the production fleet. It checks that the seed and its next volunteer reuse the
 certificate. See [operations](../operations.md#load-tests).
 
+The restart harness blocks managed issuance before both page and dedicated-worker
+requests leave Chrome, including the first seed. It reserves decoded request and
+response bodies against one 128 MiB budget and stops after ten minutes.
+Its bounded HTTP fetch hop uses HTTP/1; do not report it as native Chrome HTTP/2
+qualification. WSS publisher connections still run in Chrome.
+Run `mise exec -- task js:keepalive:smoke-guards` to check these guards entirely on
+loopback before a live run.
+
+The caller still owns infrastructure observation, credential revocation, and
+endpoint-verified teardown. The harness retains the fresh volunteer profile until
+that owner verifies revocation; it never removes the production seed profile.
+
 ### measure a handoff
 
 To check just the instruments, run `mise exec -- task js:keepalive:measurement-check`.

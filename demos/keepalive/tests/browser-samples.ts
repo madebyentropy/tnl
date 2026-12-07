@@ -40,6 +40,20 @@ function readTurn() {
   };
 }
 
+export async function stopTurn(page: Page) {
+  await page.getByRole("button", { name: "stop", exact: true }).click({ timeout: 5_000 });
+  await page.waitForFunction(
+    () => performance.getEntriesByName("keepalive ended", "mark").length > 0,
+    undefined,
+    { timeout: 10_000 },
+  );
+  const outcome: unknown = await page.evaluate(
+    () =>
+      (performance.getEntriesByName("keepalive ended", "mark").at(-1) as PerformanceMark).detail,
+  );
+  assert.equal(outcome, "stopped", "browser did not stop its turn cleanly");
+}
+
 export async function observeTurn(
   page: Page,
   turn: number,
@@ -49,6 +63,7 @@ export async function observeTurn(
   click: () => Promise<void>,
   emit: RecordSample,
   parent = HOST_PARENT,
+  get = fetch,
 ) {
   const session = await page.context().newCDPSession(page);
   const transfers = copyTransfers(release, startOrigin, parent);
@@ -85,6 +100,7 @@ export async function observeTurn(
     const local = await page.evaluate(readTurn);
     const host = parseHost(local.published, parent);
     assert(host && !local.outcome, "turn did not publish");
+    emit("publisher", { turn, host });
     const deadline = AbortSignal.timeout(
       Math.max(
         1,
@@ -94,7 +110,7 @@ export async function observeTurn(
         ),
       ),
     );
-    while (!(await probeHost(host, asset, deadline, fetch, parent))) {
+    while (!(await probeHost(host, asset, deadline, get, parent))) {
       emit("startup_probe_miss", { turn });
       if (deadline.aborted) {
         outcome = "probe_failed";

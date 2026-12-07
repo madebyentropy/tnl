@@ -3,7 +3,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { BrowserContext } from "playwright";
 import { noReachableHost } from "../src/network.ts";
 import { PEERS_PATH, type Host } from "../src/peers/host.ts";
-import { readPeers } from "../src/peers/http.ts";
+import { MAX_MESSAGE_BYTES } from "../src/peers/report.ts";
+import { parseMessage } from "../src/peers/gossip.ts";
 import { MAX_MANIFEST_BYTES, RELEASE_PATH, parseRelease, readJSON } from "../src/release.ts";
 import { observeTurn } from "./browser-samples.ts";
 import { probeHost, type RecordSample } from "./measure.ts";
@@ -17,11 +18,16 @@ export async function verifyRestart(options: {
   openSeed: () => Promise<BrowserContext>;
   openVolunteer: () => Promise<BrowserContext>;
   emit: RecordSample;
+  get?: typeof fetch;
+  onServing?: (hosts: readonly Host[]) => Promise<void>;
+  closeContext?: (context: BrowserContext) => Promise<void>;
 }) {
   const { site, start, parent, control, releaseID, emit } = options;
+  const get = options.get ?? fetch;
+  const close = options.closeContext ?? ((context: BrowserContext) => context.close());
   async function pinned(origin: string) {
     const signal = AbortSignal.timeout(10_000);
-    const r = await fetch(new URL(RELEASE_PATH, origin), {
+    const r = await get(new URL(RELEASE_PATH, origin), {
       redirect: "error",
       cache: "no-store",
       signal,
@@ -38,7 +44,7 @@ export async function verifyRestart(options: {
   assert(html && js);
   const assets = [html, js] as const;
   async function empty() {
-    const r = await fetch(new URL(PEERS_PATH, site), {
+    const r = await get(new URL(PEERS_PATH, site), {
       redirect: "error",
       cache: "no-store",
       signal: AbortSignal.timeout(16_000),
@@ -84,14 +90,26 @@ export async function verifyRestart(options: {
           .click(),
       emit,
       parent,
+      get,
     );
     async function prove(h: Host) {
       for (const asset of assets)
         assert(
-          await probeHost(h, asset, AbortSignal.timeout(6_000), fetch, parent),
+          await probeHost(h, asset, AbortSignal.timeout(6_000), get, parent),
           "exact run did not serve pinned bytes",
         );
-      const report = await readPeers(h.origin, releaseID, undefined, undefined, parent);
+      const signal = AbortSignal.timeout(6_000);
+      const response = await get(new URL(PEERS_PATH, h.origin), {
+        signal,
+        redirect: "error",
+        cache: "no-store",
+      });
+      const report = parseMessage(
+        await readJSON(response, MAX_MESSAGE_BYTES, signal),
+        releaseID,
+        Date.now(),
+        parent,
+      );
       assert(
         report &&
           report.from.runID === h.runID &&
@@ -107,9 +125,10 @@ export async function verifyRestart(options: {
       [...installed].some((path) => path.endsWith(`/runs/${host.runID}/${operation}`)),
       "missing certificate installation observation",
     );
-    if (turn > 1) assert.equal(orders, 0, "unexpected request for managed issuance");
+    assert.equal(orders, 0, "unexpected request for managed issuance");
     emit("certificate", {
       turn,
+      host,
       runID: host.runID,
       fingerprint: certificate.fingerprint,
       issuanceRequests: orders,
@@ -129,7 +148,7 @@ export async function verifyRestart(options: {
       await result.page.getByRole("button", { name: "host again", exact: true }).waitFor();
       return result;
     } finally {
-      await first.close();
+      await close(first);
     }
   })();
   const deadline = AbortSignal.timeout(60_000);
@@ -147,6 +166,7 @@ export async function verifyRestart(options: {
       assert.equal(third.certificate.fingerprint, second.certificate.fingerprint);
       const newOrders = second.issuanceRequests() + third.issuanceRequests();
       assert.equal(newOrders, 0);
+      await options.onServing?.([second.host, third.host]);
       emit("restart_passed", {
         releaseID,
         parent,
@@ -154,9 +174,9 @@ export async function verifyRestart(options: {
         restartAndVolunteerIssuanceRequests: newOrders,
       });
     } finally {
-      await volunteer.close();
+      await close(volunteer);
     }
   } finally {
-    await reopened.close();
+    await close(reopened);
   }
 }

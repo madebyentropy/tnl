@@ -78,6 +78,9 @@ jobs:
       - name: Show toolbar test browser
         run: google-chrome --version
 
+      - name: Check production smoke guards on loopback
+        run: task js:keepalive:smoke-guards
+
       - name: Execute browser Go/WASM bridge tests
         run: task go:test:wasm:optimized PACKAGES=./packages/ts/wasm RUNTIME=chrome TAGS=tnlsdk
 

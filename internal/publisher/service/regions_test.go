@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/region"
@@ -128,28 +129,31 @@ func TestRegionalCacheCoalescesAndReturnsIndependentOrders(t *testing.T) {
 }
 
 func TestRegionProbeUsesWSSFallbackWithoutSendingPublisherAuthority(t *testing.T) {
-	r := controlv1.InfrastructureEntrypoint{Region: new("local"), Url: "https://relay.example.test"}
-	var quic, wss, closed atomic.Int32
-	options := ConnectOptions{
-		QUIC: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
-			quic.Add(1)
-			return nil, errors.New("UDP unavailable")
-		}),
-		WebSocket: muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
-			if endpoint.Address != "relay.example.test:443" || endpoint.ServerName != "relay.example.test" {
-				t.Fatal("discovery lost the relay's port or TLS identity", endpoint)
-			}
-			wss.Add(1)
-			return &regionProbeSession{closed: &closed}, nil
-		}),
-	}
-	if elapsed, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || elapsed <= 0 || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
-		t.Fatal("probe lost fallback or cleanup", elapsed, quic.Load(), wss.Load(), closed.Load(), err)
-	}
-	options.PreferWebSocket = true
-	if _, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
-		t.Fatal("WSS-only publication attempted QUIC", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r := controlv1.InfrastructureEntrypoint{Region: new("local"), Url: "https://relay.example.test"}
+		var quic, wss, closed atomic.Int32
+		options := ConnectOptions{
+			QUIC: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
+				quic.Add(1)
+				return nil, errors.New("UDP unavailable")
+			}),
+			WebSocket: muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+				time.Sleep(time.Millisecond)
+				if endpoint.Address != "relay.example.test:443" || endpoint.ServerName != "relay.example.test" {
+					t.Fatal("discovery lost the relay's port or TLS identity", endpoint)
+				}
+				wss.Add(1)
+				return &regionProbeSession{closed: &closed}, nil
+			}),
+		}
+		if elapsed, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || elapsed <= 0 || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
+			t.Fatal("probe lost fallback or cleanup", elapsed, quic.Load(), wss.Load(), closed.Load(), err)
+		}
+		options.PreferWebSocket = true
+		if _, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
+			t.Fatal("WSS-only publication attempted QUIC", err)
+		}
+	})
 }
 
 func TestRelayDiscoveryRejectsInvalidOriginsAndUnknownRegions(t *testing.T) {
@@ -172,22 +176,26 @@ func TestRelayDiscoveryRejectsInvalidOriginsAndUnknownRegions(t *testing.T) {
 }
 
 func TestRelayOriginRetainsNonDefaultPortForBothTransports(t *testing.T) {
-	relay := controlv1.InfrastructureEntrypoint{Url: "https://relay.example.test:8443", Region: new("local")}
-	var closed atomic.Int32
-	connect := muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
-		if endpoint.Address != "relay.example.test:8443" || endpoint.ServerName != "relay.example.test" {
-			t.Fatal("origin changed the relay endpoint", endpoint)
+	synctest.Test(t, func(t *testing.T) {
+		relay := controlv1.InfrastructureEntrypoint{Url: "https://relay.example.test:8443", Region: new("local")}
+		var closed atomic.Int32
+		connect := muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+			// advance simulated handshake time, not a runner's wall clock.
+			time.Sleep(time.Millisecond)
+			if endpoint.Address != "relay.example.test:8443" || endpoint.ServerName != "relay.example.test" {
+				t.Fatal("origin changed the relay endpoint", endpoint)
+			}
+			return &regionProbeSession{closed: &closed}, nil
+		})
+		for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
+			if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured != time.Millisecond {
+				t.Fatal("could not measure the configured origin", measured, err)
+			}
 		}
-		return &regionProbeSession{closed: &closed}, nil
+		if closed.Load() != 6 {
+			t.Fatal("measurement did not close every transport", closed.Load())
+		}
 	})
-	for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
-		if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured <= 0 {
-			t.Fatal("could not measure the configured origin", measured, err)
-		}
-	}
-	if closed.Load() != 6 {
-		t.Fatal("measurement did not close every transport", closed.Load())
-	}
 }
 
 type regionDiscoveryControl struct {

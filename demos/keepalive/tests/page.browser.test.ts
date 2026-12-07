@@ -137,6 +137,7 @@ async function fixture(
           ),
           "SJC",
           "quiet-pine",
+          { clientRTTMs: 8.25 },
         );
       response.writeHead(200, headers);
       response.end(body);
@@ -350,41 +351,56 @@ test("the production page checks in, expands hosts, volunteers and stops under C
   }
 });
 
-test("the page always shows its own navigation path without checks or extra copy on mobile", async () => {
-  // the fake performance clock has no real navigation entries.
-  const f = await fixture({ clock: false });
-  try {
-    await f.page.setViewportSize({ width: 320, height: 900 });
-    await f.open();
-    await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(f.state.pathReads).toBe(0);
-    const diagram = f.page.getByLabel("network path", { exact: true });
-    await expect.poll(() => diagram.textContent()).toContain("aws:us-west-1");
-    expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
-    expect(await diagram.textContent()).toContain("ingress (aws:us-east-1)");
-    expect(await diagram.textContent()).toContain("relay (aws:us-west-1)");
-    expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
-    expect(await diagram.textContent()).toContain("wss · RTT 12.0 ms · slot 1");
-    expect(await f.page.locator("section[aria-label=keepalive] > pre").count()).toBe(1);
-    expect(await f.page.getByRole("button", { name: /check path/ }).count()).toBe(0);
-    expect(await f.page.locator("main").innerText()).not.toMatch(
-      /You can help keep it online|Checked at| via |This check may|RTTs describe/,
-    );
-    expect(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    f.state.pagePath = false;
-    await f.open();
-    await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(await diagram.textContent()).not.toContain("aws:us-west-1");
-    expect(await diagram.textContent()).toContain("ingress (unknown)");
-    expect(await diagram.textContent()).toContain("hosting browser (unknown)");
-    expect(f.state.pathReads).toBe(0);
-    expect(f.errors).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
+test.each([320, 390, 480, 481, 768, 1440])(
+  "the page shows its navigation path without checks or extra copy at %ipx",
+  async (width) => {
+    // the fake performance clock has no real navigation entries.
+    const f = await fixture({ clock: false });
+    try {
+      await f.page.setViewportSize({ width, height: 900 });
+      await f.open();
+      await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+      expect(f.state.pathReads).toBe(0);
+      const diagram = f.page.getByLabel("network path", { exact: true });
+      await expect.poll(() => diagram.textContent()).toContain("aws:us-west-1");
+      expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
+      expect(await diagram.textContent()).toContain("ingress (aws:us-east-1)");
+      expect(await diagram.textContent()).toContain(
+        "you\n | https · RTT 8.3 ms\n v\nedge (cloudflare:sjc)",
+      );
+      expect(await diagram.textContent()).toContain(" | https · RTT -- ms\n v\ningress");
+      expect(await diagram.textContent()).not.toContain("from your browser");
+      expect(await diagram.textContent()).not.toContain("tls");
+      expect(await diagram.locator("[title], [role=tooltip]").count()).toBe(0);
+      expect(await diagram.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await diagram.textContent()).toContain("relay (aws:us-west-1)");
+      expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
+      expect(await diagram.textContent()).toContain("wss · RTT 12.0 ms · slot 1");
+      expect(await f.page.locator("section[aria-label=keepalive] > pre").count()).toBe(1);
+      expect(await f.page.getByRole("button", { name: /check path/ }).count()).toBe(0);
+      expect(await f.page.locator("main").innerText()).not.toMatch(
+        /You can help keep it online|Checked at| via |This check may|RTTs describe/,
+      );
+      expect(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      f.state.pagePath = false;
+      await f.open();
+      await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+      expect(await diagram.textContent()).not.toContain("aws:us-west-1");
+      expect(await diagram.textContent()).toContain("ingress (unknown)");
+      expect(await diagram.textContent()).toContain("hosting browser (unknown)");
+      expect(await diagram.textContent()).toContain(
+        "you\n | https · RTT -- ms\n v\nedge (unknown)",
+      );
+      expect(await diagram.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(f.state.pathReads).toBe(0);
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("stopping while the volunteer chunk loads never starts a late turn", async () => {
   const f = await fixture();

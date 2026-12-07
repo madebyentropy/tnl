@@ -20,7 +20,7 @@ func TestRelayWorkerRetiresValidOrderWithoutCertificateURL(t *testing.T) {
 		State: "finalizing", TLSServerName: hostname, OrderURL: api.order.URL,
 		Account: controlstate.ACMEAccount{AccountURL: "https://acme.example.test/account/1"},
 	}}
-	worker := &RelayWorker{store: store, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return api, nil }}
+	worker := &InfrastructureWorker{store: relayOrders{store}, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return api, nil }}
 	for range 2 {
 		if found, err := worker.processOne(t.Context()); !found || err != nil {
 			t.Fatalf("process valid order: found=%t error=%v", found, err)

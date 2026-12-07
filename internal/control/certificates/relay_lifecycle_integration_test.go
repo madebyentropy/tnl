@@ -81,9 +81,9 @@ func TestIntegrationRelayLifecycleCleanupCrossesCertificateExpiry(t *testing.T) 
 		current = notAfter
 		return nil
 	}}
-	worker := &RelayWorker{
-		store: database,
-		config: RelayConfig{WorkerID: "worker-cleanup", AccountID: account.ID, LeaseDuration: time.Minute,
+	worker := &InfrastructureWorker{
+		store: relayOrders{database},
+		config: InfrastructureConfig{WorkerID: "worker-cleanup", AccountID: account.ID, LeaseDuration: time.Minute,
 			FailedRetryInterval: time.Hour, DNSChallenges: dns},
 		now:    func() time.Time { return current },
 		client: func(controlstate.ACMEAccount) (acmeAPI, error) { return &acmeStub{}, nil },

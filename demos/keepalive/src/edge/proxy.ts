@@ -11,6 +11,7 @@ import {
   observePath,
 } from "../path.ts";
 import { pagePathTiming } from "../path-display.ts";
+import { clientRTT, ingressObserver, matchingIngressRTT, type MeasureIngress } from "./path.ts";
 
 export function siteHeaders(type = "application/octet-stream") {
   return {
@@ -58,7 +59,8 @@ type Candidate = {
   stopped: boolean;
 };
 
-export function createProxy(release: Release, fetchHost = fetch) {
+export function createProxy(release: Release, fetchHost = fetch, measureIngress?: MeasureIngress) {
+  const ingress = ingressObserver(measureIngress);
   const assets = new Map(release.assets.map((asset) => [asset.path, asset]));
   const known = new Map<string, Candidate>();
   let cursor = Math.floor(Math.random() * MAX_KNOWN_HOSTS);
@@ -414,6 +416,11 @@ export function createProxy(release: Release, fetchHost = fetch) {
       ) {
         return new Response(null, { status: 404 });
       }
+      const probeLifetime = new AbortController();
+      const measurement =
+        asset.path === "/index.html"
+          ? ingress(AbortSignal.any([request.signal, probeLifetime.signal]))
+          : Promise.resolve(undefined);
       const read = (origin: string, deadline: AbortSignal, alternate: boolean) => {
         const signal = AbortSignal.any([deadline, AbortSignal.timeout(ASSET_READ_MS)]);
         const requested = known.get(origin);
@@ -451,6 +458,10 @@ export function createProxy(release: Release, fetchHost = fetch) {
                   reportedRun.success && reportedRun.data === selected?.runID
                     ? selected?.name
                     : undefined,
+                  {
+                    clientRTTMs: clientRTT(request),
+                    ingressRTTMs: matchingIngressRTT(path, await measurement),
+                  },
                 ),
               );
             }
@@ -459,7 +470,12 @@ export function createProxy(release: Release, fetchHost = fetch) {
           alternate ? ALTERNATE_AFTER_MS : undefined,
         );
       };
-      return fromHost(request, sharedHost, retain, read, undefined, true);
+      try {
+        return await fromHost(request, sharedHost, retain, read, undefined, true);
+      } finally {
+        probeLifetime.abort();
+        await measurement;
+      }
     },
     peers(request: Request, sharedHost = SHARED_HOST, retain?: Retain) {
       if (request.method !== "GET" || new URL(request.url).search !== "") {

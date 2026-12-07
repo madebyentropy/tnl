@@ -2911,6 +2911,9 @@ type ControlDiscovery struct {
 	// GuestDemo Whether this server accepts limited anonymous demo publishers.
 	GuestDemo bool `json:"guest_demo"`
 
+	// IngressEntrypoints Origins for opt-in experimental ingress round-trip-time measurements. Omitted when ingress measurement is disabled. Use only advertised URLs. One origin can reach several processes, including an anycast ingress service.
+	IngressEntrypoints *[]InfrastructureEntrypoint `json:"ingress_entrypoints,omitempty"`
+
 	// ManagedDomain A normalized DNS hostname.
 	//
 	// Examples: app.example.com
@@ -2922,8 +2925,8 @@ type ControlDiscovery struct {
 	// ManagedUrlMode Default public URL naming on the server's managed domain.
 	ManagedUrlMode ControlDiscoveryManagedUrlMode `json:"managed_url_mode"`
 
-	// RegionalRelays Deployed regional relay entry endpoints for bounded publisher latency probes. These are placement hints, not connection assignments.
-	RegionalRelays *[]RegionalRelay `json:"regional_relays,omitempty"`
+	// RelayEntrypoints Relay origins a publisher can probe before requesting placement. Each entry has a region. Omitted when no relay origins are advertised. A probe result is a placement hint; control assigns the service run's actual publisher connections.
+	RelayEntrypoints *[]InfrastructureEntrypoint `json:"relay_entrypoints,omitempty"`
 }
 
 // ControlDiscoveryManagedUrlMode Default public URL naming on the server's managed domain.
@@ -4039,6 +4042,19 @@ type IdempotencyKey = string
 
 // IdentityID An opaque resource identifier. Pass it unchanged between requests.
 type IdentityID = ResourceID
+
+// InfrastructureEntrypoint An HTTPS origin advertised for an ingress or relay service. Use the list containing this entry to choose the measurement protocol.
+//
+// Examples: {"region":null,"url":"https://ingress.example.com"}, {"region":"aws:us-west-1","url":"https://relay-west.example.com:8443"}
+type InfrastructureEntrypoint struct {
+	// Region The service's advertised region. Relay entries have a region. An ingress entry can use null when it has no single known region, such as an anycast service; its measurement reports the answering process's region.
+	Region *string `json:"region"`
+
+	// Url HTTPS origin containing only a hostname and optional port, such as `https://relay-west.example.com:8443`. The hostname is the TLS server name; an omitted port means 443.
+	//
+	// An ingress entry serves the version 1 WSS measurement protocol. A relay entry accepts QUIC and WSS publisher connections at this host and port.
+	Url string `json:"url"`
+}
 
 // IssuanceID An opaque resource identifier. Pass it unchanged between requests.
 type IssuanceID = ResourceID
@@ -5258,22 +5274,6 @@ type RedeemServiceShareRequest struct {
 
 	// ShareId An opaque resource identifier. Pass it unchanged between requests.
 	ShareId *ShareID `json:"share_id,omitempty"`
-}
-
-// RegionalRelay A relay address advertised in a specific region.
-type RegionalRelay struct {
-	// Region A provider-qualified region such as `aws:us-west-2` or `fly:sjc`. `local` does not identify a geographic location.
-	//
-	// Examples: aws:us-west-2
-	Region string `json:"region"`
-
-	// RelayAddress The relay hostname and port used by publishers or connectors.
-	RelayAddress string `json:"relay_address"`
-
-	// TlsServerName A normalized DNS hostname.
-	//
-	// Examples: app.example.com
-	TlsServerName CanonicalHostname `json:"tls_server_name"`
 }
 
 // RegisterDeploymentCredentialRequest A public signing key and separate permissions for selected deployment services.
@@ -8015,7 +8015,15 @@ type ClientInterface interface {
 
 	// GetControlDiscovery Get server capabilities
 	//
-	// Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+	// Read the server's capabilities, sign-in options, and infrastructure origins. No credential is required.
+	//
+	// - To sign in, use the advertised authentication method with the [authority API](https://tnl.dev/docs/api/authority/v1#tag/sign-in).
+	// - To measure ingress, use an advertised `ingress_entrypoints` URL. This experimental feature is opt-in; when the field is absent, no ingress measurement origin is advertised. Do not guess a hostname.
+	// - To compare relay latency for publisher placement, use `relay_entrypoints`. Control still assigns the relays for each service run.
+	//
+	// Both lists use `{url, region}` entries. For an anycast ingress origin, `region` can be `null`; a measurement identifies the process and region that answered. A measurement uses a separate connection and does not time an application request.
+	//
+	// `relay_entrypoints` replaces the prerelease `regional_relays` field. Read the hostname and port from `url`; an omitted port means 443. See the [discovery upgrade guide](https://tnl.dev/docs/upgrading#ingress-discovery-and-measurement-upgrade-unreleased).
 	//
 	// Corresponds with GET /v1/discovery (the `GetControlDiscovery` operationId).
 	GetControlDiscovery(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10029,7 +10037,15 @@ func (c *Client) GetClientIP(ctx context.Context, reqEditors ...RequestEditorFn)
 
 // GetControlDiscovery Get server capabilities
 //
-// Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+// Read the server's capabilities, sign-in options, and infrastructure origins. No credential is required.
+//
+// - To sign in, use the advertised authentication method with the [authority API](https://tnl.dev/docs/api/authority/v1#tag/sign-in).
+// - To measure ingress, use an advertised `ingress_entrypoints` URL. This experimental feature is opt-in; when the field is absent, no ingress measurement origin is advertised. Do not guess a hostname.
+// - To compare relay latency for publisher placement, use `relay_entrypoints`. Control still assigns the relays for each service run.
+//
+// Both lists use `{url, region}` entries. For an anycast ingress origin, `region` can be `null`; a measurement identifies the process and region that answered. A measurement uses a separate connection and does not time an application request.
+//
+// `relay_entrypoints` replaces the prerelease `regional_relays` field. Read the hostname and port from `url`; an omitted port means 443. See the [discovery upgrade guide](https://tnl.dev/docs/upgrading#ingress-discovery-and-measurement-upgrade-unreleased).
 //
 // Corresponds with GET /v1/discovery (the `GetControlDiscovery` operationId).
 func (c *Client) GetControlDiscovery(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20348,7 +20364,15 @@ type ClientWithResponsesInterface interface {
 
 	// GetControlDiscoveryWithResponse Get server capabilities
 	//
-	// Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+	// Read the server's capabilities, sign-in options, and infrastructure origins. No credential is required.
+	//
+	// - To sign in, use the advertised authentication method with the [authority API](https://tnl.dev/docs/api/authority/v1#tag/sign-in).
+	// - To measure ingress, use an advertised `ingress_entrypoints` URL. This experimental feature is opt-in; when the field is absent, no ingress measurement origin is advertised. Do not guess a hostname.
+	// - To compare relay latency for publisher placement, use `relay_entrypoints`. Control still assigns the relays for each service run.
+	//
+	// Both lists use `{url, region}` entries. For an anycast ingress origin, `region` can be `null`; a measurement identifies the process and region that answered. A measurement uses a separate connection and does not time an application request.
+	//
+	// `relay_entrypoints` replaces the prerelease `regional_relays` field. Read the hostname and port from `url`; an omitted port means 443. See the [discovery upgrade guide](https://tnl.dev/docs/upgrading#ingress-discovery-and-measurement-upgrade-unreleased).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -28398,7 +28422,15 @@ func (c *ClientWithResponses) GetClientIPWithResponse(ctx context.Context, reqEd
 
 // GetControlDiscoveryWithResponse Get server capabilities
 //
-// Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+// Read the server's capabilities, sign-in options, and infrastructure origins. No credential is required.
+//
+// - To sign in, use the advertised authentication method with the [authority API](https://tnl.dev/docs/api/authority/v1#tag/sign-in).
+// - To measure ingress, use an advertised `ingress_entrypoints` URL. This experimental feature is opt-in; when the field is absent, no ingress measurement origin is advertised. Do not guess a hostname.
+// - To compare relay latency for publisher placement, use `relay_entrypoints`. Control still assigns the relays for each service run.
+//
+// Both lists use `{url, region}` entries. For an anycast ingress origin, `region` can be `null`; a measurement identifies the process and region that answered. A measurement uses a separate connection and does not time an application request.
+//
+// `relay_entrypoints` replaces the prerelease `regional_relays` field. Read the hostname and port from `url`; an omitted port means 443. See the [discovery upgrade guide](https://tnl.dev/docs/upgrading#ingress-discovery-and-measurement-upgrade-unreleased).
 //
 // Returns a wrapper object for the known response body format(s).
 //

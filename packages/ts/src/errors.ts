@@ -11,6 +11,8 @@ export type TnlErrorCode =
   | "sdk.configuration_invalid"
   | "sdk.service_unprepared"
   | "sdk.connection_unavailable"
+  | "sdk.ingress_unavailable"
+  | "sdk.ingress_cleanup_failed"
   | "sdk.local_connection_unavailable"
   | "sdk.connection_server_only"
   | "sdk.capability_unsupported"
@@ -105,6 +107,16 @@ const definitions: Record<TnlErrorCode, { class: FailureClass; retry: Retry; mes
     class: "unavailable",
     retry: "later",
     message: "the connector owner is unavailable; prepare connections again",
+  },
+  "sdk.ingress_unavailable": {
+    class: "unavailable",
+    retry: "later",
+    message: "no ingress could be measured; check the advertised endpoints and network access",
+  },
+  "sdk.ingress_cleanup_failed": {
+    class: "unavailable",
+    retry: "later",
+    message: "an ingress measurement connection did not finish closing",
   },
   "sdk.local_connection_unavailable": {
     class: "unavailable",

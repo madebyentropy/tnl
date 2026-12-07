@@ -3401,6 +3401,35 @@
           "type": "string",
           "description": "Optional static relay transport private key."
         },
+        "ingress_rtt_url": {
+          "type": "string",
+          "description": "Opt-in experimental ingress RTT HTTPS origin served by this ingress process; must be explicitly advertised by control."
+        },
+        "ingress_entrypoint": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Opt-in experimental ingress RTT endpoints advertised by control (HTTPS_ORIGIN=INGRESS_POOL_ID). Repeat for independently reachable services."
+        },
+        "ingress_tls_certificate_file": {
+          "type": "string",
+          "description": "Optional mounted certificate chain for the ingress RTT hostname only."
+        },
+        "ingress_tls_private_key_file": {
+          "type": "string",
+          "description": "Optional mounted private key for the ingress RTT hostname only."
+        },
+        "ingress_rtt_connection_limit": {
+          "type": "integer",
+          "description": "Concurrent ingress RTT probes per process; excess probes are rejected without affecting visitor connections.",
+          "default": 64
+        },
+        "ingress_rtt_source_connection_limit": {
+          "type": "integer",
+          "description": "Concurrent ingress RTT probes per source IP on each process; excess probes are rejected.",
+          "default": 4
+        },
         "acme_directory_url": {
           "type": "string",
           "description": "ACME directory URL for automatic public certificates."
@@ -3756,12 +3785,12 @@
           "description": "Provider-qualified region, such as fly:sjc or aws:us-west-2; local makes no geographic claim.",
           "default": "local"
         },
-        "regional_relay": {
+        "relay_entrypoint": {
           "additionalProperties": {
             "type": "string"
           },
           "type": "object",
-          "description": "Deployed provider:region=hostname:port relay entry endpoints advertised for automatic publisher latency probes."
+          "description": "Deployed provider:region=hostname:port relay entrypoints advertised for automatic publisher latency probes."
         },
         "ingress_pool_id": {
           "type": "string",

@@ -47,7 +47,7 @@ func TestRelayWorkerRetiresAuthorizationWithIncompleteDNSChallenge(t *testing.T)
 		State: "authorizing", TLSServerName: hostname, OrderURL: api.order.URL,
 		Account: controlstate.ACMEAccount{AccountURL: "https://acme.example.test/account/1"},
 	}}
-	worker := &RelayWorker{store: store, config: RelayConfig{DNSChallenges: &relayDNSChallengesStub{}, FailedRetryInterval: time.Hour}, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return api, nil }}
+	worker := &InfrastructureWorker{store: relayOrders{store}, config: InfrastructureConfig{DNSChallenges: &relayDNSChallengesStub{}, FailedRetryInterval: time.Hour}, now: func() time.Time { return now }, client: func(controlstate.ACMEAccount) (acmeAPI, error) { return api, nil }}
 	metrics := observability.New("control")
 	worker.config.Observer = metrics
 	for range 2 {

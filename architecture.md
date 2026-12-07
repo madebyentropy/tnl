@@ -120,6 +120,10 @@ validation, consumed by the role APIs. It depends on their public wire contracts
 not their HTTP handlers. `transport/controlauth` owns the shared HTTP bootstrap
 and in-memory credential, not process registration or lease loops. Control still
 owns relay-service certificates, including wildcard coverage for child endpoints.
+Opt-in ingress RTT endpoints use exact-hostname infrastructure certificates
+issued by that same DNS-01 worker. Ingress terminates only those measurement
+connections; service-hostname TLS still ends at the publisher. Control advertises
+measurement origins explicitly rather than asking clients to derive hostnames.
 
 ## native and portable sdks
 
@@ -131,6 +135,11 @@ Native relay connections use QUIC or WSS with yamux. Portable SDKs use WSS only
 and have no direct UDP path. Browsers and Durable Objects can own publishers;
 ordinary Workers own request-scoped connectors. `packages/ts/wasm` composes these
 owners rather than implementing another tunnel engine.
+
+Ingress measurement is an anonymous SDK operation in the caller's runtime.
+`pkg/protocol/ingressv1` owns its WebSocket exchange, shared by ingress and the Go
+SDK; TypeScript and Python bindings exercise that exchange against the same
+ingress fixture. It needs no publisher or connector owner.
 
 ## find the code
 

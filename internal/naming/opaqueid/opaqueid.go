@@ -44,6 +44,8 @@ const (
 	RelayACMEPresentationPrefix    = "rap_"
 	RelayCertificateOrderPrefix    = "rco_"
 	RelayCertificateWorkerPrefix   = "rcw_"
+	IngressCertificateOrderPrefix  = "ico_"
+	IngressCertificateWorkerPrefix = "icw_"
 	RelayRunPrefix                 = "rr_"
 	RequestPrefix                  = "req_"
 	SharePrefix                    = "shr_"

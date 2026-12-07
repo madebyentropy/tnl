@@ -2,6 +2,7 @@ import { developmentPort } from "../publisher/port.js";
 import { serviceMetadata } from "./service_metadata.js";
 import { parseRuntimePayload, type ProjectMetadata } from "./runtime.js";
 import { TnlError } from "../../errors.js";
+import { ingress, type IngressOptions, type IngressMeasurement } from "../ingress.js";
 import type { PrepareOptions, PreparedService } from "../publisher/app.js";
 import type { TnlProjectConfig } from "../../index.js";
 import type {
@@ -30,6 +31,7 @@ export type TnlRuntime = Readonly<
       readonly port: number;
       readonly dev: boolean;
       prepare(options?: PrepareOptions): Promise<PreparedService>;
+      ingress(options?: IngressOptions): Promise<IngressMeasurement>;
     }
 >;
 
@@ -53,6 +55,7 @@ const serializedRuntime =
 // project-specific service names and literals unavailable to this shared module.
 const runtime = parseRuntimePayload(serializedRuntime);
 export const tnl = Object.freeze({
+  ingress,
   ...runtime,
   get services() {
     return serviceMetadata(runtime);

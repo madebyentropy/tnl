@@ -224,6 +224,9 @@ func lifecycleFixture(t *testing.T) (RunConfig, *lifecycleControl) {
 	f.prep.RunToken = f.setup.RunToken
 	base := RunConfig{Control: f, Access: func(context.Context) (string, error) { return "scoped-publisher-token", nil },
 		PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service, Metadata: controlv1.ServiceMetadata{Protocol: controlv1.ServiceProtocol("tcp")}, Target: "127.0.0.1:5432", HeartbeatInterval: 5 * time.Millisecond, Healthy: func(context.Context) bool { return true }}
+	// lifecycle fixtures use held slots, not automatic region discovery. keep
+	// their synctest channels out of the process-wide probe cache.
+	base.PreferredRegions = []string{"local"}
 	database, err := clientstate.Open(t.Context(), filepath.Join(t.TempDir(), "state"))
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,7 @@ func TestIngressExactSNIHandoffs(t *testing.T) {
 	}{
 		{"control", "control.example", ""},
 		{"relay", "relay.example", "tnl-tunnel/1"},
+		{"rtt", "ingress.example", "http/1.1"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -34,9 +35,11 @@ func TestIngressExactSNIHandoffs(t *testing.T) {
 			if test.name == "control" {
 				config.ServerHostname = test.hostname
 				config.HandleControl = handoff
-			} else {
+			} else if test.name == "relay" {
 				config.RelayHostname = test.hostname
 				config.HandleRelay = handoff
+			} else {
+				config.RTTHostname, config.HandleRTT, config.MaxRTTConnections = test.hostname, handoff, 1
 			}
 			_, address := startIngress(t, config)
 			certificate := testCertificate(t, test.hostname)
@@ -99,6 +102,9 @@ func TestIngressHandoffsHaveIndependentCapacityHeldUntilClose(t *testing.T) {
 		}},
 		{"relay", "relay.example", func(config *Config, handoff func(net.Conn) bool) {
 			config.RelayHostname, config.HandleRelay = "relay.example", handoff
+		}},
+		{"rtt", "ingress.example", func(config *Config, handoff func(net.Conn) bool) {
+			config.RTTHostname, config.HandleRTT, config.MaxRTTConnections = "ingress.example", handoff, 1
 		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

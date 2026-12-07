@@ -364,6 +364,8 @@
         "denied_connections",
         "control_connections",
         "relay_tcp_connections",
+        "ingress_rtt_connections",
+        "ingress_rtt_source_connections",
         "publisher_connections",
         "connector_sessions",
         "connector_run_sessions",
@@ -388,6 +390,7 @@
       "key": "tnl.certificate_kind",
       "values": [
         "relay",
+        "ingress",
         "service",
         "control",
         "service_queue"
@@ -497,7 +500,8 @@
         "service",
         "alias_wildcard",
         "service_challenge",
-        "relay_challenge"
+        "relay_challenge",
+        "ingress_challenge"
       ],
       "semantics": "DNS worker domain",
       "dimension_policy": "bounded"

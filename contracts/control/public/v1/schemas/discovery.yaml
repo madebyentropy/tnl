@@ -154,33 +154,48 @@ schemas:
         pattern: "^https://"
       authentication:
         $ref: "../openapi.yaml#/components/schemas/AuthenticationFacts"
-      regional_relays:
+      relay_entrypoints:
         type: array
         maxItems: 512
-        description: Deployed regional relay entry endpoints for bounded publisher latency probes. These are placement hints, not connection assignments.
+        description: Relay origins a publisher can probe before requesting placement. Each entry has a region. Omitted when no relay origins are advertised. A probe result is a placement hint; control assigns the service run's actual publisher connections.
         items:
-          $ref: "../openapi.yaml#/components/schemas/RegionalRelay"
+          $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
+      ingress_entrypoints:
+        type: array
+        maxItems: 16
+        description: Origins for opt-in experimental ingress round-trip-time measurements. Omitted when ingress measurement is disabled. Use only advertised URLs. One origin can reach several processes, including an anycast ingress service.
+        items:
+          $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
     description: Public server capabilities and authentication options.
     title: Control Discovery
-  RegionalRelay:
+  InfrastructureEntrypoint:
     type: object
     additionalProperties: false
+    description: An HTTPS origin advertised for an ingress or relay service. Use the list containing this entry to choose the measurement protocol.
     required:
+      - url
       - region
-      - relay_address
-      - tls_server_name
     properties:
-      region:
-        $ref: "./common.yaml#/schemas/RegionID"
-      relay_address:
+      url:
         type: string
-        minLength: 1
-        maxLength: 256
-        description: The relay hostname and port used by publishers or connectors.
-      tls_server_name:
-        $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
-    description: A relay address advertised in a specific region.
-    title: Regional Relay
+        format: uri
+        maxLength: 2048
+        pattern: "^https://"
+        description: |-
+          HTTPS origin containing only a hostname and optional port, such as `https://relay-west.example.com:8443`. The hostname is the TLS server name; an omitted port means 443.
+
+          An ingress entry serves the version 1 WSS measurement protocol. A relay entry accepts QUIC and WSS publisher connections at this host and port.
+      region:
+        oneOf:
+          - $ref: "./common.yaml#/schemas/RegionID"
+          - type: "null"
+        description: The service's advertised region. Relay entries have a region. An ingress entry can use null when it has no single known region, such as an anycast service; its measurement reports the answering process's region.
+    title: Infrastructure Entrypoint
+    examples:
+      - url: https://ingress.example.com
+        region: null
+      - url: https://relay-west.example.com:8443
+        region: aws:us-west-1
   AuthenticationFacts:
     type: object
     additionalProperties: false

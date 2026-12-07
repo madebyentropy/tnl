@@ -219,6 +219,8 @@ test("packed consumers only bundle their selected runtime and WASM capability", 
     ]);
     for (const [path, operation, modules] of [
       ["control", "listDeployments", []],
+      ["browser", "tnl", []],
+      ["cloudflare", "tnl", []],
       ["browser", "connect", ["connector.wasm"]],
       ["browser", "publish", ["publisher.wasm"]],
       ["cloudflare", "connect", ["connector.wasm"]],

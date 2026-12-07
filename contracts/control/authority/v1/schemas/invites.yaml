@@ -10,9 +10,13 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The team name, invitation secret, and expiry included in an invitation email.
+    title: Team Invitation Email
   ServiceInvitationRequest:
     type: object
     additionalProperties: false
@@ -24,6 +28,9 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: A website user's identity proof and a team invitation secret.
+    title: Service Invitation Request
   InvitationPreview:
     type: object
     additionalProperties: false
@@ -36,11 +43,16 @@ schemas:
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: The team, starting role, and expiry shown before joining.
+    title: Invitation Preview
   InvitationID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   InvitationState:
     type: string
     enum: [pending, accepted, revoked, expired]
+    description: Whether an invitation is pending, accepted, expired, or revoked.
+    title: Invitation State
   Invitation:
     type: object
     additionalProperties: false
@@ -59,14 +71,19 @@ schemas:
       normalized_email_restriction:
         type: string
         format: email
+        description: The normalized verified email address required to accept this invitation.
       state:
         $ref: "../openapi.yaml#/components/schemas/InvitationState"
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
+    description: A team invitation's membership settings and lifetime.
+    title: Invitation
   InvitationPage:
     type: object
     additionalProperties: false
@@ -76,8 +93,11 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/Invitation"
+        description: Invitations included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/InvitationID"
+    description: A page of team invitations.
+    title: Invitation Page
   InvitationSecret:
     type: object
     additionalProperties: false
@@ -89,6 +109,9 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: An invitation and the secret its recipient needs to accept it.
+    title: Invitation Secret
   CreateInvitationRequest:
     type: object
     additionalProperties: false
@@ -107,9 +130,13 @@ schemas:
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       email_restriction:
         type: string
         format: email
+        description: Only the person with this verified email address may accept the invitation.
+    description: The invited member's slug, role, expiry, and optional email restriction.
+    title: Create Invitation Request
   AcceptInvitationRequest:
     type: object
     additionalProperties: false
@@ -119,3 +146,6 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
+        description: Private secret from the corresponding invitation, share, or browser session.
+    description: The secret from the invitation being accepted.
+    title: Accept Invitation Request

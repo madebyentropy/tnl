@@ -4,10 +4,23 @@ schemas:
     additionalProperties: false
     required: [schema_version, installation_id, server_kind, client]
     properties:
-      schema_version: { type: integer, enum: [1] }
-      installation_id: { type: string, pattern: "^inst_[A-Za-z0-9]{22}$" }
+      schema_version:
+        {
+          type: integer,
+          enum: [1],
+          description: The data format version. Send the supported value shown by the schema.,
+        }
+      installation_id:
+        {
+          type: string,
+          pattern: "^inst_[A-Za-z0-9]{22}$",
+          description: "The client's pseudonymous installation ID, independent of an account.",
+        }
       server_kind:
         type: string
         enum: [hosted, self_hosted]
         x-enum-varnames: [ActivityServerKindHosted, ActivityServerKindSelfHosted]
+        description: Whether the publication uses hosted tnl or a self-hosted server.
       client: { $ref: "events.yaml#/schemas/Client" }
+    description: An installation's current client and server activity.
+    title: Activity

@@ -3,6 +3,8 @@ schemas:
     type: string
     enum: [active, prepared]
     x-enum-varnames: [ConnectorPeerLegBindingActive, ConnectorPeerLegBindingPrepared]
+    description: Whether the connection is prepared for probes or active for traffic.
+    title: Connector Peer Leg Binding State
   ConnectorPeerPairLegClaimRequest:
     type: object
     additionalProperties: false
@@ -18,11 +20,13 @@ schemas:
         minLength: 1
         maxLength: 5467
         pattern: "^[A-Za-z0-9_-]+$"
-        description: unpadded base64url of exactly one frame from tunnelv1.WriteConnectorPairLegProof, including its four-byte length prefix. the framed payload is limited to 4096 bytes.
+        description: One `tunnelv1.WriteConnectorPairLegProof` frame, encoded as unpadded base64url. Include the four-byte length prefix. The framed payload may be at most 4096 bytes.
       relay_signature:
         type: string
         pattern: "^[A-Za-z0-9_-]{85}[AQgw]$"
         description: unpadded base64url Ed25519 signature of proof.RelayClaimMessage(observed_source_ip) from the exact current relay process.
+    description: A connector's framed proof and the relay's signed observation of its source address.
+    title: Connector Peer Pair Leg Claim Request
   ConnectorPeerPairLegClaim:
     type: object
     additionalProperties: false
@@ -38,7 +42,12 @@ schemas:
         expires_at,
       ]
     properties:
-      pair_id: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+      pair_id:
+        {
+          type: string,
+          pattern: "^cpp_[A-Za-z0-9]{22}$",
+          description: The ID of the connector pair being read or changed.,
+        }
       delivery_id:
         {
           type: string,
@@ -53,7 +62,13 @@ schemas:
       binding_state:
         $ref: "../openapi.yaml#/components/schemas/ConnectorPeerLegBindingState"
         x-go-type-skip-optional-pointer: true
-      connection_slot: { type: integer, minimum: 0, maximum: 1 }
+      connection_slot:
+        {
+          type: integer,
+          minimum: 0,
+          maximum: 1,
+          description: Which of the service run's two publisher connections this entry describes.,
+        }
       key:
         {
           type: string,
@@ -67,4 +82,11 @@ schemas:
         type: string
         format: date-time
         description: control observation time; convert the remaining duration using the local request start, never response arrival.
-      expires_at: { type: string, format: date-time }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
+    description: This relay's claim to one connector connection, with its delivery key and expiry.
+    title: Connector Peer Pair Leg Claim

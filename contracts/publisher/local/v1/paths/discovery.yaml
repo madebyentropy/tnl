@@ -10,10 +10,14 @@ paths:
       responses:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
         "204": { description: authenticated owner is available }
+      summary: Check the local publisher
+      description: Check that the publisher is responding. Optionally require a matching project configuration digest. A successful check returns no body.
+      tags:
+        - discovery
   /v1/capabilities:
     post:
       operationId: issueCapability
-      description: Owner only. Issue an app capability for one service or an invocation capability for one invocation ID.
+      description: Requires the owner capability. Create a credential limited to one service or one invocation ID, and return the endpoint used with it.
       requestBody:
         required: true
         content:
@@ -26,3 +30,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/Endpoint" }
+      summary: Issue an app or invocation credential
+      tags:
+        - discovery

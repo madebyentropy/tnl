@@ -1,6 +1,6 @@
 post:
   operationId: recordTelemetryBatch
-  summary: Accept bounded pseudonymous native client outcomes
+  summary: Submit client events
   requestBody:
     required: true
     content:
@@ -12,3 +12,6 @@ post:
     "413": { description: Batch exceeds 64 KiB }
     "429": { description: Retry later }
     "500": { description: Telemetry could not be saved }
+  description: Send up to 25 client events in one batch. Reuse event IDs when retrying; already-received events are accepted without recording duplicates.
+  tags:
+    - events

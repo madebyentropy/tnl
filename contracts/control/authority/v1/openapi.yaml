@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: tnl authority API
   version: 1.0.0
-  description: "Manage identities, teams, domains, company access, and workload sessions. API revisions and renewal sequences are decimal strings in JSON, including mutation preconditions and the connection revision in tnl_team_contexts. Values range from 0 through 9223372036854775807, subject to each operation's positive-value rules. Keep them as strings in JavaScript, or use BigInt for comparison and arithmetic. Standard identity-provider timestamps remain numeric Unix seconds."
+  description: |-
+    Sign in, manage teams and domains, and issue credentials for publishers and workloads.
+
+    Use the [control API](https://tnl.dev/docs/api/control/v1) to manage services, deployments, and preview sharing.
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
@@ -124,17 +127,33 @@ components:
   securitySchemes:
     workloadAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/workloadAuth"
+      description: Use the workload session's visitor credential. It is separate from a person's control session.
     webServiceAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/webServiceAuth"
+      description: Use the scoped website credential. Signed user details must come from the server's configured identity issuer.
     bearerAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/bearerAuth"
+      description: "Use the access token from a control session in `Authorization: Bearer <token>`."
   parameters:
     ServiceID:
       $ref: "./schemas/common.yaml#/parameters/ServiceID"
     ServiceActorToken:
       $ref: "./schemas/common.yaml#/parameters/ServiceActorToken"
+      description: |-
+        A signed user assertion from the configured issuer and client, with a unique `jti` and a lifetime of at most five minutes.
+
+        Compute the nonce as unpadded base64url of:
+
+        ```text
+        SHA256("tnl.service.actor.v1\n" + METHOD + "\n"
+          + escaped_path_and_raw_query + "\n"
+          + base64url(SHA256(exact_body_bytes)))
+        ```
+
+        Use an empty body for GET and DELETE. These assertions work only for the website service operations. Control checks the current identity, roles, eligibility, and company source together; website credentials or token roles alone are insufficient.
     CompanyActorToken:
       $ref: "./schemas/common.yaml#/parameters/CompanyActorToken"
+      description: A fresh ID token from the configured issuer. Its nonce binds it to this operation, and its OIDC `sub` identifies the acting owner. A website credential alone does not prove team ownership.
     IdempotencyKey:
       $ref: "./schemas/common.yaml#/parameters/IdempotencyKey"
     TeamID:
@@ -303,3 +322,34 @@ components:
       $ref: "./schemas/common.yaml#/schemas/CertificatePlan"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: sign-in
+    x-displayName: Sign-in
+    description: Sign in through a browser and manage control sessions.
+  - name: teams
+    x-displayName: Teams
+    description: Manage teams and their feedback policy.
+  - name: memberships
+    x-displayName: Memberships
+    description: List team members and change their roles.
+  - name: invitations
+    x-displayName: Invitations
+    description: Invite people to a team.
+  - name: domains
+    x-displayName: Domains
+    description: Add, transfer, and release team domains.
+  - name: company-access
+    x-displayName: Company access
+    description: Connect a company identity provider and manage access.
+  - name: website-services
+    x-displayName: Website services
+    description: Manage service access on behalf of a signed-in website user.
+  - name: website-identity
+    x-displayName: Website identity
+    description: Read a website user's identity and accept team invitations.
+  - name: publishers
+    x-displayName: Publishers
+    description: Enroll publishers and issue their credentials.
+  - name: workloads
+    x-displayName: Workloads
+    description: Exchange workload identity proofs for service access.

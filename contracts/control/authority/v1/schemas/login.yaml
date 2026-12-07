@@ -5,8 +5,15 @@ schemas:
     type: object
     additionalProperties: false
     properties:
-      team: { type: string, maxLength: 128 }
-      refresh_token: { type: string, maxLength: 4096 }
+      team: { type: string, maxLength: 128, description: The team name to select after sign-in. }
+      refresh_token:
+        {
+          type: string,
+          maxLength: 4096,
+          description: Private token used to renew the control session.,
+        }
+    description: Optional team selection and an existing refresh token for device sign-in.
+    title: Start Device Login Request
   DeviceLoginCredential:
     type: object
     additionalProperties: false
@@ -16,23 +23,63 @@ schemas:
         type: string
         minLength: 43
         maxLength: 43
+        description: Private credential used to poll or cancel this device sign-in attempt.
+    description: The private polling credential returned when device sign-in starts.
+    title: Device Login Credential
   DeviceLoginChallenge:
     type: object
     additionalProperties: false
     required: [polling_credential, approval_url, user_code, expires_at, interval_seconds]
     properties:
-      polling_credential: { type: string, minLength: 43, maxLength: 43 }
-      approval_url: { type: string, format: uri }
-      user_code: { type: string, minLength: 13, maxLength: 13 }
-      expires_at: { type: string, format: date-time }
-      interval_seconds: { type: integer, minimum: 1, maximum: 30 }
+      polling_credential:
+        {
+          type: string,
+          minLength: 43,
+          maxLength: 43,
+          description: Private credential used to poll or cancel this device sign-in attempt.,
+        }
+      approval_url:
+        {
+          type: string,
+          format: uri,
+          description: Open this URL in a browser to approve device sign-in.,
+        }
+      user_code:
+        {
+          type: string,
+          minLength: 13,
+          maxLength: 13,
+          description: The short code the user must confirm in the browser.,
+        }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
+      interval_seconds:
+        {
+          type: integer,
+          minimum: 1,
+          maximum: 30,
+          description: Minimum delay in seconds between device sign-in polls.,
+        }
+    description: The browser URL, user code, and polling details for device sign-in.
+    title: Device Login Challenge
   DeviceLoginResult:
     type: object
     additionalProperties: false
     required: [status]
     properties:
-      status: { type: string, enum: [pending, approved, cancelled, denied] }
+      status:
+        {
+          type: string,
+          enum: [pending, approved, cancelled, denied],
+          description: "Whether sign-in is still pending, approved, canceled, or denied.",
+        }
       session: { $ref: "../openapi.yaml#/components/schemas/ControlSessionResponse" }
+    description: The sign-in attempt's current state and session when approved.
+    title: Device Login Result
   Identity:
     type: object
     additionalProperties: false
@@ -44,17 +91,24 @@ schemas:
         type: string
         minLength: 1
         maxLength: 256
+        description: The person's name shown in the interface.
       normalized_email:
         type: string
         format: email
+        description: The identity's normalized email address.
       email_verified:
         type: boolean
         default: false
+        description: Whether the identity provider verified this email address.
       administrator:
         type: boolean
+        description: Whether this identity is a server administrator.
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
+    description: A person or administrator known to this tnl server.
+    title: Identity
   IdentityContext:
     type: object
     additionalProperties: false
@@ -70,3 +124,6 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/Membership"
+        description: Memberships included in this response.
+    description: The signed-in identity, team defaults, and current memberships.
+    title: Identity Context

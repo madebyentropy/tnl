@@ -2,27 +2,46 @@ schemas:
   GuestID:
     type: string
     pattern: "^gst_[A-Za-z0-9]{22}$"
+    description: The unique ID of a guest trial.
+    title: Guest ID
   GuestDemoSession:
     type: object
     additionalProperties: false
     required: [access_token, guest_id, expires_at]
-    description: Source-bound trial management credential, not a control session or publisher grant. Allocation returns the actual service and its address. The trial's absolute expiry never renews.
+    description: A guest trial credential tied to the observed source address and a fixed expiry. It is separate from a control session or publisher grant. Allocate a demo service to obtain its address.
     properties:
-      access_token: { type: string, minLength: 1 }
+      access_token:
+        {
+          type: string,
+          minLength: 1,
+          description: Bearer credential for the returned session or lease. Keep it private.,
+        }
       guest_id: { $ref: "../openapi.yaml#/components/schemas/GuestID" }
-      expires_at: { type: string, format: date-time }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
+    title: Guest Demo Session
   AllocateGuestDemoServiceRequest:
     type: object
     additionalProperties: false
     required: [target]
-    description: Bound listener for the built-in demo. Control supplies the fixed HTTP declaration, visitor policy, assigned hostname, shared ingress 443, and trial-bound expiry. Source is observed by the server, never supplied in this body.
+    description: The bound listener for the built-in demo. Control supplies its HTTP settings, visitor policy, hostname, shared port 443, and trial expiry. The server observes the source address.
     properties:
       target:
         type: string
         minLength: 1
         maxLength: 256
         description: Actual bound HTTP loopback listener origin with an explicit port. No credentials, path other than /, query, fragment, or remote host.
-      require_post_quantum: { type: boolean, default: false }
+      require_post_quantum:
+        {
+          type: boolean,
+          default: false,
+          description: Whether the service requires post-quantum protection for visitor connections.,
+        }
+    title: Allocate Guest Demo Service Request
   EnrollGuestPublisherRequest:
     type: object
     additionalProperties: false
@@ -34,3 +53,5 @@ schemas:
         minLength: 43
         maxLength: 43
         description: Unpadded base64url Ed25519 public key. The caller keeps the private key.
+    description: The guest demo service and publisher's public signing key.
+    title: Enroll Guest Publisher Request

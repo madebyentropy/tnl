@@ -2,7 +2,7 @@ paths:
   /internal/v1/ingresses/{ingress_id}/services:
     post:
       operationId: readIngressServices
-      summary: Read short-lived serving information for this ingress
+      summary: Get ingress routing information
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
       requestBody:
         required: true
@@ -16,3 +16,6 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/IngressServices" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      description: Return short-lived service and relay information for this ingress. Send its current process run ID and lease revision.
+      tags:
+        - services

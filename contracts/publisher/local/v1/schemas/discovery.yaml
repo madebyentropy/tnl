@@ -4,18 +4,64 @@ schemas:
     additionalProperties: false
     required: [version, url, capability, owner_id, scope]
     properties:
-      version: { type: integer, enum: [1] }
-      url: { type: string, maxLength: 128 }
-      capability: { type: string, minLength: 64, maxLength: 64 }
-      owner_id: { type: string, minLength: 32, maxLength: 32 }
-      scope: { type: string, enum: [owner, app, invocation] }
-      service: { type: string, maxLength: 63 }
-      invocation_id: { type: string, maxLength: 128 }
+      version:
+        {
+          type: integer,
+          enum: [1],
+          description: The local publisher protocol version; currently `1`.,
+        }
+      url:
+        {
+          type: string,
+          maxLength: 128,
+          description: The endpoint or browser navigation URL returned by this operation.,
+        }
+      capability:
+        {
+          type: string,
+          minLength: 64,
+          maxLength: 64,
+          description: "Private bearer token limited to this endpoint's owner, app, or invocation scope.",
+        }
+      owner_id:
+        { type: string, minLength: 32, maxLength: 32, description: The local publisher owner ID. }
+      scope:
+        {
+          type: string,
+          enum: [owner, app, invocation],
+          description: "Whether this credential controls the owner, one app, or one invocation.",
+        }
+      service:
+        { type: string, maxLength: 63, description: The service key used in project configuration. }
+      invocation_id:
+        {
+          type: string,
+          maxLength: 128,
+          description: The ID of the CLI invocation that owns this publication.,
+        }
+    description: The local publisher address and a credential limited to the indicated scope.
+    title: Endpoint
   CapabilityRequest:
     type: object
     additionalProperties: false
     required: [scope]
     properties:
-      scope: { type: string, enum: [app, invocation] }
-      service: { type: string, maxLength: 63 }
-      invocation_id: { type: string, maxLength: 128 }
+      scope:
+        {
+          type: string,
+          enum: [app, invocation],
+          description: Create a capability for one app service or one invocation.,
+        }
+      service:
+        { type: string, maxLength: 63, description: The service key used in project configuration. }
+      invocation_id:
+        {
+          type: string,
+          maxLength: 128,
+          description: The ID of the CLI invocation that owns this publication.,
+        }
+    description: The app service or invocation to authorize with a new capability token.
+    title: Capability Request
+    example:
+      scope: app
+      service: web

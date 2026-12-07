@@ -6,13 +6,15 @@ paths:
           in: path,
           required: true,
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
+          description: The ID of the saved service.,
         }
     post:
       operationId: selectWorkloadServiceRun
-      tags: [workloads]
-      summary: Select a ready service run for an authenticated workload
+      tags:
+        - workloads
+      summary: Select a service run for a workload
       security: [{ workloadAuth: [] }]
-      description: Check the selected workload credential and current service permission. pair_ready appears only for two exact ready connections on distinct live relay services; it is a signing snapshot, not a grant or a pair key.
+      description: Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
       responses:
         "200":
           description: Current publisher selection for the workload subject
@@ -23,9 +25,10 @@ paths:
   /v1/workload/services:
     get:
       operationId: listWorkloadServices
-      tags: [workloads]
-      description: Read the services currently authorized for this workload session using its visitor-only bearer credential. The inventory omits target addresses and application credentials and grants no publisher or control management authority.
-      summary: List only the workload session's currently authorized saved services
+      tags:
+        - workloads
+      description: Use the workload bearer credential to list services the session may currently visit. Targets and application credentials are excluded. The credential does not grant publisher or management permission.
+      summary: List a workload's services
       security: [{ workloadAuth: [] }]
       responses:
         "200":
@@ -36,12 +39,19 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
   /v1/workload/services/{service_id}/authorization:
     parameters:
-      - { name: service_id, in: path, required: true, schema: { type: string } }
+      - {
+          name: service_id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: The ID of the saved service.,
+        }
     post:
       operationId: checkWorkloadService
-      tags: [workloads]
-      summary: Check a workload session's current permission for one service
-      description: Recheck live workload authorization for the exact service using the workload bearer credential. The decision is bounded by both the renewable lease and the session's fixed absolute deadline; a prior inventory response is not sufficient authorization.
+      tags:
+        - workloads
+      summary: Check a workload's service access
+      description: Use the workload bearer credential to check current access to this service. Access is limited by both the renewable lease and the session's fixed expiry. A previous service listing is not enough to authorize a connection.
       security: [{ workloadAuth: [] }]
       responses:
         "200":
@@ -52,12 +62,22 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
   /v1/workload/services/{service_id}/client-certificate:
     parameters:
-      - { name: service_id, in: path, required: true, schema: { type: string } }
+      - {
+          name: service_id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: The ID of the saved service.,
+        }
     post:
       operationId: issueWorkloadServiceClientCertificate
-      tags: [workloads]
-      summary: Issue a service client certificate for a workload's existing key
-      description: Submit a CSR under the visitor-only workload bearer credential for one currently authorized service. The returned certificate cannot outlive the workload's fixed absolute expiry, and later access still requires a current workload lease.
+      tags:
+        - workloads
+      summary: Issue a workload client certificate
+      description: |-
+        Submit a certificate signing request for the workload's existing key and an authorized service. Authenticate with the workload bearer credential.
+
+        The certificate cannot outlive the workload's fixed expiry. Connections also require a current workload lease.
       security: [{ workloadAuth: [] }]
       requestBody:
         required: true
@@ -68,7 +88,14 @@ paths:
               additionalProperties: false
               required: [csr]
               properties:
-                csr: { type: string, format: byte, maxLength: 11000 }
+                csr:
+                  {
+                    type: string,
+                    format: byte,
+                    maxLength: 11000,
+                    description: A certificate signing request for the client's existing private key.,
+                  }
+              description: A certificate signing request for the workload's existing key.
       responses:
         "200":
           description: Service-scoped certificate for the workload's existing key, bounded by its fixed absolute expiry; current authorization always checks the live lease

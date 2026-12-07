@@ -2,9 +2,10 @@ paths:
   /v1/publisher/services:
     post:
       operationId: allocatePublisherService
-      tags: [services]
-      summary: Allocate a temporary HTTP service
-      description: The current namespace grant retains ownership. Allocation issues no child grant or signing key.
+      tags:
+        - services
+      summary: Create a temporary publisher service
+      description: Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
       security: [{ publisherAuth: [] }]
       requestBody:
         required: true

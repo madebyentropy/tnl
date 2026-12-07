@@ -1,7 +1,13 @@
 paths:
   /v1/teams/{team_id}/feedback-policy:
     parameters:
-      - { name: team_id, in: path, required: true, schema: { type: string } }
+      - {
+          name: team_id,
+          in: path,
+          required: true,
+          schema: { type: string },
+          description: The stable ID of the team.,
+        }
     get:
       operationId: getTeamFeedbackPolicy
       security: [{ bearerAuth: [] }]
@@ -12,6 +18,10 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Get the team's feedback policy
+      description: Read who is allowed to post feedback on the team's previews.
+      tags:
+        - teams
     put:
       operationId: setTeamFeedbackPolicy
       security: [{ bearerAuth: [] }]
@@ -27,10 +37,14 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/TeamFeedbackPolicy" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Set the team's feedback policy
+      description: Change who may post feedback. The new policy applies to subsequent feedback writes.
+      tags:
+        - teams
   /v1/teams:
     get:
       operationId: listTeams
-      summary: List teams for the authenticated identity
+      summary: List your teams
       security:
         - bearerAuth: []
       responses:
@@ -42,9 +56,12 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/TeamPage"
         default:
           $ref: "../openapi.yaml#/components/responses/BearerProblem"
+      description: Return the teams available to the signed-in identity.
+      tags:
+        - teams
     post:
       operationId: createTeam
-      summary: Create an organization team
+      summary: Create a team
       security:
         - bearerAuth: []
       parameters:
@@ -64,10 +81,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Team"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Create an organization team for collaboration. Supply its name and an idempotency key for safe retries.
+      tags:
+        - teams
   /v1/teams/{team_id}:
     get:
       operationId: getTeam
-      summary: Read one team
+      summary: Get a team
       security:
         - bearerAuth: []
       parameters:
@@ -81,3 +101,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/Team"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Return the selected team's details using your current control session.
+      tags:
+        - teams

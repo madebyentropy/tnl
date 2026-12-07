@@ -2,7 +2,10 @@ openapi: 3.0.3
 info:
   title: tnl local publisher API
   version: 1.0.0
-  description: Private capability-authenticated HTTP API. Host placement binds a numeric loopback address. Every request rejects Origin and requires the exact endpoint authority. Capabilities and readiness proofs never enter project metadata or the journal.
+  description: |-
+    Register local applications with the publisher and track their service runs. SDKs and the CLI use this private API.
+
+    Requests require a capability token: a credential limited to an owner, app, or invocation. Use the endpoint address supplied by the publisher.
 security:
   - capability: []
 paths:
@@ -34,9 +37,18 @@ components:
   responses:
     Problem:
       $ref: "./schemas/common.yaml#/responses/Problem"
+      description: |-
+        A local publisher error.
+
+        - `400`: invalid request.
+        - `401`: missing or invalid capability token.
+        - `403`: capability does not allow this operation.
+        - `409`: conflicting or stale registration.
+        - `410`: event cursor expired.
   securitySchemes:
     capability:
       $ref: "./schemas/common.yaml#/securitySchemes/capability"
+      description: Use the private capability token supplied with the local publisher endpoint. Requests must use that exact endpoint authority and omit `Origin`. Host-local endpoints bind a numeric loopback address.
   requestBodies:
     Registration:
       $ref: "./schemas/common.yaml#/requestBodies/Registration"
@@ -75,3 +87,16 @@ components:
       $ref: "./schemas/invocations.yaml#/schemas/Invocation"
     Check:
       $ref: "./schemas/observations.yaml#/schemas/Check"
+tags:
+  - name: discovery
+    x-displayName: Discovery
+    description: Check the publisher and issue limited credentials.
+  - name: applications
+    x-displayName: Applications
+    description: Prepare and register an application's local listener.
+  - name: publications
+    x-displayName: Publications
+    description: Publish a service for a CLI invocation.
+  - name: observations
+    x-displayName: Observations
+    description: Read status, follow events, and check readiness.

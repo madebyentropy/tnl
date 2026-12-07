@@ -4,28 +4,59 @@ schemas:
     additionalProperties: false
     required: [signed_in, service_id, read_allowed, write_allowed]
     properties:
-      signed_in: { type: boolean }
+      signed_in:
+        { type: boolean, description: Whether the browser has a verified signed-in identity. }
       service_id:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/ServiceID"
-      identity_id: { type: string, minLength: 1, maxLength: 256 }
-      display_name: { type: string, maxLength: 256 }
-      read_allowed: { type: boolean }
-      write_allowed: { type: boolean }
+      identity_id:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 256,
+          description: The ID of the person represented by this record.,
+        }
+      display_name:
+        { type: string, maxLength: 256, description: The person's name shown in the interface. }
+      read_allowed:
+        { type: boolean, description: Whether the signed-in browser may currently read feedback. }
+      write_allowed:
+        { type: boolean, description: Whether the signed-in browser may currently post feedback. }
+    description: The browser's signed-in identity and current feedback permissions.
+    title: Browser Feedback Session
   BrowserFeedbackReportRequest:
-    description: Submit feedback with a current signed-in browser session and preview permission. Control derives the verified author; a share or visitor token alone cannot author feedback.
+    description: A new report from a signed-in browser with preview access. The server derives the verified author; a share or visitor token alone cannot identify the author.
     type: object
     additionalProperties: false
     required: [schema_version, text, page_path, evidence]
     properties:
       schema_version:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/ReviewSchemaVersion"
-      text: { type: string, minLength: 1, maxLength: 4000 }
-      page_path: { type: string, minLength: 1, maxLength: 2048, pattern: "^/" }
-      page_title: { type: string, maxLength: 256 }
+      text:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 4000,
+          description: "The text of the report, reply, or optional note.",
+        }
+      page_path:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 2048,
+          pattern: "^/",
+          description: The page path to which the feedback refers.,
+        }
+      page_title:
+        {
+          type: string,
+          maxLength: 256,
+          description: The page title captured when the feedback was submitted.,
+        }
       anchor:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/FeedbackAnchor"
       evidence:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/FeedbackEvidence"
+    title: Browser Feedback Report Request
   BrowserFeedbackEventRequest:
     type: object
     additionalProperties: false
@@ -33,21 +64,49 @@ schemas:
     properties:
       schema_version:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/ReviewSchemaVersion"
-      type: { type: string, enum: [reply, thread.resolved, thread.reopened] }
-      text: { type: string, minLength: 1, maxLength: 4000 }
+      type:
+        {
+          type: string,
+          enum: [reply, thread.resolved, thread.reopened],
+          description: "Reply to, resolve, or reopen the thread.",
+        }
+      text:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 4000,
+          description: "The text of the report, reply, or optional note.",
+        }
+    description: A reply, resolution, or reopening of an existing feedback thread.
+    title: Browser Feedback Event Request
   BrowserFailedRequest:
     type: object
     additionalProperties: false
     required: [method, path, status, duration_ms]
     properties:
-      method: { type: string, minLength: 1, maxLength: 12 }
-      path: { type: string, minLength: 1, maxLength: 2048, pattern: "^/" }
+      method: { type: string, minLength: 1, maxLength: 12, description: The HTTP request method. }
+      path:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 2048,
+          pattern: "^/",
+          description: "The failed request's path, excluding its query string.",
+        }
       status:
         type: integer
         minimum: 0
         maximum: 599
         description: Zero for a forwarding failure, otherwise an HTTP failure status from 400 through 599
-      duration_ms: { type: integer, minimum: 0, maximum: 600000 }
+      duration_ms:
+        {
+          type: integer,
+          minimum: 0,
+          maximum: 600000,
+          description: Elapsed request time in milliseconds.,
+        }
+    description: A recent failed HTTP request, excluding query strings, headers, and bodies.
+    title: Browser Failed Request
   BrowserFeedbackEvidence:
     type: object
     additionalProperties: false
@@ -60,3 +119,6 @@ schemas:
         maxItems: 20
         items:
           $ref: "../openapi.yaml#/components/schemas/BrowserFailedRequest"
+        description: Recent failed requests, without query strings, headers, or bodies.
+    description: Recent failed requests that this browser may include with a report.
+    title: Browser Feedback Evidence

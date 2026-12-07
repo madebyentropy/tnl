@@ -8,6 +8,9 @@ schemas:
         type: string
         minLength: 1
         maxLength: 4096
+        description: Private token used to renew the control session.
+    description: The current refresh token to exchange for replacement session tokens.
+    title: Refresh Control Session Request
   ControlSessionResponse:
     type: object
     additionalProperties: false
@@ -17,20 +20,26 @@ schemas:
       company_authentication_expires_at:
         type: string
         format: date-time
-        description: Fixed company authentication deadline, bounded by original authentication age and control refresh expiry; refreshing never advances it. Expired or revoked company context rejects refresh and requires a new company login intent.
+        description: The fixed deadline for company sign-in, limited by the original authentication time and refresh-token expiry. Refreshing does not move it. After expiry or revocation, start a new company sign-in flow.
       session_id:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
       access_token:
         type: string
         minLength: 1
+        description: Bearer credential for the returned session or lease. Keep it private.
       access_expires_at:
         type: string
         format: date-time
+        description: When the access token expires.
       refresh_token:
         type: string
         minLength: 1
+        description: Private token used to renew the control session.
       refresh_expires_at:
         type: string
         format: date-time
+        description: When the refresh token can no longer renew the session.
       identity:
         $ref: "../openapi.yaml#/components/schemas/IdentityContext"
+    description: Access and refresh tokens for a signed-in identity. Save the returned replacement tokens after each refresh.
+    title: Control Session Response

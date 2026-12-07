@@ -33,6 +33,7 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
       tls_server_name:
@@ -57,14 +58,19 @@ schemas:
           type: string
           minLength: 3
           maxLength: 43
+        description: Network ranges allowed for internal relay connections.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       stream_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of simultaneous visitor streams supported.
+    description: An enrolled relay process's addresses, signing key, and capacity.
+    title: Relay Registration
   RelayLeaseIdentity:
     type: object
     additionalProperties: false
@@ -80,6 +86,9 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the relay process's current lease.
+    description: The process run and revision identifying the current relay lease.
+    title: Relay Lease Identity
   RelayRenewal:
     unevaluatedProperties: false
     allOf:
@@ -91,10 +100,14 @@ schemas:
             type: integer
             format: int64
             minimum: 0
+            description: Number of connections reported by the process.
           reported_streams:
             type: integer
             format: int64
             minimum: 0
+            description: Number of visitor streams reported by the relay process.
+    description: The current relay lease and reported connection and stream counts.
+    title: Relay Renewal
   RelayDrainRequest:
     unevaluatedProperties: false
     allOf:
@@ -105,6 +118,9 @@ schemas:
           deadline:
             type: string
             format: date-time
+            description: When draining must finish and remaining connections must stop.
+    description: The relay lease to drain and the deadline for existing connections.
+    title: Relay Drain Request
   RelayLease:
     type: object
     additionalProperties: false
@@ -147,10 +163,12 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the relay process's current lease.
       protocol_version:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       relay_address:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
       tls_server_name:
@@ -169,37 +187,47 @@ schemas:
         description: TLS hostname for the exact process endpoint.
       observed_address:
         type: string
+        description: The process address observed by control.
       internal_networks:
         type: array
         items:
           type: string
+        description: Network ranges allowed for internal relay connections.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       stream_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of simultaneous visitor streams supported.
       reported_connections:
         type: integer
         format: int64
         minimum: 0
+        description: Number of connections reported by the process.
       reported_streams:
         type: integer
         format: int64
         minimum: 0
+        description: Number of visitor streams reported by the relay process.
       draining:
         type: boolean
+        description: Whether this process is refusing new work while existing connections finish.
       drain_deadline:
         type: string
         format: date-time
+        description: The deadline for existing connections to finish draining.
       registered_at:
         type: string
         format: date-time
+        description: When the process registered its serving lease.
       renewed_at:
         type: string
         format: date-time
+        description: When control last renewed this process lease.
       lease_expires_at:
         type: string
         format: date-time
@@ -208,3 +236,5 @@ schemas:
         type: string
         format: date-time
         description: Serving authorization issued at renewed_at; response latency spends this allowance.
+    description: A relay process's current registration, capacity, and serving deadlines.
+    title: Relay Lease

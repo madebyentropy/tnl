@@ -8,6 +8,8 @@ schemas:
       mapping:
         ingress: "#/components/schemas/IngressProcessEnrollment"
         relay: "#/components/schemas/RelayProcessEnrollment"
+    description: The role and exact registration for the process being enrolled.
+    title: Process Enrollment Request
   IngressProcessEnrollment:
     type: object
     additionalProperties: false
@@ -16,8 +18,11 @@ schemas:
       role:
         type: string
         enum: [ingress]
+        description: "The role being enrolled: ingress."
       registration:
         $ref: "../../../ingress/v1/openapi.yaml#/components/schemas/IngressRegistration"
+    description: Enroll one ingress process with its intended registration.
+    title: Ingress Process Enrollment
   RelayProcessEnrollment:
     type: object
     additionalProperties: false
@@ -26,8 +31,11 @@ schemas:
       role:
         type: string
         enum: [relay]
+        description: "The role being enrolled: relay."
       registration:
         $ref: "../../../relay/v1/openapi.yaml#/components/schemas/RelayRegistration"
+    description: Enroll one relay process with its intended registration.
+    title: Relay Process Enrollment
   ProcessEnrollment:
     type: object
     additionalProperties: false
@@ -37,9 +45,11 @@ schemas:
         type: string
         minLength: 32
         maxLength: 4096
-        description: Role- and run-bound credential. Serving authority is bounded by current leases. This credential has no separate time expiry and remains verifiable only while its enrollment key and scope remain configured.
+        description: A credential limited to the enrolled role and process run. It has no separate expiry, but remains valid only while its enrollment key and scope are configured. Serving traffic still requires a current lease.
       service_port_ranges:
         type: array
         description: Current ingress pool inventory; empty for relays.
         items:
           $ref: "../../../ingress/v1/openapi.yaml#/components/schemas/ServicePortRange"
+    description: The process credential and, for ingress, the ports to bind before registration.
+    title: Process Enrollment

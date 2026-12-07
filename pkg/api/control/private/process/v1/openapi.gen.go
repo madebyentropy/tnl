@@ -51,42 +51,48 @@ func (e RelayProcessEnrollmentRole) Valid() bool {
 	}
 }
 
-// IngressProcessEnrollment defines model for IngressProcessEnrollment.
+// IngressProcessEnrollment Enroll one ingress process with its intended registration.
 type IngressProcessEnrollment struct {
+	// Registration An enrolled ingress process's identity, listeners, and capacity.
 	Registration externalRef0.IngressRegistration `json:"registration"`
-	Role         IngressProcessEnrollmentRole     `json:"role"`
+
+	// Role The role being enrolled: ingress.
+	Role IngressProcessEnrollmentRole `json:"role"`
 }
 
-// IngressProcessEnrollmentRole defines model for IngressProcessEnrollment.Role.
+// IngressProcessEnrollmentRole The role being enrolled: ingress.
 type IngressProcessEnrollmentRole string
 
-// Problem defines model for Problem.
+// Problem An error response with a stable code and a human-readable explanation.
 type Problem = externalRef0.Problem
 
-// ProcessEnrollment defines model for ProcessEnrollment.
+// ProcessEnrollment The process credential and, for ingress, the ports to bind before registration.
 type ProcessEnrollment struct {
-	// Credential Role- and run-bound credential. Serving authority is bounded by current leases. This credential has no separate time expiry and remains verifiable only while its enrollment key and scope remain configured.
+	// Credential A credential limited to the enrolled role and process run. It has no separate expiry, but remains valid only while its enrollment key and scope are configured. Serving traffic still requires a current lease.
 	Credential string `json:"credential"`
 
 	// ServicePortRanges Current ingress pool inventory; empty for relays.
 	ServicePortRanges []externalRef0.ServicePortRange `json:"service_port_ranges"`
 }
 
-// ProcessEnrollmentRequest defines model for ProcessEnrollmentRequest.
+// ProcessEnrollmentRequest The role and exact registration for the process being enrolled.
 type ProcessEnrollmentRequest struct {
 	union json.RawMessage
 }
 
-// RelayProcessEnrollment defines model for RelayProcessEnrollment.
+// RelayProcessEnrollment Enroll one relay process with its intended registration.
 type RelayProcessEnrollment struct {
+	// Registration An enrolled relay process's addresses, signing key, and capacity.
 	Registration externalRef1.RelayRegistration `json:"registration"`
-	Role         RelayProcessEnrollmentRole     `json:"role"`
+
+	// Role The role being enrolled: relay.
+	Role RelayProcessEnrollmentRole `json:"role"`
 }
 
-// RelayProcessEnrollmentRole defines model for RelayProcessEnrollment.Role.
+// RelayProcessEnrollmentRole The role being enrolled: relay.
 type RelayProcessEnrollmentRole string
 
-// ExternalRef0Problem defines model for Problem.
+// ExternalRef0Problem An error response with a stable code and a human-readable explanation.
 type ExternalRef0Problem = Problem
 
 // EnrollProcessJSONRequestBody defines body for EnrollProcess for application/json ContentType.
@@ -267,18 +273,26 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 // The interface specification for the client above.
 type ClientInterface interface {
 
-	// EnrollProcessWithBody Enroll one ingress or relay process run
+	// EnrollProcessWithBody Enroll an ingress or relay process
 	//
-	// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+	//
+	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/processes/enroll (the `EnrollProcess` operationId).
 	EnrollProcessWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// EnrollProcess Enroll one ingress or relay process run
+	// EnrollProcess Enroll an ingress or relay process
 	//
-	// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+	//
+	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -286,9 +300,13 @@ type ClientInterface interface {
 	EnrollProcess(ctx context.Context, body EnrollProcessJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
-// EnrollProcessWithBody Enroll one ingress or relay process run
+// EnrollProcessWithBody Enroll an ingress or relay process
 //
-// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+//
+// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
 // Takes any type of body and a specified content type.
 //
@@ -305,9 +323,13 @@ func (c *Client) EnrollProcessWithBody(ctx context.Context, contentType string, 
 	return c.Client.Do(req)
 }
 
-// EnrollProcess Enroll one ingress or relay process run
+// EnrollProcess Enroll an ingress or relay process
 //
-// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+//
+// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -408,18 +430,26 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
-	// EnrollProcessWithBodyWithResponse Enroll one ingress or relay process run
+	// EnrollProcessWithBodyWithResponse Enroll an ingress or relay process
 	//
-	// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+	//
+	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/processes/enroll (the `EnrollProcess` operationId).
 	EnrollProcessWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EnrollProcessResponse, error)
 
-	// EnrollProcessWithResponse Enroll one ingress or relay process run
+	// EnrollProcessWithResponse Enroll an ingress or relay process
 	//
-	// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+	// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+	//
+	// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+	//
+	// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -475,9 +505,13 @@ func (r EnrollProcessResponse) ContentType() string {
 	return ""
 }
 
-// EnrollProcessWithBodyWithResponse Enroll one ingress or relay process run
+// EnrollProcessWithBodyWithResponse Enroll an ingress or relay process
 //
-// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+//
+// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -490,9 +524,13 @@ func (c *ClientWithResponses) EnrollProcessWithBodyWithResponse(ctx context.Cont
 	return ParseEnrollProcessResponse(rsp)
 }
 
-// EnrollProcessWithResponse Enroll one ingress or relay process run
+// EnrollProcessWithResponse Enroll an ingress or relay process
 //
-// Authenticate with a scoped enrollment key. Control issues a credential for the exact role and registration without registering a serving lease. Ingress submits an empty service_port_ranges array and receives its pool's current inventory to bind before registration. Process credentials cannot enroll processes. Removing the configured key invalidates its issued credentials; replace affected processes when rotating keys.
+// Exchange a scoped enrollment key for a process credential. The credential is limited to the requested role and registration; it does not create a serving lease.
+//
+// For ingress, send an empty `service_port_ranges` array. Bind the pool's port ranges from the response before registering.
+//
+// Use the enrollment key for this request, rather than a process credential. Removing the configured key also invalidates credentials issued from it, so replace affected processes when rotating keys.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -540,7 +578,7 @@ func ParseEnrollProcessResponse(rsp *http.Response) (*EnrollProcessResponse, err
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
-	// EnrollProcess Enroll one ingress or relay process run
+	// EnrollProcess Enroll an ingress or relay process
 	// (POST /internal/v1/processes/enroll)
 	EnrollProcess(w http.ResponseWriter, r *http.Request)
 }

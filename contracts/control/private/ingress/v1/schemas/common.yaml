@@ -3,6 +3,7 @@ securitySchemes:
     type: http
     scheme: bearer
     bearerFormat: tnl ingress process credential
+    description: Use the ingress process credential returned by process enrollment.
 parameters:
   IngressID:
     name: ingress_id
@@ -10,12 +11,14 @@ parameters:
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The configured identity of the ingress process.
   IngressRunID:
     name: ingress_run_id
     in: query
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The unique ID for this start of the ingress process.
   IngressLeaseRevision:
     name: ingress_lease_revision
     in: query
@@ -24,6 +27,7 @@ parameters:
       type: integer
       format: int64
       minimum: 1
+    description: The revision identifying the ingress process's current lease.
 responses:
   Problem:
     description: Request failed
@@ -37,6 +41,8 @@ schemas:
     minLength: 1
     maxLength: 256
     pattern: '^\S(?:.*\S)?$'
+    description: An opaque identifier or address in the format required by the field.
+    title: Identifier
   ProblemCode:
     type: string
     enum:
@@ -49,6 +55,8 @@ schemas:
       - ingress_already_running
       - ingress_lease_stale
       - recovery_episode_stale
+    description: A stable error code for programmatic handling.
+    title: Problem Code
   Problem:
     type: object
     additionalProperties: false
@@ -57,23 +65,33 @@ schemas:
       type:
         type: string
         format: uri
+        description: A URI identifying this kind of problem.
       title:
         type: string
+        description: A short human-readable name for this error.
       status:
         type: integer
         minimum: 400
         maximum: 599
+        description: The HTTP status code for this error.
       code:
         $ref: "../openapi.yaml#/components/schemas/ProblemCode"
+        description: Stable error code for programmatic handling.
       detail:
         type: string
         minLength: 1
+        description: A human-readable explanation of this failure.
       request_id:
         type: string
         minLength: 1
+        description: The ID used to identify this request.
       retry_at:
         type: string
         format: date-time
+        description: The earliest time to retry the failed operation, when supplied.
       details:
         type: object
         additionalProperties: true
+        description: Additional fields approved for this error code.
+    description: An error response with a stable code and a human-readable explanation.
+    title: Problem

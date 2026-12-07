@@ -2,7 +2,7 @@ paths:
   /v1/prepare:
     post:
       operationId: prepare
-      description: App capability only; service must equal the capability service. Idempotent for the live owner and PID.
+      description: Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
       requestBody:
         required: true
         content:
@@ -15,30 +15,42 @@ paths:
           content:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/Assignment" }
+      summary: Prepare an app registration
+      tags:
+        - applications
   /v1/register:
     post:
       operationId: register
-      description: App capability only. Acknowledge or replace its bound HTTP listener before asynchronous provisioning.
+      description: Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
         "204": { description: listener acknowledged }
+      summary: Register an app listener
+      tags:
+        - applications
   /v1/renew:
     post:
       operationId: renew
-      description: Renew the exact registration and bound target. Target is required after register; an old target cannot keep a replacement listener alive.
+      description: Keep the exact registration and listener alive. After registration, include its target address. An old listener address cannot renew a replacement listener.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
         "204": { description: lease renewed for 20 seconds }
+      summary: Renew a registration
+      tags:
+        - applications
   /v1/unregister:
     post:
       operationId: unregister
-      description: Stop and join the exact registration and bound target. Target is required after register.
+      description: Stop the exact registration and wait for its work to finish. After registration, include the bound target address.
       requestBody:
         $ref: "../openapi.yaml#/components/requestBodies/Registration"
       responses:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
         "204": { description: publication stopped and joined }
+      summary: Stop a registration
+      tags:
+        - applications

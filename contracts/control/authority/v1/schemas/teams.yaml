@@ -1,44 +1,62 @@
 schemas:
   VerifiedOIDCTeamContext:
-    description: The configured issuer signs this value in the tnl_team_contexts ID-token claim. Control binds it to the identity and newly created session after verifying the token and consuming its assertion. This schema is documentation, never a client authentication input.
+    description: Company sign-in details from the issuer's signed `tnl_team_contexts` claim. Control verifies the token and attaches these details to the new session. Clients cannot supply this object as an authentication credential.
     type: object
     additionalProperties: false
     required:
       [team_id, identity_connection_id, connection_revision, source_id, subject, authenticated_at]
     properties:
-      team_id: { type: string }
-      identity_connection_id: { type: string }
+      team_id: { type: string, description: The stable ID of the team. }
+      identity_connection_id:
+        { type: string, description: The company identity-provider connection ID. }
       connection_revision:
         {
           type: string,
           pattern: "^[1-9][0-9]*$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "connection_revision,string" },
+          description: "The company identity connection's revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
-      subject: { type: string }
-      source_id: { type: string }
+      subject:
+        { type: string, description: The identity-provider subject represented by this record. }
+      source_id: { type: string, description: The saved company identity source identifier. }
       authenticated_at:
         {
           type: integer,
           format: int64,
           description: Unix seconds of actual company authentication; not token refresh time,
         }
+    title: Verified OIDC Team Context
   TeamFeedbackPolicy:
-    description: Feedback always requires a signed-in identity and current preview access. A team may additionally require current team membership.
+    description: Choose who may post feedback. Authors always need to sign in and have current preview access. The team may also require membership.
     type: object
     additionalProperties: false
     required: [authors]
     properties:
-      authors: { type: string, enum: [signed_in, team_members], default: signed_in }
+      authors:
+        {
+          type: string,
+          enum: [signed_in, team_members],
+          default: signed_in,
+          description: "Use `signed_in` for any signed-in visitor with preview access, or `team_members` to require team membership too.",
+        }
+    title: Team Feedback Policy
+    examples:
+      - authors: team_members
   TeamID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   TeamRole:
     type: string
     enum: [member, admin, owner]
     x-enum-varnames: [TeamRoleMember, TeamRoleAdmin, TeamRoleOwner]
+    description: The permissions held by a member within a team.
+    title: Team Role
   TeamKind:
     type: string
     enum: [personal, organization]
+    description: A personal team belongs to one identity; an organization team supports collaboration.
+    title: Team Kind
   Team:
     type: object
     additionalProperties: false
@@ -60,6 +78,7 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/TeamKind"
       display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
+        description: The team's name shown in the interface.
       managed_label:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
       default_domain_id:
@@ -70,13 +89,19 @@ schemas:
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "policy_revision,string" },
+          description: "The authorization policy revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       updated_at:
         type: string
         format: date-time
+        description: When this record was last changed.
+    description: A team that owns services and domains.
+    title: Team
   TeamPage:
     type: object
     additionalProperties: false
@@ -86,8 +111,11 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/Team"
+        description: Teams included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/TeamID"
+    description: A page of teams available to the signed-in identity.
+    title: Team Page
   CreateTeamRequest:
     type: object
     additionalProperties: false
@@ -95,5 +123,11 @@ schemas:
     properties:
       display_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
+        description: The name to show for the new team.
       member_slug:
         $ref: "../openapi.yaml#/components/schemas/CanonicalLabel"
+    description: The new team's name and the creator's member slug.
+    title: Create Team Request
+    examples:
+      - display_name: acme
+        member_slug: alex

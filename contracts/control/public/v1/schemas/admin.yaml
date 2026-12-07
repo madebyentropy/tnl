@@ -4,28 +4,68 @@ schemas:
     additionalProperties: false
     required: [id, cursor, team_id, service_id, service_kind, event_type, occurred_at]
     properties:
-      id: { type: string, maxLength: 128 }
-      cursor: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
-      team_id: { type: string }
-      service_id: { type: string }
-      service_kind: { type: string, enum: [service] }
-      event_type: { type: string, maxLength: 64 }
-      occurred_at: { type: string, format: date-time }
-      actor_identity_id: { type: string }
-      device_id: { type: string }
-      publisher_identity_id: { type: string }
-      run_id: { type: string }
-      visitor_connection_id: { type: string }
-      source_digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" }
-      outcome: { type: string, maxLength: 64 }
-      reason: { type: string, maxLength: 64 }
+      id:
+        {
+          type: string,
+          maxLength: 128,
+          description: The stable identifier of this record. Treat it as opaque.,
+        }
+      cursor:
+        {
+          type: string,
+          pattern: "^[1-9][0-9]{0,18}$",
+          description: The position used to resume this listing or event history. Pass it unchanged.,
+        }
+      team_id: { type: string, description: The stable ID of the team. }
+      service_id: { type: string, description: The ID of the saved service. }
+      service_kind:
+        {
+          type: string,
+          enum: [service],
+          description: Whether this record describes a saved service or a local declaration.,
+        }
+      event_type:
+        {
+          type: string,
+          maxLength: 64,
+          description: The kind of service activity recorded by this event.,
+        }
+      occurred_at:
+        { type: string, format: date-time, description: When the reported service event happened. }
+      actor_identity_id:
+        {
+          type: string,
+          description: "The identity that performed the recorded action, when known.",
+        }
+      device_id: { type: string, description: The enrolled visitor device ID. }
+      publisher_identity_id: { type: string, description: The enrolled publisher identity ID. }
+      run_id:
+        { type: string, description: "The service run associated with the event, when known." }
+      visitor_connection_id:
+        {
+          type: string,
+          description: The ID tracking one visitor connection across the serving processes.,
+        }
+      source_digest:
+        {
+          type: string,
+          pattern: "^[A-Za-z0-9_-]{43}$",
+          description: A privacy-preserving digest of the observed connection source.,
+        }
+      outcome:
+        { type: string, maxLength: 64, description: The result of the recorded service operation. }
+      reason: { type: string, maxLength: 64, description: The recorded reason for that outcome. }
       configuration_revision:
         {
           type: string,
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "configuration_revision,omitempty,string" },
+          description: "The saved configuration revision associated with this event. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
+    description: A recorded service-access or lifecycle event, with any known actor and connection details.
+    title: Service Audit Event
   ServiceAuditPage:
     type: object
     required: [events]
@@ -35,8 +75,16 @@ schemas:
           type: array,
           maxItems: 256,
           items: { $ref: "../openapi.yaml#/components/schemas/ServiceAuditEvent" },
+          description: Service audit records in cursor order.,
         }
-      next_cursor: { type: string, pattern: "^[1-9][0-9]{0,18}$" }
+      next_cursor:
+        {
+          type: string,
+          pattern: "^[1-9][0-9]{0,18}$",
+          description: Pass this value as the cursor for the next page. Omitted when there are no more results.,
+        }
+    description: A page of service audit events and the cursor for another page.
+    title: Service Audit Page
   RelayID:
     $ref: "../openapi.yaml#/components/schemas/ResourceID"
   AdminServerStatus:
@@ -58,12 +106,15 @@ schemas:
       role:
         type: string
         enum: [standalone, control]
+        description: The role served by the responding process.
       started_at:
         type: string
         format: date-time
+        description: When this process or publication started.
       current_time:
         type: string
         format: date-time
+        description: The control server's current time.
       enabled_services:
         type: integer
         minimum: 0
@@ -79,13 +130,17 @@ schemas:
       ready_service_runs:
         type: integer
         minimum: 0
-        description: Unclosed healthy ready service runs with current publisher authority, publisher lifetime, and certificate lifetime. This count does not independently probe connected relays.
+        description: Open, healthy, ready runs with current publisher permission, process lifetime, and certificate lifetime. This count does not run fresh relay probes.
       ingress_leases:
         type: integer
         minimum: 0
+        description: Number of ingress leases in the observed server state.
       relay_leases:
         type: integer
         minimum: 0
+        description: Number of relay leases in the observed server state.
+    description: Service counts and ingress and relay observations for this control process.
+    title: Admin Server Status
   AdminRelayLease:
     type: object
     additionalProperties: false
@@ -123,44 +178,59 @@ schemas:
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "relay_lease_revision,string" },
+          description: "The revision identifying the relay process's current lease. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
       protocol_version:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       relay_address:
         type: string
+        description: The relay hostname and port used by publishers or connectors.
       tls_server_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
       internal_relay_address:
         type: string
+        description: The relay hostname and port used by ingress for internal forwarding.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       stream_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of simultaneous visitor streams supported.
       reported_connections:
         type: integer
         format: int64
         minimum: 0
+        description: Number of connections reported by the process.
       reported_streams:
         type: integer
         format: int64
         minimum: 0
+        description: Number of visitor streams reported by the relay process.
       draining:
         type: boolean
+        description: Whether this process is refusing new work while existing connections finish.
       drain_deadline:
         type: string
         format: date-time
+        description: The deadline for existing connections to finish draining.
       renewed_at:
         type: string
         format: date-time
+        description: When control last renewed this process lease.
       lease_expires_at:
         type: string
         format: date-time
+        description: When the current lease expires unless it is renewed.
+    description: A relay process's current lease, addresses, capacity, and drain state.
+    title: Admin Relay Lease
   AdminRelayPage:
     type: object
     additionalProperties: false
@@ -170,8 +240,11 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/AdminRelayLease"
+        description: The relay processes or assignments included in this response.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/RelayID"
+    description: A page of relay process leases.
+    title: Admin Relay Page
   AdminDrainRelayRequest:
     type: object
     additionalProperties: false
@@ -185,13 +258,20 @@ schemas:
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "relay_lease_revision,string" },
+          description: "The revision identifying the relay process's current lease. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
       deadline:
         type: string
         format: date-time
+        description: When draining must finish and remaining connections must stop.
+    description: The exact relay process lease to drain and its deadline.
+    title: Admin Drain Relay Request
   MaintenanceControlName:
     type: string
     enum: [service_creation, service_run_creation, certificate_issuance]
+    description: The kind of new work controlled by a maintenance setting.
+    title: Maintenance Control Name
   MaintenanceControl:
     type: object
     additionalProperties: false
@@ -201,18 +281,24 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/MaintenanceControlName"
       allowed:
         type: boolean
+        description: Whether this kind of new work is allowed.
       revision:
         {
           type: string,
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "revision,string" },
+          description: "The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
       updated_at:
         type: string
         format: date-time
+        description: When this record was last changed.
       updated_by:
         $ref: "../openapi.yaml#/components/schemas/IdentityID"
+    description: Whether a type of new work is allowed and who last changed the setting.
+    title: Maintenance Control
   SetMaintenanceControlRequest:
     type: object
     additionalProperties: false
@@ -220,3 +306,6 @@ schemas:
     properties:
       allowed:
         type: boolean
+        description: Set to true to allow new work of this kind, or false to block it.
+    description: Whether to allow new work of the selected kind.
+    title: Set Maintenance Control Request

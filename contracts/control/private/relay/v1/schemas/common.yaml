@@ -3,6 +3,7 @@ securitySchemes:
     type: http
     scheme: bearer
     bearerFormat: tnl relay process credential
+    description: Use the relay process credential returned by process enrollment.
 parameters:
   RelayID:
     name: relay_id
@@ -10,18 +11,21 @@ parameters:
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The configured identity of the relay process.
   RelayServiceID:
     name: relay_service_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The relay service to which this process belongs.
   PublisherConnectionID:
     name: publisher_connection_id
     in: path
     required: true
     schema:
       $ref: "../openapi.yaml#/components/schemas/Identifier"
+    description: The unique ID of one publisher-to-relay connection.
 responses:
   Problem:
     description: Request failed
@@ -35,6 +39,8 @@ schemas:
     minLength: 1
     maxLength: 256
     pattern: '^\S(?:.*\S)?$'
+    description: An opaque identifier or address in the format required by the field.
+    title: Identifier
   ProblemCode:
     type: string
     enum:
@@ -54,6 +60,8 @@ schemas:
       - relay_draining
       - relay_connection_capacity_exhausted
       - publisher_connection_unavailable
+    description: A stable error code for programmatic handling.
+    title: Problem Code
   Problem:
     type: object
     additionalProperties: false
@@ -62,23 +70,33 @@ schemas:
       type:
         type: string
         format: uri
+        description: A URI identifying this kind of problem.
       title:
         type: string
+        description: A short human-readable name for this error.
       status:
         type: integer
         minimum: 400
         maximum: 599
+        description: The HTTP status code for this error.
       code:
         $ref: "../openapi.yaml#/components/schemas/ProblemCode"
+        description: Stable error code for programmatic handling.
       detail:
         type: string
         minLength: 1
+        description: A human-readable explanation of this failure.
       request_id:
         type: string
         minLength: 1
+        description: The ID used to identify this request.
       retry_at:
         type: string
         format: date-time
+        description: The earliest time to retry the failed operation, when supplied.
       details:
         type: object
         additionalProperties: true
+        description: Additional fields approved for this error code.
+    description: An error response with a stable code and a human-readable explanation.
+    title: Problem

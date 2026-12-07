@@ -2,10 +2,11 @@ paths:
   /v1/publisher/runtimes/{publisher_identity_id}/inspect:
     post:
       operationId: inspectPublisherRuntime
-      tags: [publisher-runtime]
-      summary: Inspect a publisher runtime
+      tags:
+        - publisher-runtime
+      summary: Inspect a publisher process
       security: []
-      description: "Read the runtime epoch without recording an address. Send a one-use signed assertion for this endpoint in the body. The body's publisher identity and action must match the route."
+      description: Read the process epoch without recording an address. Send a one-use signed assertion for this endpoint in the body. Its publisher identity and action must match the path.
       requestBody:
         required: true
         content:
@@ -25,10 +26,14 @@ paths:
       - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
     post:
       operationId: startPublisherRuntime
-      tags: [publisher-runtime]
-      summary: Start a publisher runtime
+      tags:
+        - publisher-runtime
+      summary: Start a publisher process
       security: []
-      description: "Start a process run if the inspected epoch still matches. Send a one-use signed assertion for this endpoint in the body, with matching publisher identity and action. After an uncertain response, keep the same process run and expected epoch but use a fresh assertion. Deployment runtimes also receive a deployment lease."
+      description: |-
+        Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
+
+        If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
       requestBody:
         required: true
         content:
@@ -46,10 +51,11 @@ paths:
       - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
     post:
       operationId: renewPublisherRuntime
-      tags: [publisher-runtime]
-      summary: Renew a publisher runtime
+      tags:
+        - publisher-runtime
+      summary: Renew a publisher process
       security: []
-      description: "Renew the current process run and epoch using a one-use signed assertion for this endpoint. The body's publisher identity and action must match the route. Deployment runtimes also receive a deployment lease."
+      description: Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
       requestBody:
         required: true
         content:
@@ -67,10 +73,11 @@ paths:
       - { $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID" }
     post:
       operationId: stopPublisherRuntime
-      tags: [publisher-runtime]
-      summary: Stop a publisher runtime
+      tags:
+        - publisher-runtime
+      summary: Stop a publisher process
       security: []
-      description: "Stop the current process run and epoch using a one-use signed assertion for this endpoint. The body's publisher identity and action must match the route."
+      description: Stop the current process run and epoch. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
       requestBody:
         required: true
         content:
@@ -86,9 +93,10 @@ paths:
   /v1/publisher/services/{service_id}:
     delete:
       operationId: deletePublisherService
-      tags: [services]
-      summary: Delete this credential's exact temporary service allocation
-      description: Requires the durable allocation owner and current publication permission. Named or sibling services cannot be deleted through this operation.
+      tags:
+        - services
+      summary: Delete a temporary publisher service
+      description: Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
       security: [{ publisherAuth: [] }]
       parameters:
         - {
@@ -96,22 +104,28 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
+            description: The ID of the saved service.,
           }
       responses:
         "204": { description: Temporary service removed }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     get:
       operationId: getPublisherService
-      tags: [publisher-identities]
-      summary: Read one service covered by the current publisher grant
+      tags:
+        - publisher-identities
+      summary: Get a publisher's service
       security: [{ publisherAuth: [] }]
-      description: Read the selected service's approved protocol and target TLS trust metadata. Control checks current publication permission for this exact service without changing the credential's grant. The publisher must declare its own matching configuration when preparing a run.
+      description: |-
+        Use the current publisher grant to read the service's approved protocol and target TLS settings. Control checks publishing permission without changing the grant.
+
+        When preparing a run, the publisher must supply matching configuration.
       parameters:
         - {
             name: service_id,
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
+            description: The ID of the saved service.,
           }
       responses:
         "200":
@@ -123,9 +137,13 @@ paths:
   /v1/guest-demo/publisher:
     post:
       operationId: enrollGuestPublisher
-      tags: [guest-demos]
-      summary: Enroll a publisher key for this trial's exact demo service
-      description: Authenticate with the trial credential and bind an Ed25519 key to its actual saved service. Control checks current trial ownership, publication eligibility, and server-observed source. The same enrolled current key recovers its facts; another key cannot take over or revive revoked authority. The exact-service grant carries the real guest_id and fixed expiry, with no team_id, namespace allocation, service management, or connector permission.
+      tags:
+        - guest-demos
+      summary: Enroll a guest demo publisher
+      description: |-
+        Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+
+        Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
       security: [{ guestAuth: [] }]
       requestBody:
         required: true
@@ -142,9 +160,10 @@ paths:
   /v1/publisher-enrollments:
     post:
       operationId: createPublisherEnrollment
-      tags: [publisher-identities]
-      description: Issue an expiring one-use enrollment secret under current management authorization. Enrollment installs a publisher's signing key for the selected scope; it is separate from exchanging signed assertions for short-lived publisher access tokens.
-      summary: Issue an expiring one-use publisher enrollment
+      tags:
+        - publisher-identities
+      description: Requires management permission for the selected scope. Issue an expiring, one-use secret to register a publisher signing key. The publisher later exchanges signed assertions for short-lived access tokens.
+      summary: Create a publisher enrollment
       security:
         - bearerAuth: []
       requestBody:
@@ -165,9 +184,10 @@ paths:
   /v1/publisher-identities:
     get:
       operationId: listPublisherIdentities
-      tags: [publisher-identities]
-      description: Read a cursor-paginated inventory of publisher identities and their grants for a manageable team. Responses omit enrollment secrets and private signing keys; an inventory entry is not a publisher credential.
-      summary: List publisher identities and grants without secrets
+      tags:
+        - publisher-identities
+      description: Requires team management permission. List publisher identities and grants with cursor pagination. Enrollment secrets and private keys are excluded; a list entry is not a credential.
+      summary: List publishers
       security:
         - bearerAuth: []
       parameters:
@@ -185,9 +205,10 @@ paths:
   /v1/publisher-identities/{publisher_identity_id}:
     delete:
       operationId: revokePublisherIdentity
-      tags: [publisher-identities]
-      description: Revoke an exact publisher identity under current team management authorization. Identity revocation invalidates its publishing authority independently of any individual grant record.
-      summary: Revoke an identity independently of its grants
+      tags:
+        - publisher-identities
+      description: Requires team management permission. Revoke the publisher identity and its publishing permission, independently of its individual grant records.
+      summary: Revoke a publisher
       security:
         - bearerAuth: []
       parameters:
@@ -201,9 +222,10 @@ paths:
   /v1/publisher-identities/{publisher_identity_id}/grants:
     post:
       operationId: createPublisherGrant
-      tags: [publisher-identities]
-      summary: Add one authorized scope to a publisher identity
-      description: Create a revocable publisher grant using current management authorization for the selected scope. The grant identifies what the native publisher may serve; it is not a visitor grant or a control session.
+      tags:
+        - publisher-identities
+      summary: Grant publisher access
+      description: Use management permission for the selected scope to grant a publisher permission to serve it. The grant can be revoked independently and does not grant visitor or control-session access.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
@@ -222,9 +244,10 @@ paths:
   /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id}:
     delete:
       operationId: revokePublisherGrant
-      tags: [publisher-identities]
-      summary: Revoke one publisher grant without revoking the identity
-      description: Revoke the named grant under current team management authorization. Other grants on the identity remain separate; the revoked grant can no longer authorize current publishing work.
+      tags:
+        - publisher-identities
+      summary: Revoke a publisher grant
+      description: Requires team management permission. Stop this grant from authorizing publishing. Other grants on the publisher identity remain separate.
       security: [{ bearerAuth: [] }]
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
@@ -233,6 +256,7 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
+          description: The ID of the permission grant used by this credential.
       responses:
         "204": { description: Grant revoked }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }

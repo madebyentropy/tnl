@@ -16,15 +16,19 @@ schemas:
             type: integer
             format: int64
             minimum: 1
+            description: The service's increasing publication counter. Each new run receives the next number.
           observed_at:
             type: string
             format: date-time
+            description: When the server observed this state.
           source_evidence:
             type: string
             format: byte
             maxLength: 2048
             x-go-type-skip-optional-pointer: true
-            description: Exact ingress-created PROXY v2 header with its signed source proof, required for HTTP and absent for native certificate admission. Contains no application bytes. Evidence authenticates the original visitor and socket facts; it grants no access or renewal.
+            description: The ingress-created PROXY v2 header and signed source proof. Required for HTTP, absent for native certificate admission. It verifies the original visitor and socket details, contains no application bytes, and grants no access or renewal.
+    description: The ingress lease and recovered service run being observed.
+    title: Service Recovery Observation Request
   ServiceRecoveryObservation:
     type: object
     additionalProperties: false
@@ -43,6 +47,7 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The service outage and recovery episode being observed.
       service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       service_run_id:
@@ -51,13 +56,19 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The service's increasing publication counter. Each new run receives the next number.
       opened_at:
         type: string
         format: date-time
+        description: When the service recovery episode began.
       observed_at:
         type: string
         format: date-time
+        description: When the server observed this state.
       observed_seconds:
         type: number
         format: double
         minimum: 0
+        description: Elapsed recovery time in seconds.
+    description: The time from the start of an outage until ingress delivered a publisher byte to a visitor.
+    title: Service Recovery Observation

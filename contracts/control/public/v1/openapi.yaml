@@ -2,7 +2,10 @@ openapi: 3.1.0
 info:
   title: tnl control API
   version: 1.0.0
-  description: "Manage services, projects, sharing, and publisher runtimes. Revisions, run numbers, generations, epochs, and event cursors are decimal strings in JSON, including mutation preconditions; their range is 0 through 9223372036854775807, subject to each operation's positive-value rules. Keep these values as strings in JavaScript, or use BigInt for comparison and arithmetic. Ports, bounded counts, and durations remain numbers. Each operation names the credential it accepts; control sessions, publisher tokens, deployment leases, run tokens, guest credentials, and workload credentials are not interchangeable. Some operations authenticate with a signed assertion or credential in the request body instead of Authorization. Use the authority API for sign-in, identities, teams, and domains."
+  description: |-
+    Manage projects, services, deployments, and preview sharing.
+
+    Use the [authority API](https://tnl.dev/docs/api/authority/v1) to sign in and manage identities, teams, and domains. Each operation below explains which credential it accepts.
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
@@ -10,48 +13,69 @@ jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://control.example.com
 tags:
-  - name: deployments
-    description: Manage isolated deployment bindings and verified target trust.
   - name: discovery
-    description: Discover server capabilities, readiness, client addresses, and webhook source policies.
-  - name: guest-demos
-    description: Create a restricted guest trial and enroll its demo publisher.
+    x-displayName: Discovery
+    description: Check server capabilities, readiness, and connection addresses.
   - name: projects
-    description: Apply project declarations and resolve source-bound local and saved services.
+    x-displayName: Projects
+    description: Save project configuration and find its services.
+  - name: deployments
+    x-displayName: Deployments
+    description: Manage deployments and the services assigned to them.
   - name: services
-    description: Manage saved services, their approved protocol, and target TLS trust.
+    x-displayName: Services
+    description: Create and manage saved services.
   - name: previews
-    description: Deployment services for one project directory and select team visitor access.
+    x-displayName: Previews
+    description: Manage a project's preview services and team access.
   - name: shares
-    description: Create and revoke expiring access to an exact service snapshot.
+    x-displayName: Shares
+    description: Give reviewers temporary access to preview services.
   - name: feedback
-    description: Authorize local feedback without receiving reports, evidence, or conversation history.
+    x-displayName: Feedback
+    description: Check who can read or post preview feedback.
   - name: visitor-access
-    description: Manage visitor grants and invitations, then prepare exact-resource visitor tokens.
+    x-displayName: Visitor access
+    description: Invite visitors and issue service access tokens.
   - name: browser-access
-    description: Sign visitors in and exchange host-bound browser handoffs and sessions through publishers.
+    x-displayName: Browser access
+    description: Sign browser visitors in to a service.
   - name: connectors
-    description: Enroll visitor devices, select service runs, and prepare signed connector peer pairs.
+    x-displayName: Connectors
+    description: Connect visitor devices to services through relays.
   - name: workloads
-    description: Discover and prepare service access using an existing visitor-only workload credential.
+    x-displayName: Workloads
+    description: Find and connect to services with a workload credential.
   - name: publisher-identities
-    description: Issue enrollments, manage publisher grants, and read the resource selected by a grant.
+    x-displayName: Publisher identities
+    description: Enroll publishers and manage their service permissions.
   - name: deployment-runtime
-    description: Manage deployment enrollment and selectors, then lease and acknowledge assignments for one replica.
+    x-displayName: Deployment publishers
+    description: Assign deployment services to running publishers.
   - name: publisher-runtime
-    description: Inspect and update a signed publisher process lifetime independently of its publications.
+    x-displayName: Publisher processes
+    description: Start, renew, and stop publisher processes.
   - name: service-runs
-    description: Prepare and maintain service publications and deliver connector bindings to their publisher.
+    x-displayName: Service runs
+    description: Start and maintain active publications of saved services.
   - name: certificates
-    description: Issue and acknowledge the approved certificate for an exact service run.
+    x-displayName: Certificates
+    description: Request and install certificates for service runs.
   - name: visitor-policy
-    description: Refresh run-scoped visitor policy, revocations, and public verification keys.
+    x-displayName: Visitor policy
+    description: Refresh access rules for an active service run.
   - name: observations
-    description: Report bounded connection observations without granting visitor access.
+    x-displayName: Observations
+    description: Report connection results and service activity.
   - name: administration
-    description: Inspect server roles and relay leases, drain relays, and set maintenance controls.
+    x-displayName: Administration
+    description: Inspect server processes and control maintenance.
   - name: service-audit
-    description: Read the team's bounded service access and lifecycle audit history.
+    x-displayName: Service audit
+    description: Read the history of service access and changes.
+  - name: guest-demos
+    x-displayName: Guest demos
+    description: Start a limited guest demo without an account.
 paths:
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication:
     $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1publication"
@@ -277,11 +301,13 @@ components:
       type: apiKey
       in: header
       name: X-Tnl-Actor-Token
-      description: Fresh configured-issuer ID token bound by ServiceActorNonce to the exact HTTP method, escaped path, raw query and body bytes. State consumes the assertion and issuer JTI transactionally; this is not a control session.
+      description: A fresh issuer ID token bound by `ServiceActorNonce` to the exact HTTP method, escaped path, raw query, and body bytes. Each assertion and issuer `jti` is consumed once. This is separate from a control session.
     workloadAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/workloadAuth"
+      description: Use the workload session's visitor credential. It is separate from a person's control session.
     bearerAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/bearerAuth"
+      description: "Use the access token from a control session in `Authorization: Bearer <token>`."
     serviceRunAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/serviceRunAuth"
     publisherAuth:

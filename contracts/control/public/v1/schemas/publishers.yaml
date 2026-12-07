@@ -2,31 +2,48 @@ schemas:
   PublisherRuntimeRequest:
     type: object
     additionalProperties: false
-    description: Signed runtime command. The publisher identity and action must match the endpoint; the one-use proof binds both, the remaining fields, and the full endpoint audience.
+    description: A signed command for one publisher process. The one-use assertion must cover the identity, action, remaining fields, and full endpoint URL.
     required: [publisher_identity_id, scope_id, process_run_id, expected_epoch, action, assertion]
     properties:
-      publisher_identity_id: { type: string }
+      publisher_identity_id: { type: string, description: The enrolled publisher identity ID. }
       scope_id:
         type: string
         description: Immutable deployment ID for a deployment replica, or an exact live grant ID for an installed publisher.
-      process_run_id: { type: string, pattern: "^[a-f0-9]{32}$" }
+      process_run_id:
+        {
+          type: string,
+          pattern: "^[a-f0-9]{32}$",
+          description: A unique ID for this start of the publisher process.,
+        }
       expected_epoch:
         {
           type: string,
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "expected_epoch,string" },
+          description: "The process epoch from the last inspection, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
       action:
         type: string
         enum: [inspect, start, renew, stop]
         x-enum-varnames: [RuntimeInspect, RuntimeStart, RuntimeRenew, RuntimeStop]
-      assertion: { type: string, maxLength: 4096 }
+        description: The process operation to perform. It must match the endpoint.
+      assertion:
+        {
+          type: string,
+          maxLength: 4096,
+          description: The signed assertion required by this operation.,
+        }
       deployment: { $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentReport" }
+    title: Publisher Runtime Request
   PublisherDeploymentReport:
     type: object
     additionalProperties: false
-    description: "Deployment metadata reported by a deployment publisher and covered by its signed runtime assertion. It is not cloud attestation or permission. Values cannot change within a process run; deployment, provider, replica, and instance remain bound to the publisher identity across restarts."
+    description: |-
+      Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
+
+      Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
     required:
       [
         deployment_id,
@@ -39,31 +56,79 @@ schemas:
         template_sha256,
       ]
     properties:
-      deployment_id: { type: string, pattern: "^[a-z0-9][a-z0-9-]{0,47}$", maxLength: 48 }
-      provider: { type: string, enum: [aws] }
-      replica_key: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$", maxLength: 32 }
-      instance: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$", maxLength: 32 }
+      deployment_id:
+        {
+          type: string,
+          pattern: "^[a-z0-9][a-z0-9-]{0,47}$",
+          maxLength: 48,
+          description: The stable ID of the deployment.,
+        }
+      provider:
+        { type: string, enum: [aws], description: The reported cloud provider; currently AWS. }
+      replica_key:
+        {
+          type: string,
+          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
+          maxLength: 32,
+          description: The publisher-reported stable key for this deployment replica.,
+        }
+      instance:
+        {
+          type: string,
+          pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$",
+          maxLength: 32,
+          description: The cloud instance identifier reported by the publisher.,
+        }
       image:
         type: string
         maxLength: 512
         pattern: "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$"
         description: Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.
       software_version:
-        { type: string, maxLength: 64, pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$" }
+        {
+          type: string,
+          maxLength: 64,
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$",
+          description: The software version reported by the publisher.,
+        }
       template_version:
-        { type: string, maxLength: 32, pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$" }
-      template_sha256: { type: string, pattern: "^[a-f0-9]{64}$", maxLength: 64 }
+        {
+          type: string,
+          maxLength: 32,
+          pattern: "^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$",
+          description: The deployment template version reported by the publisher.,
+        }
+      template_sha256:
+        {
+          type: string,
+          pattern: "^[a-f0-9]{64}$",
+          maxLength: 64,
+          description: SHA-256 digest of the deployment template reported by the publisher.,
+        }
+    title: Publisher Deployment Report
   PublisherDeploymentObservation:
     type: object
     additionalProperties: false
-    description: "An accepted publisher deployment report, with control receipt times and a control-derived deployment_id. It does not prove cloud state, image identity, or target health. The deployment/deployment/replica combination belongs to this publisher identity."
+    description: A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
     required: [report, deployment_id, evidence, first_observed_at, observed_at]
     properties:
       report: { $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentReport" }
-      deployment_id: { type: string }
-      evidence: { type: string, enum: [publisher_reported] }
-      first_observed_at: { type: string, format: date-time }
-      observed_at: { type: string, format: date-time }
+      deployment_id: { type: string, description: The stable ID of the deployment. }
+      evidence:
+        {
+          type: string,
+          enum: [publisher_reported],
+          description: "These details are reported by the publisher, not verified against cloud state.",
+        }
+      first_observed_at:
+        {
+          type: string,
+          format: date-time,
+          description: When control first received this observation.,
+        }
+      observed_at:
+        { type: string, format: date-time, description: When the server observed this state. }
+    title: Publisher Deployment Observation
   PublisherRuntimeResponse:
     type: object
     required: [epoch]
@@ -74,13 +139,25 @@ schemas:
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "epoch,string" },
+          description: "The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
-      lease_expires_at: { type: string, format: date-time }
+      lease_expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: When the current lease expires unless it is renewed.,
+        }
       deployment_lease: { $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLease" }
+    description: The current process epoch, lease expiry, and any deployment lease.
+    title: Publisher Runtime Response
   PublisherRuntimeStatus:
     type: object
     additionalProperties: false
-    description: "Last explicitly started runtime for this publisher identity, retained after stop or lease expiry. Active means its lease is live, not that the target is reachable or its egress IP is fixed. The source address seen by control can differ from the address used to reach targets and grants no access."
+    description: |-
+      The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
+
+      This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
     required:
       [
         publisher_identity_id,
@@ -96,43 +173,80 @@ schemas:
         active,
       ]
     properties:
-      publisher_identity_id: { type: string }
-      team_id: { type: string }
-      process_run_id: { type: string }
+      publisher_identity_id: { type: string, description: The enrolled publisher identity ID. }
+      team_id: { type: string, description: The stable ID of the team. }
+      process_run_id:
+        { type: string, description: A unique ID for this start of the publisher process. }
       epoch:
         {
           type: string,
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "epoch,string" },
+          description: "The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
-      evidence: { type: string, enum: [control_observed] }
-      address_family: { type: string, enum: [ipv4, ipv6, unknown] }
-      started_at: { type: string, format: date-time }
-      observed_at: { type: string, format: date-time }
-      last_seen_at: { type: string, format: date-time }
-      lease_expires_at: { type: string, format: date-time }
-      stopped_at: { type: string, format: date-time }
-      active: { type: boolean }
+      evidence:
+        {
+          type: string,
+          enum: [control_observed],
+          description: The process state was observed by control.,
+        }
+      address_family:
+        {
+          type: string,
+          enum: [ipv4, ipv6, unknown],
+          description: The IP address family observed for this publisher process.,
+        }
+      started_at:
+        { type: string, format: date-time, description: When this process or publication started. }
+      observed_at:
+        { type: string, format: date-time, description: When the server observed this state. }
+      last_seen_at:
+        {
+          type: string,
+          format: date-time,
+          description: When control most recently heard from this publisher process.,
+        }
+      lease_expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: When the current lease expires unless it is renewed.,
+        }
+      stopped_at:
+        {
+          type: string,
+          format: date-time,
+          description: When the publisher explicitly stopped this process run.,
+        }
+      active:
+        {
+          type: boolean,
+          description: Whether the process lease is still live. This does not prove target reachability.,
+        }
       deployment: { $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentObservation" }
+    title: Publisher Runtime Status
   PublisherServiceProtocols:
     type: array
     minItems: 1
     maxItems: 5
     uniqueItems: true
     items: { $ref: "../openapi.yaml#/components/schemas/ServiceProtocol" }
-    description: Immutable protocols authorized for one actual exact service grant. The current service protocol must be included before the grant can authorize publication. Service edits, token exchange, key rotation, and retries never widen this set. This is independent of public reachability and visitor permission.
+    description: The fixed set of protocols approved for this service grant. Publishing requires the service's current protocol to be included. Service edits, token exchange, key rotation, and retries do not widen the set. Public reachability and visitor permissions are separate.
+    title: Publisher Service Protocols
   PublisherGrant:
     type: object
     additionalProperties: false
     required: [id, kind, created_at]
-    description: Stored publisher grant with its actual team or trial owner. Guest publication is restricted to the exact service and fixed trial expiry; it grants no management, sharing, or connector access.
+    description: The publisher's saved grant and team or guest owner. Guest grants cover only the trial's service and fixed expiry, without management, sharing, or connector permission.
     properties:
       id:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
       kind:
         type: string
         enum: [namespace, service, deployment_credential]
+        description: Whether the grant covers a namespace, one service, or scoped deployment permissions.
       service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       protocols:
@@ -147,15 +261,19 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
       namespace:
         type: string
+        description: The namespace selected for the resource.
       created_at:
         type: string
         format: date-time
+        description: When this record was created.
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       revoked_at:
         type: string
         format: date-time
+        description: When this credential or grant was revoked. Omitted if it has not been revoked.
     not:
       anyOf:
         - properties: { kind: { const: service } }
@@ -175,6 +293,7 @@ schemas:
                   kind: { const: service }
             - required: [domain_id]
             - required: [namespace]
+    title: Publisher Grant
   PublisherIdentityPage:
     type: object
     additionalProperties: false
@@ -184,8 +303,11 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/PublisherIdentity"
+        description: Publisher identities included in this page.
       next_cursor:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
+    description: A page of publisher identities and their grants, without secrets.
+    title: Publisher Identity Page
   PublisherIdentity:
     type: object
     additionalProperties: false
@@ -193,8 +315,13 @@ schemas:
     properties:
       runtime: { $ref: "../openapi.yaml#/components/schemas/PublisherRuntimeStatus" }
       id: { $ref: "../openapi.yaml#/components/schemas/ResourceID" }
-      name: { type: string }
-      kind: { type: string, enum: [installed, automation, run, guest] }
+      name: { type: string, description: The readable name chosen when the publisher was enrolled. }
+      kind:
+        {
+          type: string,
+          enum: [installed, automation, run, guest],
+          description: The publisher's intended lifetime or guest origin.,
+        }
       team_id:
         {
           $ref: "../openapi.yaml#/components/schemas/TeamID",
@@ -210,13 +337,20 @@ schemas:
           type: string,
           enum: [member, team, guest],
           x-enum-varnames: [PublisherOwnerMember, PublisherOwnerTeam, PublisherOwnerGuest],
+          description: "Whether the publisher belongs to a member, team, or guest trial.",
         }
       owner_membership_id: { $ref: "../openapi.yaml#/components/schemas/MembershipID" }
-      created_at: { type: string, format: date-time }
-      revoked_at: { type: string, format: date-time }
+      created_at: { type: string, format: date-time, description: When this record was created. }
+      revoked_at:
+        {
+          type: string,
+          format: date-time,
+          description: When this credential or grant was revoked. Omitted if it has not been revoked.,
+        }
       grants:
         type: array
         items: { $ref: "../openapi.yaml#/components/schemas/PublisherGrant" }
+        description: Permission grants associated with this service or publisher.
     not:
       anyOf:
         - required: [team_id, guest_id]
@@ -231,10 +365,15 @@ schemas:
             - properties:
                 ownership: { not: { const: guest } }
             - required: [owner_membership_id]
+    description: A publisher's identity, owner, grants, and latest process observation.
+    title: Publisher Identity
   CreatePublisherGrantRequest:
     type: object
     additionalProperties: false
-    description: Select exactly one service or namespace within the team. Exact protocols are captured at issuance. An ordinary member may request only HTTP for an owned HTTP service; an administrator defaults to the explicitly stored currently supported protocol set and may narrow it. Namespace authority retains its existing restrictions and cannot select protocols.
+    description: |-
+      Select one service or namespace within the team. Service protocols are approved and saved now.
+
+      Ordinary members may request HTTP access to their own HTTP services. Administrators default to the supported protocol set and may narrow it. Namespace grants keep their existing restrictions and cannot select protocols.
     required: [team_id]
     dependentRequired:
       protocols: [service_id]
@@ -245,29 +384,50 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
       service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
       protocols: { $ref: "../openapi.yaml#/components/schemas/PublisherServiceProtocols" }
-      expires_at: { type: string, format: date-time }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
+    title: Create Publisher Grant Request
   CreatePublisherEnrollmentRequest:
     type: object
     additionalProperties: false
-    description: Enroll with one exact service or namespace. Exact protocols are authorized and stored now, not inferred from the service definition or issuer role at redemption. An ordinary member's exact service enrollment is HTTP-only and member-owned. Administrators retain explicit native capability and may request a narrower protocol set. Namespace enrollment retains its current restrictions.
+    description: |-
+      Select one service or namespace. Approved protocols are saved when enrollment is created, rather than inferred when the secret is redeemed.
+
+      Ordinary members may enroll member-owned HTTP publishers for their own HTTP services. Administrators may choose a narrower set of supported protocols. Namespace enrollments keep their existing scope restrictions.
     required: [team_id, name, kind]
     dependentRequired:
       protocols: [service_id]
     properties:
       team_id: { $ref: "../openapi.yaml#/components/schemas/TeamID" }
-      name: { type: string, minLength: 1, maxLength: 63 }
-      kind: { type: string, enum: [installed, automation, run] }
+      name:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 63,
+          description: A readable name for the publisher being enrolled.,
+        }
+      kind:
+        {
+          type: string,
+          enum: [installed, automation, run],
+          description: "The intended publisher lifetime: installed, automation, or one run.",
+        }
       ownership:
         type: string
         enum: [member, team]
         x-enum-varnames: [EnrollmentOwnerMember, EnrollmentOwnerTeam]
-        description: Member-owned publishers stop with that membership. Team ownership requires a shared service and current team administration; the creator remains audit history only. Defaults to member for namespaces and team for shared services.
+        description: Member-owned publishers stop when that membership ends. Team ownership requires a shared service and team administration permission. Defaults to member ownership for namespaces and team ownership for shared services. The creator is kept in audit history.
       service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
       protocols: { $ref: "../openapi.yaml#/components/schemas/PublisherServiceProtocols" }
       domain_id: { $ref: "../openapi.yaml#/components/schemas/DomainID" }
       preview:
         type: boolean
         description: Request a new publisher-specific neutral parent on the hosted managed domain.
+    title: Create Publisher Enrollment Request
   PublisherEnrollment:
     type: object
     additionalProperties: false
@@ -278,22 +438,28 @@ schemas:
       kind:
         type: string
         enum: [namespace, service]
+        description: Whether this enrollment covers a namespace or one service.
       team_id:
         $ref: "../openapi.yaml#/components/schemas/TeamID"
       domain_id:
         $ref: "../openapi.yaml#/components/schemas/DomainID"
       namespace:
         type: string
+        description: The namespace selected for the resource.
       service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
       protocols: { $ref: "../openapi.yaml#/components/schemas/PublisherServiceProtocols" }
       expires_at:
         type: string
         format: date-time
+        description: The time after which this value or permission is no longer valid.
       enrollment_key:
         type: string
+        description: Private secret used to enroll a publisher signing key.
     not:
       anyOf:
         - properties: { kind: { const: service } }
           not: { required: [service_id, protocols] }
         - required: [protocols]
           properties: { kind: { not: { const: service } } }
+    description: A one-use secret for enrolling a publisher within the selected service or namespace.
+    title: Publisher Enrollment

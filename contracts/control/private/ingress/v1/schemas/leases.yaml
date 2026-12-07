@@ -24,7 +24,7 @@ schemas:
       service_port_ranges:
         type: array
         uniqueItems: true
-        description: Non-overlapping inclusive ranges of allocated non-HTTP ports bound before registration or exposed by the trusted destination-metadata proxy. Ranges are sorted and adjacent ranges merged on admission. An empty array serves no allocated ports; shared HTTPS 443 is advertised separately.
+        description: Inclusive, non-overlapping non-HTTP port ranges bound before registration or exposed by the trusted destination-metadata proxy. Control sorts and merges adjacent ranges. An empty array serves no allocated ports. Advertise shared HTTPS port 443 separately.
         items:
           $ref: "../openapi.yaml#/components/schemas/ServicePortRange"
       ingress_id:
@@ -35,24 +35,31 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
+    description: An enrolled ingress process's identity, listeners, and capacity.
+    title: Ingress Registration
   ServicePortRange:
     type: object
     additionalProperties: false
     required: [first, last]
-    description: Inclusive bounds; first must not exceed last.
+    description: An inclusive port range. `first` must be less than or equal to `last`.
     properties:
       first:
         type: integer
         minimum: 1024
         maximum: 65535
+        description: The first port in the inclusive range.
       last:
         type: integer
         minimum: 1024
         maximum: 65535
+        description: The last port in the inclusive range.
+    title: Service Port Range
   IngressLeaseIdentity:
     type: object
     additionalProperties: false
@@ -66,6 +73,9 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the ingress process's current lease.
+    description: The process run and revision identifying the current ingress lease.
+    title: Ingress Lease Identity
   IngressRenewal:
     unevaluatedProperties: false
     allOf:
@@ -77,6 +87,9 @@ schemas:
             type: integer
             format: int64
             minimum: 0
+            description: Number of connections reported by the process.
+    description: The current ingress lease and reported connection count.
+    title: Ingress Renewal
   IngressDrainRequest:
     unevaluatedProperties: false
     allOf:
@@ -87,6 +100,9 @@ schemas:
           deadline:
             type: string
             format: date-time
+            description: When draining must finish and remaining connections must stop.
+    description: The ingress lease to drain and the deadline for existing connections.
+    title: Ingress Drain Request
   IngressLease:
     type: object
     additionalProperties: false
@@ -114,29 +130,37 @@ schemas:
         type: integer
         format: int64
         minimum: 1
+        description: The revision identifying the ingress process's current lease.
       protocol_version:
         type: integer
         format: int64
         minimum: 1
+        description: The process coordination protocol version supported by this process.
       connection_capacity:
         type: integer
         format: int64
         minimum: 1
+        description: Maximum number of publisher or visitor connections supported by this process.
       reported_connections:
         type: integer
         format: int64
         minimum: 0
+        description: Number of connections reported by the process.
       draining:
         type: boolean
+        description: Whether this process is refusing new work while existing connections finish.
       drain_deadline:
         type: string
         format: date-time
+        description: The deadline for existing connections to finish draining.
       registered_at:
         type: string
         format: date-time
+        description: When the process registered its serving lease.
       renewed_at:
         type: string
         format: date-time
+        description: When control last renewed this process lease.
       lease_expires_at:
         type: string
         format: date-time
@@ -145,5 +169,7 @@ schemas:
         type: string
         format: date-time
         description: Serving authorization issued at renewed_at; response latency spends this allowance.
+    description: An ingress process's current registration, capacity, and serving deadlines.
+    title: Ingress Lease
   IngressTrafficLimits:
     $ref: "../../../../public/v1/openapi.yaml#/components/schemas/TrafficLimits"

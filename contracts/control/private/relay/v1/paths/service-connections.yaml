@@ -2,12 +2,13 @@ paths:
   /internal/v1/private-publisher-connections/{publisher_connection_id}/claim:
     post:
       operationId: claimServicePublisherConnection
-      description: Authenticate an assigned private run slot and current relay lease without accepting a public URL ID.
+      description: Authenticate the assigned service-run connection slot and the relay's current lease. Identify the connection by its publisher connection ID.
       parameters:
         - name: publisher_connection_id
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          description: The unique ID of one publisher-to-relay connection.
       requestBody:
         {
           required: true,
@@ -34,15 +35,19 @@ paths:
               },
           }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Claim a publisher connection
+      tags:
+        - publisher-connections
   /internal/v1/private-publisher-connections/{publisher_connection_id}/ready:
     post:
       operationId: readyServicePublisherConnection
-      description: Mark the private slot ready only while its assignment and relay lease are current.
+      description: Mark the connection ready to carry traffic. Its assignment and relay lease must still be current.
       parameters:
         - name: publisher_connection_id
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          description: The unique ID of one publisher-to-relay connection.
       requestBody:
         required: true
         content:
@@ -56,15 +61,19 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/ServicePublisherConnection" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Mark a publisher connection ready
+      tags:
+        - publisher-connections
   /internal/v1/private-publisher-connections/{publisher_connection_id}/disconnect:
     post:
       operationId: disconnectServicePublisherConnection
-      description: Invalidate this exact assignment and remove it from ingress projections.
+      description: Invalidate this connection assignment and remove it from the routing information used by ingress.
       parameters:
         - name: publisher_connection_id
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
+          description: The unique ID of one publisher-to-relay connection.
       requestBody:
         required: true
         content:
@@ -74,3 +83,6 @@ paths:
       responses:
         "204": { description: Private slot disconnected }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Disconnect a publisher connection
+      tags:
+        - publisher-connections

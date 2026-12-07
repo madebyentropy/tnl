@@ -2,9 +2,16 @@ paths:
   /v1/visitor-tokens:
     post:
       operationId: issueVisitorToken
-      tags: [visitor-access]
-      summary: Prepare or renew an exact-resource visitor permission
-      description: "Prepare or renew permission to visit one resource.\n\n- control_session or device: send a control-session bearer token.\n- browser_session, workload, share, share_session, or grant: send the source credential in the body. Omit Authorization entirely, including empty headers.\n\nControl checks current access. Use refresh credentials only to request another visitor token."
+      tags:
+        - visitor-access
+      summary: Create or renew a visitor token
+      description: |-
+        Request permission to visit one resource. Control checks current access on every request.
+
+        - For `control_session` or `device`, send a control-session bearer token.
+        - For `browser_session`, `workload`, `share`, `share_session`, or `grant`, send the source credential in the body and omit `Authorization`, including an empty header.
+
+        A refresh credential can request a new visitor token; it cannot be used directly to visit the service.
       security: [{}, { bearerAuth: [] }]
       requestBody:
         required: true

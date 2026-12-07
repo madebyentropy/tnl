@@ -2,9 +2,13 @@ paths:
   /v1/publisher/watch:
     post:
       operationId: watchPublisherRuns
-      tags: [service-runs]
-      summary: Wait for changes to exact, authenticated service runs
-      description: Each subscription supplies its own run token and last applied connector revision. The response is a hint to fetch and apply authorized state, not a grant or a renewal. An empty response means the wait ended without a detected change; it does not confirm serving authority.
+      tags:
+        - service-runs
+      summary: Wait for service-run changes
+      description: |-
+        Supply a run token and the last applied connector revision for each subscription. A change tells the publisher to fetch and apply the latest authorized state; it does not renew the run or grant access.
+
+        An empty response means the wait ended without a detected change. It does not confirm that the run may still serve traffic.
       security: []
       requestBody:
         required: true
@@ -21,9 +25,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/prepared:
     post:
       operationId: confirmConnectorPeerPairPrepared
-      tags: [service-runs]
-      summary: Confirm an exact connector binding installed by the publisher
-      description: Record the publisher's installed packet registration and inner listener under the exact run token. Recheck the delivery authority and both matching relay claims; never extend the reported binding deadline.
+      tags:
+        - service-runs
+      summary: Confirm a prepared connector connection
+      description: Use the service run token to confirm that the publisher installed the packet registration and inner listener. Control checks delivery permission and both matching relay claims again. Confirmation does not extend the binding's expiry.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -31,10 +36,12 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          description: The ID of one publication of the saved service.
         - name: pair_id
           in: path
           required: true
           schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          description: The ID of the connector pair being read or changed.
       requestBody:
         required: true
         content:
@@ -46,9 +53,15 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs:
     get:
       operationId: listConnectorPeerPairs
-      tags: [service-runs]
-      summary: Reconcile candidates and explicit retirements for an exact service run
-      description: "Authenticate the exact stored started-run token. Current serving permission is required for positive candidates and owner-authority observations; a candidate still needs independent delivery preparation. After serving permission revocation, run closure, or retained service/owner deletion, the exact token can read only explicit retired dispositions within existing pair retention windows. No key, subject, source address, or serving authority is returned by that negative-only read. An omitted pair, absent owner_authority, empty page, or backend error never proves retirement. Restart from the first page on each pass; pagination is not a snapshot or retirement acknowledgment. Listing changes no state or deadline."
+      tags:
+        - service-runs
+      summary: List connector connections for a service run
+      description: |-
+        Authenticate with the started service run's stored token. While the run may serve traffic, return connection candidates and publisher-access observations. Each candidate still needs delivery preparation.
+
+        After access is revoked or the run, service, or owner is closed or deleted, the same token may read explicit retirement results during their retention period. Those results contain no keys, subjects, source addresses, or serving permission.
+
+        Only an explicit retirement result proves retirement. A missing pair, absent `owner_authority`, empty page, or error does not. Start each pass from the first page; pagination is neither a snapshot nor an acknowledgment. Listing changes no state or expiry.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -56,9 +69,11 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          description: The ID of one publication of the saved service.
         - name: after
           in: query
           schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          description: Return entries after this cursor. Use the value from the previous page.
       responses:
         "200":
           description: At most 64 explicit pair dispositions, ordered by pair ID
@@ -69,9 +84,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery:
     post:
       operationId: deliverConnectorPeerPair
-      tags: [service-runs]
-      summary: Deliver an existing connector pair to its current publisher run
-      description: Return an existing pair key only to its current publisher run after both current relay legs have claimed the same observed source. This prepares a local binding, not an application stream.
+      tags:
+        - service-runs
+      summary: Prepare delivery of a connector connection
+      description: Return an existing pair key to its current publisher run after both relay connections have claimed the same observed source address. This prepares a local connection binding; it does not open an application stream.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -79,10 +95,12 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          description: The ID of one publication of the saved service.
         - name: pair_id
           in: path
           required: true
           schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          description: The ID of the connector pair being read or changed.
       requestBody:
         required: true
         content:
@@ -98,7 +116,10 @@ paths:
                     pattern: "^[0-9]+$",
                     x-go-type: int64,
                     x-oapi-codegen-extra-tags: { json: "delivery_generation,string" },
+                    description: "The network binding revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+                    examples: ["1"],
                   }
+              description: The exact service run and network binding to deliver.
       responses:
         "200":
           description: Existing delivery bound to the exact active publisher run and two ready relay legs
@@ -109,10 +130,11 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/start:
     post:
       operationId: startServiceRun
-      tags: [service-runs]
-      summary: Start one prepared service run with its publisher grant
+      tags:
+        - service-runs
+      summary: Start a service run
       security: [{ publisherAuth: [] }]
-      description: Start one exact prepared run using its authenticated publisher identity. Visitor TLS uses the approved service certificate, without an ephemeral stream key or custom TLS proof.
+      description: Use the publisher identity to start the prepared run. Visitor TLS uses the approved service certificate; no temporary stream key or custom TLS proof is required.
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
         - {
@@ -120,6 +142,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -136,7 +159,10 @@ paths:
                     pattern: "^[0-9]+$",
                     x-go-type: int64,
                     x-oapi-codegen-extra-tags: { json: "run_number,string" },
+                    description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+                    examples: ["1"],
                   }
+              description: The prepared service run number to start.
       responses:
         "200":
           description: Run token and two independent relay assignments
@@ -147,9 +173,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/authorize-client-certificate:
     post:
       operationId: authorizeServiceClientCertificate
-      tags: [service-runs]
-      summary: Check a public endpoint visitor's client certificate and admission
-      description: Authenticate a public endpoint visitor after TLS key possession. Permission alone does not authorize target bytes until ingress acknowledges ordinary capacity.
+      tags:
+        - service-runs
+      summary: Check a visitor client certificate
+      description: Check a public-endpoint visitor after TLS has proved possession of the certificate's key. The publisher must also wait for ingress to acknowledge connection capacity before sending bytes to the target.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -158,6 +185,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -183,12 +211,17 @@ paths:
           in: path,
           required: true,
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+          description: The ID of one publication of the saved service.,
         }
     post:
       operationId: createServiceCertificateIssuance
-      tags: [certificates]
-      summary: Begin certificate issuance for one started service run
-      description: Authorize DNS-01 issuance for the service run's approved certificate plan using its exact run token and run number. Submit a CSR for the publisher's key; neither a control session nor publisher access token substitutes for the run token.
+      tags:
+        - certificates
+      summary: Request a service certificate
+      description: |-
+        Use the exact service run token and run number to request DNS-01 issuance under the run's approved certificate plan. Submit a certificate signing request for the publisher's key.
+
+        A control-session token or publisher access token cannot replace the run token.
       security: [{ serviceRunAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" }]
       requestBody:
@@ -209,9 +242,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/certificate-issuances/{issuance_id}:
     get:
       operationId: getServiceCertificateIssuance
-      tags: [certificates]
-      summary: Read a service run's current certificate issuance
-      description: Poll the named issuance using the exact service run token. Control checks that the service, run, and issuance still match before returning certificate material.
+      tags:
+        - certificates
+      summary: Get certificate issuance status
+      description: Poll the issuance using the exact service run token. Control checks that the service, run, and issuance still match before returning certificate material.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -220,12 +254,14 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
         - {
             name: issuance_id,
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/IssuanceID" },
+            description: The certificate issuance ID returned when issuance was requested.,
           }
       responses:
         "200":
@@ -237,9 +273,13 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/supplied-certificate-installed:
     post:
       operationId: markSuppliedServiceCertificateInstalled
-      tags: [certificates]
-      summary: Acknowledge a supplied visitor certificate for one exact run
-      description: Validate the trusted server chain against the run's captured canonical and alias hostnames. Private keys stay with the publisher. This creates no ACME order and does not broaden publication authority or prove relay readiness. Replacement compares the previously acknowledged fingerprint.
+      tags:
+        - certificates
+      summary: Confirm a supplied certificate is installed
+      description: |-
+        Validate the certificate chain for the run's primary and alias hostnames. Private keys stay with the publisher.
+
+        This does not create an ACME order, broaden publishing permission, or prove relay readiness. Replacing a certificate requires the previously acknowledged fingerprint.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -248,6 +288,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -270,9 +311,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/certificate-installed:
     post:
       operationId: markServiceCertificateInstalled
-      tags: [certificates]
-      summary: Acknowledge the certificate installed for one service run
-      description: Record that the publisher installed the exact approved issuance for this run number using its service run token. The acknowledgement does not by itself prove that both publisher connections are ready.
+      tags:
+        - certificates
+      summary: Confirm a service certificate is installed
+      description: Use the run token to acknowledge installation of the approved certificate for this run number. Certificate installation alone does not prove both publisher connections are ready.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -281,6 +323,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -294,14 +337,15 @@ paths:
   /v1/services/{service_id}/runs:
     post:
       operationId: prepareServiceRun
-      tags: [service-runs]
-      summary: Reserve a service run and its approved certificate plan
+      tags:
+        - service-runs
+      summary: Prepare a service run
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunDeclaration" }
-      description: Reserve a new run ID and number and capture its exact managed hostname, port, domain and certificate plan under the authenticated publisher grant. Retrying the same idempotency key returns the same preparation.
+      description: Use the publisher grant to reserve a new run ID and number, along with its hostname, port, domain, and certificate plan. Retrying the same idempotency key returns the same preparation.
       security: [{ publisherAuth: [] }]
       parameters:
         [
@@ -322,14 +366,18 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/renew:
     post:
       operationId: renewServiceRun
-      tags: [service-runs]
-      summary: Renew a service run and report publisher health and capacity
+      tags:
+        - service-runs
+      summary: Renew a service run
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunHeartbeat" }
-      description: Renew only the current run using its exact service run token. First readiness requires two live relay services; one surviving ready connection can continue serving while the other is replaced. Eligible canonical and alias policies receive separate hostname-bound confirmations.
+      description: |-
+        Use the exact run token to renew the current run and report health and capacity. Initial readiness requires connections to two live relay services. One surviving ready connection can keep serving while the other is replaced.
+
+        Eligible primary and alias hostname policies receive separate confirmations.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -337,6 +385,7 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          description: The ID of one publication of the saved service.
       responses:
         "200":
           description: Current run and assignments
@@ -347,9 +396,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}:
     delete:
       operationId: closeServiceRun
-      tags: [service-runs]
-      summary: Close one exact service run using its run token
-      description: Close the exact run, reject stale admissions and publish a service tombstone. Managed certificates remain in the publisher's shared cache.
+      tags:
+        - service-runs
+      summary: Close a service run
+      description: Use the exact run token to close the run and prevent further admissions to it. Ingress receives the closure. Managed certificates remain in the publisher's shared cache.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -357,6 +407,7 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          description: The ID of one publication of the saved service.
       responses:
         "204": { description: Run closed }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }

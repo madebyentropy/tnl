@@ -6,20 +6,37 @@ schemas:
     properties:
       service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
       service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
-      run_number: { type: integer, format: int64, minimum: 1 }
+      run_number:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The service's increasing publication counter. Each new run receives the next number.,
+        }
+    description: The service ID, run ID, and run number identifying one publication.
+    title: Service Run Reference
   ServiceRunClosureLookup:
     type: object
     additionalProperties: false
     required: [ingress_run_id, ingress_lease_revision, service_runs]
     properties:
       ingress_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      ingress_lease_revision: { type: integer, format: int64, minimum: 1 }
+      ingress_lease_revision:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The revision identifying the ingress process's current lease.,
+        }
       service_runs:
         type: array
         minItems: 1
         maxItems: 128
         uniqueItems: true
         items: { $ref: "../openapi.yaml#/components/schemas/ServiceRunReference" }
+        description: Exact service runs to check for closure.
+    description: Service runs to check for closure under the current ingress lease.
+    title: Service Run Closure Lookup
   ServiceRunClosures:
     type: object
     additionalProperties: false
@@ -30,23 +47,36 @@ schemas:
         maxItems: 128
         uniqueItems: true
         items: { $ref: "../openapi.yaml#/components/schemas/ServiceRunReference" }
+        description: The requested service runs that have closed.
+    description: The supplied service runs that have closed.
+    title: Service Run Closures
   ServiceID:
     type: string
     pattern: "^svc_[A-Za-z0-9]{22}$"
+    description: The unique ID of a saved service. It stays the same across service runs.
+    title: Service ID
   ServiceRunID:
     type: string
     pattern: "^srun_[A-Za-z0-9]{22}$"
+    description: The unique ID of one active publication of a service.
+    title: Service Run ID
   VisitorConnectionID:
     type: string
     pattern: "^vc_[A-Za-z0-9]{22}$"
+    description: The ID used to track one visitor connection across ingress, relay, and publisher.
+    title: Visitor Connection ID
   ServiceRunCursor:
     type: object
     additionalProperties: false
     required: [start, after]
-    description: Constant-size continuation after local quota rejection, before any visitor bytes. Start is the first rejected run; after is the last rejected run. Continue in increasing run-number order, wrapping once below start. Both exact references must name the resolved service. The first admission uses current load ordering; continuations never revisit a run. Each new attempt uses a new visitor connection ID and the original setup deadline.
+    description: |-
+      Continue admission after a run rejects local capacity, before sending visitor bytes. `start` is the first rejected run and `after` is the last.
+
+      Try increasing run numbers, wrapping once below `start`. Both references must belong to the resolved service. Each attempt uses a new visitor connection ID and the original setup deadline. A run is not tried twice.
     properties:
       start: { $ref: "../openapi.yaml#/components/schemas/ServiceRunReference" }
       after: { $ref: "../openapi.yaml#/components/schemas/ServiceRunReference" }
+    title: Service Run Cursor
   PublicServiceVisitorClaim:
     type: object
     additionalProperties: false
@@ -61,24 +91,58 @@ schemas:
       ]
     properties:
       ingress_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      ingress_lease_revision: { type: integer, format: int64, minimum: 1 }
-      ingress_pool_id: { type: string, minLength: 1, maxLength: 128 }
-      destination_port: { type: integer, minimum: 1024, maximum: 65535 }
-      observed_source_ip: { type: string, minLength: 1, maxLength: 64 }
+      ingress_lease_revision:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The revision identifying the ingress process's current lease.,
+        }
+      ingress_pool_id:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 128,
+          description: The ingress pool that owns these public ports.,
+        }
+      destination_port:
+        {
+          type: integer,
+          minimum: 1024,
+          maximum: 65535,
+          description: The public ingress port accepted by the visitor connection.,
+        }
+      observed_source_ip:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 64,
+          description: "The original peer IP observed on the connection, not a caller-supplied header.",
+        }
       visitor_connection_id: { $ref: "../openapi.yaml#/components/schemas/VisitorConnectionID" }
       run_cursor: { $ref: "../openapi.yaml#/components/schemas/ServiceRunCursor" }
+    description: Details ingress supplies to admit a visitor to a public service.
+    title: Public Service Visitor Claim
   PublicServiceVisitorLookup:
     type: object
     additionalProperties: false
     required: [ingress_run_id, ingress_lease_revision, visitor_connection_id]
     properties:
       ingress_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      ingress_lease_revision: { type: integer, format: int64, minimum: 1 }
+      ingress_lease_revision:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The revision identifying the ingress process's current lease.,
+        }
       visitor_connection_id: { $ref: "../openapi.yaml#/components/schemas/VisitorConnectionID" }
       observed_source_ip:
         type: string
         x-go-type-skip-optional-pointer: true
         description: Required for status checks; the original live socket source, checked against the admission digest. Close and promotion do not use it.
+    description: The ingress lease and connection ID used to check or update an admission.
+    title: Public Service Visitor Lookup
   PublicServiceVisitorAdmission:
     type: object
     additionalProperties: false
@@ -95,9 +159,20 @@ schemas:
     properties:
       service_id: { $ref: "../openapi.yaml#/components/schemas/ServiceID" }
       service_run_id: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
-      run_number: { type: integer, format: int64, minimum: 1 }
+      run_number:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The service's increasing publication counter. Each new run receives the next number.,
+        }
       visitor_connection_id: { $ref: "../openapi.yaml#/components/schemas/VisitorConnectionID" }
-      expires_at: { type: string, format: date-time }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
       traffic: { $ref: "../openapi.yaml#/components/schemas/IngressTrafficLimits" }
       recovery_episode_id:
         type: integer
@@ -109,6 +184,9 @@ schemas:
         minItems: 1
         maxItems: 2
         items: { $ref: "../openapi.yaml#/components/schemas/ServiceRelay" }
+        description: Live relay connections available to carry this service run's traffic.
+    description: The admitted service run, connection limits, and available relays.
+    title: Public Service Visitor Admission
   PublicServiceVisitorStatus:
     type: object
     additionalProperties: false
@@ -124,7 +202,15 @@ schemas:
             PublicServiceVisitorAllowed,
             PublicServiceVisitorDenied,
           ]
-      valid_until: { type: string, format: date-time }
+        description: Whether the connection is waiting, authenticated, allowed to forward, or denied.
+      valid_until:
+        {
+          type: string,
+          format: date-time,
+          description: The deadline after which this observation or permission must no longer be used.,
+        }
+    description: Whether the admitted connection is pending, authenticated, allowed, or denied.
+    title: Public Service Visitor Status
   ServiceRelay:
     type: object
     additionalProperties: false
@@ -148,16 +234,52 @@ schemas:
         x-go-type-skip-optional-pointer: true
         description: Authoritative region of the connected relay process. Omitted on older control processes. local and unknown regions make no locality claim.
       publisher_connection_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      connection_slot: { type: integer, minimum: 0, maximum: 1 }
-      connection_assignment_revision: { type: integer, format: int64, minimum: 1 }
-      internal_relay_address: { type: string, minLength: 1 }
-      tls_server_name: { type: string, minLength: 1, maxLength: 253 }
+      connection_slot:
+        {
+          type: integer,
+          minimum: 0,
+          maximum: 1,
+          description: Which of the service run's two publisher connections this entry describes.,
+        }
+      connection_assignment_revision:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The version of this slot's relay assignment. It changes when the assignment is replaced.,
+        }
+      internal_relay_address:
+        {
+          type: string,
+          minLength: 1,
+          description: The relay hostname and port used by ingress for internal forwarding.,
+        }
+      tls_server_name:
+        {
+          type: string,
+          minLength: 1,
+          maxLength: 253,
+          description: The hostname to verify in the relay's TLS certificate.,
+        }
       relay_service_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
       relay_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
       relay_run_id: { $ref: "../openapi.yaml#/components/schemas/Identifier" }
-      relay_lease_revision: { type: integer, format: int64, minimum: 1 }
-      lease_expires_at: { type: string, format: date-time }
+      relay_lease_revision:
+        {
+          type: integer,
+          format: int64,
+          minimum: 1,
+          description: The revision identifying the relay process's current lease.,
+        }
+      lease_expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: When the current lease expires unless it is renewed.,
+        }
       serving_until:
         type: string
         format: date-time
         description: The connected relay's serving authorization, independent of its availability deadline.
+    description: A connected relay that can carry traffic for a service run.
+    title: Service Relay

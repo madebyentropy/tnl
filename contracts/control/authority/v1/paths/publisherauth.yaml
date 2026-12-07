@@ -15,6 +15,10 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/PublisherEnrollmentResult" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Enroll a publisher
+      description: Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+      tags:
+        - publishers
   /v1/publisher-token:
     post:
       operationId: exchangePublisherAssertion
@@ -31,6 +35,10 @@ paths:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/PublisherTokenResponse" }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Get a publisher token
+      description: Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+      tags:
+        - publishers
   /v1/publisher-keys/rotate:
     post:
       operationId: rotatePublisherKey
@@ -43,3 +51,7 @@ paths:
       responses:
         "204": { description: Current key retired and replacement registered }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+      summary: Rotate a publisher signing key
+      description: Replace a publisher's signing key using an authorized control session and the key material in the request.
+      tags:
+        - publishers

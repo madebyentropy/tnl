@@ -2,9 +2,10 @@ paths:
   /v1/health:
     get:
       operationId: getHealth
-      tags: [discovery]
-      description: Check that the control HTTP handler responds. No credential is required; use getReadiness to check whether the process can serve its configured role.
-      summary: Confirm that the control HTTP server is serving
+      tags:
+        - discovery
+      description: Check that the control HTTP server responds. No credential is required. Use the readiness endpoint to check whether the process can serve its configured role.
+      summary: Check HTTP health
       security: []
       responses:
         "200":
@@ -18,9 +19,10 @@ paths:
   /v1/ready:
     get:
       operationId: getReadiness
-      tags: [discovery]
-      description: Check the configured tnld role's readiness without a credential. An unready process returns the same readiness shape with HTTP 503 rather than a successful health check.
-      summary: Confirm that the tnld role is ready to serve
+      tags:
+        - discovery
+      description: Check whether the configured `tnld` role is ready to serve. No credential is required. An unready process returns the same response shape with status `503`.
+      summary: Check server readiness
       security: []
       responses:
         "200":
@@ -40,9 +42,10 @@ paths:
   /v1/client-ip:
     get:
       operationId: getClientIP
-      tags: [discovery]
-      description: Read the request source address observed by control, after configured trusted-proxy handling. No credential is required; a caller-provided address is not accepted as source evidence.
-      summary: Return the requesting client's public IP address
+      tags:
+        - discovery
+      description: Return the source IP observed by control after trusted-proxy handling. No credential is required. An address supplied by the caller is not accepted as source evidence.
+      summary: Get your public IP address
       security: []
       responses:
         "200":
@@ -56,9 +59,10 @@ paths:
   /v1/discovery:
     get:
       operationId: getControlDiscovery
-      tags: [discovery]
-      description: Read this server's public capabilities and authentication facts before choosing a client workflow. No credential is required; discover authority sign-in separately from publisher and visitor credentials.
-      summary: Describe control and its authentication methods
+      tags:
+        - discovery
+      description: Read public server capabilities and authentication details before choosing a client workflow. No credential is required. Authority sign-in, publisher credentials, and visitor credentials are separate flows.
+      summary: Get server capabilities
       security: []
       responses:
         "200":
@@ -72,9 +76,15 @@ paths:
   /v1/webhook-providers/{provider}/source:
     get:
       operationId: getWebhookProviderSource
-      tags: [discovery]
-      description: Read the selected provider's current webhook source policy without a credential. Use ETag and If-None-Match to reuse unchanged policy. Both 200 and 304 carry the catalog's observation time, last successful provider check, 15-minute freshness boundary, and absolute 24-hour last-good boundary. An unchanged or stale response does not restart those windows. Clients spend response latency from request start and fail the affected endpoint closed at expiry. This endpoint does not register a webhook or grant visitor access.
-      summary: Read one webhook provider source policy
+      tags:
+        - discovery
+      description: |-
+        Read the provider's current source policy without a credential. Use `ETag` and `If-None-Match` to reuse an unchanged policy.
+
+        Both `200` and `304` responses include the observation time, last successful provider check, 15-minute freshness limit, and absolute 24-hour last-good limit. Stale or unchanged responses do not reset those limits. Count request latency from the start of the request, and stop accepting requests at the affected webhook endpoint when the policy expires.
+
+        This lookup does not register a webhook or grant visitor access.
+      summary: Get a webhook provider's source policy
       security: []
       parameters:
         - name: provider
@@ -82,6 +92,7 @@ paths:
           required: true
           schema:
             $ref: "../openapi.yaml#/components/schemas/WebhookProvider"
+          description: The webhook provider whose source policy is requested.
       responses:
         "200":
           description: Webhook provider source policy
@@ -89,9 +100,11 @@ paths:
             ETag:
               schema:
                 type: string
+              description: The response version. Send it with a conditional request to detect changes.
             Cache-Control:
               schema:
                 type: string
+              description: Caching rules for this response. `no-store` means it must not be saved.
             TNL-Webhook-Policy-Observed-At:
               required: true
               description: Control time at which this catalog result was observed.
@@ -115,8 +128,16 @@ paths:
         "304":
           description: Source policy matches If-None-Match
           headers:
-            ETag: { schema: { type: string } }
-            Cache-Control: { schema: { type: string } }
+            ETag:
+              {
+                schema: { type: string },
+                description: The response version. Send it with a conditional request to detect changes.,
+              }
+            Cache-Control:
+              {
+                schema: { type: string },
+                description: Caching rules for this response. `no-store` means it must not be saved.,
+              }
             TNL-Webhook-Policy-Observed-At:
               $ref: "#/paths/~1v1~1webhook-providers~1{provider}~1source/get/responses/200/headers/TNL-Webhook-Policy-Observed-At"
             TNL-Webhook-Policy-Checked-At:
@@ -130,9 +151,10 @@ paths:
   /v1/guest-demo:
     post:
       operationId: createGuestDemo
-      tags: [guest-demos]
-      description: Create a source-address-bound guest trial when guest demos are enabled. No existing credential is required. Network issuance limits apply; the returned credential grants only restricted demo operations, not a control session.
-      summary: Create a restricted guest credential for the built-in demo
+      tags:
+        - guest-demos
+      description: Create a guest trial tied to the observed source address, when guest demos are enabled. No existing credential is required, but network issuance limits apply. The returned credential allows only demo operations.
+      summary: Start a guest demo
       security: []
       responses:
         "201":
@@ -146,9 +168,15 @@ paths:
   /v1/guest-demo/services:
     post:
       operationId: allocateGuestDemoService
-      tags: [guest-demos]
-      description: Allocate one ordinary service using the current trial credential and server-observed source. Control captures the fixed approved demo declaration and absolute trial expiry. The same key and normalized request recover only the original live allocation, including cleanup after a lost response; retries never advance the demo number or extend expiry. READY exhaustion blocks new allocation, not recovery for cleanup. A deleted or expired allocation cannot be recreated. Another demo or outstanding offline serving authority blocks new allocation. This operation grants no publisher or connector permission.
-      summary: Allocate or recover this trial's exact demo service
+      tags:
+        - guest-demos
+      description: |-
+        Use the current trial credential to allocate its demo service. Control checks the observed source address and saves the approved demo configuration and fixed trial expiry.
+
+        The same key and normalized request recover only the original live allocation. Retries do not advance the demo number or extend expiry. Exhausting the readiness allowance blocks new allocations but still allows recovery for cleanup. Deleted or expired allocations cannot be recreated.
+
+        Another demo or outstanding offline serving permission blocks new allocation. This endpoint does not grant publishing or connector permission.
+      summary: Create a guest demo service
       security:
         - guestAuth: []
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" }]

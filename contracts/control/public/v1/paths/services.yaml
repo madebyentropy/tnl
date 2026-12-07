@@ -2,13 +2,20 @@ paths:
   /v1/service-addresses/{hostname}:
     get:
       operationId: getServiceByHostname
-      tags: [services]
-      summary: Read one saved service by its exact hostname
-      description: Requires management authority for the service in the selected team. This lookup never creates or claims an address.
+      tags:
+        - services
+      summary: Find a service by hostname
+      description: Requires permission to manage the service in the selected team. Look up the exact hostname without creating or claiming an address.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - { name: hostname, in: path, required: true, schema: { type: string, maxLength: 253 } }
+        - {
+            name: hostname,
+            in: path,
+            required: true,
+            schema: { type: string, maxLength: 253 },
+            description: "The DNS hostname selected for this service, endpoint, or TLS check.",
+          }
       responses:
         "200":
           description: Saved service
@@ -19,35 +26,49 @@ paths:
   /v1/projects/{project_key}/services/{service}:
     get:
       operationId: getProjectService
-      tags: [projects]
-      summary: Resolve an applied service by project source and key
+      tags:
+        - projects
+      summary: Get a project service
       security: [{ bearerAuth: [] }]
-      description: Resolve a service by its exact Git source, deployment, and logical service key using current visitor access. Does not return targets or require project-manager permission. Never searches another deployment or adopts a same-named service.
+      description: |-
+        Find the service using its Git source, deployment, and service key. Requires current visitor access, rather than project management permission. Targets are excluded.
+
+        The lookup does not search other deployments or adopt another service with the same name.
       parameters:
-        - { name: project_key, in: path, required: true, schema: { type: string } }
+        - {
+            name: project_key,
+            in: path,
+            required: true,
+            schema: { type: string },
+            description: The portable project key derived from its Git origin and configuration path.,
+          }
         - {
             name: deployment,
             in: query,
             required: true,
             schema: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" },
+            description: The deployment key selected in project configuration.,
           }
         - {
             name: service,
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceName" },
+            description: The service key used in project configuration.,
           }
         - {
             name: team_id,
             in: query,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/TeamID" },
+            description: The stable ID of the team.,
           }
         - {
             name: source_fingerprint,
             in: query,
             required: true,
             schema: { type: string, pattern: "^[0-9a-f]{64}$" },
+            description: The fingerprint control computed from the project's source identity.,
           }
       responses:
         "200":
@@ -59,9 +80,10 @@ paths:
   /v1/services:
     get:
       operationId: listServices
-      tags: [services]
-      summary: List manageable saved services in one team
-      description: Administrator-only team inventory; exact member service ownership does not authorize this operation. Never returns target addresses or stream keys.
+      tags:
+        - services
+      summary: List a team's services
+      description: Requires team administration permission. Owning an individual service is not enough to list the team inventory. Results exclude target addresses and stream keys.
       security: [{ bearerAuth: [] }]
       parameters:
         [
@@ -81,9 +103,15 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     post:
       operationId: createService
-      tags: [services]
-      summary: Create one saved service with approved protocol and placement
-      description: Save a service name, protocol, target TLS trust, and optional source-bound worktree placement. Ordinary creation requires current team administration. With reserve true, create or recover only the exact eligible standalone service in an authorized namespace, using current membership, company sign-in, domain, and stored ownership. Recovery never adopts a project, deployment, worktree, or allocated service and never replaces saved declaration or policy. Each idempotency key remains bound to its normalized request and service lifetime. Creating or recovering a service does not issue a publisher grant, start a service run, or issue a certificate.
+      tags:
+        - services
+      summary: Create a service
+      description: |-
+        Save a service's name, protocol, target TLS settings, and optional worktree placement. Ordinary creation requires team administration permission.
+
+        With `reserve=true`, create or recover an eligible standalone service in an authorized namespace. Control checks current membership, company sign-in, domain access, and saved ownership. Recovery keeps the saved configuration and policy; it cannot adopt project, deployment, worktree, or allocated services.
+
+        An idempotency key belongs to the normalized request and service lifetime. Creation does not start a run, issue a publisher grant, or request a certificate.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/IdempotencyKey" }]
       requestBody:
@@ -114,9 +142,13 @@ paths:
   /v1/services/{service_id}/enabled:
     put:
       operationId: setServiceEnabled
-      tags: [services]
-      summary: Suspend or enable a saved service
-      description: "Change operational availability using current stored management authority. Suspension closes current runs while retaining the service ID, declaration, publisher and visitor grants, endpoint reservations, and project or deployment ownership. Enabling allows new authorized runs; it never reopens closed runs or restores revoked permission. Works for project-managed services without editing their declarations. Guest trial credentials and publisher grants do not grant this management operation."
+      tags:
+        - services
+      summary: Enable or suspend a service
+      description: |-
+        Requires service management permission. Suspending closes current runs while keeping the service, configuration, grants, endpoint reservations, and project or deployment ownership.
+
+        Enabling allows new authorized runs; it does not reopen closed runs or restore revoked access. This also works for project-managed services without editing their declarations. Guest and publisher credentials cannot change this setting.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       requestBody:
@@ -134,9 +166,21 @@ paths:
   /v1/services/{service_id}:
     put:
       operationId: configureService
-      tags: [services]
-      summary: Replace a service's approved settings and standalone declaration
-      description: "Replace the approved protocol, publisher-pool setting, and target TLS trust. Send trust_revision as expected_trust_revision; omit target_tls to remove it. Supplied configuration atomically replaces a standalone service's whole declaration, including its target, endpoint selectors, HTTP visitor policy, and request limits, without replacing the service ID. Omitted settings return to defaults rather than retaining old values. Protocol and target TLS must agree with the declaration. Every configuration replacement must send the unquoted getServiceConfiguration ETag token as expected_configuration_digest, or explicitly send unconditional_configuration: true instead; sending neither or both is invalid. A digest mismatch conflicts before any service write, independently of expected_trust_revision. Omitting configuration is a metadata-only update and retains the declaration. Allocated invocation intent and project-managed definitions remain protected. Endpoint changes preserve authorized connector runs; protocol or target-trust changes fence old runs. Publishers must declare matching trust when preparing later runs."
+      tags:
+        - services
+      summary: Update service settings
+      description: |-
+        Replace the protocol, publisher-pool setting, and target TLS settings. Copy the current `trust_revision` to `expected_trust_revision`. Omit `target_tls` to remove it.
+
+        To replace a standalone service's entire configuration:
+
+        - Send `configuration`; omitted settings inside it return to defaults.
+        - Send either `expected_configuration_digest` from the configuration response's `ETag` without quotes, or `unconditional_configuration: true`.
+        - Make the protocol and target TLS settings agree with the configuration.
+
+        A digest mismatch fails before any write, even if the trust revision matches. Omit `configuration` to keep the saved declaration. Allocated and project-managed declarations remain protected.
+
+        Endpoint changes preserve authorized connector runs. Protocol or target-trust changes invalidate old runs; later publishers must declare matching trust.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       requestBody:
@@ -153,9 +197,10 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     get:
       operationId: getService
-      tags: [services]
-      summary: Read one saved service for management
-      description: Read a service's saved identity and approved protocol/TLS metadata using current management permission. For visitor-only discovery, use listAvailableServices or getProjectService instead.
+      tags:
+        - services
+      summary: Get a service
+      description: Requires current service management permission. Return saved identity, protocol, and TLS settings. Visitors should use the available-services or project-service lookup instead.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       responses:
@@ -171,9 +216,18 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     delete:
       operationId: deleteService
-      tags: [services]
-      summary: Delete a saved service and revoke its active publication
-      description: "Ordinary management deletion requires exactly one of expected_service_revision from the current getService response or unconditional_delete=true. Neither or both is invalid; a stale revision conflicts before closing runs or changing any state. The service revision covers saved metadata, configuration, enablement, and endpoint settings independently of trust and configuration-digest checks. Revoke access and close any run before tombstoning its ID-keyed ingress projection. A current trial credential may delete only its exact owned demo service without either management condition after control verifies the server-observed source; READY exhaustion does not prevent cleanup within the fixed trial lifetime. A publisher grant, run token, or share is not management permission. Guest cleanup uses this same closure, settlement, and endpoint retirement; outstanding offline serving authority remains fenced."
+      tags:
+        - services
+      summary: Delete a service
+      description: |-
+        Delete the saved service, revoke access, and close its runs. For management requests, send exactly one of:
+
+        - `expected_service_revision` from the current service response.
+        - `unconditional_delete=true` to skip the revision check.
+
+        A stale revision fails before any state changes. The service revision covers metadata, configuration, availability, and endpoints; it is separate from trust revisions and configuration digests.
+
+        A current guest trial credential may delete its own demo service without either condition after control checks the observed source address. Cleanup is allowed within the trial lifetime even after its readiness allowance is exhausted. Existing offline serving permissions are invalidated. Publisher grants, run tokens, and shares do not grant management access.
       security: [{ bearerAuth: [] }, { guestAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -194,9 +248,15 @@ paths:
   /v1/services/{service_id}/configuration:
     get:
       operationId: getServiceConfiguration
-      tags: [services]
-      summary: Read one service's protected saved declaration
-      description: "Requires current exact-service management permission, including current membership and company sign-in where required. Returns the canonical normalized ProjectServiceConfiguration directly, or 204 when the service legitimately has no declaration. Both successful responses include a strong ETag containing a sha256 digest token; absence has its own deterministic digest. Use the unquoted token as expected_configuration_digest when replacing a read declaration. The digest is independent of trust, endpoint, and visitor-policy revisions. This read does not create state or grant mutation permission for allocated or project-managed declarations. Publisher credentials, visitor grants, shares, and guest credentials do not authorize it. Targets and private configuration never appear in inventory or publisher metadata."
+      tags:
+        - services
+      summary: Get service configuration
+      description: |-
+        Requires current management permission for the service, including membership and company sign-in where required. Return the normalized configuration, or `204` if none is saved.
+
+        Both responses include a strong `ETag`. Remove its quotes and pass the token as `expected_configuration_digest` when replacing configuration. The digest also represents the absence of configuration and is separate from trust, endpoint, and visitor-policy revisions.
+
+        This read does not grant permission to edit allocated or project-managed services. Publisher, visitor, share, and guest credentials cannot use it. Private targets and configuration are excluded from inventory and publisher metadata.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       responses:
@@ -204,11 +264,12 @@ paths:
           description: Canonical saved declaration for the current service manager
           headers:
             ETag:
-              description: Required strong ETag; remove its surrounding quotes when sending expected_configuration_digest.
+              description: The response version. Send it with a conditional request to detect changes.
               schema:
                 { type: string, minLength: 73, maxLength: 73, pattern: '^"sha256:[0-9a-f]{64}"$' }
             Cache-Control:
               schema: { type: string, const: no-store }
+              description: Caching rules for this response. `no-store` means it must not be saved.
           content:
             application/json:
               schema: { $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration" }
@@ -216,18 +277,23 @@ paths:
           description: Authorized service with no saved declaration
           headers:
             ETag:
-              description: Required strong ETag for the absence of a declaration.
+              description: The response version. Send it with a conditional request to detect changes.
               schema:
                 { type: string, minLength: 73, maxLength: 73, pattern: '^"sha256:[0-9a-f]{64}"$' }
             Cache-Control:
               schema: { type: string, const: no-store }
+              description: Caching rules for this response. `no-store` means it must not be saved.
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
   /v1/services/{service_id}/endpoint/release:
     post:
       operationId: releaseServiceEndpoint
-      tags: [services]
-      summary: Retire a disabled service's public port reservation
-      description: "Requires current service management permission, public access already disabled, and completed managed DNS cleanup. Send the current trust revision and exact positive reserved port. Closes old runs and advances trust revision while preserving the service, hostname, grants, and machine-local connector assignments. Capacity stays quarantined for at least seven days and until old certificate, issuance, and authorization work is settled. Later private runs do not extend this retired reservation. A stale request conflicts; later public enablement allocates another reservation."
+      tags:
+        - services
+      summary: Release a service's public port
+      description: |-
+        Requires service management permission, public access already disabled, and completed managed DNS cleanup. Send the current endpoint revision and reserved port.
+
+        The port stays unavailable for reuse for at least seven days and until related certificate, issuance, and authorization work is settled. Later private runs do not extend this wait. A stale request returns a conflict; enabling public access later allocates another reservation.
       security: [{ bearerAuth: [] }]
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       requestBody:
@@ -245,15 +311,17 @@ paths:
   /v1/services/{service_id}/grants:
     get:
       operationId: listServiceGrants
-      tags: [visitor-access]
-      summary: List a service's visitor grants and retained history
-      description: Current managers may read up to 100 records ordered by ID, including expired and revoked history. Follow next_cursor until absent; inventory is not proof of current visitor access.
+      tags:
+        - visitor-access
+      summary: List service access grants
+      description: Requires service management permission. Return up to 100 grants in ID order, including expired and revoked records. Follow `next_cursor` until it is absent. A listed grant does not prove current visitor access.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
         - name: cursor
           in: query
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" }
+          description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           {
@@ -267,9 +335,10 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     post:
       operationId: createServiceGrant
-      tags: [visitor-access]
-      summary: Grant a team or identity access to one service
-      description: Create an exact-service visitor grant using current service management permission and an idempotency key. A visitor grant permits service use under current policy; it does not grant service management or publisher authority.
+      tags:
+        - visitor-access
+      summary: Grant access to a service
+      description: Use service management permission and an idempotency key to grant an identity or team access to this service. Service use remains subject to current policy. The grant does not allow management or publishing.
       security: [{ bearerAuth: [] }]
       parameters:
         [
@@ -301,9 +370,10 @@ paths:
   /v1/services/{service_id}/grants/{grant_id}:
     delete:
       operationId: revokeServiceGrant
-      tags: [visitor-access]
-      summary: Revoke one service visitor grant
-      description: Revoke the named grant using current service management permission. Later visitor authorization checks reject access through that grant; retained history can still appear in grant inventory.
+      tags:
+        - visitor-access
+      summary: Revoke a service access grant
+      description: Requires service management permission. Stop the selected grant from authorizing future visitor access. Its history remains available in the grant list.
       security: [{ bearerAuth: [] }]
       parameters:
         [
@@ -313,6 +383,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceGrantID" },
+            description: The ID of the permission grant used by this credential.,
           },
         ]
       responses:
@@ -321,15 +392,17 @@ paths:
   /v1/services/{service_id}/invitations:
     get:
       operationId: listServiceInvitations
-      tags: [visitor-access]
-      summary: List a service's visitor invitations without secrets
-      description: Current managers may read up to 100 records ordered by ID, including accepted, expired and revoked history. Follow next_cursor until absent. Never returns secrets.
+      tags:
+        - visitor-access
+      summary: List service invitations
+      description: Requires service management permission. Return up to 100 invitations in ID order, including accepted, expired, and revoked records. Follow `next_cursor` until absent. Secrets are excluded.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
         - name: cursor
           in: query
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
+          description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           description: Invitations for service administrators
@@ -339,9 +412,13 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     post:
       operationId: inviteServiceVisitor
-      tags: [visitor-access]
-      summary: Invite a verified email identity to one service
-      description: "Invite the verified email identity to this service. Control returns the credential once. An identical authorized retry returns credential_delivery_unavailable with the existing invitation ID; if delivery was lost, revoke it and create another with a new key. Reusing a key with changed input conflicts. No secret is kept for recovery."
+      tags:
+        - visitor-access
+      summary: Invite a service visitor
+      description: |-
+        Invite the person with the specified verified email address. The invitation credential is returned once.
+
+        An identical authorized retry returns `credential_delivery_unavailable` with the existing invitation ID. If the response was lost, revoke that invitation and create another with a new key. Reusing a key with different input returns a conflict. The secret is not saved for later recovery.
       security: [{ bearerAuth: [] }]
       parameters:
         [
@@ -382,9 +459,10 @@ paths:
   /v1/services/{service_id}/invitations/{invitation_id}:
     delete:
       operationId: revokeServiceInvitation
-      tags: [visitor-access]
-      summary: Revoke a service invitation and its accepted grant
-      description: Revoke the invitation using current service management permission, including the identity grant created if it was accepted. Revocation does not remove the retained invitation history.
+      tags:
+        - visitor-access
+      summary: Revoke a service invitation
+      description: Requires service management permission. Revoke the invitation and any identity grant created by accepting it. The invitation history is kept.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -392,15 +470,17 @@ paths:
           in: path
           required: true
           schema: { $ref: "../openapi.yaml#/components/schemas/ServiceInvitationID" }
+          description: The ID of the invitation to read or revoke.
       responses:
         "204": { description: Invitation and accepted identity grant revoked }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
   /v1/service-invitations/accept:
     post:
       operationId: acceptServiceInvitation
-      tags: [visitor-access]
-      summary: Accept an invitation for the signed-in verified email identity
-      description: Exchange the one-use invitation secret under the current signed-in identity. Control verifies the recipient email and creates an exact-service identity grant; acceptance grants no management or publisher permission.
+      tags:
+        - visitor-access
+      summary: Accept a service invitation
+      description: Use your control session and the one-use invitation secret. Control verifies your email address and creates an access grant for this service. The grant does not allow management or publishing.
       security: [{ bearerAuth: [] }]
       requestBody:
         {

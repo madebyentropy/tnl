@@ -13,6 +13,7 @@ schemas:
               kind:
                 type: string
                 const: ip_ranges
+                description: Identifies this provider source policy variant.
               ranges:
                 type: array
                 minItems: 1
@@ -20,6 +21,7 @@ schemas:
                 uniqueItems: true
                 items:
                   type: string
+                description: The provider's approved source-IP ranges.
           - type: object
             additionalProperties: false
             required: [kind]
@@ -27,6 +29,10 @@ schemas:
               kind:
                 type: string
                 const: "*"
+                description: Identifies this provider source policy variant.
+        description: The provider's approved request-source policy.
+    description: The webhook provider's current source policy.
+    title: Webhook Provider Source Response
   HealthResponse:
     type: object
     additionalProperties: false
@@ -35,6 +41,9 @@ schemas:
       status:
         type: string
         const: ok
+        description: Always `ok` when the HTTP handler responds successfully.
+    description: Confirmation that the HTTP server is responding.
+    title: Health Response
   ReadinessResponse:
     type: object
     additionalProperties: false
@@ -43,6 +52,7 @@ schemas:
       status:
         type: string
         enum: [ready, not_ready]
+        description: Whether the process is ready to serve its configured role.
       checks:
         type: object
         additionalProperties: false
@@ -51,6 +61,7 @@ schemas:
           database:
             type: string
             enum: [ok, failed]
+            description: Whether the process can use its required database.
           control:
             type: string
             description: Control listeners and public control certificate are ready.
@@ -67,6 +78,9 @@ schemas:
             type: string
             description: Present when control uses Route 53; checks that its AWS credentials can be obtained.
             enum: [ok, failed]
+        description: Readiness results for the process's required dependencies.
+    description: Whether the process and its required dependencies are ready.
+    title: Readiness Response
   ClientIPResponse:
     type: object
     additionalProperties: false
@@ -76,6 +90,9 @@ schemas:
         type: string
         minLength: 2
         maxLength: 45
+        description: The caller's source IP address as observed by control.
+    description: The requesting client's IP address as observed by control.
+    title: Client IP Response
   ControlDiscovery:
     type: object
     additionalProperties: false
@@ -99,12 +116,13 @@ schemas:
       managed_domain_max_member_child_labels:
         type: integer
         minimum: 0
-        description: Maximum labels beneath a member namespace on the managed domain. Zero imposes no limit beyond DNS hostname bounds; custom domains are not subject to this setting.
+        description: Maximum DNS labels below a member namespace on the managed domain. Zero adds no limit beyond DNS hostname limits. Custom domains are unaffected.
       custom_domains_enabled:
         type: boolean
         description: Whether teams may add new custom domains. Existing custom domains remain usable when disabled.
       dns_automation:
         type: boolean
+        description: Whether the server can manage service DNS automatically.
       guest_demo:
         type: boolean
         description: Whether this server accepts limited anonymous demo publishers.
@@ -120,6 +138,8 @@ schemas:
         description: Deployed regional relay entry endpoints for bounded publisher latency probes. These are placement hints, not connection assignments.
         items:
           $ref: "../openapi.yaml#/components/schemas/RegionalRelay"
+    description: Public server capabilities and authentication options.
+    title: Control Discovery
   RegionalRelay:
     type: object
     additionalProperties: false
@@ -131,8 +151,11 @@ schemas:
         type: string
         minLength: 1
         maxLength: 256
+        description: The relay hostname and port used by publishers or connectors.
       tls_server_name:
         $ref: "../openapi.yaml#/components/schemas/CanonicalHostname"
+    description: A relay address advertised in a specific region.
+    title: Regional Relay
   AuthenticationFacts:
     type: object
     additionalProperties: false
@@ -145,8 +168,11 @@ schemas:
         items:
           type: string
           enum: [oidc]
+        description: The sign-in methods this server supports.
       oidc:
         $ref: "../openapi.yaml#/components/schemas/OIDCAuthenticationFacts"
+    description: The sign-in methods supported by this server.
+    title: Authentication Facts
   OIDCAuthenticationFacts:
     type: object
     additionalProperties: false
@@ -155,6 +181,10 @@ schemas:
       issuer:
         type: string
         format: uri
+        description: The trusted issuer of the identity or visitor token.
       login_flow:
         type: string
         enum: [device_code]
+        description: The browser sign-in flow supported by the issuer.
+    description: The configured identity issuer and supported browser sign-in flow.
+    title: OIDC Authentication Facts

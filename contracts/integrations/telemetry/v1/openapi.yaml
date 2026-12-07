@@ -1,7 +1,11 @@
 openapi: 3.1.0
 info:
-  title: native client telemetry
+  title: tnl telemetry API
   version: 1.0.0
+  description: |-
+    Send client usage events and activity reports to tnl.dev.
+
+    Reports use an installation ID rather than an account identity. These endpoints accept telemetry; they do not grant access to services.
 paths:
   /api/telemetry:
     $ref: paths/events.yaml
@@ -29,3 +33,10 @@ components:
     Outcome: { $ref: schemas/events.yaml#/schemas/Outcome }
     Duration: { $ref: schemas/events.yaml#/schemas/Duration }
     EventID: { $ref: schemas/events.yaml#/schemas/EventID }
+tags:
+  - name: events
+    x-displayName: Events
+    description: Report command results and connection measurements.
+  - name: activity
+    x-displayName: Activity
+    description: Report that an installation is actively publishing services.

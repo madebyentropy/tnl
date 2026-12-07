@@ -3,7 +3,10 @@ schemas:
     type: object
     additionalProperties: false
     required: [invocation_id, configuration]
-    description: Immutable HTTP declaration for one temporary service. Exact retries recover only the original live allocation. Public services use automated DNS and shared ingress 443. Set configuration.public to false for connector-only access. Callers cannot select a hostname, domain, worktree, or saved deployment service.
+    description: |-
+      The fixed HTTP configuration for one temporary service. Exact retries return only the original live allocation.
+
+      Public services use automated DNS and shared port 443. Set `configuration.public=false` for connector-only access. Hostname, domain, worktree, and saved deployment service selection are not supported here.
     properties:
       invocation_id:
         $ref: "../openapi.yaml#/components/schemas/ResourceID"
@@ -12,4 +15,5 @@ schemas:
       expires_at:
         type: string
         format: date-time
-        description: Optional fixed deadline, captured once and clipped to the parent grant deadline. Omission adds no maximum lifetime; ordinary service run leases and ephemeral idle cleanup apply.
+        description: An optional fixed expiry, capped by the parent grant. Omit it to add no maximum lifetime; run leases and idle cleanup still apply.
+    title: Allocate Service Request

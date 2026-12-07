@@ -2,7 +2,7 @@ paths:
   /internal/v1/relays/register:
     post:
       operationId: registerRelay
-      summary: Register one relay process run
+      summary: Register a relay process
       requestBody:
         required: true
         content:
@@ -18,10 +18,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+      tags:
+        - processes
   /internal/v1/relays/{relay_id}/renew:
     post:
       operationId: renewRelay
-      summary: Renew a matching relay lease
+      summary: Renew a relay lease
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/RelayID"
       requestBody:
@@ -39,10 +42,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Extend the active lease for the matching relay process run and lease revision.
+      tags:
+        - processes
   /internal/v1/relays/{relay_id}/drain:
     post:
       operationId: drainRelay
-      summary: Stop a matching relay process from accepting new work
+      summary: Drain a relay process
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/RelayID"
       requestBody:
@@ -60,3 +66,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/RelayLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Stop assigning new work to this process while existing connections finish. Identify its current process run and lease.
+      tags:
+        - processes

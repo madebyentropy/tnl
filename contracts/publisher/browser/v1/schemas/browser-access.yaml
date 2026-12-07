@@ -6,7 +6,11 @@ schemas:
     properties:
       schema_version:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/ReviewSchemaVersion"
-      allowed: { type: boolean }
+      allowed:
+        {
+          type: boolean,
+          description: Whether current visitor checks allow this browser to access the service.,
+        }
       preview_id:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/PreviewID"
       service_id:
@@ -19,7 +23,26 @@ schemas:
           pattern: "^[0-9]+$",
           x-go-type: int64,
           x-oapi-codegen-extra-tags: { json: "run_number,string" },
+          description: "The service's increasing publication counter. Each new run receives the next number. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+          examples: ["1"],
         }
-      access_method: { type: string, enum: [anonymous, share, team, visitor] }
-      expires_at: { type: string, format: date-time }
-      reason: { type: string, enum: [TNL_VISITOR_ACCESS_DENIED] }
+      access_method:
+        {
+          type: string,
+          enum: [anonymous, share, team, visitor],
+          description: How the browser obtained visitor access.,
+        }
+      expires_at:
+        {
+          type: string,
+          format: date-time,
+          description: The time after which this value or permission is no longer valid.,
+        }
+      reason:
+        {
+          type: string,
+          enum: [TNL_VISITOR_ACCESS_DENIED],
+          description: The diagnostic code explaining denied visitor access.,
+        }
+    description: Whether this browser may visit the current service run.
+    title: Browser Access Status

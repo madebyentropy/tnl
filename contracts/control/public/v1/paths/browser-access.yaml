@@ -2,30 +2,42 @@ paths:
   /v1/browser/service-login:
     get:
       operationId: beginServiceBrowserLogin
-      tags: [browser-access]
-      summary: Start browser sign-in for one HTTP service
+      tags:
+        - browser-access
+      summary: Sign in to a service
       security: []
-      description: "Start browser sign-in for one HTTP service, optionally within a preview. Navigate to this URL rather than fetching JSON. Sign-in verifies browser identity independently of current visit permission; it does not create a visitor grant."
+      description: |-
+        Navigate the browser to this URL to sign in to an HTTP service, optionally within a preview. This endpoint redirects rather than returning JSON.
+
+        Signing in verifies identity. Permission to visit the service is checked separately.
       parameters:
         - {
             name: service_id,
             in: query,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceID" },
+            description: The ID of the saved service.,
           }
         - {
             name: preview_id,
             in: query,
             required: false,
             schema: { $ref: "../openapi.yaml#/components/schemas/PreviewID" },
+            description: The preview ID.,
           }
         - {
             name: return_path,
             in: query,
             required: true,
             schema: { type: string, maxLength: 2048 },
+            description: The relative path to visit after browser sign-in.,
           }
-        - { name: switch_account, in: query, schema: { type: boolean } }
+        - {
+            name: switch_account,
+            in: query,
+            schema: { type: boolean },
+            description: Whether to ask the browser user to choose another sign-in account.,
+          }
         - name: hostname
           in: query
           schema:
@@ -40,10 +52,11 @@ paths:
   /v1/services/{service_id}/http-grants:
     get:
       operationId: listServiceHTTPGrants
-      tags: [visitor-access]
-      summary: List an HTTP service's visitor credentials without secrets
+      tags:
+        - visitor-access
+      summary: List HTTP visitor credentials
       security: [{ bearerAuth: [] }]
-      description: "List this service's HTTP visitor credentials without their secrets. Requires current service management permission and includes expired and revoked records."
+      description: Requires service management permission. Return the service's HTTP credentials, including expired and revoked records, without their secrets.
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       responses:
         "200":
@@ -53,13 +66,15 @@ paths:
               schema:
                 type: array
                 items: { $ref: "../openapi.yaml#/components/schemas/ServiceHTTPGrantSummary" }
+                description: HTTP visitor credentials for this service, without their secrets.
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     post:
       operationId: createServiceHTTPGrant
-      tags: [visitor-access]
-      summary: Create a service-scoped HTTP visitor token
+      tags:
+        - visitor-access
+      summary: Create an HTTP visitor credential
       security: [{ bearerAuth: [] }]
-      description: "Create an HTTP visitor credential for this service. Requires both current management and visitor permission. Each call creates a new credential, returned once; it grants neither management nor feedback permission."
+      description: Requires both management and visitor access to the service. Each request creates a new credential and returns its secret once. The credential grants neither management nor feedback permission.
       parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
       requestBody:
         required: true
@@ -76,22 +91,33 @@ paths:
   /v1/services/{service_id}/http-grants/{grant_id}:
     delete:
       operationId: revokeServiceHTTPGrant
-      tags: [visitor-access]
-      summary: Revoke one service-scoped HTTP visitor credential
-      description: Revoke the named token using current service management permission. The credential no longer authorizes new visitor permission; retained summaries remain visible without their secrets.
+      tags:
+        - visitor-access
+      summary: Revoke an HTTP visitor credential
+      description: Requires service management permission. Stop this credential from obtaining new visitor access. Its summary remains available without the secret.
       security: [{ bearerAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - { name: grant_id, in: path, required: true, schema: { type: string } }
+        - {
+            name: grant_id,
+            in: path,
+            required: true,
+            schema: { type: string },
+            description: The ID of the permission grant used by this credential.,
+          }
       responses:
         "204": { description: Grant revoked }
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
   /v1/services/{service_id}/runs/{service_run_id}/browser/handoff:
     post:
       operationId: redeemServiceBrowserHandoff
-      tags: [browser-access]
-      summary: Exchange a service browser handoff through its publisher run
-      description: Authenticate the publisher with the exact service run token and exchange the body's one-time handoff secret for a browser identity cookie bound to captured service runs. Visitor permission is optional and checked independently, including any supplied share cookie pair. A visitor's control session cannot substitute for the publisher run token.
+      tags:
+        - browser-access
+      summary: Redeem a browser sign-in handoff
+      description: |-
+        Authenticate the publisher with the exact service run token. Exchange the one-use handoff secret for a browser identity cookie tied to the selected service runs.
+
+        Visitor access is checked separately, including any share cookies. The visitor's control session cannot replace the publisher's run token.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -100,6 +126,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -116,9 +143,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/browser/session:
     post:
       operationId: checkServiceBrowserSession
-      tags: [browser-access]
-      summary: Check a browser session through its service publisher run
-      description: Authenticate the publisher with the exact service run token and recheck the body's browser identity cookie for that captured service run. Identity remains authenticated when current visit permission is denied; neither identity nor this check creates a visitor or management grant.
+      tags:
+        - browser-access
+      summary: Check a browser session
+      description: Use the publisher's service run token to check the browser identity cookie for that run. The browser can remain signed in even when visitor access is denied. This check does not create visitor or management permission.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -127,6 +155,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -142,9 +171,13 @@ paths:
         default: { $ref: "../openapi.yaml#/components/responses/Problem" }
     delete:
       operationId: revokeServiceBrowserSession
-      tags: [browser-access]
-      summary: Revoke a browser session through its service publisher run
-      description: Authenticate the publisher with the exact service run token and prove the body's browser session was installed for that captured service run. Revoke the shared browser session across its hostname handoff chain, including pending handoffs. Other browser sessions and the person's control session remain unchanged.
+      tags:
+        - browser-access
+      summary: Revoke a browser session
+      description: |-
+        Use the publisher's service run token and the browser session installed for that run. Revoke the shared session across its hostname handoffs, including pending handoffs.
+
+        Other browser sessions and the person's control session remain active.
       security: [{ serviceRunAuth: [] }]
       parameters:
         - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
@@ -153,6 +186,7 @@ paths:
             in: path,
             required: true,
             schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" },
+            description: The ID of one publication of the saved service.,
           }
       requestBody:
         required: true
@@ -165,9 +199,10 @@ paths:
   /v1/browser/callback:
     get:
       operationId: completePreviewBrowserLogin
-      tags: [browser-access]
-      description: "Check the pending login state and authorization code, then redirect the browser to a one-time publisher handoff. This callback uses the checked sign-in flow, not a bearer token."
-      summary: Return a signed-in visitor to the preview
+      tags:
+        - browser-access
+      description: Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
+      summary: Complete preview sign-in
       security: []
       parameters:
         - name: state
@@ -175,11 +210,13 @@ paths:
           required: true
           schema:
             type: string
+          description: The state value from the pending preview sign-in attempt.
         - name: code
           in: query
           required: true
           schema:
             type: string
+          description: The authorization code returned by the identity provider.
       responses:
         "303":
           description: Redirect to a one-time handoff on the service endpoint

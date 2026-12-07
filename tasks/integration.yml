@@ -59,10 +59,14 @@ tasks:
     desc: Measure a real ingress endpoint from Go, Python, Node, Bun, Chrome, and workerd
     cmds:
       - task: :js:build
+      - task: :py:sync
       - task: ingress-rtt:run
 
   ingress-rtt:run:
-    desc: Reuse the SDK build for real ingress measurements in every supported runtime
+    desc: Reuse the SDK build and Python environment for ingress measurements
+    preconditions:
+      - sh: test -d packages/py/.venv
+        msg: Run task py:sync before reusing the ingress fixture
     vars:
       COUNT: '{{default "1" .COUNT}}'
     cmds:

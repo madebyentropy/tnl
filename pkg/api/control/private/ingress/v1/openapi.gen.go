@@ -158,21 +158,21 @@ type IngressLeaseIdentity struct {
 	IngressRunId Identifier `json:"ingress_run_id"`
 }
 
-// IngressRTTCertificate Private material restricted to one configured ingress measurement origin.
+// IngressRTTCertificate The certificate chain and private key for one ingress measurement hostname. Only a currently leased process in the origin's ingress pool can retrieve them.
 type IngressRTTCertificate struct {
 	// CertificatePem PEM-encoded leaf certificate and issuer chain.
 	CertificatePem string `json:"certificate_pem"`
 
-	// Hostname The only DNS name authorized by this certificate.
+	// Hostname The exact DNS hostname covered by the certificate, without a port.
 	Hostname string `json:"hostname"`
 
 	// IngressPoolId The ingress pool authorized to serve this origin.
 	IngressPoolId Identifier `json:"ingress_pool_id"`
 
-	// NotAfter Certificate expiration time in UTC.
+	// NotAfter When this certificate expires, as an RFC 3339 UTC timestamp. Install a renewed certificate before this time.
 	NotAfter time.Time `json:"not_after"`
 
-	// Origin Exact configured HTTPS measurement origin.
+	// Origin The HTTPS measurement origin requested by this process, including any explicit port.
 	Origin string `json:"origin"`
 
 	// PrivateKeyPem PEM-encoded private key. Never log or persist it on ingress.
@@ -576,7 +576,7 @@ type GetIngressRTTCertificateParams struct {
 	// IngressLeaseRevision The revision identifying the ingress process's current lease.
 	IngressLeaseRevision IngressLeaseRevision `form:"ingress_lease_revision" json:"ingress_lease_revision"`
 
-	// Origin Exact HTTPS measurement origin advertised by control.
+	// Origin The configured HTTPS measurement origin assigned to this process's ingress pool. Copy it exactly, including any explicit port.
 	Origin string `form:"origin" json:"origin"`
 }
 
@@ -857,9 +857,20 @@ type ClientInterface interface {
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngress(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetIngressRTTCertificate Read an ingress measurement certificate
+	// GetIngressRTTCertificate Get an ingress measurement certificate
 	//
-	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+	//
+	// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+	//
+	// ```http
+	// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+	// Authorization: Bearer <ingress-process-credential>
+	// ```
+	//
+	// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+	//
+	// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 	//
 	// Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
 	GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1244,9 +1255,20 @@ func (c *Client) RenewIngress(ctx context.Context, ingressId IngressID, body Ren
 	return c.Client.Do(req)
 }
 
-// GetIngressRTTCertificate Read an ingress measurement certificate
+// GetIngressRTTCertificate Get an ingress measurement certificate
 //
-// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+//
+// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+//
+// ```http
+// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+// Authorization: Bearer <ingress-process-credential>
+// ```
+//
+// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+//
+// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 //
 // Corresponds with GET /internal/v1/ingresses/{ingress_id}/rtt-certificate (the `GetIngressRTTCertificate` operationId).
 func (c *Client) GetIngressRTTCertificate(ctx context.Context, ingressId IngressID, params *GetIngressRTTCertificateParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2231,9 +2253,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/renew (the `RenewIngress` operationId).
 	RenewIngressWithResponse(ctx context.Context, ingressId IngressID, body RenewIngressJSONRequestBody, reqEditors ...RequestEditorFn) (*RenewIngressResponse, error)
 
-	// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+	// GetIngressRTTCertificateWithResponse Get an ingress measurement certificate
 	//
-	// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+	// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+	//
+	// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+	//
+	// ```http
+	// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+	// Authorization: Bearer <ingress-process-credential>
+	// ```
+	//
+	// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+	//
+	// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3171,9 +3204,20 @@ func (c *ClientWithResponses) RenewIngressWithResponse(ctx context.Context, ingr
 	return ParseRenewIngressResponse(rsp)
 }
 
-// GetIngressRTTCertificateWithResponse Read an ingress measurement certificate
+// GetIngressRTTCertificateWithResponse Get an ingress measurement certificate
 //
-// Returns private TLS material only for an explicitly configured ingress origin in the requesting process's pool while its exact lease is current. This does not authorize terminating service TLS. Unavailable material returns 404; retry under the existing process lease.
+// Get the certificate and private key for the measurement origin this ingress process serves. Use its process credential and current registration's `ingress_run_id` and `ingress_lease_revision`. Control checks that the origin belongs to the process's ingress pool and that its lease is current.
+//
+// For ingress `ingress-west-1`, process run `run-west-1`, and lease revision `7`:
+//
+// ```http
+// GET /internal/v1/ingresses/ingress-west-1/rtt-certificate?ingress_run_id=run-west-1&ingress_lease_revision=7&origin=https%3A%2F%2Fingress.example.com
+// Authorization: Bearer <ingress-process-credential>
+// ```
+//
+// Keep the returned key in memory and honor `Cache-Control: no-store`. The certificate serves only this exact infrastructure hostname; service visitor TLS still ends at the publisher. The example PEM values are placeholders.
+//
+// A `404` means no certificate is available for this origin and lease. Check the origin and current registration before retrying; retrying an expired or replaced lease will not make it valid.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -3739,7 +3783,7 @@ type ServerInterface interface {
 	// RenewIngress Renew an ingress lease
 	// (POST /internal/v1/ingresses/{ingress_id}/renew)
 	RenewIngress(w http.ResponseWriter, r *http.Request, ingressId IngressID)
-	// GetIngressRTTCertificate Read an ingress measurement certificate
+	// GetIngressRTTCertificate Get an ingress measurement certificate
 	// (GET /internal/v1/ingresses/{ingress_id}/rtt-certificate)
 	GetIngressRTTCertificate(w http.ResponseWriter, r *http.Request, ingressId IngressID, params GetIngressRTTCertificateParams)
 	// ReportIngressServiceObservations Report ingress connection results

@@ -2,7 +2,8 @@ schemas:
   IngressRTTCertificate:
     type: object
     additionalProperties: false
-    description: Private material restricted to one configured ingress measurement origin.
+    title: Ingress Measurement Certificate
+    description: The certificate chain and private key for one ingress measurement hostname. Only a currently leased process in the origin's ingress pool can retrieve them.
     required:
       - origin
       - ingress_pool_id
@@ -15,7 +16,7 @@ schemas:
         type: string
         format: uri
         maxLength: 2048
-        description: Exact configured HTTPS measurement origin.
+        description: The HTTPS measurement origin requested by this process, including any explicit port.
       ingress_pool_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
         description: The ingress pool authorized to serve this origin.
@@ -23,7 +24,7 @@ schemas:
         type: string
         minLength: 1
         maxLength: 253
-        description: The only DNS name authorized by this certificate.
+        description: The exact DNS hostname covered by the certificate, without a port.
       certificate_pem:
         type: string
         minLength: 1
@@ -37,4 +38,4 @@ schemas:
       not_after:
         type: string
         format: date-time
-        description: Certificate expiration time in UTC.
+        description: When this certificate expires, as an RFC 3339 UTC timestamp. Install a renewed certificate before this time.

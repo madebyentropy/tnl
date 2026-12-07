@@ -157,13 +157,13 @@ schemas:
       relay_entrypoints:
         type: array
         maxItems: 512
-        description: Deployed relay origins for bounded publisher connection-establishment measurements. Each relay origin has a region. These are placement hints, not connection assignments.
+        description: Relay origins a publisher can probe before requesting placement. Each entry has a region. Omitted when no relay origins are advertised. A probe result is a placement hint; control assigns the service run's actual publisher connections.
         items:
           $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
       ingress_entrypoints:
         type: array
         maxItems: 16
-        description: Opt-in experimental ingress measurement origins. Omitted when ingress RTT is disabled; clients must not infer hostnames. Each origin may represent several processes, including one anycast service.
+        description: Origins for opt-in experimental ingress round-trip-time measurements. Omitted when ingress measurement is disabled. Use only advertised URLs. One origin can reach several processes, including an anycast ingress service.
         items:
           $ref: "../openapi.yaml#/components/schemas/InfrastructureEntrypoint"
     description: Public server capabilities and authentication options.
@@ -171,7 +171,7 @@ schemas:
   InfrastructureEntrypoint:
     type: object
     additionalProperties: false
-    description: One independently reachable ingress or relay service. This is not an application URL.
+    description: An HTTPS origin advertised for an ingress or relay service. Use the list containing this entry to choose the measurement protocol.
     required:
       - url
       - region
@@ -181,13 +181,21 @@ schemas:
         format: uri
         maxLength: 2048
         pattern: "^https://"
-        description: Exact HTTPS origin without credentials, path, query, or fragment. Its hostname is the TLS server name. Ingress serves the version 1 WSS RTT protocol; relays accept QUIC and WSS publisher connections on this host and port. An omitted port means 443.
+        description: |-
+          HTTPS origin containing only a hostname and optional port, such as `https://relay-west.example.com:8443`. The hostname is the TLS server name; an omitted port means 443.
+
+          An ingress entry serves the version 1 WSS measurement protocol. A relay entry accepts QUIC and WSS publisher connections at this host and port.
       region:
         oneOf:
           - $ref: "./common.yaml#/schemas/RegionID"
           - type: "null"
-        description: The advertised service region, or null when the origin has no single known region, such as an anycast ingress service. A probe reports the answering ingress process's region separately.
+        description: The service's advertised region. Relay entries have a region. An ingress entry can use null when it has no single known region, such as an anycast service; its measurement reports the answering process's region.
     title: Infrastructure Entrypoint
+    examples:
+      - url: https://ingress.example.com
+        region: null
+      - url: https://relay-west.example.com:8443
+        region: aws:us-west-1
   AuthenticationFacts:
     type: object
     additionalProperties: false

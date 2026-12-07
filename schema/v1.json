@@ -3785,12 +3785,12 @@
           "description": "Provider-qualified region, such as fly:sjc or aws:us-west-2; local makes no geographic claim.",
           "default": "local"
         },
-        "regional_relay": {
+        "relay_entrypoint": {
           "additionalProperties": {
             "type": "string"
           },
           "type": "object",
-          "description": "Deployed provider:region=hostname:port relay entry endpoints advertised for automatic publisher latency probes."
+          "description": "Deployed provider:region=hostname:port relay entrypoints advertised for automatic publisher latency probes."
         },
         "ingress_pool_id": {
           "type": "string",

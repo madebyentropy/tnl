@@ -2,12 +2,24 @@ paths:
   /v1/projects/{project_key}/retire:
     post:
       operationId: retireProject
-      summary: Retire an applied project and its configuration-owned resources
-      tags: [projects]
-      security: [{ bearerAuth: [] }]
-      description: "Require current team manager access and the current revision. Atomically remove declared services and worktree realizations, close their runs, revoke their publisher and visitor grants, retire deployments, revoke workload sessions, and omit the project from active discovery. Keep its source binding, saved label, and incremented revision. An exact retry returns the retired record. Reads by project key still work; applying with the retired record's exact revision reactivates it under normal allocation rules. Previews, shares, feedback, and independently managed OAuth or webhook public URLs are separate lifecycles and are not deleted. This does not stop local applications or installed operating-system jobs."
+      summary: Retire a project
+      tags:
+        - projects
+      security:
+        - bearerAuth: []
+      description: |-
+        Requires team management permission and the current project revision. Retire the project's deployments, remove its declared and worktree services, close their runs, and revoke publisher grants, visitor grants, and workload sessions.
+
+        The source binding and label are kept with a new revision. The project disappears from active listings but remains readable by key. An exact retry returns that record. Apply configuration with its current revision to reactivate it under the normal allocation rules.
+
+        Previews, shares, feedback, and independently managed OAuth or webhook URLs have separate lifetimes. Local applications and installed jobs keep running.
       parameters:
-        - { name: project_key, in: path, required: true, schema: { type: string } }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
       requestBody:
         required: true
         content:
@@ -15,223 +27,303 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [team_id, expected_revision]
+              required:
+                - team_id
+                - expected_revision
               properties:
-                team_id: { type: string }
+                team_id:
+                  type: string
+                  description: The stable ID of the team.
                 expected_revision:
-                  {
-                    type: string,
-                    pattern: "^[1-9][0-9]*$",
-                    x-go-type: int64,
-                    x-oapi-codegen-extra-tags: { json: "expected_revision,string" },
-                  }
+                  type: string
+                  pattern: "^[1-9][0-9]*$"
+                  x-go-type: int64
+                  x-oapi-codegen-extra-tags:
+                    json: "expected_revision,string"
+                  description: "The revision read before this change, encoded as a decimal string. A stale value is rejected. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+                  examples:
+                    - "1"
+              description: The team and current revision of the project being retired.
       responses:
         "200":
           description: Retired project with empty desired configuration
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/status:
     get:
       operationId: getProjectStatus
-      summary: Inspect project publications across worktrees and deployments
-      tags: [projects]
-      security: [{ bearerAuth: [] }]
-      description: "Read a manager-only snapshot of declared services, realized worktree resources, and open publications. Each publication appears separately; an idle resource or unrealized declaration appears once. Follow next_cursor with the same project, team, and identity. Readiness describes control's current lease, certificate, and relay observations, not a fresh visitor probe. Targets, credentials, and checkout paths are omitted."
+      summary: Get project publication status
+      tags:
+        - projects
+      security:
+        - bearerAuth: []
+      description: |-
+        Requires project management permission. Return saved services, worktree services, and open publications. Each publication has its own entry; an idle or not-yet-created service appears once.
+
+        Continue with `next_cursor` using the same project, team, and identity. Readiness reflects control's latest lease, certificate, and relay observations, rather than a fresh visitor check. Targets, credentials, and local checkout paths are excluded.
       parameters:
-        - { name: project_key, in: path, required: true, schema: { type: string } }
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - { name: cursor, in: query, schema: { type: string, maxLength: 2048 } }
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+          description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           description: Up to 100 observed project publications or idle services
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ProjectStatus" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ProjectStatus"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/resolve-source:
     post:
       operationId: resolveProjectSource
-      summary: Resolve a project's portable source selector
-      tags: [projects]
-      security: [{ bearerAuth: [] }]
-      description: "Compute the portable project key from a Git origin and repository-relative configuration path. No repository is fetched, configuration evaluated, or state created. Branches, checkout directories, and file contents do not affect the key. Use it with the configuration endpoint and send the source facts on first apply."
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/GitProjectSource" }
-      responses:
-        "200":
-          description: Portable project selector and suggested label
-          content:
-            application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ProjectSourceIdentity" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-  /v1/projects:
-    get:
-      operationId: listProjects
-      summary: List applied projects
-      tags: [projects]
-      security: [{ bearerAuth: [] }]
-      description: "List active applied projects the current team manager may manage, ordered by project_key. Retired projects are omitted but remain readable by key. Summaries omit configuration, targets, and checkout paths. Read a project's configuration for its deployments, members, and editable declarations. Follow next_cursor unchanged; each page checks current access."
-      parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - { name: cursor, in: query, schema: { type: string, maxLength: 2048 } }
-      responses:
-        "200":
-          description: Up to 100 applied projects
-          content:
-            application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ProjectPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-  /v1/projects/{project_key}/public-metadata:
-    get:
-      operationId: getProjectPublicMetadata
-      tags: [projects]
-      summary: Read visitor-safe project service identities and hostnames
-      security: [{ bearerAuth: [] }]
-      description: "Read public service IDs and hostnames for this project's worktrees. Visitors see only services they may visit; project managers see all public services. A service key can appear once per worktree. Targets, configuration, trust, grants, and publisher data are omitted."
-      parameters:
-        - { name: project_key, in: path, required: true, schema: { type: string } }
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-      responses:
-        "200":
-          description: Authorized public service metadata
-          content:
-            application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ProjectPublicMetadata" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-  /v1/projects/{project_key}/local-services/{service}:
-    get:
-      operationId: getLocalProjectService
-      tags: [projects]
-      summary: Resolve one existing source-bound worktree service
-      security: [{ bearerAuth: [] }]
-      description: "Read the existing service for this team, source, service key, and worktree. Requires visitor access, not project management permission. Returns identity and visitor protocol/TLS metadata, never targets or credentials. It does not create a service or search other worktrees or names. Missing or unauthorized bindings return 404; an authorized source mismatch returns 409."
-      parameters:
-        - {
-            name: project_key,
-            in: path,
-            required: true,
-            schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,62}$" },
-          }
-        - {
-            name: service,
-            in: path,
-            required: true,
-            schema: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" },
-          }
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - {
-            name: source_fingerprint,
-            in: query,
-            required: true,
-            schema: { type: string, pattern: "^[0-9a-f]{64}$" },
-          }
-        - {
-            name: worktree_key,
-            in: query,
-            required: true,
-            schema: { type: string, minLength: 1, maxLength: 128 },
-          }
-      responses:
-        "200":
-          description: Exact authorized local service and approved visitor metadata
-          content:
-            application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/LocalProjectService" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
-    put:
-      operationId: realizeLocalProjectService
-      tags: [projects]
-      summary: Realize one declared local service for a worktree
-      security: [{ bearerAuth: [] }]
-      description: "Create or reuse one service for this source and worktree. Private services get worktree-specific names; saved services are never adopted by name. A public URL must already belong to this runtime and the caller's membership or personal team; organization-shared and other members' URLs are rejected. If configuration was applied, the declaration must match it. Remote deployments are unchanged."
-      parameters:
-        - { name: project_key, in: path, required: true, schema: { type: string } }
-        - { name: service, in: path, required: true, schema: { type: string } }
+      summary: Get a project's source key
+      tags:
+        - projects
+      security:
+        - bearerAuth: []
+      description: |-
+        Compute a portable project key from the Git origin and repository-relative configuration path. Branch names, checkout directories, and file contents do not affect it.
+
+        This request does not fetch the repository, evaluate configuration, or save state. Use the key with the configuration endpoint and include the source details on the first apply.
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              { $ref: "../openapi.yaml#/components/schemas/RealizeLocalProjectServiceRequest" }
+              $ref: "../openapi.yaml#/components/schemas/GitProjectSource"
+      responses:
+        "200":
+          description: Portable project selector and suggested label
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ProjectSourceIdentity"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/projects:
+    get:
+      operationId: listProjects
+      summary: List projects
+      tags:
+        - projects
+      security:
+        - bearerAuth: []
+      description: |-
+        List active projects the current team manager can manage, ordered by project key. Retired projects are excluded but remain readable by key.
+
+        Summaries exclude configuration, targets, and checkout paths. Read a project's configuration for its declarations. Pass `next_cursor` unchanged to continue; every page checks current access.
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+          description: The position used to resume this listing or event history. Pass it unchanged.
+      responses:
+        "200":
+          description: Up to 100 applied projects
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ProjectPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/projects/{project_key}/public-metadata:
+    get:
+      operationId: getProjectPublicMetadata
+      tags:
+        - projects
+      summary: Get public project metadata
+      security:
+        - bearerAuth: []
+      description: |-
+        Read public service IDs and hostnames across the project's worktrees. Visitors see services they may visit; project managers see all public services. The same service key may appear for several worktrees.
+
+        Targets, configuration, trust settings, grants, and publisher details are excluded.
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+      responses:
+        "200":
+          description: Authorized public service metadata
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ProjectPublicMetadata"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/projects/{project_key}/local-services/{service}:
+    get:
+      operationId: getLocalProjectService
+      tags:
+        - projects
+      summary: Get a worktree service
+      security:
+        - bearerAuth: []
+      description: |-
+        Find the existing service for the selected team, source, service key, and worktree. Requires visitor access. Return identity, protocol, and visitor TLS details, excluding targets and credentials.
+
+        The lookup does not create services or search other worktrees. Missing or unauthorized services return `404`; an authorized source mismatch returns `409`.
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z][a-z0-9-]{0,62}$"
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+          description: The service key used in project configuration.
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: source_fingerprint
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+          description: The fingerprint control computed from the project's source identity.
+        - name: worktree_key
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+          description: The persistent random ID distinguishing this project worktree.
+      responses:
+        "200":
+          description: Exact authorized local service and approved visitor metadata
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/LocalProjectService"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+    put:
+      operationId: realizeLocalProjectService
+      tags:
+        - projects
+      summary: Create a worktree service
+      security:
+        - bearerAuth: []
+      description: |-
+        Create or reuse a service for this project source and worktree. Private services get worktree-specific names; existing services are not adopted by name.
+
+        A public URL must already belong to this runtime and the caller's membership or personal team. Shared organization URLs and other members' URLs are rejected. If project configuration exists, the service declaration must match it. Remote deployments are unaffected.
+      parameters:
+        - name: project_key
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The portable project key derived from its Git origin and configuration path.
+        - name: service
+          in: path
+          required: true
+          schema:
+            type: string
+          description: The service key used in project configuration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RealizeLocalProjectServiceRequest"
       responses:
         "200":
           description: Exact local resource and approved private metadata
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/LocalProjectService" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/LocalProjectService"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/projects/{project_key}/configuration:
     parameters:
-      - {
-          name: project_key,
-          in: path,
-          required: true,
-          schema: { type: string, pattern: "^[a-z][a-z0-9-]{0,62}$" },
-        }
+      - name: project_key
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{0,62}$"
+        description: The portable project key derived from its Git origin and configuration path.
     put:
       operationId: applyProjectConfiguration
-      tags: [projects]
-      summary: Apply a project's desired services and deployments
-      security: [{ bearerAuth: [] }]
-      description: "Reconcile logical service declarations and one selected deployment's bindings and workload policies. Sibling deployments and local realizations are preserved; declarations cannot contradict retained bindings. On first apply, provide source facts; control computes the fingerprint and project TLS digests. Later applies may omit source to retain its binding. Changed content requires the current project revision; identical content is safe to replay. Targets remain encrypted and visible only to managers and scoped publishers."
+      tags:
+        - projects
+      summary: Apply project configuration
+      security:
+        - bearerAuth: []
+      description: |-
+        Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
+
+        On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
+
+        Targets are encrypted at rest and visible only to managers and publishers with the matching scope.
       requestBody:
-        {
-          required: true,
-          content:
-            {
-              application/json:
-                {
-                  schema:
-                    {
-                      $ref: "../openapi.yaml#/components/schemas/ApplyProjectConfigurationRequest",
-                    },
-                },
-            },
-        }
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ApplyProjectConfigurationRequest"
       responses:
         "200":
-          {
-            description: Applied desired state and observed publisher revisions,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Applied desired state and observed publisher revisions
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: getProjectConfiguration
-      tags: [projects]
-      summary: Read a project's applied configuration and publisher status
-      description: Read the normalized desired configuration and observed publisher revisions for the selected team and project. Requires current project management permission; the response can include targets and must not be exposed as public project metadata.
-      security: [{ bearerAuth: [] }]
+      tags:
+        - projects
+      summary: Get project configuration
+      description: Requires project management permission. Return the saved, normalized configuration and the revisions observed by publishers. The response can include private targets and is not suitable for public project metadata.
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - {
-            name: deployment,
-            in: query,
-            required: true,
-            schema: { type: string, pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" },
-          }
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: deployment
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+          description: The deployment key selected in project configuration.
       responses:
         "200":
-          {
-            description: Manager-only normalized configuration and status,
-            content:
-              {
-                application/json:
-                  {
-                    schema:
-                      { $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration" },
-                  },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Manager-only normalized configuration and status
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

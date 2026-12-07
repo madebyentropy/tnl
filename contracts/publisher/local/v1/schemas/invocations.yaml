@@ -2,31 +2,65 @@ schemas:
   SuppliedServiceCertificateMaterial:
     type: object
     additionalProperties: false
-    required: [certificate_pem, private_key_pem]
+    required:
+      - certificate_pem
+      - private_key_pem
     properties:
-      certificate_pem: { type: string, minLength: 1, maxLength: 131072 }
-      private_key_pem: { type: string, minLength: 1, maxLength: 16384 }
+      certificate_pem:
+        type: string
+        minLength: 1
+        maxLength: 131072
+        description: The certificate chain in PEM format.
+      private_key_pem:
+        type: string
+        minLength: 1
+        maxLength: 16384
+        description: The matching private key in PEM format. Keep it private.
+    description: A PEM certificate chain and matching private key supplied by the caller.
+    title: Supplied Service Certificate Material
   InstalledServiceCertificate:
     type: object
     additionalProperties: false
-    required: [certificate, expires_at]
+    required:
+      - certificate
+      - expires_at
     properties:
       certificate:
-        { $ref: "../openapi.yaml#/components/schemas/SuppliedServiceCertificateMaterial" }
+        $ref: "../openapi.yaml#/components/schemas/SuppliedServiceCertificateMaterial"
       expires_at:
         type: integer
         format: int64
         minimum: 1
         description: Installed certificate validity deadline in Unix milliseconds.
+    description: The certificate material installed for the current publication.
+    title: Installed Service Certificate
   Registration:
     type: object
     additionalProperties: false
-    required: [version, registration_id, owner]
+    required:
+      - version
+      - registration_id
+      - owner
     properties:
-      version: { type: integer, enum: [1] }
-      registration_id: { type: string, maxLength: 128, x-go-name: RegistrationID }
-      owner: { type: string, pattern: "^[a-f0-9]{32}$" }
-      target: { type: string, maxLength: 4096, x-go-type-skip-optional-pointer: true }
+      version:
+        type: integer
+        enum:
+          - 1
+        description: The local publisher protocol version; currently `1`.
+      registration_id:
+        type: string
+        maxLength: 128
+        x-go-name: RegistrationID
+        description: The ID returned when the local listener registration was prepared.
+      owner:
+        type: string
+        pattern: "^[a-f0-9]{32}$"
+        description: The local owner identity used to manage this registration.
+      target:
+        type: string
+        maxLength: 4096
+        x-go-type-skip-optional-pointer: true
+        description: The local application address to which the publisher forwards traffic.
       certificate:
         $ref: "../openapi.yaml#/components/schemas/SuppliedServiceCertificateMaterial"
         description: Private replacement material; accepted only on renewal of an invocation that selected supplied certificates at registration.
@@ -34,43 +68,109 @@ schemas:
         type: string
         format: date-time
         description: Original caller shutdown deadline. Valid only for unregister; the native owner may shorten it but never grants more than ten seconds.
+    description: The registration owner and bound listener to register, renew, or stop.
+    title: Registration
   Lease:
     type: object
     additionalProperties: false
-    required: [service, owner, pid, configuration_digest]
+    required:
+      - service
+      - owner
+      - pid
+      - configuration_digest
     properties:
-      service: { type: string, maxLength: 63 }
-      telemetry_disabled: { type: boolean, x-go-type-skip-optional-pointer: true }
-      owner: { type: string, pattern: "^[a-f0-9]{32}$" }
-      pid: { type: integer, minimum: 1 }
+      service:
+        type: string
+        maxLength: 63
+        description: The service key used in project configuration.
+      telemetry_disabled:
+        type: boolean
+        x-go-type-skip-optional-pointer: true
+        description: Whether the caller has disabled telemetry for this publication.
+      owner:
+        type: string
+        pattern: "^[a-f0-9]{32}$"
+        description: The local owner identity used to manage this registration.
+      pid:
+        type: integer
+        minimum: 1
+        description: The local operating-system process ID that owns the registration.
       configuration_digest:
         type: string
         pattern: "^[a-f0-9]{64}$"
-        description: Digest of the complete selected native project snapshot, including configuration provenance and resolved server/team selection. The owner rejects another snapshot before reserving a service.
+        description: Digest of the selected project configuration, its source, and resolved server and team. The owner rejects a different snapshot before reserving the service.
+    description: The configured service a CLI invocation wants to acquire.
+    title: Lease
   Invocation:
     type: object
     additionalProperties: false
-    required: [version, invocation_id, owner, pid, target]
+    required:
+      - version
+      - invocation_id
+      - owner
+      - pid
+      - target
     properties:
-      version: { type: integer, enum: [1] }
-      invocation_id: { type: string, maxLength: 128 }
-      telemetry_disabled: { type: boolean, x-go-type-skip-optional-pointer: true }
-      owner: { type: string, pattern: "^[a-f0-9]{32}$" }
-      pid: { type: integer, minimum: 1 }
-      target: { type: string, maxLength: 4096 }
+      version:
+        type: integer
+        enum:
+          - 1
+        description: The local publisher protocol version; currently `1`.
+      invocation_id:
+        type: string
+        maxLength: 128
+        description: The ID of the CLI invocation that owns this publication.
+      telemetry_disabled:
+        type: boolean
+        x-go-type-skip-optional-pointer: true
+        description: Whether the caller has disabled telemetry for this publication.
+      owner:
+        type: string
+        pattern: "^[a-f0-9]{32}$"
+        description: The local owner identity used to manage this registration.
+      pid:
+        type: integer
+        minimum: 1
+        description: The local operating-system process ID that owns the registration.
+      target:
+        type: string
+        maxLength: 4096
+        description: The local application address to which the publisher forwards traffic.
       certificate:
         $ref: "../openapi.yaml#/components/schemas/SuppliedServiceCertificateMaterial"
-      server_url: { type: string, maxLength: 4096 }
+      server_url:
+        type: string
+        maxLength: 4096
+        description: The control server URL selected for this publication.
       deployment:
         type: object
         additionalProperties: false
-        required: [project, name, credential]
+        required:
+          - project
+          - name
+          - credential
         properties:
-          project: { type: string, minLength: 3, maxLength: 256 }
-          name: { type: string, minLength: 1, maxLength: 128 }
+          project:
+            type: string
+            minLength: 3
+            maxLength: 256
+            description: The project key selected by the captured deployment credential.
+          name:
+            type: string
+            minLength: 1
+            maxLength: 128
+            description: The deployment configuration key.
           service:
-            { type: string, minLength: 1, maxLength: 32, x-go-type-skip-optional-pointer: true }
-          credential: { type: string, minLength: 1, maxLength: 32768 }
+            type: string
+            minLength: 1
+            maxLength: 32
+            x-go-type-skip-optional-pointer: true
+            description: The service key used in project configuration.
+          credential:
+            type: string
+            minLength: 1
+            maxLength: 32768
+            description: The private credential required by this operation.
         description: Private captured selection. Omit service for a temporary service; named publication retains saved visitor policy and limits.
       enrolled_service:
         type: string
@@ -78,14 +178,36 @@ schemas:
         maxLength: 32
         x-go-type-skip-optional-pointer: true
         description: Named app assignment on an SDK-enrolled publisher owner. Cannot be combined with any credential or authority selection.
-      publisher_identity_id: { type: string, maxLength: 128, x-go-type-skip-optional-pointer: true }
+      publisher_identity_id:
+        type: string
+        maxLength: 128
+        x-go-type-skip-optional-pointer: true
+        description: The enrolled publisher identity ID.
       publisher_credential_file:
-        { type: string, maxLength: 4096, x-go-type-skip-optional-pointer: true }
-      access_mode: { type: string, enum: [restricted, anonymous] }
+        type: string
+        maxLength: 4096
+        x-go-type-skip-optional-pointer: true
+        description: Path to the private publisher credential file.
+      access_mode:
+        type: string
+        enum:
+          - restricted
+          - anonymous
+        description: Whether HTTP visitors need a credential or may visit anonymously.
       public:
         type: boolean
         description: Defaults to true for a temporary service. False enables connector access only. Omit for a saved named binding.
-      require_post_quantum: { type: boolean }
-      ip: { type: array, maxItems: 32, items: { type: string, maxLength: 64 } }
+      require_post_quantum:
+        type: boolean
+        description: Whether the service requires post-quantum protection for visitor connections.
+      ip:
+        type: array
+        maxItems: 32
+        items:
+          type: string
+          maxLength: 64
+        description: "Optional visitor source-IP ranges, in addition to the access mode."
       limits:
         $ref: "../../../../control/public/v1/openapi.yaml#/components/schemas/ProjectHTTPApplicationLimits"
+    description: The listener and credentials for a CLI-owned HTTP publication.
+    title: Invocation

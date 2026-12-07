@@ -2,28 +2,49 @@ paths:
   /internal/v1/connector-peer-pairs/{pair_id}/legs/{connection_slot}/claim:
     post:
       operationId: claimConnectorPeerPairLeg
-      description: release one connector peer pair leg only to its current relay process after verifying the connector proof and the relay's signature over the socket-observed source IP. prepared permits probes only; a current claim renewal can report active after control activation. stale_network_binding never overrides an authorization denial and does not grant delivery credentials. does not admit a visitor stream.
+      description: |-
+        Claim this relay's side of a connector peer pair. Control verifies the connector proof and the relay's signature over the source IP it observed on the socket.
+
+        A `prepared` claim allows probes only. After control activates the pair, renewing the claim can return `active`. This request does not admit visitor streams.
+
+        A `stale_network_binding` result does not override denied access or provide delivery credentials.
       parameters:
         - name: pair_id
           in: path
           required: true
-          schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^cpp_[A-Za-z0-9]{22}$"
+          description: The ID of the connector pair being read or changed.
         - name: connection_slot
           in: path
           required: true
-          schema: { type: integer, minimum: 0, maximum: 1 }
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1
+          description: Which of the service run's two publisher connections this entry describes.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaimRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaimRequest"
       responses:
         "200":
           description: exact signed relay leg claim. contains a secret; never cache or log.
           headers:
             Cache-Control:
-              schema: { type: string, const: no-store }
+              schema:
+                type: string
+                const: no-store
+              description: Caching rules for this response. `no-store` means it must not be saved.
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaim" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairLegClaim"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Claim a connector connection
+      tags:
+        - connectors

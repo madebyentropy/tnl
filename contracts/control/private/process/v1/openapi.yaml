@@ -5,6 +5,10 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
+  description: |-
+    Exchange an enrollment key for an ingress or relay process credential.
+
+    After enrollment, use that credential to register the process through the ingress or relay API. Enrollment alone does not make the process ready to serve traffic.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://process-control.internal
@@ -18,7 +22,7 @@ components:
     enrollmentAuth:
       type: http
       scheme: bearer
-      description: A configured key restricted to one role, region, and ingress pool or relay service. It cannot authenticate serving operations.
+      description: Use the configured enrollment key for this role, region, and ingress pool or relay service. This key cannot authenticate serving operations.
   responses:
     Problem:
       $ref: "../../ingress/v1/openapi.yaml#/components/responses/Problem"
@@ -33,3 +37,7 @@ components:
       $ref: "./schemas/enrollment.yaml#/schemas/RelayProcessEnrollment"
     ProcessEnrollment:
       $ref: "./schemas/enrollment.yaml#/schemas/ProcessEnrollment"
+tags:
+  - name: enrollment
+    x-displayName: Enrollment
+    description: Obtain a credential for one ingress or relay process.

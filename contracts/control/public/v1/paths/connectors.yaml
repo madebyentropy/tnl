@@ -2,31 +2,38 @@ paths:
   /v1/services/{service_id}/client-certificates:
     post:
       operationId: issueServiceClientCertificate
-      tags: [connectors]
-      summary: Issue a service-scoped client certificate for an enrolled device
-      description: Submit the client's CSR using the current signed-in visitor identity and an enrolled device ID. Control checks exact-service access; the private key stays with the client, and this certificate grants no management authority.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      tags:
+        - connectors
+      summary: Issue a device client certificate
+      description: Submit a certificate signing request and enrolled device ID using the visitor's control session. Control checks access to this service. The private key stays with the client, and the certificate grants no management permission.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              { $ref: "../openapi.yaml#/components/schemas/IssueServiceClientCertificateRequest" }
+              $ref: "../openapi.yaml#/components/schemas/IssueServiceClientCertificateRequest"
       responses:
         "201":
           description: Exact service/identity/device client certificate; the client key never leaves the client
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServiceClientCertificate" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceClientCertificate"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/visitor-devices:
     post:
       operationId: enrollVisitorDevice
-      tags: [connectors]
-      summary: Enroll an Ed25519 visitor device for the signed-in identity
-      description: Bind the submitted public key to the current visitor identity using its control session. The private key remains local and signs connector peer pair requests; enrollment alone does not grant access to a service.
-      security: [{ bearerAuth: [] }]
+      tags:
+        - connectors
+      summary: Enroll a visitor device
+      description: Use the visitor's control session to register an Ed25519 public key. The private key stays on the device and signs connector requests. Device enrollment alone does not grant service access.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -34,40 +41,59 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [public_key]
+              required:
+                - public_key
               properties:
-                public_key: { type: string, pattern: "^[0-9a-f]{64}$" }
+                public_key:
+                  type: string
+                  pattern: "^[0-9a-f]{64}$"
+                  description: The public signing or verification key in the encoding required by this operation.
+              description: The device's public Ed25519 key. Its private key stays on the device.
       responses:
         "201":
           description: Enrolled identity-bound Ed25519 device
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/VisitorDevice" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/VisitorDevice"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/visitor-devices/{device_id}:
     delete:
       operationId: revokeVisitorDevice
-      tags: [connectors]
-      summary: Revoke a visitor device and its connector peer pairs
-      description: Revoke the exact device belonging to the signed-in visitor identity and invalidate its connector peer pairs. This does not revoke the identity's control session or its other enrolled devices.
-      security: [{ bearerAuth: [] }]
+      tags:
+        - connectors
+      summary: Revoke a visitor device
+      description: Revoke a device owned by the signed-in visitor and invalidate its connector pairs. The visitor's control session and other devices remain active.
+      security:
+        - bearerAuth: []
       parameters:
         - name: device_id
           in: path
           required: true
-          schema: { type: string, pattern: "^vdev_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^vdev_[A-Za-z0-9]{22}$"
+          description: The enrolled visitor device ID.
       responses:
-        "204": { description: Device and its connector peer pairs revoked }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Device and its connector peer pairs revoked
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/visitor/services:
     get:
       operationId: listAvailableServices
-      tags: [connectors]
-      summary: List services available to the signed-in visitor
-      description: "List services the signed-in visitor may use, including offline services. Results include visitor endpoints, not target addresses, target trust, or secrets. Listing a service does not grant traffic access. Initial readiness needs two publisher connections; one surviving connection can keep an already-ready run available."
-      security: [{ bearerAuth: [] }]
+      tags:
+        - connectors
+      summary: List services you can visit
+      description: |-
+        List services available to the signed-in visitor, including offline services. Results include visitor endpoints, excluding targets, target trust, and secrets. Each connection still needs authorization.
+
+        A new run needs two publisher connections to become ready. One surviving connection can keep an already-ready run available.
+      security:
+        - bearerAuth: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceCursor" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceCursor"
         - name: access_path
           in: query
           description: Select connector permission or current public endpoint identity permission. Public HTTP preview-team access never grants connector access.
@@ -75,23 +101,27 @@ paths:
             $ref: "../openapi.yaml#/components/schemas/ServiceAccessPath"
       responses:
         "200":
-          {
-            description: Authorized visitor inventory,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServicePage" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Authorized visitor inventory
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServicePage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/select-run:
     post:
       operationId: selectServiceRun
-      tags: [connectors]
-      summary: Select a ready service run for an enrolled visitor device
-      description: Check current visitor access and select a ready publisher run for background preparation. pair_ready is a credential-free hint containing two exact ready connections on distinct live relay services, not a grant, stream ticket or pair key. The caller never supplies an IP address.
-      security: [{ bearerAuth: [] }]
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      tags:
+        - connectors
+      summary: Select a ready service run
+      description: |-
+        Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
+
+        `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
@@ -99,122 +129,177 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [device_id]
+              required:
+                - device_id
               properties:
-                device_id: { type: string, pattern: "^vdev_[A-Za-z0-9]{22}$" }
+                device_id:
+                  type: string
+                  pattern: "^vdev_[A-Za-z0-9]{22}$"
+                  description: The enrolled visitor device ID.
+              description: The enrolled visitor device used to select a service run.
       responses:
         "201":
-          {
-            description: Access-checked run snapshot without a stream ticket or pair key,
-            content:
-              {
-                application/json:
-                  { schema: { $ref: "../openapi.yaml#/components/schemas/ServiceSelection" } },
-              },
-          }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Access-checked run snapshot without a stream ticket or pair key
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceSelection"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/connector-peer-pairs:
     post:
       operationId: prepareConnectorPeerPair
-      tags: [connectors]
-      summary: Prepare a signed connector pair for an exact ready service run
-      security: [{}, { bearerAuth: [] }]
-      description: "Create or replace a pair for the selected service run using the device or workload signature. Device sources require the matching control session. Workload sources use the body credential and must omit Authorization, including empty headers. Control rechecks current access and both relay leases; a selection snapshot is not permission."
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/ServiceID" }]
+      tags:
+        - connectors
+      summary: Prepare a connector connection
+      security:
+        - {}
+        - bearerAuth: []
+      description: |-
+        Create or replace a pair for the selected service run using the device or workload signature. Control checks current service access and both relay leases again; a previous selection is not permission.
+
+        Device requests need the matching control session. Workload requests put the credential in the body and omit `Authorization`, including an empty header.
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRequest"
       responses:
         "200":
           description: Exact pair delivered only to its signed device or workload source; never cache
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPair"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/connector-peer-pairs/{pair_id}/renew:
     post:
       operationId: renewConnectorPeerPair
-      tags: [connectors]
-      summary: Renew an exact signed connector pair and visitor permission
-      security: [{}, { bearerAuth: [] }]
-      description: "Renew the existing pair and visitor permission together, without selecting another run. The signature must prove the same device or workload key. Device sources require the matching control session; workload sources use the body credential and must omit Authorization, including empty headers. The response contains the pair lease, run validity, and visitor permission from that decision."
+      tags:
+        - connectors
+      summary: Renew a connector connection
+      security:
+        - {}
+        - bearerAuth: []
+      description: |-
+        Renew the existing pair and visitor permission without changing service runs. Sign with the same device or workload key. The response includes the pair lease, run validity, and current visitor permission.
+
+        Device requests need the matching control session. Workload requests use the body credential and omit `Authorization`, including an empty header.
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
-        - {
-            name: pair_id,
-            in: path,
-            required: true,
-            schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" },
-          }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
+        - name: pair_id
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: "^cpp_[A-Za-z0-9]{22}$"
+          description: The ID of the connector pair being read or changed.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRequest"
       responses:
         "200":
           description: Coherent renewal delivered only to its signed source; never cache
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRenewal" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRenewal"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/connector-peer-pairs/{pair_id}/retire:
     post:
       operationId: retireConnectorPeerPair
-      tags: [connectors]
-      summary: Retire one exact connector pair without renewing serving authority
-      description: "Authenticate with the original enrolled signing key and the exact pair's existing stable session-key MAC. Omit Authorization entirely, including empty headers. No current parent credential or serving permission is required. Sign the handwritten ConnectorPeerPairRetireProof bytes, not this HTTP JSON object. Retirement ends this pair across network rebinds, never a sibling or replacement pair. Retain the identical signed body and owner key after an uncertain reply. Confirmation is bounded by the unchanged max(expires_at, replay_fence_until); missing, replaced, or retention-expired pairs are not confirmed retired. A successful response proves a committed retirement, not publisher observation, remote join, or delivery of a terminal result."
+      tags:
+        - connectors
+      summary: Retire a connector connection
+      description: |-
+        Sign with the original enrolled key and authenticate with this pair's existing session-key MAC. Sign the `ConnectorPeerPairRetireProof` bytes defined by the tunnel protocol, rather than this HTTP JSON body. Omit `Authorization`; a current parent credential or serving permission is not required.
+
+        Retirement applies to this pair across network changes, not to another or replacement pair. If the response is lost, keep the identical signed body and owner key for retries.
+
+        Confirmation is available only until the unchanged `max(expires_at, replay_fence_until)`. Missing, replaced, or retention-expired pairs are not confirmed retired. Success confirms the saved retirement, not that the publisher has observed it or all remote work has finished.
       security: []
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: pair_id
           in: path
           required: true
-          schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^cpp_[A-Za-z0-9]{22}$"
+          description: The ID of the connector pair being read or changed.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRetireRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRetireRequest"
       responses:
         "200":
           description: Exact committed retirement or authenticated identical retry confirmation; never cache
           headers:
             Cache-Control:
-              description: Retirement receipts must not be cached.
-              schema: { type: string, const: "no-store" }
+              description: Caching rules for this response. `no-store` means it must not be saved.
+              schema:
+                type: string
+                const: "no-store"
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRetirement" }
-        "400": { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "403": { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "409": { $ref: "../openapi.yaml#/components/responses/Problem" }
-        "503": { $ref: "../openapi.yaml#/components/responses/Problem" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRetirement"
+        "400":
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "403":
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "409":
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        "503":
+          $ref: "../openapi.yaml#/components/responses/Problem"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/services/{service_id}/connector-peer-pairs/{pair_id}/rebind:
     post:
       operationId: rebindConnectorPeerPair
-      tags: [connectors]
-      summary: Inspect or change a retained connector pair's network binding
-      security: [{}, { bearerAuth: [] }]
-      description: "Inspect, prepare, activate, or abort a network binding for an existing connector owner. Sign with the same source key. Device sources require the matching control session; workload sources use the body credential and must omit Authorization, including empty headers. This cannot select another run or revive an expired owner. Only stale_network_binding permits recovery by inspecting retained state; other authorization failures are terminal."
+      tags:
+        - connectors
+      summary: Update a connector's network binding
+      security:
+        - {}
+        - bearerAuth: []
+      description: |-
+        Inspect, prepare, activate, or abort a network binding for the existing connector owner. Sign with the same source key. This cannot select another run or revive an expired owner.
+
+        Device requests need the matching control session. Workload requests use the body credential and omit `Authorization`, including an empty header.
+
+        Only `stale_network_binding` allows recovery by inspecting saved state. Other authorization failures must end the attempt.
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/ServiceID" }
+        - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: pair_id
           in: path
           required: true
-          schema: { type: string, pattern: "^cpp_[A-Za-z0-9]{22}$" }
+          schema:
+            type: string
+            pattern: "^cpp_[A-Za-z0-9]{22}$"
+          description: The ID of the connector pair being read or changed.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindRequest"
       responses:
         "200":
           description: Authenticated active and pending binding state; never cache
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindState" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRebindState"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

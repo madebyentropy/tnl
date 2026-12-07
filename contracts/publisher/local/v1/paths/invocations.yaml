@@ -2,48 +2,71 @@ paths:
   /v1/leases:
     post:
       operationId: acquireLease
-      description: Owner only. Acquire one configured non-app service for a CLI invocation. Uses the same publication workers as app registrations.
+      description: Requires the owner capability. Acquire a configured service that is not app-managed, using the same publisher workers as app registrations.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Lease" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Lease"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: lease registration
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Registration"
+      summary: Acquire a service for a CLI invocation
+      tags:
+        - publications
   /v1/publications/certificate:
     post:
       operationId: exportInvocationCertificate
-      description: Exact invocation capability and current registration owner only. Export the installed certificate and private key without requesting issuance or renewing the registration. Never cache the response.
+      description: Requires the exact invocation capability and current registration owner. Return the installed certificate and private key. This does not request a new certificate or renew the registration. Do not cache the response.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Registration"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: installed certificate and matching private key
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/InstalledServiceCertificate" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/InstalledServiceCertificate"
+      summary: Get a publication's installed certificate
+      tags:
+        - publications
   /v1/publications/register:
     post:
       operationId: registerInvocation
-      description: Invocation capability only. Publish a bound HTTP listener using either a captured deployment credential or a local namespace publisher. A deployment service selects its saved URL and limits; omitting it allocates a temporary URL. Registration acknowledges the target before asynchronous provisioning. Renewal and unregister share the app registration lifetime. Credentials remain private and never enter snapshots, metadata, or logs.
+      description: |-
+        Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+
+        Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+
+        Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/Invocation" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/Invocation"
       responses:
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
         "200":
           description: invocation registration
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Registration"
+      summary: Register a CLI publication
+      tags:
+        - publications

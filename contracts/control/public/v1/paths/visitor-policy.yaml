@@ -2,19 +2,27 @@ paths:
   /v1/visitor-policy:
     post:
       operationId: readPublisherVisitorPolicy
-      tags: [visitor-policy]
-      summary: Refresh the current run's visitor policy and verification keys
-      description: "Refresh visitor policy and revocations for one publisher run using its exact run token. This is a publisher operation, not a visitor or management read, and can return private policy data for the run. It does not renew the publisher process lease or grant traffic access. An eligible snapshot includes a confirmation key bound to its exact hostname."
-      security: [{ serviceRunAuth: [] }]
+      tags:
+        - visitor-policy
+      summary: Get a service run's visitor policy
+      description: |-
+        Use the exact service run token to refresh visitor rules, revocations, and verification keys. Eligible snapshots include a confirmation key for the specific hostname.
+
+        The response may contain private policy data. This publisher-only operation does not renew the publisher process lease or grant a visitor access.
+      security:
+        - serviceRunAuth: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublisherVisitorPolicyRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublisherVisitorPolicyRequest"
       responses:
         "200":
           description: Consistent resource snapshot and covered policy history with a fixed freshness deadline
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/VisitorPolicyUpdate" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/VisitorPolicyUpdate"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

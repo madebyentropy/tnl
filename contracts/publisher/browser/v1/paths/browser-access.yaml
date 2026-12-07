@@ -2,11 +2,11 @@ paths:
   /__tnl/access:
     get:
       operationId: getBrowserAccessStatus
-      summary: Check whether this browser can visit the current service run
-      description: >-
-        Uses the same prepared visitor permission, anonymous policy, and IP filter as forwarding
-        on this hostname. The response contains no share or session secrets.
-        This endpoint does not reach the local service.
+      summary: Check browser access
+      description: |-
+        Check whether this browser may visit the current service run. Apply the same visitor permissions, anonymous-access setting, and IP filter used for requests to this hostname.
+
+        This check does not contact the local service or return share and session secrets.
       responses:
         "200":
           description: Current browser access to the published preview
@@ -22,3 +22,5 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/BrowserAccessStatus"
         default:
           $ref: "../openapi.yaml#/components/responses/FeedbackError"
+      tags:
+        - access

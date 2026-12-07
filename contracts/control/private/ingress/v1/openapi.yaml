@@ -5,6 +5,10 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
+  description: |-
+    Register ingress processes, renew their leases, and look up services that can receive visitors.
+
+    This internal API is served by control. Requests require an ingress process credential from the [process enrollment API](https://tnl.dev/docs/api/process/v1).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://ingress-control.internal
@@ -39,6 +43,7 @@ components:
   securitySchemes:
     ingressControlAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/ingressControlAuth"
+      description: Use the ingress process credential returned by process enrollment.
   parameters:
     IngressID:
       $ref: "./schemas/common.yaml#/parameters/IngressID"
@@ -102,3 +107,16 @@ components:
       $ref: "./schemas/common.yaml#/schemas/ProblemCode"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: processes
+    x-displayName: Processes
+    description: Register ingress processes and renew or drain their leases.
+  - name: services
+    x-displayName: Services
+    description: Read service addresses and routing information.
+  - name: visitors
+    x-displayName: Visitors
+    description: Track visitor connections admitted through ingress.
+  - name: observations
+    x-displayName: Observations
+    description: Report connection results and service recovery.

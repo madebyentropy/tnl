@@ -2,9 +2,10 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/preview:
     post:
       operationId: createServiceRunPreview
-      tags: [previews]
-      description: Create or reuse feedback context for an ephemeral HTTP service run, including a guest demo. Authenticate with that exact service run token and number, not normal project management permission.
-      summary: Create feedback context for one ephemeral service run
+      tags:
+        - previews
+      description: Create or reuse feedback context for an ephemeral HTTP service run, including a guest demo. Authenticate with that exact run's token and number.
+      summary: Create a preview for a temporary service
       security:
         - serviceRunAuth: []
       parameters:
@@ -12,7 +13,9 @@ paths:
         - name: service_run_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
@@ -31,25 +34,38 @@ paths:
   /v1/previews:
     get:
       operationId: listPreviews
-      summary: List the caller's previews
-      tags: [previews]
-      security: [{ bearerAuth: [] }]
-      description: "List previews created by the signed-in identity in this team. Team visitor access does not grant access to another creator's preview records. Read each preview for its services. Follow next_cursor unchanged; each page checks current access."
+      summary: List your previews
+      tags:
+        - previews
+      security:
+        - bearerAuth: []
+      description: |-
+        List previews created by the signed-in identity in this team. Team visitor access does not allow reading another creator's preview records.
+
+        Read each preview for its services. Pass `next_cursor` unchanged to continue; each page checks current access.
       parameters:
-        - { $ref: "../openapi.yaml#/components/parameters/TeamIDQuery" }
-        - { name: cursor, in: query, schema: { type: string, maxLength: 2048 } }
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: cursor
+          in: query
+          schema:
+            type: string
+            maxLength: 2048
+          description: The position used to resume this listing or event history. Pass it unchanged.
       responses:
         "200":
           description: Up to 100 creator-owned preview summaries
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PreviewPage" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PreviewPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
     post:
       operationId: createPreview
-      tags: [previews]
-      description: Save or reuse a preview identity for the selected team and idempotency key. The preview groups services; creation alone does not grant visitor access or start their service runs.
-      summary: Create or reuse a preview for one team
+      tags:
+        - previews
+      description: Create or reuse a preview for the selected team and idempotency key. A preview groups services; creating it does not start service runs or grant visitor access.
+      summary: Create a preview
       security:
         - bearerAuth: []
       parameters:
@@ -72,9 +88,10 @@ paths:
   /v1/previews/{preview_id}:
     get:
       operationId: getPreview
-      tags: [previews]
-      description: Read one preview's saved identity, service membership, and team access setting under current management authorization. Active publication and visitor permission are checked separately.
-      summary: Read a preview and its services
+      tags:
+        - previews
+      description: Requires current management permission. Return the preview's identity, services, and team-access setting. Active publication and visitor access are checked separately.
+      summary: Get a preview
       security:
         - bearerAuth: []
       parameters:
@@ -91,9 +108,10 @@ paths:
   /v1/previews/{preview_id}/services:
     post:
       operationId: addPreviewService
-      tags: [previews]
-      description: Add an existing managed HTTP service to the preview. This changes future preview membership, not the immutable service snapshot held by an already-created share.
-      summary: Add an authorized service to a preview
+      tags:
+        - previews
+      description: Add an existing managed HTTP service. Future shares can include it; shares already created keep their original service lists.
+      summary: Add a service to a preview
       security:
         - bearerAuth: []
       parameters:
@@ -116,9 +134,10 @@ paths:
   /v1/previews/{preview_id}/team-access:
     put:
       operationId: setPreviewTeamAccess
-      tags: [previews]
-      description: Set the preview's opt-in HTTP team access using current management authorization. Enabled access requires current team sign-in; it does not make services anonymous or authorize connectors, devices, or workloads.
-      summary: Enable or disable team visitor access for this preview
+      tags:
+        - previews
+      description: Requires current management permission. Enable or disable browser access for signed-in team members. This does not enable anonymous access or authorize connectors, devices, or workloads.
+      summary: Set preview team access
       security:
         - bearerAuth: []
       parameters:
@@ -141,9 +160,13 @@ paths:
   /v1/previews/{preview_id}/shares:
     post:
       operationId: createShare
-      tags: [shares]
-      description: "Capture the selected service IDs and entry_service_id from this preview. Later preview changes do not expand the share. Control returns the link and token source once; an identical retry returns the existing share ID in a credential_delivery_unavailable problem."
-      summary: Store one share for a snapshot of authorized services
+      tags:
+        - shares
+      description: |-
+        Capture selected preview service IDs and the entry service. Later changes to the preview do not add services to the share.
+
+        The link and token source are returned once. An identical retry returns `credential_delivery_unavailable` with the existing share ID.
+      summary: Create a preview share
       security:
         - bearerAuth: []
       parameters:
@@ -172,9 +195,10 @@ paths:
           $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: listShares
-      tags: [shares]
-      description: Read a cursor-paginated inventory of the preview's manageable shares without their secrets. A stored share record does not itself function as a share link.
-      summary: List shares for a preview
+      tags:
+        - shares
+      description: List shares you may manage for this preview, with cursor pagination. Secrets are excluded; a saved share record cannot be used as a share link.
+      summary: List preview shares
       security:
         - bearerAuth: []
       parameters:
@@ -192,9 +216,15 @@ paths:
   /v1/shares:
     post:
       operationId: createServiceShare
-      tags: [shares]
-      summary: Store one share for an exact authorized HTTP service
-      description: "Capture one service ID as entry_service_id and return its link and token source once. An identical retry returns credential_delivery_unavailable with details.resource_id; revoke and reissue if delivery was lost. The website may use its scoped bearer credential plus X-Tnl-Actor-Token, a fresh configured-issuer assertion bound with ServiceActorNonce to the exact method, escaped path, raw query and body bytes. Current service management and company source checks run in the state transaction, including retries. This signed website permission is limited to these canonical share operations and never authenticates other control APIs or grants connector access. Guest shares remain limited to the trial's service, source IP, and expiry."
+      tags:
+        - shares
+      summary: Create a service share
+      description: |-
+        Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
+
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+
+        Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
       security:
         - bearerAuth: []
         - guestAuth: []
@@ -225,9 +255,13 @@ paths:
           $ref: "../openapi.yaml#/components/responses/Problem"
     get:
       operationId: listTeamShares
-      tags: [shares]
-      description: "Read the creator's cursor-paginated share inventory under current management and company source authorization. The website may use its scoped bearer credential plus X-Tnl-Actor-Token bound with ServiceActorNonce to the exact method, escaped path, raw query and empty body. Each page consumes a fresh assertion and issuer JTI in its authorization transaction. Responses omit secrets; retain the original creation link or token_source for visitor access. This does not grant connector access."
-      summary: List manageable shares for one team
+      tags:
+        - shares
+      description: |-
+        List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
+
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+      summary: List your team's shares
       security:
         - bearerAuth: []
         - guestAuth: []
@@ -248,9 +282,15 @@ paths:
   /v1/shares/{share_id}:
     get:
       operationId: getShare
-      tags: [shares]
-      description: "Read a manageable share's captured service IDs, entry service, deadline, and revocation state without its secret. The website may use its scoped bearer credential plus X-Tnl-Actor-Token bound to the exact method, escaped path, raw query and empty body with ServiceActorNonce. State consumes the assertion and checks current issuer management and company source authorization together. Reading does not redeem the share or create a visitor or control session."
-      summary: Read one share
+      tags:
+        - shares
+      description: |-
+        Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
+
+        Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+
+        Reading a share does not redeem it or create a visitor or control session.
+      summary: Get a share
       security:
         - bearerAuth: []
         - guestAuth: []
@@ -270,9 +310,13 @@ paths:
   /v1/shares/{share_id}/revoke:
     post:
       operationId: revokeShare
-      tags: [shares]
-      description: "Revoke the creator's share under current management authorization so it cannot grant new visitor access. The website may use its scoped bearer credential plus X-Tnl-Actor-Token bound to the exact method, escaped path, raw query and empty body with ServiceActorNonce. State consumes the fresh assertion and checks all captured services and current company source authorization in the revocation transaction. Retain the saved record and captured service snapshot for subsequent reads."
-      summary: Stop new access through one share
+      tags:
+        - shares
+      description: |-
+        Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
+
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+      summary: Revoke a share
       security:
         - bearerAuth: []
         - guestAuth: []
@@ -292,25 +336,32 @@ paths:
   /v1/services/{service_id}/runs/{service_run_id}/share-redemptions:
     post:
       operationId: redeemServiceShare
-      tags: [shares]
-      summary: Redeem a share or one-use cross-host handoff through an exact service run
-      description: Authenticate with the exact live service run token and number. Share membership, issuer authority, expiry, revocation, and captured handoff run bindings are checked separately. This does not authorize connector access.
-      security: [{ serviceRunAuth: [] }]
+      tags:
+        - shares
+      summary: Redeem a share
+      description: Use the live service run's exact token and number to redeem a share or one-use cross-host handoff. Control checks the share's services, issuer access, expiry, revocation, and any service runs captured by the handoff. This does not authorize connector access.
+      security:
+        - serviceRunAuth: []
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/ServiceID"
         - name: service_run_id
           in: path
           required: true
-          schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunID" }
+          schema:
+            $ref: "../openapi.yaml#/components/schemas/ServiceRunID"
+          description: The ID of one publication of the saved service.
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/RedeemServiceShareRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/RedeemServiceShareRequest"
       responses:
         "200":
           description: Host-bound share credential and the next canonical origin
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ShareRedemption" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ShareRedemption"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

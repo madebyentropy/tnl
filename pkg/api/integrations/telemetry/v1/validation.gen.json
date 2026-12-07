@@ -1,14 +1,27 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "native client telemetry",
-    "version": "1.0.0"
+    "title": "tnl telemetry API",
+    "version": "1.0.0",
+    "description": "Send client usage events and activity reports to tnl.dev.\n\nReports use an installation ID rather than an account identity. These endpoints accept telemetry; they do not grant access to services."
   },
+  "tags": [
+    {
+      "name": "events",
+      "x-displayName": "Events",
+      "description": "Report command results and connection measurements."
+    },
+    {
+      "name": "activity",
+      "x-displayName": "Activity",
+      "description": "Report that an installation is actively publishing services."
+    }
+  ],
   "paths": {
     "/api/telemetry": {
       "post": {
         "operationId": "recordTelemetryBatch",
-        "summary": "Accept bounded pseudonymous native client outcomes",
+        "summary": "Submit client events",
         "requestBody": {
           "required": true,
           "content": {
@@ -35,13 +48,15 @@
           "500": {
             "description": "Telemetry could not be saved"
           }
-        }
+        },
+        "description": "Send up to 25 client events in one batch. Reuse event IDs when retrying; already-received events are accepted without recording duplicates.",
+        "tags": ["events"]
       }
     },
     "/api/telemetry/active": {
       "post": {
         "operationId": "reportActivity",
-        "summary": "Update one installation's latest activity snapshot",
+        "summary": "Report client activity",
         "requestBody": {
           "required": true,
           "content": {
@@ -59,7 +74,9 @@
           "400": {
             "description": "Invalid activity snapshot"
           }
-        }
+        },
+        "description": "Update an installation's latest activity snapshot with its client details and server kind. Use the installation ID assigned by the client.",
+        "tags": ["activity"]
       }
     }
   },
@@ -72,21 +89,26 @@
         "properties": {
           "schema_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The data format version. Send the supported value shown by the schema."
           },
           "installation_id": {
             "type": "string",
-            "pattern": "^inst_[A-Za-z0-9]{22}$"
+            "pattern": "^inst_[A-Za-z0-9]{22}$",
+            "description": "The client's pseudonymous installation ID, independent of an account."
           },
           "server_kind": {
             "type": "string",
             "enum": ["hosted", "self_hosted"],
-            "x-enum-varnames": ["ActivityServerKindHosted", "ActivityServerKindSelfHosted"]
+            "x-enum-varnames": ["ActivityServerKindHosted", "ActivityServerKindSelfHosted"],
+            "description": "Whether the publication uses hosted tnl or a self-hosted server."
           },
           "client": {
             "$ref": "#/components/schemas/Client"
           }
-        }
+        },
+        "description": "An installation's current client and server activity.",
+        "title": "Activity"
       },
       "Batch": {
         "type": "object",
@@ -95,11 +117,13 @@
         "properties": {
           "schema_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The data format version. Send the supported value shown by the schema."
           },
           "installation_id": {
             "type": "string",
-            "pattern": "^inst_[A-Za-z0-9]{22}$"
+            "pattern": "^inst_[A-Za-z0-9]{22}$",
+            "description": "The client's pseudonymous installation ID, independent of an account."
           },
           "events": {
             "type": "array",
@@ -107,9 +131,12 @@
             "maxItems": 25,
             "items": {
               "$ref": "#/components/schemas/CollectedEvent"
-            }
+            },
+            "description": "Client events in this batch, each with its own retry-stable event ID."
           }
-        }
+        },
+        "description": "Up to 25 client events, identified for safe retries.",
+        "title": "Batch"
       },
       "Client": {
         "type": "object",
@@ -119,20 +146,34 @@
           "version": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "description": "The tnl client version."
           },
           "os": {
             "type": "string",
-            "enum": ["darwin", "linux", "windows", "other"]
+            "enum": ["darwin", "linux", "windows", "other"],
+            "description": "The client's operating system."
           },
           "arch": {
             "type": "string",
-            "enum": ["amd64", "arm64", "other"]
+            "enum": ["amd64", "arm64", "other"],
+            "description": "The client's CPU architecture."
           },
           "ci": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether the client is running in a continuous integration environment."
           }
-        }
+        },
+        "description": "Client version, operating system, architecture, and CI status.",
+        "title": "Client",
+        "examples": [
+          {
+            "version": "0.2.0",
+            "os": "linux",
+            "arch": "arm64",
+            "ci": false
+          }
+        ]
       },
       "CollectedEvent": {
         "type": "object",
@@ -145,7 +186,9 @@
           "event": {
             "$ref": "#/components/schemas/Event"
           }
-        }
+        },
+        "description": "A telemetry event paired with the client that recorded it.",
+        "title": "Collected Event"
       },
       "Event": {
         "oneOf": [
@@ -174,7 +217,9 @@
             "integration.outcome": "#/components/schemas/IntegrationEvent",
             "transport.report": "#/components/schemas/TransportEvent"
           }
-        }
+        },
+        "description": "A recorded event and the data associated with it.",
+        "title": "Event"
       },
       "CommandEvent": {
         "type": "object",
@@ -186,16 +231,20 @@
           },
           "event_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The payload format version for this event type."
           },
           "name": {
             "type": "string",
-            "enum": ["command.outcome"]
+            "enum": ["command.outcome"],
+            "description": "Event type for a completed CLI command."
           },
           "payload": {
             "$ref": "#/components/schemas/CommandOutcome"
           }
-        }
+        },
+        "description": "The outcome of a CLI command.",
+        "title": "Command Event"
       },
       "ReadyEvent": {
         "type": "object",
@@ -207,16 +256,20 @@
           },
           "event_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The payload format version for this event type."
           },
           "name": {
             "type": "string",
-            "enum": ["tunnel.ready"]
+            "enum": ["tunnel.ready"],
+            "description": "Event type for a publication becoming ready."
           },
           "payload": {
             "$ref": "#/components/schemas/PublicationReady"
           }
-        }
+        },
+        "description": "An observation that a service publication became ready.",
+        "title": "Ready Event"
       },
       "DemoEvent": {
         "type": "object",
@@ -228,17 +281,22 @@
           },
           "event_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The payload format version for this event type."
           },
           "name": {
             "type": "string",
-            "enum": ["demo.first_ping"]
+            "enum": ["demo.first_ping"],
+            "description": "Event type for the demo's first successful ping."
           },
           "payload": {
             "type": "object",
-            "additionalProperties": false
+            "additionalProperties": false,
+            "description": "Data for the selected event type."
           }
-        }
+        },
+        "description": "An observation that a demo received its first ping.",
+        "title": "Demo Event"
       },
       "IntegrationEvent": {
         "type": "object",
@@ -250,16 +308,20 @@
           },
           "event_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The payload format version for this event type."
           },
           "name": {
             "type": "string",
-            "enum": ["integration.outcome"]
+            "enum": ["integration.outcome"],
+            "description": "Event type for an OAuth or webhook outcome."
           },
           "payload": {
             "$ref": "#/components/schemas/IntegrationOutcome"
           }
-        }
+        },
+        "description": "The outcome of an OAuth or webhook integration.",
+        "title": "Integration Event"
       },
       "TransportEvent": {
         "type": "object",
@@ -271,16 +333,20 @@
           },
           "event_version": {
             "type": "integer",
-            "enum": [1]
+            "enum": [1],
+            "description": "The payload format version for this event type."
           },
           "name": {
             "type": "string",
-            "enum": ["transport.report"]
+            "enum": ["transport.report"],
+            "description": "Event type for aggregated transport measurements."
           },
           "payload": {
             "$ref": "#/components/schemas/TransportReport"
           }
-        }
+        },
+        "description": "Aggregated connection setup, fallback, and recovery measurements.",
+        "title": "Transport Event"
       },
       "CommandOutcome": {
         "type": "object",
@@ -311,7 +377,8 @@
               "apply",
               "admin",
               "other"
-            ]
+            ],
+            "description": "The top-level CLI command that ran."
           },
           "action": {
             "type": "string",
@@ -351,20 +418,25 @@
               "install",
               "uninstall",
               "other"
-            ]
+            ],
+            "description": "The CLI subcommand or action that ran."
           },
           "outcome": {
             "$ref": "#/components/schemas/Outcome"
           },
           "failure_stage": {
             "type": "string",
-            "enum": ["setup", "command", "authentication", "local_service", "public_url"]
+            "enum": ["setup", "command", "authentication", "local_service", "public_url"],
+            "description": "The stage at which the command failed."
           },
           "diagnostic_code": {
             "type": "string",
-            "pattern": "^TNL_[A-Z_]{1,64}$"
+            "pattern": "^TNL_[A-Z_]{1,64}$",
+            "description": "Stable `TNL_*` diagnostic code describing the failure."
           }
-        }
+        },
+        "description": "The command, action, result, and optional failure classification.",
+        "title": "Command Outcome"
       },
       "PublicationReady": {
         "type": "object",
@@ -373,17 +445,22 @@
         "properties": {
           "server_kind": {
             "type": "string",
-            "enum": ["hosted", "self_hosted"]
+            "enum": ["hosted", "self_hosted"],
+            "description": "Whether the publication uses hosted tnl or a self-hosted server."
           },
           "publish_mode": {
             "type": "string",
-            "enum": ["app", "demo"]
+            "enum": ["app", "demo"],
+            "description": "Whether publication was started by an app or a demo."
           },
           "framework": {
             "type": "string",
-            "enum": ["vite", "next", "other"]
+            "enum": ["vite", "next", "other"],
+            "description": "The framework or runtime serving the local application."
           }
-        }
+        },
+        "description": "The server and publication mode of a newly ready service.",
+        "title": "Publication Ready"
       },
       "IntegrationOutcome": {
         "type": "object",
@@ -392,17 +469,22 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["oauth", "webhook"]
+            "enum": ["oauth", "webhook"],
+            "description": "Whether the observation concerns OAuth or a webhook."
           },
           "outcome": {
             "type": "string",
-            "enum": ["ready", "redirected", "reached_receiver"]
+            "enum": ["ready", "redirected", "reached_receiver"],
+            "description": "The integration step that completed."
           },
           "delivery": {
             "type": "string",
-            "enum": ["fanout", "selected"]
+            "enum": ["fanout", "selected"],
+            "description": "Whether webhook delivery uses all publishers or the selected one."
           }
-        }
+        },
+        "description": "The integration type and how far it progressed.",
+        "title": "Integration Outcome"
       },
       "TransportReport": {
         "type": "object",
@@ -411,7 +493,8 @@
         "properties": {
           "role": {
             "type": "string",
-            "enum": ["publisher", "connector"]
+            "enum": ["publisher", "connector"],
+            "description": "Whether the measurements came from a publisher or connector."
           },
           "measurements": {
             "type": "array",
@@ -419,9 +502,12 @@
             "maxItems": 144,
             "items": {
               "$ref": "#/components/schemas/Measurement"
-            }
+            },
+            "description": "Aggregated outcomes grouped by operation, transport, and duration."
           }
-        }
+        },
+        "description": "Aggregated connection measurements from a publisher or connector.",
+        "title": "Transport Report"
       },
       "Measurement": {
         "type": "object",
@@ -446,29 +532,42 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1,
-            "maximum": 1000000000
+            "maximum": 1000000000,
+            "description": "Number of observations represented by this measurement."
           }
-        }
+        },
+        "description": "The count of connection outcomes in one operation, transport, and duration group.",
+        "title": "Measurement"
       },
       "Operation": {
         "type": "string",
-        "enum": ["relay_connect", "direct_connect", "fallback", "recovery"]
+        "enum": ["relay_connect", "direct_connect", "fallback", "recovery"],
+        "description": "The connection operation being measured.",
+        "title": "Operation"
       },
       "Path": {
         "type": "string",
-        "enum": ["quic", "wss", "direct_udp"]
+        "enum": ["quic", "wss", "direct_udp"],
+        "description": "The transport used for the connection.",
+        "title": "Path"
       },
       "Outcome": {
         "type": "string",
-        "enum": ["succeeded", "failed", "canceled"]
+        "enum": ["succeeded", "failed", "canceled"],
+        "description": "Whether the operation succeeded, failed, or was canceled.",
+        "title": "Outcome"
       },
       "Duration": {
         "type": "string",
-        "enum": ["lt_1s", "lt_10s", "lt_1m", "longer"]
+        "enum": ["lt_1s", "lt_10s", "lt_1m", "longer"],
+        "description": "The elapsed-time group: under 1 second, under 10 seconds, under 1 minute, or longer.",
+        "title": "Duration"
       },
       "EventID": {
         "type": "string",
-        "pattern": "^tev_[A-Za-z0-9]{22}$"
+        "pattern": "^tev_[A-Za-z0-9]{22}$",
+        "description": "A unique event ID. Keep it unchanged when retrying delivery.",
+        "title": "Event ID"
       }
     }
   }

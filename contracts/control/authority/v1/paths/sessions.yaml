@@ -2,7 +2,8 @@ paths:
   /v1/auth/browser-handoff:
     post:
       operationId: issueControlBrowserHandoff
-      security: [{ bearerAuth: [] }]
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -10,10 +11,17 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [service_id, refresh_token]
+              required:
+                - service_id
+                - refresh_token
               properties:
-                service_id: { type: string }
-                refresh_token: { type: string }
+                service_id:
+                  type: string
+                  description: The ID of the saved service.
+                refresh_token:
+                  type: string
+                  description: Private token used to renew the control session.
+              description: The selected service and current control-session refresh token.
       responses:
         "201":
           description: One-use handoff for an independent browser session
@@ -22,14 +30,24 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [url]
+                required:
+                  - url
                 properties:
-                  url: { type: string, pattern: "^https://" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+                  url:
+                    type: string
+                    pattern: "^https://"
+                    description: The endpoint or browser navigation URL returned by this operation.
+                description: The browser URL that completes the service sign-in handoff.
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Open a service in a signed-in browser
+      description: Use your control session and refresh token to create a browser handoff URL for the selected service.
+      tags:
+        - sign-in
   /v1/auth/refresh:
     post:
       operationId: refreshControlSession
-      summary: Rotate a control session's access and refresh tokens
+      summary: Refresh a control session
       security: []
       requestBody:
         required: true
@@ -46,10 +64,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/ControlSessionResponse"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Exchange the refresh token for a new access token and refresh token. Replace both saved tokens with the returned values.
+      tags:
+        - sign-in
   /v1/auth/logout:
     post:
       operationId: logoutControlSession
-      summary: Revoke the authenticated control session
+      summary: Sign out
       security:
         - bearerAuth: []
       responses:
@@ -57,3 +78,6 @@ paths:
           description: Control session revoked
         default:
           $ref: "../openapi.yaml#/components/responses/BearerProblem"
+      description: Revoke the control session used to authenticate this request.
+      tags:
+        - sign-in

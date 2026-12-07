@@ -5,6 +5,10 @@ info:
   license:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
+  description: |-
+    Register relay processes and manage the publisher connections they carry.
+
+    This internal API is served by control. Requests require a relay process credential from the [process enrollment API](https://tnl.dev/docs/api/process/v1).
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://relay-control.internal
@@ -31,6 +35,7 @@ components:
   securitySchemes:
     relayProcessAuth:
       $ref: "./schemas/common.yaml#/securitySchemes/relayProcessAuth"
+      description: Use the relay process credential returned by process enrollment.
   parameters:
     RelayID:
       $ref: "./schemas/common.yaml#/parameters/RelayID"
@@ -76,3 +81,16 @@ components:
       $ref: "./schemas/common.yaml#/schemas/ProblemCode"
     Problem:
       $ref: "./schemas/common.yaml#/schemas/Problem"
+tags:
+  - name: processes
+    x-displayName: Processes
+    description: Register relay processes and renew or drain their leases.
+  - name: publisher-connections
+    x-displayName: Publisher connections
+    description: Claim publisher connections and report their state.
+  - name: connectors
+    x-displayName: Connectors
+    description: Claim the relay side of a connector connection.
+  - name: certificates
+    x-displayName: Certificates
+    description: Read the certificate used by a relay service.

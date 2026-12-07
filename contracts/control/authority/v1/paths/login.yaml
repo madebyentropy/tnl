@@ -2,13 +2,14 @@ paths:
   /v1/auth/device:
     post:
       operationId: startDeviceLogin
-      summary: Start a control-owned device login
+      summary: Start device sign-in
       security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/StartDeviceLoginRequest" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/StartDeviceLoginRequest"
       responses:
         "201":
           description: Private polling credential and browser approval instructions
@@ -18,10 +19,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/DeviceLoginChallenge"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+      tags:
+        - sign-in
   /v1/auth/device/poll:
     post:
       operationId: pollDeviceLogin
-      summary: Read a device login result; safe to retry until expiration
+      summary: Check device sign-in
       security: []
       requestBody:
         required: true
@@ -38,23 +42,34 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/DeviceLoginResult"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+      tags:
+        - sign-in
   /v1/auth/device/approve:
     get:
       operationId: beginDeviceBrowser
-      summary: Begin browser authentication for a control-issued device code
+      summary: Open device sign-in in a browser
       security: []
       parameters:
         - name: code
           in: query
           required: true
-          schema: { type: string, minLength: 13, maxLength: 13 }
+          schema:
+            type: string
+            minLength: 13
+            maxLength: 13
+          description: The user code returned when device sign-in started.
       responses:
         "302":
-          { description: "Redirect to the configured OIDC provider with state, nonce, and PKCE" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: "Redirect to the configured OIDC provider with state, nonce, and PKCE"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Use the device code to begin browser authentication. Redirects to the configured identity provider.
+      tags:
+        - sign-in
     post:
       operationId: approveDeviceBrowser
-      summary: Confirm the displayed device code after browser OIDC authentication
+      summary: Approve device sign-in
       security: []
       requestBody:
         required: true
@@ -62,38 +77,72 @@ paths:
           application/x-www-form-urlencoded:
             schema:
               type: object
-              required: [code, binding]
+              required:
+                - code
+                - binding
               properties:
-                code: { type: string, minLength: 13, maxLength: 13 }
-                binding: { type: string, minLength: 43, maxLength: 43 }
+                code:
+                  type: string
+                  minLength: 13
+                  maxLength: 13
+                  description: The device code displayed for the user to confirm.
+                binding:
+                  type: string
+                  minLength: 43
+                  maxLength: 43
+                  description: The confirmation binding from the authenticated browser sign-in flow.
+              description: The displayed device code and its browser confirmation binding.
       responses:
-        "200": { description: Login approved; return to the terminal }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "200":
+          description: Login approved; return to the terminal
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      description: After browser authentication, confirm the displayed device code. Submit the code and its confirmation binding as form data.
+      tags:
+        - sign-in
   /v1/auth/device/callback:
     get:
       operationId: completeDeviceBrowser
-      summary: Redeem one state-bound authorization code and show explicit device confirmation
+      summary: Complete the sign-in callback
       security: []
       parameters:
-        - {
-            name: state,
-            in: query,
-            required: true,
-            schema: { type: string, minLength: 43, maxLength: 43 },
-          }
-        - { name: code, in: query, schema: { type: string, maxLength: 4096 } }
-        - { name: error, in: query, schema: { type: string, maxLength: 128 } }
+        - name: state
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 43
+            maxLength: 43
+          description: The state value from the pending browser sign-in attempt.
+        - name: code
+          in: query
+          schema:
+            type: string
+            maxLength: 4096
+          description: The authorization code returned by the identity provider.
+        - name: error
+          in: query
+          schema:
+            type: string
+            maxLength: 128
+          description: The error returned by the identity provider instead of a code.
       responses:
         "200":
           description: Device confirmation form bound to the authenticated browser
           content:
             text/html:
-              schema: { type: string }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                type: string
+                description: The browser page asking the user to confirm device sign-in.
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Exchange the identity provider's authorization code and verify the sign-in state. Show a page asking the user to confirm the device code.
+      tags:
+        - sign-in
   /v1/auth/device/cancel:
     post:
       operationId: cancelDeviceLogin
-      summary: Cancel an attempt and revoke any session it issued
+      summary: Cancel device sign-in
       security: []
       requestBody:
         required: true
@@ -106,10 +155,13 @@ paths:
           description: Attempt cancelled
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Cancel the attempt using its device credential. Any session issued by that attempt is also revoked.
+      tags:
+        - sign-in
   /v1/identity:
     get:
       operationId: getIdentityContext
-      summary: Read the authenticated identity and memberships
+      summary: Get your identity
       security:
         - bearerAuth: []
       responses:
@@ -121,3 +173,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/IdentityContext"
         default:
           $ref: "../openapi.yaml#/components/responses/BearerProblem"
+      description: Return the signed-in identity and its current team memberships.
+      tags:
+        - sign-in

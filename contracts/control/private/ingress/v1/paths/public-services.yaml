@@ -2,73 +2,112 @@ paths:
   /internal/v1/ingresses/{ingress_id}/public-services/closed-runs:
     post:
       operationId: closedServiceRuns
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunClosureLookup" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/ServiceRunClosureLookup"
       responses:
         "200":
           description: Exact known closed runs from the bounded lookup; unknown or unavailable runs are not closure proof
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/ServiceRunClosures" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/ServiceRunClosures"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Check for closed service runs
+      description: Look up which of the supplied service runs have closed so ingress can stop serving them.
+      tags:
+        - services
   /internal/v1/ingresses/{ingress_id}/public-services/admit:
     post:
       operationId: admitPublicServiceVisitor
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorClaim" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorClaim"
       responses:
         "200":
           description: Bounded pre-authentication admission and ready publisher selection
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorAdmission" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorAdmission"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Admit a visitor connection
+      description: Request permission for a visitor connection to a public service endpoint. Supply the ingress lease, service run, and connection details.
+      tags:
+        - visitors
   /internal/v1/ingresses/{ingress_id}/public-services/status:
     post:
       operationId: publicServiceVisitorStatus
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup"
       responses:
         "200":
           description: Current pending or authenticated admission, without extending a pending deadline
           content:
             application/json:
-              schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorStatus" }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorStatus"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Get a visitor connection's status
+      description: Look up a previously admitted visitor connection using its current ingress and service-run details.
+      tags:
+        - visitors
   /internal/v1/ingresses/{ingress_id}/public-services/promote:
     post:
       operationId: promotePublicServiceVisitor
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup"
       responses:
         "204":
-          { description: Ingress has reserved ordinary capacity for this authenticated visitor }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+          description: Ingress has reserved ordinary capacity for this authenticated visitor
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Mark a visitor connection active
+      description: Promote an admitted visitor connection using the same ingress lease and service-run details.
+      tags:
+        - visitors
   /internal/v1/ingresses/{ingress_id}/public-services/close:
     post:
       operationId: closePublicServiceVisitor
-      parameters: [{ $ref: "../openapi.yaml#/components/parameters/IngressID" }]
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup" }
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/PublicServiceVisitorLookup"
       responses:
-        "204": { description: Exact visitor reservation released; duplicate closure is harmless }
-        default: { $ref: "../openapi.yaml#/components/responses/Problem" }
+        "204":
+          description: Exact visitor reservation released; duplicate closure is harmless
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+      summary: Close a visitor connection
+      description: Report that an admitted visitor connection has ended. Identify the connection and the ingress lease that owns it.
+      tags:
+        - visitors

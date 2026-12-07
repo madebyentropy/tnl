@@ -1,22 +1,42 @@
 responses:
   Problem:
-    description: Authored local failure. 400 invalid request; 401 invalid capability or authentication required; 403 wrong capability scope; 409 conflicting or stale registration; 410 expired event cursor.
+    description: |-
+      A local publisher error.
+
+      - `400`: invalid request.
+      - `401`: missing or invalid capability token.
+      - `403`: capability does not allow this operation.
+      - `409`: conflicting or stale registration.
+      - `410`: event cursor expired.
     content:
       application/json:
-        schema: { $ref: "../openapi.yaml#/components/schemas/Problem" }
+        schema:
+          $ref: "../openapi.yaml#/components/schemas/Problem"
 securitySchemes:
-  capability: { type: http, scheme: bearer }
+  capability:
+    type: http
+    scheme: bearer
+    description: Use the private capability token supplied with the local publisher endpoint. Requests must use that exact endpoint authority and omit `Origin`. Host-local endpoints bind a numeric loopback address.
 requestBodies:
   Registration:
     required: true
     content:
       application/json:
-        schema: { $ref: "../openapi.yaml#/components/schemas/Registration" }
+        schema:
+          $ref: "../openapi.yaml#/components/schemas/Registration"
 schemas:
   Problem:
     type: object
     additionalProperties: false
-    required: [code, message]
+    required:
+      - code
+      - message
     properties:
-      code: { type: string }
-      message: { type: string }
+      code:
+        type: string
+        description: Stable local publisher error code.
+      message:
+        type: string
+        description: A human-readable explanation of the failed local operation.
+    description: An error response with a stable code and a human-readable explanation.
+    title: Problem

@@ -2,7 +2,7 @@ paths:
   /internal/v1/ingress-pools/{pool_id}/ports:
     get:
       operationId: getIngressPoolPorts
-      summary: Read the saved ingress pool inventory before binding listeners
+      summary: Get ingress listener ports
       parameters:
         - name: pool_id
           in: path
@@ -11,6 +11,7 @@ paths:
             type: string
             minLength: 1
             maxLength: 256
+          description: The ingress pool whose listener port ranges are requested.
       responses:
         "200":
           description: Inclusive port ranges approved for allocation
@@ -20,12 +21,16 @@ paths:
                 type: array
                 items:
                   $ref: "../openapi.yaml#/components/schemas/ServicePortRange"
+                description: The inclusive port ranges this pool's ingress processes must serve.
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
+      tags:
+        - services
   /internal/v1/ingresses/register:
     post:
       operationId: registerIngress
-      summary: Register one ingress process run
+      summary: Register an ingress process
       requestBody:
         required: true
         content:
@@ -41,10 +46,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/IngressLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Register an enrolled process and obtain its serving lease. Report the listeners and addresses prepared by this process.
+      tags:
+        - processes
   /internal/v1/ingresses/{ingress_id}/renew:
     post:
       operationId: renewIngress
-      summary: Renew a matching ingress lease
+      summary: Renew an ingress lease
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
@@ -62,10 +70,13 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/IngressLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Extend the current process's lease. The process run ID and lease revision must match the active registration.
+      tags:
+        - processes
   /internal/v1/ingresses/{ingress_id}/drain:
     post:
       operationId: drainIngress
-      summary: Stop a matching ingress process from accepting new visitors
+      summary: Drain an ingress process
       parameters:
         - $ref: "../openapi.yaml#/components/parameters/IngressID"
       requestBody:
@@ -83,3 +94,6 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/IngressLease"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+      description: Stop accepting new visitors while existing connections finish. Identify the current process run and lease.
+      tags:
+        - processes

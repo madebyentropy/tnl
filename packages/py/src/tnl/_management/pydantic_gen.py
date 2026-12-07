@@ -8,25 +8,48 @@ from pydantic import AnyUrl, BaseModel, ConfigDict, Field, RootModel
 
 
 class DeploymentTargetTls(BaseModel):
-    """Verified publisher-to-target TLS. CA is system (the default), aws-rds, or PEM-encoded CA certificates; never a path or URL. aws-rds selects only the supplied endpoint's regional roots offline and requires its hostname for verification. Reads return captured CA material, not a discovery credential."""
+    """Deployment Target TLS
+
+    TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
+
+    `aws-rds` selects the endpoint's regional roots locally and requires its hostname. Reads return the saved CA material. File paths, URLs, and discovery credentials are not accepted.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    ca: Annotated[str, Field(max_length=1048576)] | None = None
-    hostname: Annotated[str, Field(min_length=1, max_length=253)] | None = None
+    ca: Annotated[str, Field(max_length=1048576)] | None = Field(
+        default=None,
+        description="Use `system`, `aws-rds`, or PEM-encoded CA certificates. File paths and URLs are not accepted.",
+    )
+    hostname: Annotated[str, Field(min_length=1, max_length=253)] | None = Field(
+        default=None,
+        description="The hostname to verify in the target's TLS certificate. Omit to use the address's hostname.",
+    )
 
 
 class CreateDeploymentPublisherEnrollmentRequest(BaseModel):
+    """Create Deployment Publisher Enrollment Request
+
+    The services, enrollment capacity, and lifetime approved for new publishers.
+    """
+
     model_config = ConfigDict(extra="forbid")
     services: Annotated[list[str], Field(min_length=1)] = Field(
         ...,
-        description="Exact existing bindings to approve. Control captures their saved IDs and protocols; future names, reused names, and protocol changes never expand approval.",
+        description="Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.",
     )
-    max_members: Annotated[int, Field(ge=1, le=2147483647)] | None = 1
-    expires_in: Annotated[int, Field(ge=60, le=86400)] | None = 600
+    max_members: Annotated[int, Field(ge=1, le=2147483647)] | None = Field(
+        default=1, description="Maximum number of publishers that may redeem this enrollment."
+    )
+    expires_in: Annotated[int, Field(ge=60, le=86400)] | None = Field(
+        default=600, description="Requested or returned lifetime in seconds."
+    )
 
 
 class DeploymentTarget(BaseModel):
-    """An explicit address and optional publisher-to-target TLS. Declared Kubernetes services require tls; an empty tls object uses verified system roots and the address hostname."""
+    """Deployment Target
+
+    An explicit target address and optional TLS settings. Kubernetes targets require `tls`; an empty object uses system certificate authorities and the address's hostname.
+    """
 
     model_config = ConfigDict(extra="forbid")
     address: Annotated[str, Field(min_length=1, max_length=8192)] = Field(
@@ -37,10 +60,20 @@ class DeploymentTarget(BaseModel):
 
 
 class DeploymentTargets(RootModel[dict[str, DeploymentTarget]]):
+    """Deployment Targets
+
+    Explicit target addresses and TLS settings, keyed by service name.
+    """
+
     root: dict[str, DeploymentTarget]
 
 
 class CreateDeploymentRequest(BaseModel):
+    """Create Deployment Request
+
+    A deployment name and targets for existing project service declarations.
+    """
+
     model_config = ConfigDict(extra="forbid")
     name: Annotated[str, Field(pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = Field(
         ..., description="Project-unique name; local is reserved for client-side selection."
@@ -49,31 +82,51 @@ class CreateDeploymentRequest(BaseModel):
 
 
 class UpdateDeploymentRequest(BaseModel):
-    """Update addresses and TLS for selected existing bindings. Omitted services, visitor policy, hostname ownership, service names/protocols, and publisher authority remain unchanged. Does not add or remove bindings."""
+    """Update Deployment Request
+
+    Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+    """
 
     model_config = ConfigDict(extra="forbid")
     targets: DeploymentTargets
 
 
 class ProjectTargetDiscoveryType(StrEnum):
+    """Whether the publisher resolves an EKS cluster or an RDS database."""
+
     EKS = "eks"
     RDS = "rds"
 
 
 class ProjectTargetDiscoveryEndpoint(StrEnum):
+    """Select the database writer or reader endpoint."""
+
     WRITER = "writer"
     READER = "reader"
 
 
 class ProjectTargetDiscovery(BaseModel):
-    """Exact provider selector resolved by the assigned publisher with its own AWS credentials. Control does not discover targets or credentials. EKS requires kubernetes; RDS requires postgres or mysql, verified against provider metadata."""
+    """Project Target Discovery
+
+    An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    type: ProjectTargetDiscoveryType
-    region: Annotated[str, Field(max_length=64)]
-    cluster: Annotated[str, Field(max_length=100)] | None = None
-    instance: Annotated[str, Field(max_length=100)] | None = None
-    endpoint: ProjectTargetDiscoveryEndpoint | None = None
+    type: ProjectTargetDiscoveryType = Field(
+        ..., description="Whether the publisher resolves an EKS cluster or an RDS database."
+    )
+    region: Annotated[str, Field(max_length=64)] = Field(
+        ..., description="The region in which this resource is located."
+    )
+    cluster: Annotated[str, Field(max_length=100)] | None = Field(
+        default=None, description="The selected Kubernetes or database cluster name."
+    )
+    instance: Annotated[str, Field(max_length=100)] | None = Field(
+        default=None, description="The RDS instance identifier to resolve."
+    )
+    endpoint: ProjectTargetDiscoveryEndpoint | None = Field(
+        default=None, description="Select the database writer or reader endpoint."
+    )
 
 
 class DeploymentTargetStatusApp(Enum):
@@ -83,30 +136,50 @@ class DeploymentTargetStatusApp(Enum):
 
 
 class DeploymentTargetStatus(BaseModel):
-    """One saved explicit address/TLS binding or a publisher-side discovery declaration saved by manager apply. Runtime mutations accept explicit addresses only and never evaluate these discovery declarations on control."""
+    """Deployment Target Status
+
+    A saved target address and TLS settings, or a discovery rule resolved by the publisher. Runtime updates accept explicit addresses only. Control does not resolve discovery rules.
+    """
 
     model_config = ConfigDict(extra="forbid")
     app: DeploymentTargetStatusApp | None = Field(
         default=None,
         description="The application supplies its bound HTTP listener at publication time.",
     )
-    address: Annotated[str, Field(min_length=1, max_length=8192)] | None = None
+    address: Annotated[str, Field(min_length=1, max_length=8192)] | None = Field(
+        default=None, description="The target hostname or IP address and port."
+    )
     tls: DeploymentTargetTls | None = None
     discovery: ProjectTargetDiscovery | None = None
 
 
 class PublisherDeploymentReportProvider(StrEnum):
+    """The reported cloud provider; currently AWS."""
+
     AWS = "aws"
 
 
 class PublisherDeploymentReport(BaseModel):
-    """Deployment metadata reported by a deployment publisher and covered by its signed runtime assertion. It is not cloud attestation or permission. Values cannot change within a process run; deployment, provider, replica, and instance remain bound to the publisher identity across restarts."""
+    """Publisher Deployment Report
+
+    Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
+
+    Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    deployment_id: Annotated[str, Field(max_length=48, pattern=r"^[a-z0-9][a-z0-9-]{0,47}$")]
-    provider: PublisherDeploymentReportProvider
-    replica_key: Annotated[str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")]
-    instance: Annotated[str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")]
+    deployment_id: Annotated[str, Field(max_length=48, pattern=r"^[a-z0-9][a-z0-9-]{0,47}$")] = (
+        Field(..., description="The stable ID of the deployment.")
+    )
+    provider: PublisherDeploymentReportProvider = Field(
+        ..., description="The reported cloud provider; currently AWS."
+    )
+    replica_key: Annotated[
+        str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")
+    ] = Field(..., description="The publisher-reported stable key for this deployment replica.")
+    instance: Annotated[str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")] = (
+        Field(..., description="The cloud instance identifier reported by the publisher.")
+    )
     image: Annotated[
         str,
         Field(max_length=512, pattern=r"^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$"),
@@ -116,58 +189,102 @@ class PublisherDeploymentReport(BaseModel):
     )
     software_version: Annotated[
         str, Field(max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$")
-    ]
+    ] = Field(..., description="The software version reported by the publisher.")
     template_version: Annotated[
         str, Field(max_length=32, pattern=r"^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$")
-    ]
-    template_sha256: Annotated[str, Field(max_length=64, pattern=r"^[a-f0-9]{64}$")]
+    ] = Field(..., description="The deployment template version reported by the publisher.")
+    template_sha256: Annotated[str, Field(max_length=64, pattern=r"^[a-f0-9]{64}$")] = Field(
+        ..., description="SHA-256 digest of the deployment template reported by the publisher."
+    )
 
 
 class PublisherDeploymentObservationEvidence(StrEnum):
+    """These details are reported by the publisher, not verified against cloud state."""
+
     PUBLISHER_REPORTED = "publisher_reported"
 
 
 class PublisherDeploymentObservation(BaseModel):
-    """An accepted publisher deployment report, with control receipt times and a control-derived deployment_id. It does not prove cloud state, image identity, or target health. The deployment/deployment/replica combination belongs to this publisher identity."""
+    """Publisher Deployment Observation
+
+    A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
+    """
 
     model_config = ConfigDict(extra="forbid")
     report: PublisherDeploymentReport
-    deployment_id: str
-    evidence: PublisherDeploymentObservationEvidence
-    first_observed_at: datetime
-    observed_at: datetime
+    deployment_id: str = Field(..., description="The stable ID of the deployment.")
+    evidence: PublisherDeploymentObservationEvidence = Field(
+        ...,
+        description="These details are reported by the publisher, not verified against cloud state.",
+    )
+    first_observed_at: datetime = Field(
+        ..., description="When control first received this observation."
+    )
+    observed_at: datetime = Field(..., description="When the server observed this state.")
 
 
 class PublisherRuntimeStatusEvidence(StrEnum):
+    """The process state was observed by control."""
+
     CONTROL_OBSERVED = "control_observed"
 
 
 class PublisherRuntimeStatusAddressFamily(StrEnum):
+    """The IP address family observed for this publisher process."""
+
     IPV4 = "ipv4"
     IPV6 = "ipv6"
     UNKNOWN = "unknown"
 
 
 class PublisherRuntimeStatus(BaseModel):
-    """Last explicitly started runtime for this publisher identity, retained after stop or lease expiry. Active means its lease is live, not that the target is reachable or its egress IP is fixed. The source address seen by control can differ from the address used to reach targets and grants no access."""
+    """Publisher Runtime Status
+
+    The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
+
+    This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    publisher_identity_id: str
-    team_id: str
-    process_run_id: str
-    epoch: Annotated[str, Field(pattern=r"^[0-9]+$")]
-    evidence: PublisherRuntimeStatusEvidence
-    address_family: PublisherRuntimeStatusAddressFamily
-    started_at: datetime
-    observed_at: datetime
-    last_seen_at: datetime
-    lease_expires_at: datetime
-    stopped_at: datetime | None = None
-    active: bool
+    publisher_identity_id: str = Field(..., description="The enrolled publisher identity ID.")
+    team_id: str = Field(..., description="The stable ID of the team.")
+    process_run_id: str = Field(
+        ..., description="A unique ID for this start of the publisher process."
+    )
+    epoch: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
+        ...,
+        description="The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+    )
+    evidence: PublisherRuntimeStatusEvidence = Field(
+        ..., description="The process state was observed by control."
+    )
+    address_family: PublisherRuntimeStatusAddressFamily = Field(
+        ..., description="The IP address family observed for this publisher process."
+    )
+    started_at: datetime = Field(..., description="When this process or publication started.")
+    observed_at: datetime = Field(..., description="When the server observed this state.")
+    last_seen_at: datetime = Field(
+        ..., description="When control most recently heard from this publisher process."
+    )
+    lease_expires_at: datetime = Field(
+        ..., description="When the current lease expires unless it is renewed."
+    )
+    stopped_at: datetime | None = Field(
+        default=None, description="When the publisher explicitly stopped this process run."
+    )
+    active: bool = Field(
+        ...,
+        description="Whether the process lease is still live. This does not prove target reachability.",
+    )
     deployment: PublisherDeploymentObservation | None = None
 
 
 class ServiceProtocol(StrEnum):
+    """Service Protocol
+
+    The application protocol served by the service.
+    """
+
     HTTP = "http"
     TCP = "tcp"
     MYSQL = "mysql"
@@ -176,86 +293,189 @@ class ServiceProtocol(StrEnum):
 
 
 class DeploymentPublisherEnrollment(BaseModel):
-    """Privately deliver the bounded enrollment key to the publisher. deployment_id is the selected deployment ID. Recovery preserves this secret, captured scope, capacity, and expiration; it never renews or replaces exhausted setup authority."""
+    """Deployment Publisher Enrollment
+
+    The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    enrollment_id: str
-    enrollment_key: str
-    deployment_id: str
-    expires_at: datetime
-    max_members: Annotated[int, Field(ge=1, le=2147483647)]
-    services: dict[str, ServiceProtocol]
+    enrollment_id: str = Field(..., description="The ID of the approved publisher enrollment.")
+    enrollment_key: str = Field(
+        ..., description="Private secret used to enroll a publisher signing key."
+    )
+    deployment_id: str = Field(..., description="The stable ID of the deployment.")
+    expires_at: datetime = Field(
+        ..., description="The time after which this value or permission is no longer valid."
+    )
+    max_members: Annotated[int, Field(ge=1, le=2147483647)] = Field(
+        ..., description="Maximum number of publishers that may redeem this enrollment."
+    )
+    services: dict[str, ServiceProtocol] = Field(
+        ..., description="The services included in this request or response."
+    )
 
 
 class DeploymentPublisher(BaseModel):
-    """One publisher in the selected deployment (deployment_id), including its retained last observation after revocation. No enrollment secret, signing key, access token, or target is returned. Healthy reports configuration acknowledgement and a current lease, not database login or SQL readiness."""
+    """Deployment Publisher
+
+    A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
+
+    Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    team_id: str
-    project_key: str
-    deployment_id: str
-    deployment_name: str
-    publisher_identity_id: str
-    key_id: str
-    observed_revision: Annotated[str, Field(pattern=r"^[0-9]+$")]
-    current_revision: Annotated[str, Field(pattern=r"^[0-9]+$")]
-    snapshot_at: datetime
-    acknowledged_at: datetime | None = None
-    healthy: bool
-    lease_expires_at: datetime | None = None
+    team_id: str = Field(..., description="The stable ID of the team.")
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
+    deployment_id: str = Field(..., description="The stable ID of the deployment.")
+    deployment_name: str = Field(..., description="The deployment's current configuration key.")
+    publisher_identity_id: str = Field(..., description="The enrolled publisher identity ID.")
+    key_id: str = Field(..., description="The identifier of the signing or verification key.")
+    observed_revision: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
+        ...,
+        description="The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+    )
+    current_revision: Annotated[str, Field(pattern=r"^[0-9]+$")] = Field(
+        ...,
+        description="The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.",
+    )
+    snapshot_at: datetime = Field(
+        ..., description="When this publisher configuration snapshot was recorded."
+    )
+    acknowledged_at: datetime | None = Field(
+        default=None, description="When the publisher last confirmed its installed configuration."
+    )
+    healthy: bool = Field(
+        ...,
+        description="Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.",
+    )
+    lease_expires_at: datetime | None = Field(
+        default=None, description="When the current lease expires unless it is renewed."
+    )
     runtime: PublisherRuntimeStatus | None = None
     services: dict[str, ServiceProtocol] = Field(
         ...,
         description="Captured service/protocol approval, not a claim of current reachability. Services added later are not approved.",
     )
-    revoked_at: datetime | None = None
+    revoked_at: datetime | None = Field(
+        default=None,
+        description="When this credential or grant was revoked. Omitted if it has not been revoked.",
+    )
 
 
 class DeploymentPublisherPage(BaseModel):
+    """Deployment Publisher Page
+
+    A page of publishers belonging to a deployment.
+    """
+
     model_config = ConfigDict(extra="forbid")
-    publishers: Annotated[list[DeploymentPublisher], Field(max_length=100)]
-    next_cursor: str | None = None
+    publishers: Annotated[list[DeploymentPublisher], Field(max_length=100)] = Field(
+        ..., description="Publishers included in this page."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass this value as the cursor for the next page. Omitted when there are no more results.",
+    )
 
 
 class ServiceEndpoint(BaseModel):
-    """Control-owned service TLS identity. HTTP uses shared port 443 without an exclusive ingress reservation, including when public access is disabled. Other protocols use zero when no public ingress port is reserved; an allocated port remains reserved during temporary disablement. Only public enables ingress access. This port is never a machine-local connector port. Target trust is a separate publisher-side boundary."""
+    """Service Endpoint
+
+    The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
+
+    Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
+    """
 
     model_config = ConfigDict(extra="forbid")
-    hostname: Annotated[str, Field(min_length=1, max_length=253)]
-    port: Annotated[int, Field(ge=0, le=65535)]
-    public: bool
+    hostname: Annotated[str, Field(min_length=1, max_length=253)] = Field(
+        ..., description="The service hostname visitors connect to."
+    )
+    port: Annotated[int, Field(ge=0, le=65535)] = Field(
+        ..., description="The port number used by this public service endpoint."
+    )
+    public: bool = Field(
+        ...,
+        description="Whether visitors can reach the service through ingress. Visitor access rules still apply.",
+    )
 
 
 class ResourceId(RootModel[str]):
-    root: Annotated[str, Field(min_length=1, max_length=256, pattern=r"^\S(?:.*\S)?$")]
+    """Resource ID
+
+    An opaque resource identifier. Pass it unchanged between requests.
+    """
+
+    root: Annotated[str, Field(min_length=1, max_length=256, pattern=r"^\S(?:.*\S)?$")] = Field(
+        ..., description="An opaque resource identifier. Pass it unchanged between requests."
+    )
 
 
 class DeploymentService(BaseModel):
+    """Deployment Service
+
+    The saved service, protocol, trust revision, and endpoint for a deployment binding.
+    """
+
     model_config = ConfigDict(extra="forbid")
     id: ResourceId = Field(..., description="The bound service ID.")
     protocol: ServiceProtocol
-    trust_revision: Annotated[int, Field(ge=1)]
+    trust_revision: Annotated[int, Field(ge=1)] = Field(
+        ..., description="The version of the service's approved protocol and target TLS trust."
+    )
     endpoint: ServiceEndpoint | None = None
 
 
 class Deployment(BaseModel):
+    """Deployment
+
+    A saved deployment with its target settings and service bindings.
+    """
+
     model_config = ConfigDict(extra="forbid")
-    id: str
+    id: str = Field(..., description="The stable identifier of this record. Treat it as opaque.")
     team_id: ResourceId
-    project_key: str
-    name: str
-    revision: Annotated[int, Field(ge=1)]
-    targets: dict[str, DeploymentTargetStatus]
-    services: dict[str, DeploymentService]
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
+    name: str = Field(..., description="The deployment's configuration key.")
+    revision: Annotated[int, Field(ge=1)] = Field(
+        ...,
+        description="The version of this saved record. Send the observed value when making a conditional change.",
+    )
+    targets: dict[str, DeploymentTargetStatus] = Field(
+        ..., description="Target settings keyed by project service name."
+    )
+    services: dict[str, DeploymentService] = Field(
+        ..., description="The services included in this request or response."
+    )
 
 
 class DeploymentPage(BaseModel):
+    """Deployment Page
+
+    A page of deployments visible to the caller.
+    """
+
     model_config = ConfigDict(extra="forbid")
-    deployments: Annotated[list[Deployment], Field(max_length=100)]
-    next_cursor: str | None = None
+    deployments: Annotated[list[Deployment], Field(max_length=100)] = Field(
+        ..., description="The deployments included in this response."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass this value as the cursor for the next page. Omitted when there are no more results.",
+    )
 
 
 class ProblemCode(StrEnum):
+    """Problem Code
+
+    A stable error code for programmatic handling.
+    """
+
     INVALID_REQUEST = "invalid_request"
     TRAFFIC_SELECTION_INVALID = "traffic_selection_invalid"
     UNAUTHENTICATED = "unauthenticated"
@@ -281,32 +501,59 @@ class ProblemCode(StrEnum):
 
 
 class Problem(BaseModel):
+    """Problem
+
+    An error response with a stable code and a human-readable explanation.
+    """
+
     model_config = ConfigDict(extra="forbid")
-    type: AnyUrl
-    title: Annotated[str, Field(min_length=1)]
-    status: Annotated[int, Field(ge=400, le=599)]
-    code: ProblemCode
-    request_id: Annotated[str, Field(min_length=1)]
-    detail: Annotated[str, Field(min_length=1)]
-    retry_at: datetime | None = None
+    type: AnyUrl = Field(..., description="A URI identifying this kind of problem.")
+    title: Annotated[str, Field(min_length=1)] = Field(
+        ..., description="A short human-readable name for this error."
+    )
+    status: Annotated[int, Field(ge=400, le=599)] = Field(
+        ..., description="The HTTP status code for this error."
+    )
+    code: ProblemCode = Field(..., description="Stable error code for programmatic handling.")
+    request_id: Annotated[str, Field(min_length=1)] = Field(
+        ..., description="The ID used to identify this request."
+    )
+    detail: Annotated[str, Field(min_length=1)] = Field(
+        ..., description="A human-readable explanation of this failure."
+    )
+    retry_at: datetime | None = Field(
+        default=None, description="The earliest time to retry the failed operation, when supplied."
+    )
     details: dict[str, Any] | None = Field(
         default=None,
-        description="Optional code-specific diagnostic fields. A not_found problem with HTTP status 404 may include allowed_namespace, a canonical ASCII hostname of at most 253 bytes from the current actor's authorized namespace. It is omitted after membership loss and when the namespace denial includes an independent fault. It never identifies the rejected hostname's owner or whether a foreign service exists. Clients must validate this field before displaying it and ignore unknown detail keys.",
+        description="""Optional fields specific to the error code. Ignore unknown keys.
+
+A `404 not_found` may include `allowed_namespace`: an authorized ASCII hostname of at most 253 bytes. Validate it before displaying it. It is omitted after membership loss or when an independent fault also caused denial. It does not reveal a rejected hostname's owner or whether another team's service exists.""",
     )
 
 
 class TeamIdQuery(RootModel[ResourceId]):
+    """The stable ID of the team."""
+
     root: ResourceId
 
 
 class ListDeploymentsPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
 
 
 class ListDeploymentsQuery(BaseModel):
-    team_id: ResourceId
-    after: str | None = None
-    limit: Annotated[int, Field(ge=1, le=100)] | None = 50
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+    after: str | None = Field(
+        default=None,
+        description="Return entries after this cursor. Use the value from the previous page.",
+    )
+    limit: Annotated[int, Field(ge=1, le=100)] | None = Field(
+        default=50, description="Maximum number of entries to return in this page."
+    )
 
 
 class ListDeploymentsResponse(RootModel[DeploymentPage]):
@@ -321,16 +568,21 @@ class CreateDeploymentBody(RootModel[CreateDeploymentRequest]):
 
 class CreateDeploymentHeaders(BaseModel):
     idempotency_key: Annotated[str, Field(min_length=1, max_length=128)] = Field(
-        ..., alias="Idempotency-Key"
+        ...,
+        alias="Idempotency-Key",
+        description="A caller-chosen key for retrying the same operation. Keep the key and request unchanged.",
     )
 
 
 class CreateDeploymentPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
 
 
 class CreateDeploymentQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class CreateDeploymentResponse(RootModel[Deployment]):
@@ -348,12 +600,15 @@ class DeleteDeploymentHeaders(BaseModel):
 
 
 class DeleteDeploymentPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
     deployment: str = Field(..., description="Deployment name or ID within the selected project.")
 
 
 class DeleteDeploymentQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class DeleteDeploymentResponse(RootModel[None]):
@@ -363,12 +618,15 @@ class DeleteDeploymentResponse(RootModel[None]):
 
 
 class GetDeploymentPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
     deployment: str = Field(..., description="Deployment name or ID within the selected project.")
 
 
 class GetDeploymentQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class GetDeploymentResponse(RootModel[Deployment]):
@@ -390,12 +648,15 @@ class UpdateDeploymentHeaders(BaseModel):
 
 
 class UpdateDeploymentPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
     deployment: str = Field(..., description="Deployment name or ID within the selected project.")
 
 
 class UpdateDeploymentQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class UpdateDeploymentResponse(RootModel[Deployment]):
@@ -412,17 +673,22 @@ class CreateDeploymentPublisherEnrollmentBody(
 
 class CreateDeploymentPublisherEnrollmentHeaders(BaseModel):
     idempotency_key: Annotated[str, Field(min_length=1, max_length=128)] = Field(
-        ..., alias="Idempotency-Key"
+        ...,
+        alias="Idempotency-Key",
+        description="A caller-chosen key for retrying the same operation. Keep the key and request unchanged.",
     )
 
 
 class CreateDeploymentPublisherEnrollmentPath(BaseModel):
-    project_key: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
     deployment: str = Field(..., description="Deployment name or ID within the selected project.")
 
 
 class CreateDeploymentPublisherEnrollmentQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class CreateDeploymentPublisherEnrollmentResponse(RootModel[DeploymentPublisherEnrollment]):
@@ -432,14 +698,24 @@ class CreateDeploymentPublisherEnrollmentResponse(RootModel[DeploymentPublisherE
 
 
 class ListDeploymentPublishersPath(BaseModel):
-    project_key: str
-    deployment: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
+    deployment: str = Field(
+        ..., description="The deployment key selected in project configuration."
+    )
 
 
 class ListDeploymentPublishersQuery(BaseModel):
-    team_id: ResourceId
-    after: str | None = None
-    limit: Annotated[int, Field(ge=1, le=100)] | None = 50
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+    after: str | None = Field(
+        default=None,
+        description="Return entries after this cursor. Use the value from the previous page.",
+    )
+    limit: Annotated[int, Field(ge=1, le=100)] | None = Field(
+        default=50, description="Maximum number of entries to return in this page."
+    )
 
 
 class ListDeploymentPublishersResponse(RootModel[DeploymentPublisherPage]):
@@ -449,13 +725,20 @@ class ListDeploymentPublishersResponse(RootModel[DeploymentPublisherPage]):
 
 
 class RevokeDeploymentPublisherPath(BaseModel):
-    project_key: str
-    deployment: str
-    publisher: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
+    deployment: str = Field(
+        ..., description="The deployment key selected in project configuration."
+    )
+    publisher: str = Field(
+        ..., description="The publisher identity ID within the selected deployment."
+    )
 
 
 class RevokeDeploymentPublisherQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class RevokeDeploymentPublisherResponse(RootModel[None]):
@@ -465,13 +748,20 @@ class RevokeDeploymentPublisherResponse(RootModel[None]):
 
 
 class GetDeploymentPublisherPath(BaseModel):
-    project_key: str
-    deployment: str
-    publisher: str
+    project_key: str = Field(
+        ...,
+        description="The portable project key derived from its Git origin and configuration path.",
+    )
+    deployment: str = Field(
+        ..., description="The deployment key selected in project configuration."
+    )
+    publisher: str = Field(
+        ..., description="The publisher identity ID within the selected deployment."
+    )
 
 
 class GetDeploymentPublisherQuery(BaseModel):
-    team_id: ResourceId
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
 
 
 class GetDeploymentPublisherResponse(RootModel[DeploymentPublisher]):

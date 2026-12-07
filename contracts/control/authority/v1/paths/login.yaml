@@ -19,7 +19,10 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/DeviceLoginChallenge"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
-      description: Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+      description: |-
+        Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+
+        Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
       tags:
         - sign-in
   /v1/auth/device/poll:
@@ -42,7 +45,10 @@ paths:
                 $ref: "../openapi.yaml#/components/schemas/DeviceLoginResult"
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
-      description: Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+      description: |-
+        Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+
+        While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
       tags:
         - sign-in
   /v1/auth/device/approve:
@@ -172,7 +178,17 @@ paths:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/IdentityContext"
         default:
-          $ref: "../openapi.yaml#/components/responses/BearerProblem"
+          description: Request failed. A `401` response includes a bearer challenge; authorization and server failures use their own status and code.
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+                x-go-type-skip-optional-pointer: true
+              description: Bearer challenge returned for `401` authentication failures. Other errors omit it.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Problem"
       description: Return the signed-in identity and its current team memberships.
       tags:
         - sign-in

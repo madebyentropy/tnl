@@ -222,7 +222,7 @@ paths:
       description: |-
         Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 
-        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 
         Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
       security:
@@ -251,6 +251,18 @@ paths:
             application/problem+json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/Problem"
+              examples:
+                credential-not-redelivered:
+                  summary: Revoke this share and create a replacement with a new idempotency key
+                  value:
+                    type: https://tnl.dev/p/credential-delivery-unavailable
+                    title: Conflict
+                    status: 409
+                    code: credential_delivery_unavailable
+                    detail: the original share credential cannot be delivered again
+                    request_id: request-example
+                    details:
+                      resource_id: shr_0123456789ABCDEFGHIJKL
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
     get:
@@ -260,7 +272,7 @@ paths:
       description: |-
         List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
 
-        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
       summary: List your team's shares
       security:
         - bearerAuth: []
@@ -287,7 +299,7 @@ paths:
       description: |-
         Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
 
-        Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+        Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
 
         Reading a share does not redeem it or create a visitor or control session.
       summary: Get a share
@@ -315,7 +327,7 @@ paths:
       description: |-
         Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
 
-        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+        Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
       summary: Revoke a share
       security:
         - bearerAuth: []

@@ -18,6 +18,9 @@ schemas:
         description: Base64url unpadded Ed25519 public key
     description: A one-use enrollment key and the publisher's public signing key.
     title: Redeem Publisher Enrollment Request
+    examples:
+      - enrollment_key: example-one-use-enrollment-key
+        public_key: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
   PublisherTokenRequest:
     type: object
     additionalProperties: false
@@ -47,7 +50,32 @@ schemas:
       client_assertion:
         type: string
         maxLength: 8192
-        description: The publisher's signed JWT assertion.
+        description: |-
+          An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+
+          ```json
+          {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+          ```
+
+          Decoded payload:
+
+          ```json
+          {
+            "iss": "publisher-web",
+            "sub": "publisher-web",
+            "aud": "https://control.tnl.dev/v1/publisher-token",
+            "grant_id": "grant-web",
+            "jti": "7yQm2Rk9vT4pLs8nB6wD3hXa5cF1uZ0e",
+            "iat": 1796601600,
+            "exp": 1796601660
+          }
+          ```
+
+          Replace the example IDs and times. `iss` and `sub` must equal the request's `client_id`; `grant_id` must match too. Use the exact token endpoint URL as `aud`. `iat` and `exp` are Unix seconds: `iat` may be at most 60 seconds old or 5 seconds ahead, and `exp` must be in the future and at most 60 seconds after `iat`.
+
+          Generate a fresh random `jti` of 24–128 characters without spaces or control characters. An accepted assertion cannot be replayed.
+
+          Encode the header and payload as unpadded base64url. Sign `encoded_header + "." + encoded_payload` with the enrolled private key, then append `"." + base64url(signature)`.
     description: A signed publisher assertion exchanged for a short-lived access token.
     title: Publisher Token Request
   PublisherTokenResponse:
@@ -77,6 +105,11 @@ schemas:
         description: The ID of the permission grant used by this credential.
     description: A publisher access token for the selected grant.
     title: Publisher Token Response
+    examples:
+      - access_token: example-publisher-access-token
+        token_type: Bearer
+        expires_in: 300
+        grant_id: grant-web
   RotatePublisherKeyRequest:
     type: object
     additionalProperties: false

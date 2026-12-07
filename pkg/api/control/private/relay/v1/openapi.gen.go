@@ -184,16 +184,16 @@ type RelayDrainRequest struct {
 	// Deadline When draining must finish and remaining connections must stop.
 	Deadline time.Time `json:"deadline"`
 
-	// RelayId An opaque identifier or address in the format required by the field.
+	// RelayId Configured relay process ID from registration.
 	RelayId Identifier `json:"relay_id"`
 
 	// RelayLeaseRevision The revision identifying the relay process's current lease.
 	RelayLeaseRevision int64 `json:"relay_lease_revision"`
 
-	// RelayRunId An opaque identifier or address in the format required by the field.
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
 	RelayRunId Identifier `json:"relay_run_id"`
 
-	// RelayServiceId An opaque identifier or address in the format required by the field.
+	// RelayServiceId Relay service ID from registration.
 	RelayServiceId Identifier `json:"relay_service_id"`
 }
 
@@ -217,7 +217,7 @@ type RelayLease struct {
 	// InternalNetworks Network ranges allowed for internal relay connections.
 	InternalNetworks []string `json:"internal_networks"`
 
-	// InternalRelayAddress An opaque identifier or address in the format required by the field.
+	// InternalRelayAddress Internal host:port that ingress dials to reach this relay process.
 	InternalRelayAddress Identifier `json:"internal_relay_address"`
 
 	// LeaseExpiresAt Control's deadline for process availability and replacement.
@@ -240,19 +240,19 @@ type RelayLease struct {
 	// RegisteredAt When the process registered its serving lease.
 	RegisteredAt time.Time `json:"registered_at"`
 
-	// RelayAddress An opaque identifier or address in the format required by the field.
+	// RelayAddress Stable public host:port that publishers dial for this relay service.
 	RelayAddress Identifier `json:"relay_address"`
 
-	// RelayId An opaque identifier or address in the format required by the field.
+	// RelayId Configured relay process ID from registration.
 	RelayId Identifier `json:"relay_id"`
 
 	// RelayLeaseRevision The revision identifying the relay process's current lease.
 	RelayLeaseRevision int64 `json:"relay_lease_revision"`
 
-	// RelayRunId An opaque identifier or address in the format required by the field.
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
 	RelayRunId Identifier `json:"relay_run_id"`
 
-	// RelayServiceId An opaque identifier or address in the format required by the field.
+	// RelayServiceId Relay service ID from registration.
 	RelayServiceId Identifier `json:"relay_service_id"`
 
 	// RenewedAt When control last renewed this process lease.
@@ -270,31 +270,33 @@ type RelayLease struct {
 	// StreamCapacity Maximum number of simultaneous visitor streams supported.
 	StreamCapacity int64 `json:"stream_capacity"`
 
-	// TlsServerName An opaque identifier or address in the format required by the field.
+	// TlsServerName Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
 	TlsServerName Identifier `json:"tls_server_name"`
 }
 
 // RelayLeaseIdentity The process run and revision identifying the current relay lease.
 type RelayLeaseIdentity struct {
-	// RelayId An opaque identifier or address in the format required by the field.
+	// RelayId Configured relay process ID from registration.
 	RelayId Identifier `json:"relay_id"`
 
 	// RelayLeaseRevision The revision identifying the relay process's current lease.
 	RelayLeaseRevision int64 `json:"relay_lease_revision"`
 
-	// RelayRunId An opaque identifier or address in the format required by the field.
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
 	RelayRunId Identifier `json:"relay_run_id"`
 
-	// RelayServiceId An opaque identifier or address in the format required by the field.
+	// RelayServiceId Relay service ID from registration.
 	RelayServiceId Identifier `json:"relay_service_id"`
 }
 
 // RelayRegistration An enrolled relay process's addresses, signing key, and capacity.
+//
+// Examples: {"connection_capacity":10000,"connector_address":"relay-1.relay-west.example.com:443","connector_tls_server_name":"relay-1.relay-west.example.com","internal_networks":["10.0.0.0/16"],"internal_relay_address":"10.0.1.10:8443","peer_signing_public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo","protocol_version":1,"region":"aws:us-west-2","relay_address":"relay-west.example.com:443","relay_id":"relay-1","relay_run_id":"relay-1-start-3","relay_service_id":"relay-west","stream_capacity":50000,"tls_server_name":"relay-west.example.com"}
 type RelayRegistration struct {
 	// ConnectionCapacity Maximum number of publisher or visitor connections supported by this process.
 	ConnectionCapacity int64 `json:"connection_capacity"`
 
-	// ConnectorAddress Exact process hostname and port for connector access.
+	// ConnectorAddress Exact process host:port for connector access. The hostname must equal `tls_server_name` or be one label beneath it, such as `relay-1.relay-west.example.com`.
 	ConnectorAddress string `json:"connector_address"`
 
 	// ConnectorTlsServerName TLS hostname of connector_address, covered by this relay service's transport certificate.
@@ -303,10 +305,10 @@ type RelayRegistration struct {
 	// InternalNetworks Network ranges allowed for internal relay connections.
 	InternalNetworks []string `json:"internal_networks"`
 
-	// InternalRelayAddress An opaque identifier or address in the format required by the field.
+	// InternalRelayAddress Internal host:port that ingress dials to forward visitor connections to this process, such as `10.0.1.10:8443`.
 	InternalRelayAddress Identifier `json:"internal_relay_address"`
 
-	// PeerSigningPublicKey Optional process-run Ed25519 public key. A missing key cannot authorize connector pair claims; retries must retain the exact key.
+	// PeerSigningPublicKey Process-run Ed25519 public key, encoded as unpadded base64url. Required for process enrollment and connector pair claims; retain the exact key on retries.
 	PeerSigningPublicKey *string `json:"peer_signing_public_key,omitempty"`
 
 	// ProtocolVersion The process coordination protocol version supported by this process.
@@ -317,37 +319,37 @@ type RelayRegistration struct {
 	// Examples: aws:us-west-2
 	Region string `json:"region"`
 
-	// RelayAddress An opaque identifier or address in the format required by the field.
+	// RelayAddress Stable public host:port that publishers dial for this relay service, such as `relay-west.example.com:443`.
 	RelayAddress Identifier `json:"relay_address"`
 
-	// RelayId An opaque identifier or address in the format required by the field.
+	// RelayId Configured identity of this process within the relay service, such as `relay-1`.
 	RelayId Identifier `json:"relay_id"`
 
-	// RelayRunId An opaque identifier or address in the format required by the field.
+	// RelayRunId New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
 	RelayRunId Identifier `json:"relay_run_id"`
 
-	// RelayServiceId An opaque identifier or address in the format required by the field.
+	// RelayServiceId Configured relay service shared by interchangeable relay processes, such as `relay-west`.
 	RelayServiceId Identifier `json:"relay_service_id"`
 
 	// StreamCapacity Maximum number of simultaneous visitor streams supported.
 	StreamCapacity int64 `json:"stream_capacity"`
 
-	// TlsServerName An opaque identifier or address in the format required by the field.
+	// TlsServerName Hostname publishers verify in the relay's TLS certificate, without a scheme or port.
 	TlsServerName Identifier `json:"tls_server_name"`
 }
 
 // RelayRenewal The current relay lease and reported connection and stream counts.
 type RelayRenewal struct {
-	// RelayId An opaque identifier or address in the format required by the field.
+	// RelayId Configured relay process ID from registration.
 	RelayId Identifier `json:"relay_id"`
 
 	// RelayLeaseRevision The revision identifying the relay process's current lease.
 	RelayLeaseRevision int64 `json:"relay_lease_revision"`
 
-	// RelayRunId An opaque identifier or address in the format required by the field.
+	// RelayRunId Process-start ID from registration. A restarted process has a different ID.
 	RelayRunId Identifier `json:"relay_run_id"`
 
-	// RelayServiceId An opaque identifier or address in the format required by the field.
+	// RelayServiceId Relay service ID from registration.
 	RelayServiceId Identifier `json:"relay_service_id"`
 
 	// ReportedConnections Number of connections reported by the process.
@@ -663,6 +665,8 @@ type ClientInterface interface {
 	//
 	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
 	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
@@ -671,6 +675,8 @@ type ClientInterface interface {
 	// RegisterRelay Register a relay process
 	//
 	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -895,6 +901,8 @@ func (c *Client) GetRelayTransportCertificate(ctx context.Context, relayServiceI
 //
 // Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
 //
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
@@ -913,6 +921,8 @@ func (c *Client) RegisterRelayWithBody(ctx context.Context, contentType string, 
 // RegisterRelay Register a relay process
 //
 // Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1544,6 +1554,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
 	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
@@ -1552,6 +1564,8 @@ type ClientWithResponsesInterface interface {
 	// RegisterRelayWithResponse Register a relay process
 	//
 	// Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+	//
+	// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2133,6 +2147,8 @@ func (c *ClientWithResponses) GetRelayTransportCertificateWithResponse(ctx conte
 //
 // Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
 //
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /internal/v1/relays/register (the `RegisterRelay` operationId).
@@ -2147,6 +2163,8 @@ func (c *ClientWithResponses) RegisterRelayWithBodyWithResponse(ctx context.Cont
 // RegisterRelayWithResponse Register a relay process
 //
 // Register an enrolled relay process and obtain its serving lease. Supply the process's addresses and connection capacity.
+//
+// Keep the returned `relay_run_id` and `relay_lease_revision` for [renewal](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). Use the returned deadlines, not the sample timestamps.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

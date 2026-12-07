@@ -814,6 +814,8 @@ type DNSRecord struct {
 type DNSRecordType string
 
 // DeviceLoginChallenge The browser URL, user code, and polling details for device sign-in.
+//
+// Examples: {"approval_url":"https://control.tnl.dev/v1/auth/device/approve?code=ABCDEFGHJKLM2","expires_at":"2026-12-07T12:10:00Z","interval_seconds":2,"polling_credential":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","user_code":"ABCDEFGHJKLM2"}
 type DeviceLoginChallenge struct {
 	// ApprovalUrl Open this URL in a browser to approve device sign-in.
 	ApprovalUrl string `json:"approval_url"`
@@ -832,12 +834,16 @@ type DeviceLoginChallenge struct {
 }
 
 // DeviceLoginCredential The private polling credential returned when device sign-in starts.
+//
+// Examples: {"polling_credential":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
 type DeviceLoginCredential struct {
 	// PollingCredential Private credential used to poll or cancel this device sign-in attempt.
 	PollingCredential string `json:"polling_credential"`
 }
 
 // DeviceLoginResult The sign-in attempt's current state and session when approved.
+//
+// Examples: {"status":"pending"}, {"session":{"access_expires_at":"2026-12-07T12:15:00Z","access_token":"example-access-token","identity":{"identity":{"administrator":false,"created_at":"2026-12-01T12:00:00Z","display_name":"Alex","id":"identity-alex"},"memberships":[],"personal_team_id":"team-alex"},"refresh_expires_at":"2026-12-14T12:00:00Z","refresh_token":"example-refresh-token","session_id":"session-example"},"status":"approved"}
 type DeviceLoginResult struct {
 	// Session Access and refresh tokens for a signed-in identity. Save the returned replacement tokens after each refresh.
 	Session *ControlSessionResponse `json:"session,omitempty"`
@@ -968,7 +974,7 @@ type DomainTransferState string
 
 // DomainTransferRequest The domain, destination team, and transfer acceptance decision.
 type DomainTransferRequest struct {
-	// Accept Set to true to accept the offered domain transfer.
+	// Accept Omit or use false as the source-team owner to initiate a transfer. Use true as the destination-team owner to accept an unexpired offer. An initiating owner of both teams can complete the transfer immediately.
 	Accept *bool `json:"accept,omitempty"`
 
 	// DestinationTeamId An opaque resource identifier. Pass it unchanged between requests.
@@ -1310,6 +1316,8 @@ type ProblemCode string
 // PublisherEnrollmentResult The enrolled publisher key and its grant. Exactly one of `team_id` or `guest_id` identifies the owner.
 //
 // Guest grants cover only the trial's service and fixed expiry. They do not allow service management or connector access.
+//
+// Examples: {"client_id":"publisher-web","grant_id":"grant-web","key_id":"key-1","kind":"namespace","namespace":"alex.example.com","team_id":"team-acme"}
 type PublisherEnrollmentResult struct {
 	// ClientId The client identifier used in the corresponding token exchange.
 	ClientId string `json:"client_id"`
@@ -1347,7 +1355,31 @@ type PublisherEnrollmentResultKind string
 
 // PublisherTokenRequest A signed publisher assertion exchanged for a short-lived access token.
 type PublisherTokenRequest struct {
-	// ClientAssertion The publisher's signed JWT assertion.
+	// ClientAssertion An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+	//
+	// ```json
+	// {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+	// ```
+	//
+	// Decoded payload:
+	//
+	// ```json
+	// {
+	//   "iss": "publisher-web",
+	//   "sub": "publisher-web",
+	//   "aud": "https://control.tnl.dev/v1/publisher-token",
+	//   "grant_id": "grant-web",
+	//   "jti": "7yQm2Rk9vT4pLs8nB6wD3hXa5cF1uZ0e",
+	//   "iat": 1796601600,
+	//   "exp": 1796601660
+	// }
+	// ```
+	//
+	// Replace the example IDs and times. `iss` and `sub` must equal the request's `client_id`; `grant_id` must match too. Use the exact token endpoint URL as `aud`. `iat` and `exp` are Unix seconds: `iat` may be at most 60 seconds old or 5 seconds ahead, and `exp` must be in the future and at most 60 seconds after `iat`.
+	//
+	// Generate a fresh random `jti` of 24–128 characters without spaces or control characters. An accepted assertion cannot be replayed.
+	//
+	// Encode the header and payload as unpadded base64url. Sign `encoded_header + "." + encoded_payload` with the enrolled private key, then append `"." + base64url(signature)`.
 	ClientAssertion string `json:"client_assertion"`
 
 	// ClientAssertionType The JWT bearer assertion type required by this exchange.
@@ -1370,6 +1402,8 @@ type PublisherTokenRequestClientAssertionType string
 type PublisherTokenRequestGrantType string
 
 // PublisherTokenResponse A publisher access token for the selected grant.
+//
+// Examples: {"access_token":"example-publisher-access-token","expires_in":300,"grant_id":"grant-web","token_type":"Bearer"}
 type PublisherTokenResponse struct {
 	// AccessToken Bearer credential for the returned session or lease. Keep it private.
 	AccessToken string `json:"access_token"`
@@ -1388,6 +1422,8 @@ type PublisherTokenResponse struct {
 type PublisherTokenResponseTokenType string
 
 // RedeemPublisherEnrollmentRequest A one-use enrollment key and the publisher's public signing key.
+//
+// Examples: {"enrollment_key":"example-one-use-enrollment-key","public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}
 type RedeemPublisherEnrollmentRequest struct {
 	// EnrollmentKey Private secret used to enroll a publisher signing key.
 	EnrollmentKey string `json:"enrollment_key"`
@@ -1472,6 +1508,8 @@ type SetMembershipRoleRequest struct {
 }
 
 // StartDeviceLoginRequest Optional team selection and an existing refresh token for device sign-in.
+//
+// Examples: {"team":"acme"}
 type StartDeviceLoginRequest struct {
 	// RefreshToken Private token used to renew the control session.
 	RefreshToken *string `json:"refresh_token,omitempty"`
@@ -2434,7 +2472,9 @@ type ClientInterface interface {
 
 	// StartDeviceLoginWithBody Start device sign-in
 	//
-	// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2443,7 +2483,9 @@ type ClientInterface interface {
 
 	// StartDeviceLogin Start device sign-in
 	//
-	// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2502,7 +2544,9 @@ type ClientInterface interface {
 
 	// PollDeviceLoginWithBody Check device sign-in
 	//
-	// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2511,7 +2555,9 @@ type ClientInterface interface {
 
 	// PollDeviceLogin Check device sign-in
 	//
-	// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2563,7 +2609,15 @@ type ClientInterface interface {
 
 	// TransferDomainWithBody Transfer a custom domain
 	//
-	// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2572,7 +2626,15 @@ type ClientInterface interface {
 
 	// TransferDomain Transfer a custom domain
 	//
-	// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2606,7 +2668,9 @@ type ClientInterface interface {
 
 	// RedeemPublisherEnrollmentWithBody Enroll a publisher
 	//
-	// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2615,7 +2679,9 @@ type ClientInterface interface {
 
 	// RedeemPublisherEnrollment Enroll a publisher
 	//
-	// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2642,7 +2708,22 @@ type ClientInterface interface {
 
 	// ExchangePublisherAssertionWithBody Get a publisher token
 	//
-	// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2651,7 +2732,22 @@ type ClientInterface interface {
 
 	// ExchangePublisherAssertion Get a publisher token
 	//
-	// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3423,7 +3519,9 @@ func (c *Client) ResolveCompanyLoginIntent(ctx context.Context, intentId string,
 
 // StartDeviceLoginWithBody Start device sign-in
 //
-// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes any type of body and a specified content type.
 //
@@ -3442,7 +3540,9 @@ func (c *Client) StartDeviceLoginWithBody(ctx context.Context, contentType strin
 
 // StartDeviceLogin Start device sign-in
 //
-// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3571,7 +3671,9 @@ func (c *Client) CancelDeviceLogin(ctx context.Context, body CancelDeviceLoginJS
 
 // PollDeviceLoginWithBody Check device sign-in
 //
-// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3590,7 +3692,9 @@ func (c *Client) PollDeviceLoginWithBody(ctx context.Context, contentType string
 
 // PollDeviceLogin Check device sign-in
 //
-// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3702,7 +3806,15 @@ func (c *Client) RecoverCompanyOwner(ctx context.Context, body RecoverCompanyOwn
 
 // TransferDomainWithBody Transfer a custom domain
 //
-// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3721,7 +3833,15 @@ func (c *Client) TransferDomainWithBody(ctx context.Context, contentType string,
 
 // TransferDomain Transfer a custom domain
 //
-// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3795,7 +3915,9 @@ func (c *Client) AcceptInvitation(ctx context.Context, body AcceptInvitationJSON
 
 // RedeemPublisherEnrollmentWithBody Enroll a publisher
 //
-// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3814,7 +3936,9 @@ func (c *Client) RedeemPublisherEnrollmentWithBody(ctx context.Context, contentT
 
 // RedeemPublisherEnrollment Enroll a publisher
 //
-// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3871,7 +3995,24 @@ func (c *Client) RotatePublisherKey(ctx context.Context, body RotatePublisherKey
 
 // ExchangePublisherAssertionWithBody Get a publisher token
 //
-// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3890,7 +4031,24 @@ func (c *Client) ExchangePublisherAssertionWithBody(ctx context.Context, content
 
 // ExchangePublisherAssertion Get a publisher token
 //
-// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -8473,7 +8631,9 @@ type ClientWithResponsesInterface interface {
 
 	// StartDeviceLoginWithBodyWithResponse Start device sign-in
 	//
-	// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8482,7 +8642,9 @@ type ClientWithResponsesInterface interface {
 
 	// StartDeviceLoginWithResponse Start device sign-in
 	//
-	// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+	// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+	//
+	// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8545,7 +8707,9 @@ type ClientWithResponsesInterface interface {
 
 	// PollDeviceLoginWithBodyWithResponse Check device sign-in
 	//
-	// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8554,7 +8718,9 @@ type ClientWithResponsesInterface interface {
 
 	// PollDeviceLoginWithResponse Check device sign-in
 	//
-	// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+	// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+	//
+	// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8608,7 +8774,15 @@ type ClientWithResponsesInterface interface {
 
 	// TransferDomainWithBodyWithResponse Transfer a custom domain
 	//
-	// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8617,7 +8791,15 @@ type ClientWithResponsesInterface interface {
 
 	// TransferDomainWithResponse Transfer a custom domain
 	//
-	// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+	// Transfer a verified custom domain between teams.
+	//
+	// 1. A source-team owner sends the **offer** request.
+	// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+	// 3. The transfer is complete only when `state` is `transferred`.
+	//
+	// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+	//
+	// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8653,7 +8835,9 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 	//
-	// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8662,7 +8846,9 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemPublisherEnrollmentWithResponse Enroll a publisher
 	//
-	// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	//
+	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8689,7 +8875,22 @@ type ClientWithResponsesInterface interface {
 
 	// ExchangePublisherAssertionWithBodyWithResponse Get a publisher token
 	//
-	// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -8698,7 +8899,22 @@ type ClientWithResponsesInterface interface {
 
 	// ExchangePublisherAssertionWithResponse Get a publisher token
 	//
-	// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+	// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+	//
+	// Send JSON, not a form-encoded OAuth request:
+	//
+	// ```sh
+	// curl "$AUTHORITY_URL/v1/publisher-token" \
+	//   -H 'Content-Type: application/json' \
+	//   --data "$(jq -n \
+	//     --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+	//     --arg assertion "$CLIENT_ASSERTION" \
+	//     '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+	//       client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+	//       client_assertion: $assertion}')"
+	// ```
+	//
+	// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10014,7 +10230,7 @@ type GetIdentityContextResponse struct {
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *IdentityContext
 	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *BearerProblem
+	ApplicationproblemJSONDefault *Problem
 	// HeadersDefault the parsed response headers for an HTTP default response
 	HeadersDefault *GetIdentityContextResponseDefaultHeaders
 }
@@ -10025,7 +10241,7 @@ func (r GetIdentityContextResponse) GetJSON200() *IdentityContext {
 }
 
 // GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetIdentityContextResponse) GetApplicationproblemJSONDefault() *BearerProblem {
+func (r GetIdentityContextResponse) GetApplicationproblemJSONDefault() *Problem {
 	return r.ApplicationproblemJSONDefault
 }
 
@@ -12503,7 +12719,9 @@ func (c *ClientWithResponses) ResolveCompanyLoginIntentWithResponse(ctx context.
 
 // StartDeviceLoginWithBodyWithResponse Start device sign-in
 //
-// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12518,7 +12736,9 @@ func (c *ClientWithResponses) StartDeviceLoginWithBodyWithResponse(ctx context.C
 
 // StartDeviceLoginWithResponse Start device sign-in
 //
-// Create a sign-in attempt for a CLI or device. Open the returned verification URL in a browser, then poll for the result.
+// Create a sign-in attempt for a CLI or device. Send `{}` to use the default team, or select a team as in the example.
+//
+// Open `approval_url` in a browser and confirm `user_code`. Keep `polling_credential` private and pass it to [Check device sign-in](#tag/sign-in/POST/v1/auth/device/poll).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12623,7 +12843,9 @@ func (c *ClientWithResponses) CancelDeviceLoginWithResponse(ctx context.Context,
 
 // PollDeviceLoginWithBodyWithResponse Check device sign-in
 //
-// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12638,7 +12860,9 @@ func (c *ClientWithResponses) PollDeviceLoginWithBodyWithResponse(ctx context.Co
 
 // PollDeviceLoginWithResponse Check device sign-in
 //
-// Read the result using the device credential from the sign-in attempt. You may retry until the attempt expires.
+// Send the `polling_credential` returned by [Start device sign-in](#tag/sign-in/POST/v1/auth/device).
+//
+// While `status` is `pending`, wait at least the challenge's `interval_seconds` before polling again. Stop when the attempt expires or is denied or cancelled. Once approved, send `session.access_token` as `Authorization: Bearer <access_token>` to [list teams](#tag/teams/GET/v1/teams) or call the control API.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12728,7 +12952,15 @@ func (c *ClientWithResponses) RecoverCompanyOwnerWithResponse(ctx context.Contex
 
 // TransferDomainWithBodyWithResponse Transfer a custom domain
 //
-// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12743,7 +12975,15 @@ func (c *ClientWithResponses) TransferDomainWithBodyWithResponse(ctx context.Con
 
 // TransferDomainWithResponse Transfer a custom domain
 //
-// Offer, accept, or complete a verified transfer between teams. The request selects the transfer step.
+// Transfer a verified custom domain between teams.
+//
+// 1. A source-team owner sends the **offer** request.
+// 2. If the response is `offered`, a destination-team owner sends the **accept** request before `expires_at`.
+// 3. The transfer is complete only when `state` is `transferred`.
+//
+// If the caller owns both teams, the offer request transfers the domain immediately when no blockers remain.
+//
+// HTTP `200` can also return `state: blocked`. Clear the listed conditions on the source team, then retry the same step. The destination team's default domain is unchanged.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12803,7 +13043,9 @@ func (c *ClientWithResponses) AcceptInvitationWithResponse(ctx context.Context, 
 
 // RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 //
-// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12818,7 +13060,9 @@ func (c *ClientWithResponses) RedeemPublisherEnrollmentWithBodyWithResponse(ctx 
 
 // RedeemPublisherEnrollmentWithResponse Enroll a publisher
 //
-// Exchange the one-use enrollment key and publisher proof in the body for a publisher identity. A control session is not required for this exchange.
+// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+//
+// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12863,7 +13107,24 @@ func (c *ClientWithResponses) RotatePublisherKeyWithResponse(ctx context.Context
 
 // ExchangePublisherAssertionWithBodyWithResponse Get a publisher token
 //
-// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -12878,7 +13139,24 @@ func (c *ClientWithResponses) ExchangePublisherAssertionWithBodyWithResponse(ctx
 
 // ExchangePublisherAssertionWithResponse Get a publisher token
 //
-// Exchange the publisher's signed assertion for a publisher token and expiry. Send the assertion in the request body.
+// Sign a fresh JWT with the private key used during [enrollment](#tag/publishers/POST/v1/publisher-enrollments/redeem). The `client_assertion` field below shows the decoded header, claims, and signing rules.
+//
+// Send JSON, not a form-encoded OAuth request:
+//
+// ```sh
+//
+//	curl "$AUTHORITY_URL/v1/publisher-token" \
+//	  -H 'Content-Type: application/json' \
+//	  --data "$(jq -n \
+//	    --arg client "$CLIENT_ID" --arg grant "$GRANT_ID" \
+//	    --arg assertion "$CLIENT_ASSERTION" \
+//	    '{grant_type: "client_credentials", client_id: $client, grant_id: $grant,
+//	      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+//	      client_assertion: $assertion}')"
+//
+// ```
+//
+// Send the returned `access_token` as `Authorization: Bearer <access_token>` to control's publishing operations. Get another token before `expires_in` seconds pass. Each assertion is accepted once; sign a new one for another exchange.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -14438,7 +14716,7 @@ func ParseGetIdentityContextResponse(rsp *http.Response) (*GetIdentityContextRes
 		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest BearerProblem
+		var dest Problem
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -14451,7 +14729,7 @@ func ParseGetIdentityContextResponse(rsp *http.Response) (*GetIdentityContextRes
 		var headers GetIdentityContextResponseDefaultHeaders
 		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
 			var value string
-			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			}
 			headers.WWWAuthenticate = value
@@ -18748,6 +19026,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device", wrapper.StartDeviceLogin)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/poll", wrapper.PollDeviceLogin)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/identity", wrapper.GetIdentityContext)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.RefreshControlSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.LogoutControlSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams", wrapper.ListTeams)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/teams", wrapper.CreateTeam)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}", wrapper.GetTeam)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/teams/{team_id}/services", wrapper.ListWebsiteServices)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/services/{service_id}", wrapper.GetWebsiteService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service/services/{service_id}/grants", wrapper.ListWebsiteServiceGrants)
@@ -18788,18 +19074,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/identity-context", wrapper.ResolveServiceIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/invitations/preview", wrapper.PreviewServiceInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/service/invitations/accept", wrapper.AcceptServiceInvitation)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device", wrapper.StartDeviceLogin)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/poll", wrapper.PollDeviceLogin)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/auth/device/approve", wrapper.BeginDeviceBrowser)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/approve", wrapper.ApproveDeviceBrowser)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/auth/device/callback", wrapper.CompleteDeviceBrowser)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/refresh", wrapper.RefreshControlSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/device/cancel", wrapper.CancelDeviceLogin)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/auth/logout", wrapper.LogoutControlSession)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/identity", wrapper.GetIdentityContext)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams", wrapper.ListTeams)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/teams", wrapper.CreateTeam)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}", wrapper.GetTeam)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}/memberships", wrapper.ListTeamMemberships)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/teams/{team_id}/memberships/{membership_id}", wrapper.RemoveMembership)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/teams/{team_id}/memberships/{membership_id}", wrapper.SetMembershipRole)

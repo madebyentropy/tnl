@@ -15,6 +15,8 @@ schemas:
         description: Private token used to renew the control session.
     description: Optional team selection and an existing refresh token for device sign-in.
     title: Start Device Login Request
+    examples:
+      - team: acme
   DeviceLoginCredential:
     type: object
     additionalProperties: false
@@ -28,6 +30,8 @@ schemas:
         description: Private credential used to poll or cancel this device sign-in attempt.
     description: The private polling credential returned when device sign-in starts.
     title: Device Login Credential
+    examples:
+      - polling_credential: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
   DeviceLoginChallenge:
     type: object
     additionalProperties: false
@@ -63,6 +67,12 @@ schemas:
         description: Minimum delay in seconds between device sign-in polls.
     description: The browser URL, user code, and polling details for device sign-in.
     title: Device Login Challenge
+    examples:
+      - polling_credential: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        approval_url: https://control.tnl.dev/v1/auth/device/approve?code=ABCDEFGHJKLM2
+        user_code: ABCDEFGHJKLM2
+        expires_at: "2026-12-07T12:10:00Z"
+        interval_seconds: 2
   DeviceLoginResult:
     type: object
     additionalProperties: false
@@ -81,6 +91,23 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ControlSessionResponse"
     description: The sign-in attempt's current state and session when approved.
     title: Device Login Result
+    examples:
+      - status: pending
+      - status: approved
+        session:
+          session_id: session-example
+          access_token: example-access-token
+          access_expires_at: "2026-12-07T12:15:00Z"
+          refresh_token: example-refresh-token
+          refresh_expires_at: "2026-12-14T12:00:00Z"
+          identity:
+            identity:
+              id: identity-alex
+              display_name: Alex
+              administrator: false
+              created_at: "2026-12-01T12:00:00Z"
+            personal_team_id: team-alex
+            memberships: []
   Identity:
     type: object
     additionalProperties: false

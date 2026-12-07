@@ -19,6 +19,8 @@ paths:
         Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 
         The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+
+        First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -41,7 +43,8 @@ paths:
             ETag:
               schema:
                 type: string
-              description: The response version. Send it with a conditional request to detect changes.
+              description: Quoted deployment revision. Preserve the quotes when sending it in `If-Match`.
+              example: '"1"'
           content:
             application/json:
               schema:
@@ -104,7 +107,10 @@ paths:
       summary: Get a deployment
       security:
         - bearerAuth: []
-      description: Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+      description: |-
+        Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+
+        Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
       responses:
         "200":
           description: Saved deployment
@@ -112,11 +118,26 @@ paths:
             ETag:
               schema:
                 type: string
-              description: The response version. Send it with a conditional request to detect changes.
+              description: Quoted deployment revision. Preserve the quotes when sending it in `If-Match`.
+              example: '"7"'
           content:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/Deployment"
+              example:
+                id: deployment-staging
+                team_id: team-acme
+                project_key: example-app
+                name: staging
+                revision: 7
+                targets:
+                  web:
+                    address: http://web.internal:3000
+                services:
+                  web:
+                    id: svc_0123456789ABCDEFGHIJKL
+                    protocol: http
+                    trust_revision: 1
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
     patch:
@@ -130,12 +151,26 @@ paths:
         Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 
         Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+
+        If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+
+        ```http
+        If-Match: "7"
+        Content-Type: application/json
+        ```
+
+        ```json
+        {"targets":{"web":{"address":"http://web.internal:3001"}}}
+        ```
+
+        Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
       parameters:
         - name: If-Match
           in: header
           schema:
             type: string
-          description: Required by the operation; omission returns 428.
+          description: 'Required to update. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.'
+          example: '"7"'
       requestBody:
         required: true
         content:
@@ -149,13 +184,52 @@ paths:
             ETag:
               schema:
                 type: string
-              description: The response version. Send it with a conditional request to detect changes.
+              description: Quoted deployment revision after this update. Use it for the next conditional change.
+              example: '"8"'
           content:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/Deployment"
+              example:
+                id: deployment-staging
+                team_id: team-acme
+                project_key: example-app
+                name: staging
+                revision: 8
+                targets:
+                  web:
+                    address: http://web.internal:3001
+                services:
+                  web:
+                    id: svc_0123456789ABCDEFGHIJKL
+                    protocol: http
+                    trust_revision: 1
         default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
+          description: |-
+            Request failed. For `412`, read the deployment again and review its current targets before retrying with its new ETag. For `428`, send the current deployment ETag in `If-Match`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Problem"
+              examples:
+                changed:
+                  summary: "412: read the current deployment before retrying"
+                  value:
+                    type: https://tnl.dev/p/conflict
+                    title: Precondition Failed
+                    status: 412
+                    code: conflict
+                    detail: deployment changed; read it again and use its current ETag
+                    request_id: request-example
+                missing:
+                  summary: "428: send the If-Match header"
+                  value:
+                    type: https://tnl.dev/p/invalid-request
+                    title: Precondition Required
+                    status: 428
+                    code: invalid_request
+                    detail: send the deployment's current ETag in If-Match
+                    request_id: request-example
     delete:
       operationId: deleteDeployment
       tags:
@@ -172,9 +246,11 @@ paths:
           in: header
           schema:
             type: string
-          description: Required by the operation; omission returns 428.
+          description: 'Required to retire. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.'
+          example: '"7"'
       responses:
         "204":
           description: Deployment retired
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+          description: Request failed. For `412`, read the deployment again and review its services before retrying with its new ETag. For `428`, send the current deployment ETag in `If-Match`.

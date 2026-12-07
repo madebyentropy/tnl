@@ -215,7 +215,7 @@ schemas:
       accept:
         type: boolean
         default: false
-        description: Set to true to accept the offered domain transfer.
+        description: Omit or use false as the source-team owner to initiate a transfer. Use true as the destination-team owner to accept an unexpired offer. An initiating owner of both teams can complete the transfer immediately.
     description: The domain, destination team, and transfer acceptance decision.
     title: Domain Transfer Request
   DomainTransfer:

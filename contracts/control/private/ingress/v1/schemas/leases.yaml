@@ -16,6 +16,7 @@ schemas:
         $ref: "../../../../public/v1/schemas/common.yaml#/schemas/RegionID"
       ingress_pool_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured pool that owns this process's public listeners, such as `public-us-west-2`.
       https:
         type: boolean
         description: This process serves the shared HTTPS listener on public port 443, independently of allocated non-HTTP service ports.
@@ -27,8 +28,10 @@ schemas:
           $ref: "../openapi.yaml#/components/schemas/ServicePortRange"
       ingress_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured identity of this ingress process, such as `ingress-1`.
       ingress_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: New unique ID generated each time this process starts. Keep it for enrollment, registration, and lease requests.
       protocol_version:
         type: integer
         format: int64
@@ -41,6 +44,17 @@ schemas:
         description: Maximum number of publisher or visitor connections supported by this process.
     description: An enrolled ingress process's identity, listeners, and capacity.
     title: Ingress Registration
+    examples:
+      - ingress_id: ingress-1
+        ingress_run_id: ingress-1-start-7
+        region: aws:us-west-2
+        protocol_version: 1
+        connection_capacity: 10000
+        ingress_pool_id: public-us-west-2
+        https: true
+        service_port_ranges:
+          - first: 20000
+            last: 20099
   ServicePortRange:
     type: object
     additionalProperties: false
@@ -70,8 +84,10 @@ schemas:
     properties:
       ingress_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured ingress process ID from registration.
       ingress_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Process-start ID from registration. A restarted process has a different ID.
       ingress_lease_revision:
         type: integer
         format: int64
@@ -129,8 +145,10 @@ schemas:
         $ref: "../../../../public/v1/schemas/common.yaml#/schemas/RegionID"
       ingress_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Configured ingress process ID from registration.
       ingress_run_id:
         $ref: "../openapi.yaml#/components/schemas/Identifier"
+        description: Process-start ID from registration. A restarted process has a different ID.
       ingress_lease_revision:
         type: integer
         format: int64

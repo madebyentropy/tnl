@@ -247,6 +247,8 @@ func (e SnapshotSchemaVersion) Valid() bool {
 }
 
 // Assignment The registration ID and public address assigned to an app.
+//
+// Example: {"hostname":"web.alex.example.com","project":{},"public_url":"https://web.alex.example.com","registration_id":"registration-web","service":"web","version":1}
 type Assignment struct {
 	// Hostname The DNS hostname selected for this service, endpoint, or TLS check.
 	Hostname string `json:"hostname"`
@@ -587,6 +589,8 @@ type Readiness struct {
 }
 
 // Registration The registration owner and bound listener to register, renew, or stop.
+//
+// Example: {"owner":"a1b2c3d4e5f60718293a4b5c6d7e8f90","registration_id":"registration-web","target":"http://127.0.0.1:3000","version":1}
 type Registration struct {
 	// Certificate A PEM certificate chain and matching private key supplied by the caller.
 	Certificate *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
@@ -880,7 +884,9 @@ type ClientInterface interface {
 
 	// PrepareWithBody Prepare an app registration
 	//
-	// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -889,7 +895,9 @@ type ClientInterface interface {
 
 	// Prepare Prepare an app registration
 	//
-	// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -942,7 +950,9 @@ type ClientInterface interface {
 
 	// RegisterWithBody Register an app listener
 	//
-	// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -951,7 +961,9 @@ type ClientInterface interface {
 
 	// Register Register an app listener
 	//
-	// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1154,7 +1166,9 @@ func (c *Client) AcquireLease(ctx context.Context, body AcquireLeaseJSONRequestB
 
 // PrepareWithBody Prepare an app registration
 //
-// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 //
 // Takes any type of body and a specified content type.
 //
@@ -1173,7 +1187,9 @@ func (c *Client) PrepareWithBody(ctx context.Context, contentType string, body i
 
 // Prepare Prepare an app registration
 //
-// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1276,7 +1292,9 @@ func (c *Client) RegisterInvocation(ctx context.Context, body RegisterInvocation
 
 // RegisterWithBody Register an app listener
 //
-// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1295,7 +1313,9 @@ func (c *Client) RegisterWithBody(ctx context.Context, contentType string, body 
 
 // Register Register an app listener
 //
-// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -2016,7 +2036,9 @@ type ClientWithResponsesInterface interface {
 
 	// PrepareWithBodyWithResponse Prepare an app registration
 	//
-	// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2025,7 +2047,9 @@ type ClientWithResponsesInterface interface {
 
 	// PrepareWithResponse Prepare an app registration
 	//
-	// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+	// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+	//
+	// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2078,7 +2102,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterWithBodyWithResponse Register an app listener
 	//
-	// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2087,7 +2113,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterWithResponse Register an app listener
 	//
-	// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+	// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+	//
+	// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2812,7 +2840,9 @@ func (c *ClientWithResponses) AcquireLeaseWithResponse(ctx context.Context, body
 
 // PrepareWithBodyWithResponse Prepare an app registration
 //
-// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2827,7 +2857,9 @@ func (c *ClientWithResponses) PrepareWithBodyWithResponse(ctx context.Context, c
 
 // PrepareWithResponse Prepare an app registration
 //
-// Requires an app capability for the requested service. Repeating the request for the same live owner and process ID returns the same preparation.
+// Send the app's directory, service, owner, and process ID using an app capability for that service. Repeating the request for the same live owner and process ID returns the same preparation.
+//
+// Save the returned `registration_id`. Bind your HTTP listener, then pass that ID, the same `owner`, and the listener's `target` to [Register an app listener](#tag/applications/POST/v1/register).
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2910,7 +2942,9 @@ func (c *ClientWithResponses) RegisterInvocationWithResponse(ctx context.Context
 
 // RegisterWithBodyWithResponse Register an app listener
 //
-// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2925,7 +2959,9 @@ func (c *ClientWithResponses) RegisterWithBodyWithResponse(ctx context.Context, 
 
 // RegisterWithResponse Register an app listener
 //
-// Requires an app capability. Save or replace the app's bound HTTP listener. The response confirms registration; service provisioning continues afterward.
+// Using an app capability, send the `registration_id` from [Prepare an app registration](#tag/applications/POST/v1/prepare), the same `owner`, and the bound listener address, such as `http://127.0.0.1:3000`.
+//
+// A `204` response has no body and confirms registration. Poll [publication status](#tag/observations/GET/v1/status) for this service's `ready` flag and current `public_url` before advertising it; service provisioning continues after registration.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

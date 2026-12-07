@@ -650,7 +650,7 @@ export type DeleteDeploymentData = {
   body?: never;
   headers?: {
     /**
-     * Required by the operation; omission returns 428.
+     * Required to retire. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
      */
     "If-Match"?: string;
   };
@@ -734,7 +734,7 @@ export type UpdateDeploymentData = {
   body: UpdateDeploymentRequest;
   headers?: {
     /**
-     * Required by the operation; omission returns 428.
+     * Required to update. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
      */
     "If-Match"?: string;
   };
@@ -759,7 +759,7 @@ export type UpdateDeploymentData = {
 
 export type UpdateDeploymentErrors = {
   /**
-   * Request failed
+   * Request failed. For `412`, read the deployment again and review its current targets before retrying with its new ETag. For `428`, send the current deployment ETag in `If-Match`.
    */
   default: Problem;
 };

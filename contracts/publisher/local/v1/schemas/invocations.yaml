@@ -69,7 +69,12 @@ schemas:
         format: date-time
         description: Original caller shutdown deadline. Valid only for unregister; the native owner may shorten it but never grants more than ten seconds.
     description: The registration owner and bound listener to register, renew, or stop.
-    title: Registration
+    title: Listener registration
+    example:
+      version: 1
+      registration_id: registration-web
+      owner: a1b2c3d4e5f60718293a4b5c6d7e8f90
+      target: http://127.0.0.1:3000
   Lease:
     type: object
     additionalProperties: false

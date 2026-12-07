@@ -3,9 +3,12 @@ info:
   title: tnl telemetry API
   version: 1.0.0
   description: |-
-    Send client usage events and activity reports to tnl.dev.
+    Native tnl clients send usage reports to `https://tnl.dev`.
 
-    Reports use an installation ID rather than an account identity. These endpoints accept telemetry; they do not grant access to services.
+    - [Submit events](#tag/events/POST/api/telemetry) for completed commands and connection results. Start with the complete batch example.
+    - [Submit activity](#tag/activity/POST/api/telemetry/active) while publishing services.
+
+    Reports use a random installation ID rather than an account identity. No account token is required. On retry, keep the original event IDs.
 paths:
   /api/telemetry:
     $ref: paths/events.yaml

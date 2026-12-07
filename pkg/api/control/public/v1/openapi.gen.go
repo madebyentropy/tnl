@@ -2942,6 +2942,8 @@ type CreateDeploymentPublisherEnrollmentRequest struct {
 }
 
 // CreateDeploymentRequest A deployment name and targets for existing project service declarations.
+//
+// Examples: {"name":"staging","targets":{"web":{"address":"http://web.internal:3000"}}}
 type CreateDeploymentRequest struct {
 	// Name Project-unique name; local is reserved for client-side selection.
 	Name string `json:"name"`
@@ -3147,6 +3149,8 @@ type CreateVisitorCredentialRequest struct {
 type CreateVisitorCredentialRequestKind string
 
 // Deployment A saved deployment with its target settings and service bindings.
+//
+// Examples: {"id":"deployment-staging","name":"staging","project_key":"example-app","revision":1,"services":{"web":{"id":"svc_0123456789ABCDEFGHIJKL","protocol":"http","trust_revision":1}},"targets":{"web":{"address":"http://web.internal:3000"}},"team_id":"team-acme"}
 type Deployment struct {
 	// Id The stable identifier of this record. Treat it as opaque.
 	Id string `json:"id"`
@@ -4841,6 +4845,8 @@ type PublisherEnrollmentKind string
 // PublisherEnrollmentResult The enrolled publisher key and its grant. Exactly one of `team_id` or `guest_id` identifies the owner.
 //
 // Guest grants cover only the trial's service and fixed expiry. They do not allow service management or connector access.
+//
+// Examples: {"client_id":"publisher-web","grant_id":"grant-web","key_id":"key-1","kind":"namespace","namespace":"alex.example.com","team_id":"team-acme"}
 type PublisherEnrollmentResult struct {
 	// ClientId The client identifier used in the corresponding token exchange.
 	ClientId string `json:"client_id"`
@@ -6477,6 +6483,8 @@ type TrafficSelection struct {
 }
 
 // UpdateDeploymentRequest Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+//
+// Examples: {"targets":{"web":{"address":"http://web.internal:3001"}}}
 type UpdateDeploymentRequest struct {
 	// Targets Explicit target addresses and TLS settings, keyed by service name.
 	Targets DeploymentTargets `json:"targets"`
@@ -7125,7 +7133,7 @@ type DeleteDeploymentParams struct {
 	// TeamId The stable ID of the team.
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 
-	// IfMatch Required by the operation; omission returns 428.
+	// IfMatch Required to retire. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
 	IfMatch *string `json:"If-Match,omitempty"`
 }
 
@@ -7140,7 +7148,7 @@ type UpdateDeploymentParams struct {
 	// TeamId The stable ID of the team.
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 
-	// IfMatch Required by the operation; omission returns 428.
+	// IfMatch Required to update. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.
 	IfMatch *string `json:"If-Match,omitempty"`
 }
 
@@ -8233,6 +8241,8 @@ type ClientInterface interface {
 	//
 	// Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
 	//
+	// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
+	//
 	// On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 	//
 	// Targets are encrypted at rest and visible only to managers and publishers with the matching scope.
@@ -8245,6 +8255,8 @@ type ClientInterface interface {
 	// ApplyProjectConfiguration Apply project configuration
 	//
 	// Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
+	//
+	// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
 	//
 	// On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 	//
@@ -8292,6 +8304,8 @@ type ClientInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
+	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/projects/{project_key}/deployments (the `CreateDeployment` operationId).
@@ -8302,6 +8316,8 @@ type ClientInterface interface {
 	// Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+	//
+	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -8319,7 +8335,9 @@ type ClientInterface interface {
 
 	// GetDeployment Get a deployment
 	//
-	// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+	// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+	//
+	// Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
 	//
 	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment} (the `GetDeployment` operationId).
 	GetDeployment(ctx context.Context, projectKey string, deployment string, params *GetDeploymentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8329,6 +8347,19 @@ type ClientInterface interface {
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	//
+	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+	//
+	// ```http
+	// If-Match: "7"
+	// Content-Type: application/json
+	// ```
+	//
+	// ```json
+	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// ```
+	//
+	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8340,6 +8371,19 @@ type ClientInterface interface {
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	//
+	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+	//
+	// ```http
+	// If-Match: "7"
+	// Content-Type: application/json
+	// ```
+	//
+	// ```json
+	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// ```
+	//
+	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9604,7 +9648,7 @@ type ClientInterface interface {
 	//
 	// List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
 	//
 	// Corresponds with GET /v1/shares (the `ListTeamShares` operationId).
 	ListTeamShares(ctx context.Context, params *ListTeamSharesParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9613,7 +9657,7 @@ type ClientInterface interface {
 	//
 	// Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 	//
 	// Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 	//
@@ -9626,7 +9670,7 @@ type ClientInterface interface {
 	//
 	// Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 	//
 	// Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 	//
@@ -9639,7 +9683,7 @@ type ClientInterface interface {
 	//
 	// Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
 	//
-	// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+	// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
 	//
 	// Reading a share does not redeem it or create a visitor or control session.
 	//
@@ -9650,7 +9694,7 @@ type ClientInterface interface {
 	//
 	// Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
 	//
 	// Corresponds with POST /v1/shares/{share_id}/revoke (the `RevokeShare` operationId).
 	RevokeShare(ctx context.Context, shareId ShareID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10451,6 +10495,8 @@ func (c *Client) GetProjectConfiguration(ctx context.Context, projectKey string,
 //
 // Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
 //
+// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
+//
 // On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 //
 // Targets are encrypted at rest and visible only to managers and publishers with the matching scope.
@@ -10473,6 +10519,8 @@ func (c *Client) ApplyProjectConfigurationWithBody(ctx context.Context, projectK
 // ApplyProjectConfiguration Apply project configuration
 //
 // Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
+//
+// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
 //
 // On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 //
@@ -10560,6 +10608,8 @@ func (c *Client) ListDeployments(ctx context.Context, projectKey string, params 
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
+// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with POST /v1/projects/{project_key}/deployments (the `CreateDeployment` operationId).
@@ -10580,6 +10630,8 @@ func (c *Client) CreateDeploymentWithBody(ctx context.Context, projectKey string
 // Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+//
+// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -10617,7 +10669,9 @@ func (c *Client) DeleteDeployment(ctx context.Context, projectKey string, deploy
 
 // GetDeployment Get a deployment
 //
-// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+//
+// Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
 //
 // Corresponds with GET /v1/projects/{project_key}/deployments/{deployment} (the `GetDeployment` operationId).
 func (c *Client) GetDeployment(ctx context.Context, projectKey string, deployment string, params *GetDeploymentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -10637,6 +10691,19 @@ func (c *Client) GetDeployment(ctx context.Context, projectKey string, deploymen
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+//
+// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+//
+// ```http
+// If-Match: "7"
+// Content-Type: application/json
+// ```
+//
+// ```json
+// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+// ```
+//
+// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 //
 // Takes any type of body and a specified content type.
 //
@@ -10658,6 +10725,19 @@ func (c *Client) UpdateDeploymentWithBody(ctx context.Context, projectKey string
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+//
+// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+//
+// ```http
+// If-Match: "7"
+// Content-Type: application/json
+// ```
+//
+// ```json
+// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+// ```
+//
+// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13202,7 +13282,7 @@ func (c *Client) SelectServiceRun(ctx context.Context, serviceId ServiceID, body
 //
 // List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
 //
 // Corresponds with GET /v1/shares (the `ListTeamShares` operationId).
 func (c *Client) ListTeamShares(ctx context.Context, params *ListTeamSharesParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13221,7 +13301,7 @@ func (c *Client) ListTeamShares(ctx context.Context, params *ListTeamSharesParam
 //
 // Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 //
 // Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 //
@@ -13244,7 +13324,7 @@ func (c *Client) CreateServiceShareWithBody(ctx context.Context, params *CreateS
 //
 // Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 //
 // Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 //
@@ -13267,7 +13347,7 @@ func (c *Client) CreateServiceShare(ctx context.Context, params *CreateServiceSh
 //
 // Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
 //
-// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
 //
 // Reading a share does not redeem it or create a visitor or control session.
 //
@@ -13288,7 +13368,7 @@ func (c *Client) GetShare(ctx context.Context, shareId ShareID, reqEditors ...Re
 //
 // Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
 //
 // Corresponds with POST /v1/shares/{share_id}/revoke (the `RevokeShare` operationId).
 func (c *Client) RevokeShare(ctx context.Context, shareId ShareID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -20510,6 +20590,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
 	//
+	// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
+	//
 	// On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 	//
 	// Targets are encrypted at rest and visible only to managers and publishers with the matching scope.
@@ -20522,6 +20604,8 @@ type ClientWithResponsesInterface interface {
 	// ApplyProjectConfigurationWithResponse Apply project configuration
 	//
 	// Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
+	//
+	// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
 	//
 	// On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 	//
@@ -20571,6 +20655,8 @@ type ClientWithResponsesInterface interface {
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 	//
+	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/projects/{project_key}/deployments (the `CreateDeployment` operationId).
@@ -20581,6 +20667,8 @@ type ClientWithResponsesInterface interface {
 	// Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 	//
 	// The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+	//
+	// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -20600,7 +20688,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetDeploymentWithResponse Get a deployment
 	//
-	// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+	// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+	//
+	// Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -20613,6 +20703,19 @@ type ClientWithResponsesInterface interface {
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
 	//
+	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+	//
+	// ```http
+	// If-Match: "7"
+	// Content-Type: application/json
+	// ```
+	//
+	// ```json
+	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// ```
+	//
+	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PATCH /v1/projects/{project_key}/deployments/{deployment} (the `UpdateDeployment` operationId).
@@ -20623,6 +20726,19 @@ type ClientWithResponsesInterface interface {
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
 	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	//
+	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+	//
+	// ```http
+	// If-Match: "7"
+	// Content-Type: application/json
+	// ```
+	//
+	// ```json
+	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// ```
+	//
+	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21945,7 +22061,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21956,7 +22072,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 	//
 	// Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 	//
@@ -21969,7 +22085,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 	//
 	// Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 	//
@@ -21982,7 +22098,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
 	//
-	// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+	// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
 	//
 	// Reading a share does not redeem it or create a visitor or control session.
 	//
@@ -21995,7 +22111,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
 	//
-	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+	// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -28668,6 +28784,8 @@ func (c *ClientWithResponses) GetProjectConfigurationWithResponse(ctx context.Co
 //
 // Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
 //
+// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
+//
 // On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 //
 // Targets are encrypted at rest and visible only to managers and publishers with the matching scope.
@@ -28686,6 +28804,8 @@ func (c *ClientWithResponses) ApplyProjectConfigurationWithBodyWithResponse(ctx 
 // ApplyProjectConfigurationWithResponse Apply project configuration
 //
 // Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
+//
+// [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
 //
 // On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 //
@@ -28759,6 +28879,8 @@ func (c *ClientWithResponses) ListDeploymentsWithResponse(ctx context.Context, p
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
 //
+// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /v1/projects/{project_key}/deployments (the `CreateDeployment` operationId).
@@ -28775,6 +28897,8 @@ func (c *ClientWithResponses) CreateDeploymentWithBodyWithResponse(ctx context.C
 // Create a deployment from the project's existing service declarations. Requires a team manager or a management credential that explicitly covers all current and future deployments and each submitted service.
 //
 // The `Idempotency-Key` belongs to the acting person or machine. A retry returns the same deployment and cannot recreate a deleted one. Creation does not grant permission to connect or publish.
+//
+// First [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration) declaring the `web` service used in the example. Then create `staging` with an HTTP target reachable by its publisher.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -28806,7 +28930,9 @@ func (c *ClientWithResponses) DeleteDeploymentWithResponse(ctx context.Context, 
 
 // GetDeploymentWithResponse Get a deployment
 //
-// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` still covers the entire deployment.
+// Read a deployment using team management or scoped deployment-management permission. Scoped callers see only approved services and targets. The `ETag` covers the entire deployment.
+//
+// Save the response's `ETag`, including its quotes. Send it in `If-Match` when [updating](#tag/deployments/PATCH/v1/projects/{project_key}/deployments/{deployment}) or [retiring](#tag/deployments/DELETE/v1/projects/{project_key}/deployments/{deployment}) this deployment.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -28825,6 +28951,19 @@ func (c *ClientWithResponses) GetDeploymentWithResponse(ctx context.Context, pro
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
 //
+// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+//
+// ```http
+// If-Match: "7"
+// Content-Type: application/json
+// ```
+//
+// ```json
+// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+// ```
+//
+// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PATCH /v1/projects/{project_key}/deployments/{deployment} (the `UpdateDeployment` operationId).
@@ -28841,6 +28980,19 @@ func (c *ClientWithResponses) UpdateDeploymentWithBodyWithResponse(ctx context.C
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
 // Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+//
+// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
+//
+// ```http
+// If-Match: "7"
+// Content-Type: application/json
+// ```
+//
+// ```json
+// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+// ```
+//
+// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30931,7 +31083,7 @@ func (c *ClientWithResponses) SelectServiceRunWithResponse(ctx context.Context, 
 //
 // List the creator's shares using current management and company access. Results omit secrets; visitor access needs the original link or `token_source`.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use `ServiceActorNonce` to bind the assertion to the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` on each page. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Each assertion is consumed once. This does not grant connector access.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -30948,7 +31100,7 @@ func (c *ClientWithResponses) ListTeamSharesWithResponse(ctx context.Context, pa
 //
 // Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 //
 // Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 //
@@ -30967,7 +31119,7 @@ func (c *ClientWithResponses) CreateServiceShareWithBodyWithResponse(ctx context
 //
 // Share one authorized HTTP service and return its link and token source once. An identical retry returns `credential_delivery_unavailable` with `details.resource_id`. If delivery was lost, revoke and reissue the share.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token` assertion. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) to bind it to the exact method, escaped path, raw query, and body bytes. Control checks current service management and company access on every request, including retries.
 //
 // Website permission is limited to these share operations and grants no connector access. Guest shares are limited to the trial's service, source address, and expiry.
 //
@@ -30986,7 +31138,7 @@ func (c *ClientWithResponses) CreateServiceShareWithResponse(ctx context.Context
 //
 // Read a share you may manage, including its services, entry service, expiry, and revocation state. The secret is excluded.
 //
-// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`, bound with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
+// Website callers may use a scoped bearer credential and a one-use `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks current management and company access.
 //
 // Reading a share does not redeem it or create a visitor or control session.
 //
@@ -31005,7 +31157,7 @@ func (c *ClientWithResponses) GetShareWithResponse(ctx context.Context, shareId 
 //
 // Requires current management permission. Stop a creator's share from granting new visitor access. Its record and original service list remain readable.
 //
-// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Bind it with `ServiceActorNonce` to the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
+// Website callers may use a scoped bearer credential and a fresh `X-Tnl-Actor-Token`. Use the [website actor nonce formula](https://tnl.dev/docs/api/authority/v1#tag/website-services) with the exact method, escaped path, raw query, and empty body. Control checks access to every included service and current company access while revoking the share.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -40605,24 +40757,35 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/resolve-source", wrapper.ResolveProjectSource)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.GetProjectConfiguration)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.ApplyProjectConfiguration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/status", wrapper.GetProjectStatus)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/public-metadata", wrapper.GetProjectPublicMetadata)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/local-services/{service}", wrapper.GetLocalProjectService)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/local-services/{service}", wrapper.RealizeLocalProjectService)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/retire", wrapper.RetireProject)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/services", wrapper.ListServices)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services", wrapper.CreateService)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments", wrapper.ListDeployments)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments", wrapper.CreateDeployment)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.DeleteDeployment)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.GetDeployment)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.UpdateDeployment)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs", wrapper.PrepareServiceRun)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/start", wrapper.StartServiceRun)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/renew", wrapper.RenewServiceRun)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/watch", wrapper.WatchPublisherRuns)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}", wrapper.CloseServiceRun)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication", wrapper.GetDeploymentPublication)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services", wrapper.AllocateDeploymentPublication)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/retire", wrapper.RetireProject)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/status", wrapper.GetProjectStatus)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/resolve-source", wrapper.ResolveProjectSource)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects", wrapper.ListProjects)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployment-credentials", wrapper.RegisterDeploymentCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services/{service}/select", wrapper.SelectDeploymentServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments", wrapper.CreateDeploymentPublisherEnrollment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers", wrapper.ListDeploymentPublishers)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}", wrapper.RevokeDeploymentPublisher)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}", wrapper.GetDeploymentPublisher)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments", wrapper.ListDeployments)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments", wrapper.CreateDeployment)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/watch", wrapper.WatchPublisherRuns)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.DeleteDeployment)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.GetDeployment)
-	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}", wrapper.UpdateDeployment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs", wrapper.ListConnectorPeerPairs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery", wrapper.DeliverConnectorPeerPair)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/prepared", wrapper.ConfirmConnectorPeerPairPrepared)
@@ -40640,7 +40803,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/browser/session", wrapper.RevokeServiceBrowserSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/browser/session", wrapper.CheckServiceBrowserSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/services/{service}", wrapper.GetProjectService)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/start", wrapper.StartServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/client-certificates", wrapper.IssueServiceClientCertificate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/authorize-client-certificate", wrapper.AuthorizeServiceClientCertificate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/certificate-issuances", wrapper.CreateServiceCertificateIssuance)
@@ -40649,11 +40811,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/supplied-certificate-installed", wrapper.MarkSuppliedServiceCertificateInstalled)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/namespace/rename", wrapper.RenameDeploymentNamespace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/rename", wrapper.RenameDeployment)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/public-metadata", wrapper.GetProjectPublicMetadata)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/local-services/{service}", wrapper.GetLocalProjectService)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/local-services/{service}", wrapper.RealizeLocalProjectService)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.GetProjectConfiguration)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.ApplyProjectConfiguration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/enroll", wrapper.RedeemDeploymentPublisherEnrollment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/verify", wrapper.VerifyDeploymentIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/inspect", wrapper.InspectPublisherRuntime)
@@ -40669,8 +40826,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher/services/{service_id}", wrapper.GetPublisherService)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/visitor-devices", wrapper.EnrollVisitorDevice)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/visitor-devices/{device_id}", wrapper.RevokeVisitorDevice)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/services", wrapper.ListServices)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services", wrapper.CreateService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/service-addresses/{hostname}", wrapper.GetServiceByHostname)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}", wrapper.DeleteService)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/services/{service_id}", wrapper.GetService)
@@ -40691,9 +40846,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/connector-peer-pairs/{pair_id}/renew", wrapper.RenewConnectorPeerPair)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/connector-peer-pairs/{pair_id}/rebind", wrapper.RebindConnectorPeerPair)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/connector-peer-pairs/{pair_id}/retire", wrapper.RetireConnectorPeerPair)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs", wrapper.PrepareServiceRun)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}", wrapper.CloseServiceRun)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/renew", wrapper.RenewServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/guest-demo/publisher", wrapper.EnrollGuestPublisher)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/browser/callback", wrapper.CompletePreviewBrowserLogin)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/preview", wrapper.CreateServiceRunPreview)

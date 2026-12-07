@@ -105,17 +105,56 @@ it("carries the selected HTML response's path in navigation timing without chang
       },
     }),
   );
-  const response = await proxy.file(request("/", { headers: { "CF-Ray": "abc-SJC" } }));
+  const response = await proxy.file(
+    Object.assign(request("/", { headers: { "CF-Ray": "abc-SJC" } }), {
+      cf: { httpProtocol: "HTTP/2", clientTcpRtt: 8.25 },
+    }),
+  );
   expect(await response.text()).toBe("<h1>keepalive</h1>");
   const timing = response.headers.get("Server-Timing") ?? "";
   const diagram = navigationPath([{ name: "keepalive", description: timing.split('"')[1] ?? "" }]);
   expect(diagram).toContain("edge (cloudflare:sjc)");
+  expect(diagram).toContain("you\n | https · RTT 8.3 ms\n v\nedge");
+  expect(diagram).toContain(" | https · RTT -- ms\n v\ningress");
   expect(diagram).toContain("relay (aws:us-west-1)");
   expect(diagram).toContain("hosting browser (quiet-pine)");
   expect(diagram).toContain("wss");
   expect(timing).not.toContain("forged");
   expect(response.headers.has("Tnl-Service-Run-Id")).toBe(false);
   expect(fetchHost.mock.calls).toHaveLength(2);
+});
+
+it("keeps each reader's connection RTT out of shared publisher state", async () => {
+  const { proxy, fetchHost, report } = await setup();
+  fetchHost.mockImplementation(async (input) =>
+    new URL(String(input)).pathname === PEERS_PATH
+      ? report(aliases.slice(0, 1))
+      : new Response("<h1>keepalive</h1>", {
+          headers: {
+            "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
+            "Tnl-Visitor-Connection-Id": "vc-fixture",
+            "Server-Timing": 'keepalive;desc="forged"',
+            "CF-Client-TCP-RTT": "999",
+          },
+        }),
+  );
+  for (const cf of [
+    { httpProtocol: "HTTP/2", clientTcpRtt: 8.25 },
+    { httpProtocol: "HTTP/3", clientQuicRtt: 20.25, clientTcpRtt: 999 },
+    undefined,
+  ]) {
+    const response = await proxy.file(Object.assign(request("/"), { cf }));
+    const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+    const timing = cf === undefined ? "--" : cf.httpProtocol === "HTTP/3" ? "20.3" : "8.3";
+    expect(diagram).toContain(`you\n | https · RTT ${timing} ms\n v\nedge`);
+    expect(diagram).toContain(" | https · RTT -- ms\n v\ningress");
+    expect(diagram).not.toContain("999");
+    expect(diagram).not.toContain("forged");
+    expect(await response.text()).toBe("<h1>keepalive</h1>");
+    expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
+  }
+  // one discovery and three ordinary HTML reads; no per-reader RTT probes.
+  expect(fetchHost).toHaveBeenCalledTimes(4);
 });
 
 it.each(["missing", "malformed"])("does not publish %s HTML path metadata", async (kind) => {

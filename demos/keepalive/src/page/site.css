@@ -154,5 +154,5 @@ footer {
 .network-path {
   overflow-x: auto;
   font: inherit;
-  font-size: 0.8rem;
+  font-size: min(0.8rem, 3.8vw);
 }

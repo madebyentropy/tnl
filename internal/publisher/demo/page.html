@@ -185,10 +185,14 @@
         overflow: hidden;
         font-size: 12px;
       }
-      .path-label {
+      .path-label,
+      .path-connector {
         color: var(--muted);
         font-size: 12px;
         overflow-wrap: anywhere;
+      }
+      .path-connector {
+        padding-left: 16px;
       }
       @media (max-width: 480px) {
         .site {
@@ -242,20 +246,19 @@
           aria-label="a browser reaches this local demo through a public URL and the tnl server"
         >
           <figcaption>[ ping / pong ]</figcaption>
-          <pre>
- your browser
-  | ping over HTTPS
-  v</pre>
+          <div id="browser-label">your browser</div>
+          <pre class="path-connector">
+| ping
+v</pre>
           <a id="public-url" class="url" href="#">tnl.dev</a>
-          <pre>
-  |
-  v</pre>
+          <pre class="path-connector">| <span id="browser-ingress">https · RTT -- ms</span>
+v</pre>
           <div>ingress (<span id="ingress-region" class="path-label">--</span>)</div>
-          <pre class="path-label">  | <span id="ingress-relay">-- · RTT -- ms</span>
-  v</pre>
+          <pre class="path-connector">| <span id="ingress-relay">-- · RTT -- ms</span>
+v</pre>
           <div>relay (<span id="relay-region" class="path-label">--</span>)</div>
-          <pre class="path-label">  | <span id="relay-publisher">-- · RTT -- ms · slot --</span>
-  v</pre>
+          <pre class="path-connector">| <span id="relay-publisher">-- · RTT -- ms · slot --</span>
+v</pre>
           <div class="computer">
             <div class="computer-label">
               publisher (<span id="publisher-label">your computer</span>)

@@ -73,3 +73,10 @@ schemas:
             - required:
                 - namespace
     title: Publisher Enrollment Result
+    examples:
+      - client_id: publisher-web
+        key_id: key-1
+        grant_id: grant-web
+        kind: namespace
+        team_id: team-acme
+        namespace: alex.example.com

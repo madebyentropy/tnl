@@ -23,4 +23,5 @@ The HTTP contracts are also the API reference on tnl.dev. Edit the source
 - Examples must satisfy their schemas. Use `examples` on OpenAPI 3.1 schemas and
   `example` on OpenAPI 3.0 schemas.
 
-Run `mise exec -- task generate:test` for contract and documentation checks.
+Run `mise exec -- task openapi:lint` for standards, consistency, example, and
+documentation checks. Run `mise exec -- task generate:test` for tooling tests.

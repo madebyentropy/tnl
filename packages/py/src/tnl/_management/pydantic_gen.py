@@ -595,7 +595,7 @@ class DeleteDeploymentHeaders(BaseModel):
     if_match: str | None = Field(
         default=None,
         alias="If-Match",
-        description="Required by the operation; omission returns 428.",
+        description='Required to retire. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.',
     )
 
 
@@ -643,7 +643,7 @@ class UpdateDeploymentHeaders(BaseModel):
     if_match: str | None = Field(
         default=None,
         alias="If-Match",
-        description="Required by the operation; omission returns 428.",
+        description='Required to update. Copy the latest ETag exactly, including quotes: `"7"`. Missing returns `428`; stale returns `412`.',
     )
 
 

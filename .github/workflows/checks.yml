@@ -221,7 +221,8 @@ jobs:
         run: task go:format-check
 
       - name: Check generated files
-        run: task generate-check
+        # validate the authored contracts before generating their clients.
+        run: task openapi:lint generate-check
 
       - name: Run static analysis
         run: task go:lint

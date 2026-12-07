@@ -718,6 +718,8 @@ type ActivitySchemaVersion int
 type ActivityServerKind string
 
 // Batch Up to 25 client events, identified for safe retries.
+//
+// Examples: {"events":[{"client":{"arch":"arm64","ci":false,"os":"linux","version":"0.2.0"},"event":{"event_id":"tev_0123456789ABCDEFGHIJKL","event_version":1,"name":"command.outcome","payload":{"command":"login","outcome":"succeeded"}}}],"installation_id":"inst_0123456789ABCDEFGHIJKL","schema_version":1}
 type Batch struct {
 	// Events Client events in this batch, each with its own retry-stable event ID.
 	Events []CollectedEvent `json:"events"`

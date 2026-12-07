@@ -6,12 +6,15 @@ info:
     name: BSD-3-Clause
     identifier: BSD-3-Clause
   description: |-
-    Register relay processes and manage the publisher connections they carry.
+    Relay processes use this internal control API to register addresses and manage publisher connections.
 
-    This internal API is served by control. Requests require a relay process credential from the [process enrollment API](https://tnl.dev/docs/api/process/v1).
+    [Enroll](https://tnl.dev/docs/api/process/v1#tag/enrollment/POST/internal/v1/processes/enroll) → [register](#tag/processes/POST/internal/v1/relays/register) → [renew](#tag/processes/POST/internal/v1/relays/{relay_id}/renew). [Drain](#tag/processes/POST/internal/v1/relays/{relay_id}/drain) before stopping a process.
+
+    Use the process credential from enrollment in `Authorization: Bearer <credential>`. Send requests to the configured internal control URL; the server URL below is a placeholder.
 jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
 servers:
   - url: https://relay-control.internal
+    description: Replace with the relay process's configured internal control URL.
 security:
   - relayProcessAuth: []
 paths:

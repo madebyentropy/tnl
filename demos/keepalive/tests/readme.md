@@ -56,6 +56,20 @@ The caller still owns infrastructure observation, credential revocation, and
 endpoint-verified teardown. The harness retains the fresh volunteer profile until
 that owner verifies revocation; it never removes the production seed profile.
 
+Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
+ceiling of 16 GiB of decoded HTTP bodies and twenty minutes. The restart smoke
+retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
+before network work; neither counts multiplexed WSS overhead or provider billing.
+The campaign owner supplies smaller workload bounds and reserves time and bytes
+for cleanup.
+
+`PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
+normal recruitment. These are not actual browser visitor tabs. It keeps each UUID
+on one exact run, leaves space for real visitors, and waits for expiry before
+moving a lease. After independently proving a run closed, the owner can release
+its leases early, but must first stop and join pending presence requests.
+Count publishers only through independent exact-run asset probes.
+
 ### measure a handoff
 
 To check just the instruments, run `mise exec -- task js:keepalive:measurement-check`.

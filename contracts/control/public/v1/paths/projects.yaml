@@ -283,6 +283,8 @@ paths:
       description: |-
         Save service declarations and update one deployment's services and workload policies. Other deployments and local worktree services are kept; new declarations must remain compatible with them.
 
+        [Resolve the project source](#tag/projects/POST/v1/projects/resolve-source), then use the returned `project_key` in this path. The [HTTP configuration example](https://tnl.dev/docs/control-api#apply-through-http) shows a first apply with one HTTP service.
+
         On the first apply, supply source details so control can compute the fingerprint and TLS digests. Later applies may omit the source to keep it. Changed content requires the current project revision; identical content may be retried safely.
 
         Targets are encrypted at rest and visible only to managers and publishers with the matching scope.

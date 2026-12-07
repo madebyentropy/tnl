@@ -10,6 +10,7 @@ vars:
     internal/failure/diagnostic/codes.gen.go
     internal/failure/catalog.gen.json
     internal/publisher/toolbar/toolbar.js
+    internal/publisher/demo/ingress.js
     internal/publisher/browserapi/model.gen.ts
     internal/client/project/keys.gen.json
     packages/ts/src/config.gen.ts
@@ -42,6 +43,7 @@ tasks:
       - go -C internal/failure run ./cmd/cataloggen
       - go run ./internal/observability/cmd/vocabulary contracts/observability/v1/vocabulary.json
       - node scripts/generate/feedback-toolbar.ts
+      - node scripts/generate/demo-ingress.ts
 
   generate-check:
     desc: Check generated files for drift

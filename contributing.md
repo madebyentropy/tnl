@@ -60,6 +60,8 @@ TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
 builds the SDK and prepares the locked Python environment. No PostgreSQL,
 publisher enrollment, or deployed server is needed. Use
 `task go:test:integration:ingress-rtt:run` to reuse both.
+The demo's embedded browser probe is generated from `internal/publisher/demo/ingress.ts`
+by `task generate`; it shares the SDK implementation and loads no tunnel WASM.
 
 Check first-run setup against real Vite and Next.js development servers with
 `mise exec -- task go:test:integration:cli:init`.

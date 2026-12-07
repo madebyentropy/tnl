@@ -48,11 +48,16 @@ await Promise.all([
 
 const release = await siteRelease(output);
 await writeFile(path.join(dist, "release.json"), JSON.stringify(release) + "\n");
-await build({
+const edge = await build({
   ...options,
   entryPoints: ["src/edge/worker.ts"],
   outfile: path.join(dist, "worker.mjs"),
+  loader: { ".wasm": "file" },
+  external: ["cloudflare:workers"],
+  metafile: true,
   define: {
     KEEPALIVE_RELEASE: JSON.stringify(release),
   },
 });
+if (Object.keys(edge.metafile.outputs).some((file) => file.endsWith(".wasm")))
+  throw new Error("the edge ingress probe must not include tunnel WASM");

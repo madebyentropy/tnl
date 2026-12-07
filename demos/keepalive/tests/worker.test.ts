@@ -2,6 +2,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import { CONFIG_PATH } from "../src/enrollment.ts";
 import { RELEASE_PATH } from "../src/release.ts";
 
+vi.mock("@madebyentropy/tnl/cloudflare", () => ({
+  tnl: {
+    ingress: vi.fn(async () => {
+      throw new Error("unexpected ingress probe");
+    }),
+  },
+}));
+
 const release = { id: "a".repeat(64), assets: [] };
 const env = {
   SITE_ORIGIN: "https://keepthisalive.com",

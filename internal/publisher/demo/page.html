@@ -284,6 +284,7 @@ v</pre>
         ──[ tnl.dev :: demo ]───────────────────────────────────────────
       </footer>
     </div>
+    <!-- ingress measurement -->
     <script>
       const button = document.getElementById("ping");
       const pong = document.getElementById("pong");
@@ -309,6 +310,7 @@ v</pre>
           `${path.ingress_relay_transport || "--"} · RTT ${rtt(path.ingress_relay_rtt_ms)} ms`;
         document.getElementById("relay-publisher").textContent =
           `${path.publisher_transport || "--"} · RTT ${rtt(path.publisher_rtt_ms)} ms · slot ${path.connection_slot ?? "--"}`;
+        window.dispatchEvent(new CustomEvent("tnl-demo-path", { detail: state }));
       }
       async function request(path, options) {
         const response = await fetch(path, options);

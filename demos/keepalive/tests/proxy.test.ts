@@ -5,6 +5,7 @@ import { WASM_PATH, WORKER_PATH, digest, parseRelease } from "../src/release.ts"
 import { NO_HOST_HEADER } from "../src/network.ts";
 import { PATH_CHECK, observePath } from "../src/path.ts";
 import { navigationPath } from "../src/path-display.ts";
+import type { MeasureIngress } from "../src/edge/path.ts";
 
 const script = "export const version = 1;";
 const legacyFontPath = "/unused.woff2";
@@ -12,7 +13,7 @@ const aliases = ["a", "b", "c"].map((letter) => `https://p-${letter.repeat(26)}.
 const request = (path: string, init?: RequestInit) =>
   new Request(`https://keepthisalive.com${path}`, init);
 
-async function setup() {
+async function setup(measure?: MeasureIngress) {
   const files = {
     "/index.html": "<h1>keepalive</h1>",
     "/app.js": script,
@@ -47,7 +48,7 @@ async function setup() {
     }));
     return Response.json({ releaseID: release.id, startedAt: now, from, changes });
   };
-  return { release, fetchHost, report, proxy: createProxy(release, fetchHost) };
+  return { release, fetchHost, report, proxy: createProxy(release, fetchHost, measure) };
 }
 
 it("proxies a fresh, bounded run-bound path check without forwarding private headers", async () => {
@@ -123,6 +124,47 @@ it("carries the selected HTML response's path in navigation timing without chang
   expect(response.headers.has("Tnl-Service-Run-Id")).toBe(false);
   expect(fetchHost.mock.calls).toHaveLength(2);
 });
+
+it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
+  "uses the Worker's own matching, fresh ingress sample: %s",
+  async (kind) => {
+    const run = `ir_${"a".repeat(22)}`;
+    const measure = vi.fn<MeasureIngress>(async () => {
+      if (kind === "failed") throw new Error("unavailable");
+      return {
+        url: "https://ingress.example.test",
+        region: "aws:us-east-1",
+        rttMs: 21.25,
+        ingressId: "ingress-east",
+        ingressRunId: run,
+        measuredAt: new Date(Date.now() - (kind === "stale" ? 20_000 : 0)).toISOString(),
+      };
+    });
+    const { proxy, fetchHost, report } = await setup(measure);
+    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1)));
+    fetchHost.mockResolvedValueOnce(
+      new Response("<h1>keepalive</h1>", {
+        headers: {
+          "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
+          "Tnl-Visitor-Connection-Id": "vc-fixture",
+          ...(kind === "missing"
+            ? {}
+            : {
+                "Tnl-Ingress-Id": kind === "other ingress" ? "ingress-west" : "ingress-east",
+                "Tnl-Ingress-Run-Id": kind === "restarted" ? `ir_${"b".repeat(22)}` : run,
+              }),
+        },
+      }),
+    );
+    const response = await proxy.file(request("/"));
+    expect(await response.text()).toBe("<h1>keepalive</h1>");
+    const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+    expect(diagram).toContain(` | https · RTT ${kind === "match" ? "21.3" : "--"} ms\n v\ningress`);
+    expect(measure).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
+    expect(fetchHost).toHaveBeenCalledTimes(2);
+    expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
+  },
+);
 
 it("keeps each reader's connection RTT out of shared publisher state", async () => {
   const { proxy, fetchHost, report } = await setup();

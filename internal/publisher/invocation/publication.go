@@ -115,6 +115,7 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 	}
 	var guest *clientstate.GuestSession
 	if flags.Demo {
+		localDemo.SetControlURL(server)
 		guestHTTP = guestHTTPClient()
 		discovery, err := clientcontrol.New(server, guestHTTP, "")
 		if err != nil {

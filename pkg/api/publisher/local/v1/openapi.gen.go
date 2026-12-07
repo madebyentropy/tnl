@@ -590,6 +590,8 @@ type Readiness struct {
 
 // Registration The registration owner and bound listener to register, renew, or stop.
 //
+// `certificate` is private replacement material, accepted only on renewal of an invocation that selected supplied certificates at registration.
+//
 // Example: {"owner":"a1b2c3d4e5f60718293a4b5c6d7e8f90","registration_id":"registration-web","target":"http://127.0.0.1:3000","version":1}
 type Registration struct {
 	// Certificate A PEM certificate chain and matching private key supplied by the caller.

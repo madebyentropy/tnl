@@ -1,7 +1,25 @@
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 import { expect, test } from "vitest";
 import { contracts, operationInventory, record, repositoryGraph, root } from "./api-contracts.ts";
+
+function exampleValidator(): Ajv2020 {
+  const validator = new Ajv2020({ strict: false });
+  addFormats.default(validator);
+  return validator;
+}
+
+test.each([
+  ["date-time", "2026-02-30T12:00:00Z", "2026-12-07T12:00:00Z"],
+  ["uri", "not a URI", "https://control.example.com"],
+  ["email", "not-an-email", "alex@example.com"],
+  ["ipv4", "192.0.2.999", "192.0.2.1"],
+])("example validation checks %s formats", (format, invalid, valid) => {
+  const validate = exampleValidator().compile({ type: "string", format });
+  expect(validate(invalid)).toBe(false);
+  expect(validate(valid)).toBe(true);
+});
 
 test("every published API documents its navigation, operations, schemas, and fields", async () => {
   const graph = await repositoryGraph();
@@ -98,7 +116,7 @@ test("every published API documents its navigation, operations, schemas, and fie
 
 test("schema, request, response, and parameter examples satisfy the published contracts", async () => {
   const graph = await repositoryGraph();
-  const validator = new Ajv2020({ strict: false, validateFormats: false });
+  const validator = exampleValidator();
   const documents = Object.fromEntries(
     Object.keys(contracts).map((owner) => [owner, graph.bundle(owner)]),
   );

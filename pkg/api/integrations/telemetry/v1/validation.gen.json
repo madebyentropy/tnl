@@ -1,5 +1,6 @@
 {
   "openapi": "3.1.0",
+  "security": [],
   "info": {
     "title": "tnl telemetry API",
     "version": "1.0.0",

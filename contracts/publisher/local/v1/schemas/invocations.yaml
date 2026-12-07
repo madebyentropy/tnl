@@ -63,12 +63,14 @@ schemas:
         description: The local application address to which the publisher forwards traffic.
       certificate:
         $ref: "../openapi.yaml#/components/schemas/SuppliedServiceCertificateMaterial"
-        description: Private replacement material; accepted only on renewal of an invocation that selected supplied certificates at registration.
       shutdown_deadline:
         type: string
         format: date-time
         description: Original caller shutdown deadline. Valid only for unregister; the native owner may shorten it but never grants more than ten seconds.
-    description: The registration owner and bound listener to register, renew, or stop.
+    description: |-
+      The registration owner and bound listener to register, renew, or stop.
+
+      `certificate` is private replacement material, accepted only on renewal of an invocation that selected supplied certificates at registration.
     title: Listener registration
     example:
       version: 1

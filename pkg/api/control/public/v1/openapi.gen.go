@@ -4291,7 +4291,7 @@ type ProjectHTTPApplicationLimits struct {
 	// Concurrency Maximum number of HTTP requests in progress at once.
 	Concurrency *int `json:"concurrency,omitempty"`
 
-	// Rate The allowed HTTP request rate and burst.
+	// Rate The number of requests allowed per interval and the permitted burst.
 	Rate *ProjectApplicationRate `json:"rate,omitempty"`
 
 	// Total Maximum total number of HTTP requests allowed.
@@ -5284,7 +5284,7 @@ type RegisterDeploymentCredentialRequest struct {
 	// DeploymentIds Exact existing deployment IDs, never names. Select this or all_deployments, not both.
 	DeploymentIds *[]string `json:"deployment_ids,omitempty"`
 
-	// ExpiresIn Fixed lifetime in seconds
+	// ExpiresIn Fixed lifetime in seconds, at most 30 days. Recovery never extends it.
 	ExpiresIn int `json:"expires_in"`
 
 	// Name A readable name for this signing identity.

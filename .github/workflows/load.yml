@@ -147,7 +147,7 @@ jobs:
 
   load:
     name: Load tests
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [database, database-pooler, runtime, runtime-extended]
     runs-on: ubuntu-latest
     timeout-minutes: 5

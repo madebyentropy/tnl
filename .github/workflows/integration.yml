@@ -281,7 +281,8 @@ jobs:
 
   integration:
     name: Go integration
-    if: always()
+    # always() would keep this job and its concurrency slot after cancellation.
+    if: ${{ !cancelled() }}
     needs: [postgres, clients, binary, compose, dns]
     runs-on: ubuntu-latest
     timeout-minutes: 5

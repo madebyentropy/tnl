@@ -2,7 +2,7 @@ import * as z from "zod";
 import { TnlError, TnlCleanupError, privateTnlError } from "../errors.js";
 import { hostnameSchema } from "./values.js";
 
-const protocol = "tnl-ingress-v1";
+export const ingressProtocol = "tnl-ingress-v1";
 const path = "/tnl/v1/ingress";
 const maximumDiscoveryBytes = 64 * 1024;
 const maximumResultBytes = 4096;
@@ -78,7 +78,7 @@ type OpenProbe = (url: string, signal: AbortSignal) => Promise<IngressProbeConne
 export type IngressFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export const browserIngressProbe: OpenProbe = async (url) => {
-  const socket = new WebSocket(url, protocol);
+  const socket = new WebSocket(url, ingressProtocol);
   return { socket, subprotocol: () => socket.protocol, start: () => {} };
 };
 
@@ -205,11 +205,11 @@ async function probe(
     close();
   };
   const opened: EventListener = () => {
-    if (connection.subprotocol() !== protocol) fail(new TnlError("sdk.ingress_unavailable"));
+    if (connection.subprotocol() !== ingressProtocol) fail(new TnlError("sdk.ingress_unavailable"));
   };
   const message: EventListener = (event) => {
     if (
-      connection.subprotocol() !== protocol ||
+      connection.subprotocol() !== ingressProtocol ||
       !("data" in event) ||
       typeof event.data !== "string" ||
       new TextEncoder().encode(event.data).byteLength > maximumResultBytes ||

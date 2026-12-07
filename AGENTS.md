@@ -510,6 +510,18 @@ owner and retain its Task selector, tier, fixtures, and execution evidence.
 
 # development workflow
 
+## sdk symmetry
+
+Keep useful SDK capabilities and behavioral guarantees aligned across supported
+languages and runtimes. Use idiomatic naming, types, cancellation, and resource
+ownership. Add APIs where they simplify a real user task; keep shared protocol
+and lifecycle behavior with its existing owner. Explain intentional differences
+caused by platform capabilities or established language conventions. Update
+public exports, generated types, docs, and relevant conformance tests together.
+Preserve released contracts when closing gaps.
+
+## common workflow
+
 - Open a PR for every change.
 - Use semantic `type: summary` messages for every commit in a PR and for the PR title, such as `feat: ...`, `fix: ...`, `docs: ...`, `refactor: ...`, or `chore: ...`.
 - Use the versions in `mise.toml`. Bootstrap with `mise trust`, `mise install`, then `mise exec -- pnpm install --frozen-lockfile` and `mise exec -- uv sync --frozen --project packages/py`; run repository commands from the root through `mise exec --`.

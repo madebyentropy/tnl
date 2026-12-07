@@ -3,8 +3,10 @@ import type { TnlStreamConnectionRegistry } from "./project.js";
 import type { Connect, DriverClient } from "./internal/connector/deployment_types.js";
 import { portableOperation } from "./internal/connector/portable_operations.js";
 import { loadWasm } from "./internal/connector/wasm_loader.js";
+import { createCloudflareIngress } from "./internal/ingress_cloudflare.js";
 
 export * from "./index.js";
+export const tnl = Object.freeze({ ingress: createCloudflareIngress() });
 export { portableDeployment as deployment } from "./internal/connector/portable_operations.js";
 export { TnlPublisher } from "./internal/portable/cloudflare-publisher.js";
 export { publisher, publish } from "./internal/portable/cloudflare-publisher-client.js";

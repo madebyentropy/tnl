@@ -1,5 +1,101 @@
 import { expect, test } from "vitest";
-import { recruitPublishers } from "./publisher-campaign.ts";
+import {
+  publisherArrivals,
+  publisherCampaignConfig,
+  recruitPublishers,
+} from "./publisher-campaign.ts";
+
+test("reader arrivals continue past a stalled request and cancellation joins it", async () => {
+  const lifetime = new AbortController();
+  const held = Promise.withResolvers<void>();
+  const next = Promise.withResolvers<void>();
+  let joined = false;
+  let issued = 0;
+  const work = publisherArrivals(
+    100,
+    Date.now(),
+    lifetime.signal,
+    async () => {
+      if (++issued === 1) await held.promise;
+      else next.resolve();
+    },
+    () => {},
+  ).then(() => {
+    joined = true;
+  });
+  try {
+    await next.promise;
+    lifetime.abort();
+    await Promise.resolve();
+    expect(joined).toBe(false);
+  } finally {
+    lifetime.abort();
+    held.resolve();
+    await work;
+  }
+  expect(joined).toBe(true);
+});
+
+test("a late generator records missed reads without sending a catch-up burst", async () => {
+  const lifetime = new AbortController();
+  const issued: number[] = [];
+  let skipped = 0;
+  await publisherArrivals(
+    10,
+    Date.now() - 10_000,
+    lifetime.signal,
+    async (slot) => {
+      issued.push(slot);
+      lifetime.abort();
+    },
+    (count) => {
+      skipped += count;
+    },
+  );
+  expect(issued).toHaveLength(1);
+  expect(skipped).toBeGreaterThanOrEqual(100);
+  expect(issued[0]).toBe(skipped);
+});
+
+test("arrival owner failures retain their cause and stop further work", async () => {
+  const cause = new Error("fixture reader owner failure");
+  await expect(
+    publisherArrivals(
+      100,
+      Date.now(),
+      new AbortController().signal,
+      async () => {
+        throw cause;
+      },
+      () => {},
+    ),
+  ).rejects.toMatchObject({ errors: [cause] });
+});
+
+test("publisher config accepts an exact HTTPS control origin and rejects URL credentials", () => {
+  const config = {
+    publishers: 200,
+    readerRate: 5,
+    minutes: 45,
+    holdMinutes: 5,
+    cli: "/path/to/tnl",
+    controlURL: "https://control.fixture.test",
+    serviceID: "svc_fixture",
+    deploymentID: "dpl_fixture",
+    projectKey: "fixture",
+    teamID: "tm_fixture",
+    seedProfile: "/path/to/profile",
+    seedPublisherID: "pub_fixture",
+    certificateFingerprint: "a".repeat(64),
+  };
+  expect(publisherCampaignConfig.parse(config)).toEqual(config);
+  for (const controlURL of [
+    "http://control.fixture.test",
+    "https://user:secret@control.fixture.test",
+    "https://control.fixture.test/path",
+  ])
+    expect(() => publisherCampaignConfig.parse({ ...config, controlURL })).toThrow();
+});
 
 test("a stalled start does not delay refill, failures retry, and cancellation joins starts", async () => {
   const lifetime = new AbortController();

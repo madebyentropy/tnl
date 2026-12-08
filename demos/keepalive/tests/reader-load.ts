@@ -25,8 +25,7 @@ export type ReaderTransfer = {
 // core HTTP agents make fresh/reused connections explicit. this generator uses
 // HTTP/1.1; real Chrome witnesses cover browser HTTP/2 and page execution.
 export function readerConnections(reuse: boolean, sockets: number) {
-  if (!Number.isSafeInteger(sockets) || sockets < 1 || sockets > 8_192)
-    throw new Error("invalid reader socket limit");
+  if (!Number.isSafeInteger(sockets) || sockets < 1) throw new Error("invalid reader socket limit");
   const agents = {
     "http:": new http.Agent({ keepAlive: reuse, maxSockets: sockets, maxFreeSockets: sockets }),
     "https:": new https.Agent({ keepAlive: reuse, maxSockets: sockets, maxFreeSockets: sockets }),

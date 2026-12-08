@@ -1,0 +1,646 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs, promisify } from "node:util";
+import { build } from "esbuild";
+import playwright, {
+  type Browser,
+  type BrowserContext,
+  type Page,
+  type Response,
+} from "playwright";
+import * as z from "zod/mini";
+import { fleet } from "../src/fleet.ts";
+import { hostOrigin, parseHost, sameRun, type Host } from "../src/peers/host.ts";
+import { parseMessage } from "../src/peers/gossip.ts";
+import { MAX_MESSAGE_BYTES } from "../src/peers/report.ts";
+import { noReachableHost } from "../src/network.ts";
+import { parseRelease, readJSON } from "../src/release.ts";
+import { loadWorkerSchema, readerSSH, type LoadWorker } from "../tests/campaign.ts";
+import { networkFailure } from "../tests/connection-diagnostics.ts";
+import { stopTurn } from "../tests/browser-samples.ts";
+import { distribution, probeHost } from "../tests/measure.ts";
+import { publisherCampaignConfig, publisherWorkerRound } from "../tests/publisher-campaign.ts";
+
+const { values } = parseArgs({
+  options: {
+    config: { type: "string" },
+    manifest: { type: "string" },
+    report: { type: "string" },
+  },
+});
+assert(
+  values.config && values.manifest && values.report,
+  "pass --config, --manifest, and --report",
+);
+assert.equal(process.env.APPROVE_PRODUCTION_CAMPAIGN, "1");
+assert(process.env.KEEPALIVE_LOAD_WORKERS, "run inside the regional worker owner");
+const config = publisherCampaignConfig.parse(JSON.parse(readFileSync(values.config, "utf8")));
+const release = await parseRelease(JSON.parse(readFileSync(values.manifest, "utf8")));
+const workers = z
+  .array(loadWorkerSchema)
+  .parse(JSON.parse(readFileSync(process.env.KEEPALIVE_LOAD_WORKERS, "utf8")));
+assert(workers.length && workers.every((worker) => worker.role === "browser" && worker.endpoint));
+assert.equal(new Set(workers.map((worker) => worker.id)).size, workers.length);
+const regions = ["us-east-1", "us-west-1"];
+assert(workers.every((worker) => regions.includes(worker.region)));
+assert(regions.every((region) => workers.some((worker) => worker.region === region)));
+const report = values.report;
+writeFileSync(report, "", { flag: "wx", mode: 0o600 });
+const journal = `${report}.cleanup.json`;
+const emit = (event: string, fields: object = {}) =>
+  appendFileSync(report, JSON.stringify({ at: Date.now(), event, ...fields }) + "\n");
+const lifetime = new AbortController();
+let forceCleanup: ReturnType<typeof setTimeout> | undefined;
+let reason = "deadline";
+const stop = (why: string) => {
+  if (!lifetime.signal.aborted) {
+    reason = why;
+    forceCleanup = setTimeout(() => {
+      emit("cleanup_failed", { reason: "cleanup_deadline", journal });
+      process.exit(1);
+    }, 60_000);
+    lifetime.abort();
+  }
+};
+const interrupt = () => stop("interrupted");
+process.once("SIGINT", interrupt);
+process.once("SIGTERM", interrupt);
+const endsAt = Date.now() + config.minutes * 60_000;
+const deadline = setTimeout(() => stop("deadline"), endsAt - Date.now());
+const execute = promisify(execFile);
+const scope = [
+  "--deployment",
+  config.deploymentID,
+  "--project-key",
+  config.projectKey,
+  "--team",
+  config.teamID,
+  "--server",
+  config.controlURL,
+  "--output",
+  "json",
+];
+const object = z.record(z.string(), z.unknown());
+const cli = async (args: string[], signal?: AbortSignal) =>
+  object.parse(
+    JSON.parse(
+      (
+        await execute(config.cli, ["--no-config", "publisher", ...args, ...scope], {
+          timeout: 20_000,
+          signal,
+        })
+      ).stdout,
+    ),
+  );
+async function inventory(signal?: AbortSignal) {
+  const publishers: z.infer<typeof object>[] = [];
+  const cursors = new Set<string>();
+  let after: string | undefined;
+  do {
+    const page = await cli(
+      ["list", "--limit", "100", ...(after ? ["--after", after] : [])],
+      signal,
+    );
+    publishers.push(...z.array(object).parse(page.publishers));
+    after = z.optional(z.string()).parse(page.next_cursor);
+    if (after) {
+      assert(!cursors.has(after), "publisher inventory repeated its cursor");
+      cursors.add(after);
+    }
+  } while (after);
+  return publishers;
+}
+type Slot = {
+  id: number;
+  worker?: LoadWorker;
+  context?: BrowserContext;
+  page?: Page;
+  host?: Host;
+  startupVerified: boolean;
+  runs: Set<string>;
+  closing?: Promise<void>;
+};
+const slots: Slot[] = [];
+const browsers: Browser[] = [];
+const sessions: ReturnType<typeof startWorker>[] = [];
+const runs = new Map<string, string>();
+const closed = new Set<string>();
+const identities = new Set<string>();
+const enrolled = new Set<string>();
+const captures = new Set<Promise<void>>();
+const failures: unknown[] = [];
+let before: z.infer<typeof object>[] = [];
+let existing = new Set<string>();
+let seed: Slot | undefined;
+let seedStopped = false;
+let peak = 0;
+let peakStartup = 0;
+let goalAt: number | undefined;
+let lastRound = -1;
+const rounds = new Map<number, Map<string, Host[]>>();
+const readerTotals = { scheduled: 0, successful: 0, failed: 0, skipped: 0 };
+const readerLatencies: number[] = [];
+const readerRegions = new Map<string, number>();
+const seedDirectory = statSync(config.seedProfile);
+function closeSlot(slot: Slot) {
+  slot.closing ??= (async () => {
+    if (slot.page && !slot.page.isClosed()) {
+      try {
+        if (await slot.page.getByRole("button", { name: "stop", exact: true }).isVisible())
+          await stopTurn(slot.page);
+      } catch (cause) {
+        emit("turn_stop_failed", { slot: slot.id, causes: networkFailure(cause) });
+      }
+    }
+    await slot.context?.close();
+  })();
+  return slot.closing;
+}
+const cancel = () => {
+  for (const slot of [...slots, ...(seed ? [seed] : [])])
+    void closeSlot(slot).catch((cause: unknown) => failures.push(cause));
+  for (const session of sessions) session.close();
+};
+lifetime.signal.addEventListener("abort", cancel, { once: true });
+const own = () => {
+  // this credential file is private recovery state, separate from the report.
+  writeFileSync(
+    `${journal}.next`,
+    JSON.stringify({
+      controlURL: config.controlURL,
+      serviceID: config.serviceID,
+      runs: Object.fromEntries(runs),
+      identities: [...identities],
+    }),
+    { mode: 0o600 },
+  );
+  renameSync(`${journal}.next`, journal);
+};
+const hosts = (worker: LoadWorker) =>
+  slots.flatMap((slot) => (slot.worker?.id === worker.id && slot.host ? [slot.host] : []));
+const announce = () => {
+  for (const session of sessions) session.update(hosts(session.worker));
+};
+async function capture(slot: Slot, response: Response) {
+  const url = new URL(response.url());
+  if (url.origin !== new URL(config.controlURL).origin || response.request().method() !== "POST")
+    return;
+  if (!response.ok()) {
+    emit("control_response", { slot: slot.id, status: response.status() });
+    return;
+  }
+  if (url.pathname === "/v1/publisher/deployments/enroll") {
+    const reply = object.parse(await response.json());
+    const id = z
+      .string()
+      .check(z.regex(/^pub_[A-Za-z0-9]+$/))
+      .parse(reply.publisher_identity_id ?? object.parse(reply.member).publisher_identity_id);
+    if (!existing.has(id)) {
+      identities.add(id);
+      enrolled.add(id);
+      own();
+      emit("identity", { slot: slot.id, publisherID: id });
+    }
+  }
+  if (url.pathname === `/v1/services/${config.serviceID}/runs`) {
+    const reply = z
+      .object({
+        service_id: z.literal(config.serviceID),
+        service_run_id: z.string().check(z.regex(/^srun_[A-Za-z0-9]+$/)),
+        run_token: z.string().check(z.regex(/^[A-Za-z0-9_-]{43}$/)),
+      })
+      .parse(await response.json());
+    runs.set(reply.service_run_id, reply.run_token);
+    slot.runs.add(reply.service_run_id);
+    own();
+    emit("run_created", { slot: slot.id, runID: reply.service_run_id });
+  }
+}
+async function attach(slot: Slot, context: BrowserContext) {
+  slot.context = context;
+  if (lifetime.signal.aborted) await context.close();
+  lifetime.signal.throwIfAborted();
+  context.on("response", (response) => {
+    const work = capture(slot, response)
+      .catch((cause: unknown) => {
+        failures.push(cause);
+        emit("owner_failed", { stage: "resource_capture", causes: networkFailure(cause) });
+        stop("owner_failed");
+      })
+      .finally(() => captures.delete(work));
+    captures.add(work);
+  });
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    const allowed =
+      [config.controlURL, `https://${fleet.site}`, `https://${fleet.start}`].includes(url.origin) ||
+      hostOrigin(url.origin, fleet.parent);
+    if (url.pathname.includes("/certificate-issuances") || !allowed) {
+      emit("request_blocked", {
+        slot: slot.id,
+        reason: url.pathname.includes("/certificate-issuances") ? "managed_issuance" : "origin",
+      });
+      stop("request_blocked");
+      await route.abort();
+    } else {
+      // Chrome sends the request from its own region. no fetch/body proxy.
+      await route.continue();
+    }
+  });
+}
+async function closeRun(id: string, signal: AbortSignal) {
+  const token = runs.get(id);
+  if (!token) return;
+  const response = await fetch(`${config.controlURL}/v1/services/${config.serviceID}/runs/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  await response.body?.cancel();
+  assert.equal(response.status, 204, "owned run did not close");
+  runs.delete(id);
+  closed.add(id);
+  own();
+  emit("run_closed", { runID: id });
+}
+async function turn(slot: Slot, bootstrap = false) {
+  assert(slot.context);
+  let stage = "navigation";
+  try {
+    slot.page = await slot.context.newPage();
+    const page = slot.page;
+    const response = await page.goto(`https://${bootstrap ? fleet.start : fleet.site}`, {
+      timeout: 20_000,
+    });
+    assert.equal(response?.status(), 200);
+    stage = "volunteer";
+    await page
+      .getByRole("button", {
+        name: bootstrap ? "start hosting" : "i'll keep it alive",
+        exact: true,
+      })
+      .click({ timeout: 10_000 });
+    stage = "invitation_or_startup";
+    emit("waiting", { slot: slot.id, region: slot.worker?.region ?? "seed" });
+    await page.waitForFunction(
+      () =>
+        performance.getEntriesByName("keepalive published").length > 0 ||
+        performance.getEntriesByName("keepalive ended").length > 0,
+      undefined,
+      { timeout: 0 },
+    );
+    const result = await page.evaluate(() => ({
+      published: (
+        performance.getEntriesByName("keepalive published").at(-1) as PerformanceMark | undefined
+      )?.detail as unknown,
+      ended: performance.getEntriesByName("keepalive ended").length > 0,
+    }));
+    const host = parseHost(result.published, fleet.parent);
+    assert(host && !result.ended, "browser turn ended before publication");
+    assert.equal(host.publisherID === config.seedPublisherID, bootstrap);
+    slot.host = host;
+    stage = "hosting";
+    emit("published", { slot: slot.id, region: slot.worker?.region ?? "seed", host });
+    announce();
+    if (bootstrap) return;
+    await page.waitForFunction(
+      () => performance.getEntriesByName("keepalive ended").length > 0,
+      undefined,
+      { timeout: 0 },
+    );
+    emit("turn_ended", { slot: slot.id, runID: host.runID });
+  } catch (cause) {
+    if (!lifetime.signal.aborted)
+      emit("turn_failed", { slot: slot.id, stage, causes: networkFailure(cause) });
+    if (bootstrap) throw cause;
+  } finally {
+    if (!bootstrap) {
+      delete slot.host;
+      slot.startupVerified = false;
+      announce();
+      if (!lifetime.signal.aborted) await slot.page?.close().catch(() => {});
+      await Promise.allSettled(captures);
+      for (const id of slot.runs) {
+        if (!lifetime.signal.aborted)
+          await closeRun(id, lifetime.signal).catch((cause: unknown) =>
+            emit("run_close_retry_at_cleanup", { runID: id, causes: networkFailure(cause) }),
+          );
+      }
+      slot.runs.clear();
+    }
+  }
+}
+async function keepPublishing(slot: Slot) {
+  while (!lifetime.signal.aborted) {
+    await turn(slot);
+    await delay(1_000, undefined, { signal: lifetime.signal }).catch(() => {});
+  }
+}
+function checkRound(worker: LoadWorker, value: unknown) {
+  const result = publisherWorkerRound.parse(value);
+  const round = rounds.get(result.round) ?? new Map<string, Host[]>();
+  round.set(worker.id, result.verified);
+  rounds.set(result.round, round);
+  for (const number of rounds.keys()) if (number < result.round - 1) rounds.delete(number);
+  for (const host of result.verified) {
+    const slot = slots.find(
+      (slot) => slot.worker?.id === worker.id && slot.host && sameRun(slot.host, host),
+    );
+    if (slot) slot.startupVerified = true;
+  }
+  peakStartup = Math.max(
+    peakStartup,
+    slots.filter((slot) => slot.startupVerified && slot.host).length,
+  );
+  if (round.size !== workers.length) return;
+  const verified = slots.filter((slot) => {
+    const host = slot.host;
+    return host && slot.worker && round.get(slot.worker.id)?.some((other) => sameRun(other, host));
+  });
+  peak = Math.max(peak, verified.length);
+  emit("verified", {
+    round: result.round,
+    startupVerified: slots.filter((slot) => slot.startupVerified && slot.host).length,
+    independentlyVerified: verified.length,
+    regions: Object.fromEntries(
+      regions.map((region) => [
+        region,
+        verified.filter((slot) => slot.worker?.region === region).length,
+      ]),
+    ),
+  });
+  if (verified.length >= 3 && seed?.context && !seedStopped) {
+    seedStopped = true;
+    void closeSlot(seed).catch((cause: unknown) => {
+      failures.push(cause);
+      stop("seed_close_failed");
+    });
+  }
+  if (verified.length === config.publishers) {
+    if (result.round !== lastRound + 1) goalAt = undefined;
+    goalAt ??= Date.now();
+    if (Date.now() - goalAt >= config.holdMinutes * 60_000) stop("complete");
+  } else goalAt = undefined;
+  lastRound = result.round;
+  rounds.delete(result.round);
+}
+function startWorker(worker: LoadWorker, code: string, index: number, startAt: number) {
+  const child = spawn(
+    "ssh",
+    [
+      ...readerSSH(worker),
+      `/usr/local/bin/node --input-type=module -e '${code.replaceAll("'", "'\\''")}'`,
+    ],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  child.stderr.pipe(process.stderr);
+  child.stdin.on("error", () => {
+    if (!lifetime.signal.aborted) stop("worker_disconnected");
+  });
+  const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const observed = (async () => {
+    for await (const line of output) {
+      const row = object.parse(JSON.parse(line));
+      assert.equal(row.id, worker.id);
+      assert.equal(row.region, worker.region);
+      emit("worker", row);
+      if (row.event === "reader_arrival") {
+        const sample = z
+          .object({ ms: z.number(), result: z.object({ ok: z.boolean() }) })
+          .parse(row);
+        readerTotals.scheduled++;
+        readerTotals[sample.result.ok ? "successful" : "failed"]++;
+        readerRegions.set(worker.region, (readerRegions.get(worker.region) ?? 0) + 1);
+        if (sample.result.ok) readerLatencies.push(sample.ms);
+      }
+      if (row.event === "reader_skipped") {
+        const count = z.int().check(z.nonnegative()).parse(row.count);
+        readerTotals.scheduled += count;
+        readerTotals.skipped += count;
+      }
+      if (row.event === "verified") checkRound(worker, row);
+      if (row.event === "worker_failed") stop("worker_failed");
+    }
+  })();
+  const joined = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
+      void observed.then(() => {
+        if (code !== 0 || signal) reject(new Error("publisher worker did not join"));
+        else resolve();
+      }, reject);
+      if (!lifetime.signal.aborted) stop("worker_disconnected");
+    });
+  });
+  void observed.catch(() => stop("worker_report_failed"));
+  void joined.catch(() => stop("worker_failed"));
+  child.stdin.write(
+    JSON.stringify({
+      id: worker.id,
+      region: worker.region,
+      release,
+      readerRate:
+        config.readerRate /
+        regions.length /
+        workers.filter((candidate) => candidate.region === worker.region).length,
+      audience: slots.filter((slot) => slot.worker?.id === worker.id).length * 50,
+      startAt: startAt + (index * 1_000) / config.readerRate,
+      endsAt,
+      certificateFingerprint: config.certificateFingerprint,
+    }) + "\n",
+  );
+  return {
+    worker,
+    joined,
+    update: (current: Host[]) => {
+      if (!child.stdin.destroyed && !child.stdin.writableEnded)
+        child.stdin.write(JSON.stringify(current) + "\n");
+    },
+    close: () => child.stdin.end(),
+  };
+}
+const work: Promise<void>[] = [];
+emit("start", {
+  publishers: config.publishers,
+  readerRate: config.readerRate,
+  endsAt,
+  release: release.id,
+});
+try {
+  before = await inventory(lifetime.signal);
+  existing = new Set(before.map((publisher) => z.string().parse(publisher.publisher_identity_id)));
+  assert(existing.has(config.seedPublisherID));
+  const response = await fetch(`https://${fleet.site}/__keepalive/peers`, {
+    signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
+  });
+  assert(noReachableHost(response), "publisher campaign needs an empty demo fleet");
+  await response.body?.cancel();
+  const currentRelease = await fetch(`https://${fleet.start}/__keepalive/release`, {
+    signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
+  });
+  assert.equal((await parseRelease(await currentRelease.json())).id, release.id);
+  seed = { id: -1, runs: new Set(), startupVerified: false };
+  await attach(
+    seed,
+    await playwright.chromium.launchPersistentContext(config.seedProfile, {
+      channel: "chrome",
+      headless: true,
+      serviceWorkers: "block",
+    }),
+  );
+  await turn(seed, true);
+  assert(seed.host);
+  const seedReport = await fetch(`${seed.host.origin}/__keepalive/peers`, {
+    signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
+  });
+  const message = parseMessage(
+    await readJSON(seedReport, MAX_MESSAGE_BYTES, lifetime.signal),
+    release.id,
+    Date.now(),
+    fleet.parent,
+  );
+  assert(message && sameRun(message.from, seed.host));
+  assert.equal(message.from.certificate?.fingerprint, config.certificateFingerprint);
+  const html = release.assets.find((asset) => asset.path === "/index.html");
+  assert(html && (await probeHost(seed.host, html, lifetime.signal)));
+  for (const worker of workers) {
+    lifetime.signal.throwIfAborted();
+    assert(worker.endpoint);
+    const browser = await playwright.chromium.connect(worker.endpoint, { timeout: 20_000 });
+    assert.equal(browser.contexts().length, 0, "worker browser already has an owner");
+    browsers.push(browser);
+    const regional = workers.filter((candidate) => candidate.region === worker.region);
+    const regionalIndex = regional.findIndex((candidate) => candidate.id === worker.id);
+    const regionalTarget =
+      worker.region === regions[0]
+        ? Math.ceil(config.publishers / 2)
+        : Math.floor(config.publishers / 2);
+    const count =
+      Math.floor(regionalTarget / regional.length) +
+      (regionalIndex < regionalTarget % regional.length ? 1 : 0);
+    for (let index = 0; index < count; index++) {
+      const slot: Slot = { id: slots.length, worker, runs: new Set(), startupVerified: false };
+      slots.push(slot);
+      await attach(slot, await browser.newContext({ serviceWorkers: "block" }));
+    }
+  }
+  const bundle = await build({
+    entryPoints: [new URL("../tests/publisher-load-worker.ts", import.meta.url).pathname],
+    bundle: true,
+    platform: "node",
+    format: "esm",
+    target: "node24",
+    minify: true,
+    write: false,
+  });
+  const output = bundle.outputFiles[0];
+  assert(output);
+  const code = output.text;
+  const startAt = Date.now() + 5_000;
+  for (const [index, worker] of workers.entries())
+    sessions.push(startWorker(worker, code, index, startAt));
+  if (lifetime.signal.aborted) cancel();
+  for (const slot of slots) work.push(keepPublishing(slot));
+  await Promise.all(work);
+} catch (cause) {
+  failures.push(cause);
+  emit("owner_failed", { causes: networkFailure(cause) });
+  stop("owner_failed");
+} finally {
+  clearTimeout(deadline);
+  stop(reason);
+  // the worker owner allows 90 seconds before stopping EC2 on cancellation.
+  const cleanup = AbortSignal.timeout(60_000);
+  const contexts = await Promise.allSettled([...slots, ...(seed ? [seed] : [])].map(closeSlot));
+  for (const result of contexts) if (result.status === "rejected") failures.push(result.reason);
+  await Promise.allSettled(work);
+  await Promise.allSettled(captures);
+  for (const session of sessions) session.close();
+  const joined = await Promise.allSettled([
+    ...sessions.map((session) => session.joined),
+    ...browsers.map((browser) => browser.close()),
+  ]);
+  for (const result of joined) if (result.status === "rejected") failures.push(result.reason);
+  const clean = async (operation: () => Promise<void>) => {
+    while (!cleanup.aborted) {
+      try {
+        await operation();
+        return;
+      } catch (cause) {
+        emit("cleanup_retry", { causes: networkFailure(cause) });
+        if (cleanup.aborted) {
+          failures.push(cause);
+          return;
+        }
+        await delay(1_000, undefined, { signal: cleanup }).catch(() => {});
+      }
+    }
+    failures.push(new Error("cleanup deadline"));
+  };
+  await Promise.all([...runs.keys()].map((id) => clean(() => closeRun(id, cleanup))));
+  const pending = [...identities];
+  await Promise.all(
+    workers.map(async () => {
+      for (let id = pending.pop(); id; id = pending.pop()) {
+        const publisherID = id;
+        await clean(async () => {
+          const result = await cli(["revoke", publisherID], cleanup);
+          assert.equal(result.revoked, true);
+          identities.delete(publisherID);
+          own();
+          emit("identity_revoked", { publisherID });
+        });
+      }
+    }),
+  );
+  try {
+    const after = await inventory(cleanup);
+    for (const id of enrolled)
+      assert(after.find((publisher) => publisher.publisher_identity_id === id)?.revoked_at);
+    for (const previous of before) {
+      const retained = after.find(
+        (publisher) => publisher.publisher_identity_id === previous.publisher_identity_id,
+      );
+      assert(
+        retained &&
+          retained.key_id === previous.key_id &&
+          retained.revoked_at === previous.revoked_at,
+      );
+      assert.deepEqual(retained.services, previous.services);
+    }
+    const directory = statSync(config.seedProfile);
+    assert.equal(directory.ino, seedDirectory.ino);
+    assert.equal(directory.dev, seedDirectory.dev);
+    const response = await fetch(`https://${fleet.site}/__keepalive/peers`, { signal: cleanup });
+    assert(noReachableHost(response), "demo fleet still has a reachable publisher");
+    await response.body?.cancel();
+    assert.equal(runs.size, 0);
+    assert.equal(identities.size, 0);
+    emit("cleanup_verified", {
+      seedPreserved: true,
+      existingIdentitiesPreserved: true,
+      fleetEmpty: true,
+    });
+  } catch (cause) {
+    failures.push(cause);
+    emit("cleanup_failed", { causes: networkFailure(cause) });
+  }
+  process.off("SIGINT", interrupt);
+  process.off("SIGTERM", interrupt);
+  clearTimeout(forceCleanup);
+  emit("end", {
+    reason,
+    peakStartup,
+    peakVerified: peak,
+    closedRuns: closed.size,
+    newIdentities: enrolled.size,
+    readerTotals,
+    readerRegions: Object.fromEntries(readerRegions),
+    successfulReadLatencyMs: distribution(readerLatencies),
+    failures: failures.length,
+  });
+  process.exitCode = reason === "complete" && failures.length === 0 ? 0 : 1;
+}

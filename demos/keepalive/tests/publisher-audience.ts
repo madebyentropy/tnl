@@ -18,7 +18,7 @@ export class PublisherAudience {
   private target = 0;
 
   setTarget(count: number) {
-    if (!Number.isSafeInteger(count) || count < this.target || count > 10_000)
+    if (!Number.isSafeInteger(count) || count < this.target)
       throw new Error("invalid synthetic audience target");
     this.target = count;
   }

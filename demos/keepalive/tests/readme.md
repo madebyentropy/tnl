@@ -56,29 +56,54 @@ The caller still owns infrastructure observation, credential revocation, and
 endpoint-verified teardown. The harness retains the fresh volunteer profile until
 that owner verifies revocation; it never removes the production seed profile.
 
-Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
-ceiling of 16 GiB of decoded HTTP bodies and sixty minutes. The restart smoke
-retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
-before network work; neither counts multiplexed WSS overhead or provider billing.
-The campaign owner supplies smaller workload bounds and reserves time and bytes
-for cleanup.
+### publisher runs
 
-`recruitPublishers` refills a free startup slot without waiting for slower
-invitations. The owner reserves regional capacity before each start, releases
-failed or ended turns, and cancels and joins every pending start at shutdown.
-Transient startup, probe, and reader failures belong in the campaign report;
-they do not establish a publisher capacity limit or justify restarting a stage.
-Keep scheduled and failed reads in the denominator, and count the actual
-independently verified publishers in each sample rather than the requested target.
-Use `publisherCleanupResponseLimit` for cleanup: the independent demo's HTML
-has a 256 KiB decoded bound, while control and fleet responses keep 64 KiB.
+`js:keepalive:publishers` replaces the temporary publisher controllers. Copy
+`publisher.example.json` outside the checkout and fill in the existing deployment,
+seed profile, certificate fingerprint, and native CLI path. Pass the pinned
+release manifest separately.
 
-`PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
-normal recruitment. These are not actual browser visitor tabs. It keeps each UUID
-on one exact run, leaves space for real visitors, and waits for expiry before
-moving a lease. After independently proving a run closed, the owner can release
-its leases early, but must first stop and join pending presence requests.
-Count publishers only through independent exact-run asset probes.
+Inside `scripts/browser-workers.ts run --fleet ... -- <command>` from `tnl.dev`:
+
+```sh
+mise exec -- task js:keepalive:publishers \
+  CONFIG=/private/publishers.json MANIFEST=/private/release.json \
+  REPORT=/private/new-publishers.ndjson APPROVE_PRODUCTION_CAMPAIGN=1
+```
+
+The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
+instances when the command exits. The runner creates a fixed set of browser
+contexts, divided evenly between east and west. Each context retains its identity
+across failed and completed turns. A volunteer can keep waiting for an invitation.
+There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
+
+Browser requests travel directly from Chrome in its own region. Each runner also
+executes its reader, presence, and exact-run verification work locally. The
+controller receives measurements and host lists, not copied application bodies.
+Readers have their own connection pool. Slow requests and failed probes remain
+observations; failed reachability checks do not destroy a running publisher.
+
+The configuration supplies one run duration. A successful run reaches the target
+in complete independent verification rounds and holds it for `holdMinutes`.
+Missing or failed rounds restart that hold. `startupVerified` counts current
+turns that have passed at least one check; `independentlyVerified` counts only the
+current round. Each check verifies the exact run, asset, and certificate fingerprint.
+
+The synthetic audience requests 50 protocol leases per target publisher and
+refreshes them on the normal lease schedule. These are not browser visitor tabs.
+Each UUID stays on one run until its lease expires, leaving room for real visitors
+inside the app's per-host presence limit.
+
+Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
+only identities created by this invocation. It verifies the original identities,
+seed directory, and empty public fleet. A private `REPORT.cleanup.json` retains
+outstanding run credentials and identity IDs for recovery. Cleanup has a
+60-second grace period inside the worker owner's 90-second cancellation grace;
+an incomplete cleanup exits unsuccessfully and retains that journal.
+
+Managed certificate issuance and requests outside the selected fleet/control
+origins are blocked. The restart smoke keeps its separate small-workload budget;
+the publisher runner does not use that network wrapper.
 
 ### measure a handoff
 

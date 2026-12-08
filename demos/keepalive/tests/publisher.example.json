@@ -1,0 +1,15 @@
+{
+  "publishers": 200,
+  "readerRate": 5,
+  "minutes": 45,
+  "holdMinutes": 5,
+  "cli": "/path/to/tnl",
+  "controlURL": "https://control.tnl.dev",
+  "serviceID": "svc_REPLACE",
+  "deploymentID": "dpl_REPLACE",
+  "projectKey": "REPLACE",
+  "teamID": "tm_REPLACE",
+  "seedProfile": "/path/to/existing/seed/profile",
+  "seedPublisherID": "pub_REPLACE",
+  "certificateFingerprint": "REPLACE_WITH_EXISTING_CERTIFICATE_SHA256"
+}

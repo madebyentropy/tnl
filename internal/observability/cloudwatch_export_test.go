@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	bridge "go.opentelemetry.io/contrib/bridges/prometheus"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/sdk/instrumentation"
@@ -57,74 +59,103 @@ func TestCloudWatchMetricsEndpoint(t *testing.T) {
 	}
 }
 
-type runtimeProducerFunc func(context.Context) ([]metricdata.ScopeMetrics, error)
-
-func (p runtimeProducerFunc) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, error) {
-	return p(ctx)
+type cloudWatchTestExporter struct {
+	sdkmetric.Exporter
+	export func(context.Context, *metricdata.ResourceMetrics) error
 }
 
-func TestCloudWatchGCCountersPreserveDataAndProducerFailure(t *testing.T) {
+func (e cloudWatchTestExporter) Export(ctx context.Context, data *metricdata.ResourceMetrics) error {
+	return e.export(ctx, data)
+}
+
+func TestCloudWatchSummariesPreserveDataAndExporterFailure(t *testing.T) {
 	start, end := time.Unix(100, 0), time.Unix(200, 0)
 	points := []metricdata.SummaryDataPoint{
-		{Attributes: attribute.NewSet(attribute.String("fixture", "first")), StartTime: start, Time: end, Count: 12, Sum: .25, QuantileValues: []metricdata.QuantileValue{{Quantile: .5, Value: .01}}},
-		{Attributes: attribute.NewSet(attribute.String("fixture", "second")), StartTime: start, Time: end, Count: 0, Sum: 0},
+		{Attributes: attribute.NewSet(attribute.String("fixture", "first")), StartTime: start, Time: end, Count: 12, Sum: -.25, QuantileValues: []metricdata.QuantileValue{{Quantile: .5, Value: .01}, {Quantile: .9, Value: .02}, {Quantile: 1, Value: math.NaN()}}},
+		{Attributes: attribute.NewSet(attribute.String("fixture", "second")), StartTime: start, Time: end, Count: 0, Sum: 0, QuantileValues: []metricdata.QuantileValue{{Quantile: .5, Value: 0}}},
 	}
-	summary := metricdata.Metrics{Name: "go_gc_duration_seconds", Data: metricdata.Summary{DataPoints: points}}
+	summary := metricdata.Metrics{Name: "arbitrary_summary", Description: "fixture observations", Unit: "s", Data: metricdata.Summary{DataPoints: points}}
 	gauge := metricdata.Metrics{Name: "go_goroutines", Data: metricdata.Gauge[int64]{DataPoints: []metricdata.DataPoint[int64]{{Value: 3}}}}
-	other := metricdata.Metrics{Name: "other_summary", Data: summary.Data}
 	scopes := []metricdata.ScopeMetrics{
-		{Scope: instrumentation.Scope{Name: "fixture", Version: "1"}, Metrics: []metricdata.Metrics{gauge, summary, other}},
+		{Scope: instrumentation.Scope{Name: "fixture", Version: "1", SchemaURL: "https://fixture.invalid/schema"}, Metrics: []metricdata.Metrics{gauge, summary}},
 		{Scope: instrumentation.Scope{Name: "other"}, Metrics: []metricdata.Metrics{gauge}},
 	}
-	cause := errors.New("fixture producer failure")
-	producer := cloudWatchRuntimeProducer{runtimeProducerFunc(func(ctx context.Context) ([]metricdata.ScopeMetrics, error) {
+	source := metricdata.ResourceMetrics{Resource: resource.NewSchemaless(RoleKey.Value(RoleControl)), ScopeMetrics: scopes}
+	cause := errors.New("fixture exporter failure")
+	var captured metricdata.ResourceMetrics
+	exporter := cloudWatchTestExporter{export: func(ctx context.Context, data *metricdata.ResourceMetrics) error {
 		if ctx != t.Context() {
-			t.Error("producer context was replaced")
+			t.Error("export context was replaced")
 		}
-		return scopes, cause
-	})}
-	got, err := producer.Produce(t.Context())
-	if !errors.Is(err, cause) || len(got) != 2 || got[0].Scope != scopes[0].Scope || !reflect.DeepEqual(got[1], scopes[1]) {
-		t.Fatal("producer cause or scope metadata changed", err)
+		captured = *data
+		return cause
+	}}
+	err := (cloudWatchMetricExporter{exporter}).Export(t.Context(), &source)
+	got := captured.ScopeMetrics
+	if !errors.Is(err, cause) || captured.Resource != source.Resource || len(got) != 2 || got[0].Scope != scopes[0].Scope || !reflect.DeepEqual(got[1], scopes[1]) {
+		t.Fatal("exporter cause, resource, or scope metadata changed", err)
 	}
-	if !reflect.DeepEqual(scopes[0].Metrics, []metricdata.Metrics{gauge, summary, other}) {
-		t.Fatal("adapter mutated the producer's source metrics")
+	if len(scopes[0].Metrics) != 2 || scopes[0].Metrics[1].Name != summary.Name || scopes[0].Metrics[1].Data.(metricdata.Summary).DataPoints[0].Sum != -.25 {
+		t.Fatal("adapter mutated the source metrics")
 	}
 	metrics := got[0].Metrics
-	if len(metrics) != 4 || !reflect.DeepEqual(metrics[0], gauge) || !reflect.DeepEqual(metrics[3], other) {
+	if len(metrics) != 4 || !reflect.DeepEqual(metrics[0], gauge) {
 		t.Fatal("adapter changed unrelated metrics")
 	}
-	for i, name := range []string{"go_gc_duration_seconds_count", "go_gc_duration_seconds_sum"} {
-		m := metrics[i+1]
-		sum, ok := m.Data.(metricdata.Sum[float64])
-		if !ok || m.Name != name || !sum.IsMonotonic || sum.Temporality != metricdata.CumulativeTemporality || len(sum.DataPoints) != len(points) {
-			t.Fatal("GC component is not a cumulative counter", m)
+	count, ok := metrics[1].Data.(metricdata.Sum[int64])
+	if !ok || metrics[1].Name != summary.Name+"_count" || !count.IsMonotonic || count.Temporality != metricdata.CumulativeTemporality {
+		t.Fatal("summary count is not a cumulative counter")
+	}
+	sum, ok := metrics[2].Data.(metricdata.Gauge[float64])
+	if !ok || metrics[2].Name != summary.Name+"_sum" || metrics[2].Unit != summary.Unit || metrics[2].Description != summary.Description {
+		t.Fatal("summary sum lost metadata or acquired a monotonicity assumption")
+	}
+	if len(count.DataPoints) != len(points) || len(sum.DataPoints) != len(points) {
+		t.Fatal("summary observations were lost")
+	}
+	for j, source := range points {
+		c, s := count.DataPoints[j], sum.DataPoints[j]
+		if c.Value != int64(source.Count) || s.Value != source.Sum || c.StartTime != start || s.StartTime != start || c.Time != end || s.Time != end ||
+			!c.Attributes.Equals(&source.Attributes) || !s.Attributes.Equals(&source.Attributes) {
+			t.Fatal("summary count, sum, attributes, or timestamps changed")
 		}
-		for j, source := range points {
-			want := source.Sum
-			if i == 0 {
-				want = float64(source.Count)
-			}
-			point := sum.DataPoints[j]
-			if point.Value != want || point.StartTime != start || point.Time != end || !point.Attributes.Equals(&source.Attributes) {
-				t.Fatal("GC count, sum, attributes, or timestamps changed", point)
-			}
+	}
+	quantiles, ok := metrics[3].Data.(metricdata.Gauge[float64])
+	if !ok || metrics[3].Name != summary.Name+"_quantile" || metrics[3].Unit != summary.Unit || len(quantiles.DataPoints) != 2 {
+		t.Fatal("quantiles were lost or undefined observations became zeros")
+	}
+	for i, point := range quantiles.DataPoints {
+		q, _ := point.Attributes.Value("quantile")
+		fixture, _ := point.Attributes.Value("fixture")
+		if q.AsString() != []string{"0.5", "0.9"}[i] || fixture.AsString() != "first" || point.Value != points[0].QuantileValues[i].Value ||
+			point.StartTime != start || point.Time != end {
+			t.Fatal("quantile value, attributes, or timestamps changed")
 		}
 	}
 }
 
-func TestRuntimeMetricsProducerKeepsScrapeAndReceiverCompatibility(t *testing.T) {
+func TestCloudWatchRuntimeKeepsScrapeAndReceiverCompatibility(t *testing.T) {
 	runtime := newRuntimeRegistry()
 	for _, endpoint := range []string{"https://collector.invalid/v1/metrics", cloudWatchTestEndpoint} {
-		scopes, err := runtimeMetricsProducer(runtime, endpoint).Produce(t.Context())
+		scopes, err := bridge.NewMetricProducer(bridge.WithGatherer(runtime)).Produce(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		seen := map[string]bool{}
-		for _, scope := range scopes {
-			for _, m := range scope.Metrics {
-				seen[m.Name] = true
+		exporter := &cloudWatchTestExporter{export: func(_ context.Context, data *metricdata.ResourceMetrics) error {
+			for _, scope := range data.ScopeMetrics {
+				for _, m := range scope.Metrics {
+					seen[m.Name] = true
+				}
 			}
+			return nil
+		}}
+		selected := receiverMetricExporter(exporter, endpoint)
+		if err := selected.Export(t.Context(), &metricdata.ResourceMetrics{ScopeMetrics: scopes}); err != nil {
+			t.Fatal(err)
+		}
+		if endpoint != cloudWatchTestEndpoint && selected != exporter {
+			t.Fatal("generic OTLP receiver acquired the CloudWatch adapter")
 		}
 		cloudWatch := endpoint == cloudWatchTestEndpoint
 		if seen["go_gc_duration_seconds"] == cloudWatch ||
@@ -197,8 +228,8 @@ func TestRuntimeOTLPExportCompatibilityAndPartialRejection(t *testing.T) {
 			state := &exportState{}
 			runtime := prometheus.NewRegistry()
 			runtime.MustRegister(gcRuntimeFixture{})
-			reader := sdkmetric.NewPeriodicReader(&metricExporter{Exporter: exporter, state: state},
-				sdkmetric.WithInterval(time.Hour), sdkmetric.WithProducer(runtimeMetricsProducer(runtime, endpoint)))
+			reader := sdkmetric.NewPeriodicReader(&metricExporter{Exporter: receiverMetricExporter(exporter, endpoint), state: state},
+				sdkmetric.WithInterval(time.Hour), sdkmetric.WithProducer(bridge.NewMetricProducer(bridge.WithGatherer(runtime))))
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithResource(resource.NewSchemaless(RoleKey.Value(RoleControl))), sdkmetric.WithReader(reader))
 			defer provider.Shutdown(context.Background())
 			meter := provider.Meter("fixture")
@@ -236,12 +267,22 @@ func TestRuntimeOTLPExportCompatibilityAndPartialRejection(t *testing.T) {
 				t.Fatal("runtime adaptation changed application histogram data")
 			}
 			if cloudWatch {
-				for name, value := range map[string]float64{"go_gc_duration_seconds_count": 12, "go_gc_duration_seconds_sum": .25} {
+				for name, value := range map[string]int64{"go_gc_duration_seconds_count": 12, "fixture_summary_count": 3} {
 					sum := seen[name].GetSum()
 					if !sum.GetIsMonotonic() || sum.GetAggregationTemporality() != metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE ||
-						len(sum.GetDataPoints()) != 1 || sum.DataPoints[0].GetAsDouble() != value {
+						len(sum.GetDataPoints()) != 1 || sum.DataPoints[0].GetAsInt() != value {
 						t.Fatal("OTLP lost the GC cumulative counter", name, sum)
 					}
+				}
+				for name, value := range map[string]float64{"go_gc_duration_seconds_sum": .25, "fixture_summary_sum": -2, "go_gc_duration_seconds_quantile": .01, "fixture_summary_quantile": 5} {
+					gauge := seen[name].GetGauge()
+					if len(gauge.GetDataPoints()) != 1 || gauge.DataPoints[0].GetAsDouble() != value {
+						t.Fatal("OTLP lost the summary sum or quantile", name, gauge)
+					}
+				}
+				q := seen["fixture_summary_quantile"].GetGauge().DataPoints[0]
+				if len(q.Attributes) != 1 || q.Attributes[0].Key != "quantile" || q.Attributes[0].Value.GetStringValue() != "0.9" {
+					t.Fatal("OTLP lost the configured quantile label")
 				}
 				if seen["go_gc_duration_seconds"] != nil || state.metricsFailures.Load() != 0 {
 					t.Fatal("adapted batches still contained a summary or counted a failure")
@@ -272,8 +313,10 @@ type gcRuntimeFixture struct{}
 
 func (gcRuntimeFixture) Describe(ch chan<- *prometheus.Desc) {
 	ch <- prometheus.NewDesc("go_gc_duration_seconds", "GC pauses.", nil, nil)
+	ch <- prometheus.NewDesc("fixture_summary", "Other observations.", nil, nil)
 }
 
 func (gcRuntimeFixture) Collect(ch chan<- prometheus.Metric) {
 	ch <- prometheus.MustNewConstSummary(prometheus.NewDesc("go_gc_duration_seconds", "GC pauses.", nil, nil), 12, .25, map[float64]float64{.5: .01})
+	ch <- prometheus.MustNewConstSummary(prometheus.NewDesc("fixture_summary", "Other observations.", nil, nil), 3, -2, map[float64]float64{.9: 5})
 }

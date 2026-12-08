@@ -81,6 +81,7 @@ func VocabularyAttributes() []AttributeDefinition {
 	add(TLSKeyExchange, PolicyBounded, "negotiated TLS key exchange", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "X25519", "CurveP256", "CurveP384", "CurveP521", "other")
 	add(TLSResumed, PolicyBounded, "whether this TLS handshake resumed a session", "true", "false")
 	add(ResponseOrigin, PolicyBounded, "component authoring the HTTP response", "tnl", "local_service")
+	add(summaryQuantile, PolicyBounded, "fixed Go collector GC pause quantiles exported to CloudWatch", "0", "0.25", "0.5", "0.75", "1")
 	for _, k := range []attributeKey{VisitorConnectionID, RequestID, ServiceRunID, ServiceRunNumber, PublisherConnectionID, GrantID, ActorID, Revision, ImageHash, WorkloadSessionID, WorkloadRunID, WorkloadRunAttempt, WorkloadCheckRunID} {
 		add(k, PolicyTraceLog, "high-churn correlation only; prohibited as a metric dimension")
 	}

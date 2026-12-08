@@ -133,4 +133,5 @@ var (
 	ingresspool            = metricStringKey{keyName{"tnl.ingress_pool"}}
 	databasePurpose        = metricStringKey{keyName{"tnl.database_purpose"}}
 	signalKey              = metricStringKey{keyName{"tnl.signal"}}
+	summaryQuantile        = metricStringKey{keyName{"quantile"}}
 )

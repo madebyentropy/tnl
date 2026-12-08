@@ -18,6 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/otlptranslator"
+	bridge "go.opentelemetry.io/contrib/bridges/prometheus"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -189,12 +190,12 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 		if err != nil {
 			return nil, err
 		}
-		metricExport = &metricExporter{Exporter: e, state: exports}
+		metricExport = &metricExporter{Exporter: receiverMetricExporter(e, s.Endpoint), state: exports}
 		interval := config.Interval
 		if interval <= 0 {
 			interval = 60 * time.Second
 		}
-		reader := sdkmetric.NewPeriodicReader(metricExport, sdkmetric.WithInterval(interval), sdkmetric.WithTimeout(s.Timeout), sdkmetric.WithProducer(runtimeMetricsProducer(runtime, s.Endpoint)))
+		reader := sdkmetric.NewPeriodicReader(metricExport, sdkmetric.WithInterval(interval), sdkmetric.WithTimeout(s.Timeout), sdkmetric.WithProducer(bridge.NewMetricProducer(bridge.WithGatherer(runtime))))
 		opts = append(opts, sdkmetric.WithReader(reader))
 	}
 	mp := sdkmetric.NewMeterProvider(opts...)

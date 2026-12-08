@@ -279,6 +279,18 @@
       "value_type": "bool"
     },
     {
+      "key": "quantile",
+      "values": [
+        "0",
+        "0.25",
+        "0.5",
+        "0.75",
+        "1"
+      ],
+      "semantics": "fixed Go collector GC pause quantiles exported to CloudWatch",
+      "dimension_policy": "bounded"
+    },
+    {
       "key": "service.instance.id",
       "semantics": "unique runtime instance; random when unset, never a durable publisher identity",
       "dimension_policy": "resource"
@@ -893,9 +905,17 @@
       "dimensions": []
     },
     {
+      "name": "go_gc_duration_seconds_quantile",
+      "semantics": "precomputed garbage collection pause quantiles for CloudWatch; not histogram buckets",
+      "kind": "gauge",
+      "dimensions": [
+        "quantile"
+      ]
+    },
+    {
       "name": "go_gc_duration_seconds_sum",
       "semantics": "cumulative garbage collection pause duration in seconds for CloudWatch",
-      "kind": "counter",
+      "kind": "gauge",
       "dimensions": []
     },
     {

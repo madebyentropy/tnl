@@ -122,19 +122,27 @@ Missing or failed rounds restart that hold. `startupVerified` counts current
 turns that have passed at least one check; `independentlyVerified` counts only the
 current round. Each check verifies the exact run, asset, and certificate fingerprint.
 
-The synthetic audience grows with the current published fleet: 50 protocol
-leases per publisher, plus two publishers of recruitment headroom per worker,
-up to the configured target. Its request rate grows with that audience instead
-of applying the final workload at startup. Excess leases expire naturally if
-the fleet shrinks. These are not browser visitor tabs.
-Each UUID stays on one run until its lease expires, leaving room for real visitors
-inside the app's per-host presence limit.
+The synthetic audience ramps on a fixed timetable, independent of publisher
+count. `audienceRampSeconds` defaults to 600. Each worker has 50 virtual tabs
+per configured publisher slot and visits each tab once every two minutes.
+Tabs enabled during a pass begin on their next scheduled visit; there are no
+immediate retries or catch-up bursts. These are protocol leases, not browser tabs.
+Each UUID stays on one run until closure is confirmed or its old lease expires,
+including the possible refresh from a lost reply. Assignment leaves room for
+real visitors inside the app's per-host presence limit.
+
+Audience observations distinguish the requested target from acknowledged leases
+on current runs. An absent run is not counted live. Failed, missed, and pending
+heartbeats remain visible; insufficient offered demand is not server capacity.
+Readers retain the six-second HTML-plus-script budget, a per-transfer request ID
+for the edge's bounded attempt logs, and response `Server-Timing` observations.
+Shutdown cancellations are counted separately from reader failures.
 
 Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
 only identities created by this invocation. It verifies the original identities,
 seed directory, and empty public fleet. A private `REPORT.cleanup.json` retains
 outstanding run credentials and identity IDs for recovery. Cleanup has a
-60-second grace period inside the worker owner's 90-second cancellation grace;
+80-second grace period inside the worker owner's 90-second cancellation grace;
 an incomplete cleanup exits unsuccessfully and retains that journal.
 
 Managed certificate issuance and requests outside the selected fleet/control

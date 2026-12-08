@@ -59,14 +59,17 @@ const emit = (event: string, fields: object = {}) =>
   appendFileSync(report, JSON.stringify({ at: Date.now(), event, ...fields }) + "\n");
 const lifetime = new AbortController();
 let forceCleanup: ReturnType<typeof setTimeout> | undefined;
+let cleanupEndsAt = 0;
+let cleanupStage = "workers";
 let reason = "deadline";
 const stop = (why: string) => {
   if (!lifetime.signal.aborted) {
     reason = why;
+    cleanupEndsAt = Date.now() + 80_000;
     forceCleanup = setTimeout(() => {
-      emit("cleanup_failed", { reason: "cleanup_deadline", journal });
+      emit("cleanup_failed", { reason: "cleanup_deadline", stage: cleanupStage, journal });
       process.exit(1);
-    }, 60_000);
+    }, 80_000);
     lifetime.abort();
   }
 };
@@ -148,7 +151,7 @@ let peakStartup = 0;
 let goalAt: number | undefined;
 let lastRound = -1;
 const rounds = new Map<number, Map<string, Host[]>>();
-const readerTotals = { scheduled: 0, successful: 0, failed: 0, skipped: 0 };
+const readerTotals = { scheduled: 0, successful: 0, failed: 0, canceled: 0, skipped: 0 };
 const readerLatencies: number[] = [];
 const readerRegions = new Map<string, number>();
 const seedDirectory = statSync(config.seedProfile);
@@ -185,6 +188,10 @@ const own = () => {
     { mode: 0o600 },
   );
   renameSync(`${journal}.next`, journal);
+};
+const cleanupPhase = (stage: string) => {
+  cleanupStage = stage;
+  emit("cleanup_phase", { stage, runs: runs.size, identities: identities.size });
 };
 const hosts = (worker: LoadWorker) =>
   slots.flatMap((slot) => (slot.worker?.id === worker.id && slot.host ? [slot.host] : []));
@@ -272,6 +279,7 @@ async function closeRun(id: string, signal: AbortSignal) {
   closed.add(id);
   own();
   emit("run_closed", { runID: id });
+  for (const session of sessions) session.update(hosts(session.worker), [id]);
 }
 async function turn(slot: Slot, bootstrap = false) {
   assert(slot.context);
@@ -420,10 +428,16 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
       emit("worker", row);
       if (row.event === "reader_arrival") {
         const sample = z
-          .object({ ms: z.number(), result: z.object({ ok: z.boolean() }) })
+          .object({ ms: z.number(), result: z.object({ ok: z.boolean(), reason: z.string() }) })
           .parse(row);
         readerTotals.scheduled++;
-        readerTotals[sample.result.ok ? "successful" : "failed"]++;
+        readerTotals[
+          sample.result.ok
+            ? "successful"
+            : sample.result.reason === "canceled"
+              ? "canceled"
+              : "failed"
+        ]++;
         readerRegions.set(worker.region, (readerRegions.get(worker.region) ?? 0) + 1);
         if (sample.result.ok) readerLatencies.push(sample.ms);
       }
@@ -458,6 +472,7 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
         regions.length /
         workers.filter((candidate) => candidate.region === worker.region).length,
       audience: slots.filter((slot) => slot.worker?.id === worker.id).length * 50,
+      audienceRampSeconds: config.audienceRampSeconds ?? 600,
       startAt: startAt + (index * 1_000) / config.readerRate,
       endsAt,
       certificateFingerprint: config.certificateFingerprint,
@@ -466,9 +481,9 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
   return {
     worker,
     joined,
-    update: (current: Host[]) => {
+    update: (current: Host[], retired: string[] = []) => {
       if (!child.stdin.destroyed && !child.stdin.writableEnded)
-        child.stdin.write(JSON.stringify(current) + "\n");
+        child.stdin.write(JSON.stringify({ hosts: current, closed: retired }) + "\n");
     },
     close: () => child.stdin.end(),
   };
@@ -478,6 +493,7 @@ emit("start", {
   publishers: config.publishers,
   readerRate: config.readerRate,
   startIntervalSeconds,
+  audienceRampSeconds: config.audienceRampSeconds ?? 600,
   endsAt,
   release: release.id,
 });
@@ -571,7 +587,8 @@ try {
   clearTimeout(deadline);
   stop(reason);
   // the worker owner allows 90 seconds before stopping EC2 on cancellation.
-  const cleanup = AbortSignal.timeout(60_000);
+  const cleanup = AbortSignal.timeout(Math.max(0, cleanupEndsAt - Date.now()));
+  cleanupPhase("workers");
   const contexts = await Promise.allSettled([...slots, ...(seed ? [seed] : [])].map(closeSlot));
   for (const result of contexts) if (result.status === "rejected") failures.push(result.reason);
   await Promise.allSettled(work);
@@ -588,7 +605,7 @@ try {
         await operation();
         return;
       } catch (cause) {
-        emit("cleanup_retry", { causes: networkFailure(cause) });
+        emit("cleanup_retry", { stage: cleanupStage, causes: networkFailure(cause) });
         if (cleanup.aborted) {
           failures.push(cause);
           return;
@@ -598,10 +615,12 @@ try {
     }
     failures.push(new Error("cleanup deadline"));
   };
+  cleanupPhase("runs");
   await Promise.all([...runs.keys()].map((id) => clean(() => closeRun(id, cleanup))));
   const pending = [...identities];
+  cleanupPhase("identities");
   await Promise.all(
-    workers.map(async () => {
+    Array.from({ length: 8 }, async () => {
       for (let id = pending.pop(); id; id = pending.pop()) {
         const publisherID = id;
         await clean(async () => {
@@ -615,6 +634,7 @@ try {
     }),
   );
   try {
+    cleanupPhase("inventory");
     const after = await inventory(cleanup);
     for (const id of enrolled)
       assert(after.find((publisher) => publisher.publisher_identity_id === id)?.revoked_at);
@@ -632,6 +652,7 @@ try {
     const directory = statSync(config.seedProfile);
     assert.equal(directory.ino, seedDirectory.ino);
     assert.equal(directory.dev, seedDirectory.dev);
+    cleanupPhase("fleet");
     const response = await fetch(`https://${fleet.site}/__keepalive/peers`, { signal: cleanup });
     assert(noReachableHost(response), "demo fleet still has a reachable publisher");
     await response.body?.cancel();
@@ -644,7 +665,7 @@ try {
     });
   } catch (cause) {
     failures.push(cause);
-    emit("cleanup_failed", { causes: networkFailure(cause) });
+    emit("cleanup_failed", { stage: cleanupStage, causes: networkFailure(cause) });
   }
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);

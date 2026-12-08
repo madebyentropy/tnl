@@ -9,6 +9,7 @@ export const publisherCampaignConfig = z.strictObject({
   minutes: positive(),
   holdMinutes: positive(),
   startIntervalSeconds: z.optional(positive()),
+  audienceRampSeconds: z.optional(positive()),
   cli: z.string().check(z.minLength(1)),
   controlURL: z.url({ protocol: /^https$/ }).check(z.refine((url) => new URL(url).origin === url)),
   serviceID: z.string().check(z.regex(/^svc_[A-Za-z0-9]+$/)),
@@ -26,11 +27,16 @@ export const publisherWorkerJob = z.strictObject({
   release: z.unknown(),
   readerRate: positive(),
   audience: z.int().check(z.nonnegative()),
+  audienceRampSeconds: positive(),
   startAt: z.number(),
   endsAt: z.number(),
   certificateFingerprint: z.string(),
 });
 export const publisherWorkerHosts = z.array(hostSchema);
+export const publisherWorkerUpdate = z.object({
+  hosts: publisherWorkerHosts,
+  closed: z.array(z.string().check(z.regex(/^srun_[A-Za-z0-9]+$/))),
+});
 export const publisherWorkerRound = z.object({
   event: z.literal("verified"),
   round: z.int(),
@@ -67,9 +73,8 @@ export function publisherRoundRobin<T>(groups: readonly (readonly T[])[]): T[] {
   ).flat();
 }
 
-export function publisherAudienceTarget(maximum: number, hosts: number) {
-  // two invitations of headroom per worker, not the final audience at startup.
-  return hosts === 0 ? 0 : Math.min(maximum, (hosts + 2) * 50);
+export function publisherAudienceTarget(maximum: number, elapsedMs: number, rampSeconds: number) {
+  return Math.min(maximum, Math.floor((maximum * Math.max(0, elapsedMs)) / (rampSeconds * 1_000)));
 }
 
 // requests own their deadlines, so the offered rate bounds in-flight work.

@@ -71,12 +71,12 @@ test("paced slots alternate regions and workers, including uneven groups", () =>
   expect(publisherRoundRobin([[1, 3], [2]])).toEqual([1, 2, 3]);
 });
 
-test("synthetic presence follows live publishers rather than the final target", () => {
-  expect(publisherAudienceTarget(2_500, 0)).toBe(0);
-  expect(publisherAudienceTarget(2_500, 1)).toBe(150);
-  expect(publisherAudienceTarget(2_500, 10)).toBe(600);
-  expect(publisherAudienceTarget(2_500, 50)).toBe(2_500);
-  expect(publisherAudienceTarget(50, 1)).toBe(50);
+test("synthetic audience follows a fixed timetable, not publisher count", () => {
+  expect(publisherAudienceTarget(2_500, -1, 600)).toBe(0);
+  expect(publisherAudienceTarget(2_500, 0, 600)).toBe(0);
+  expect(publisherAudienceTarget(2_500, 300_000, 600)).toBe(1_250);
+  expect(publisherAudienceTarget(2_500, 600_000, 600)).toBe(2_500);
+  expect(publisherAudienceTarget(2_500, 900_000, 600)).toBe(2_500);
 });
 
 test("reader arrivals continue past a stalled request and cancellation joins it", async () => {

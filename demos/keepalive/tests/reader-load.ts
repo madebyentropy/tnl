@@ -5,7 +5,13 @@ import { Readable } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { readAssetResponse, type Asset } from "../src/release.ts";
 
+const abortReason = (signal: AbortSignal) =>
+  signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
+    ? "deadline"
+    : "canceled";
+
 export type ReaderTransfer = {
+  requestID: string;
   path: string;
   status: number | null;
   reused: boolean;
@@ -20,6 +26,7 @@ export type ReaderTransfer = {
   reason: string;
   errorCode: string | null;
   runID: string | null;
+  serverTiming: string | null;
 };
 
 // core HTTP agents make fresh/reused connections explicit. this generator uses
@@ -39,6 +46,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
       expectedRunID?: string,
     ): Promise<ReaderTransfer> {
       const started = performance.now();
+      const requestID = crypto.randomUUID();
       let status: number | null = null;
       let reused = false;
       let tcpMs: number | null = null;
@@ -48,6 +56,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
       let encodedBodyBytes = 0;
       let decodedBytes = 0;
       let runID: string | null = null;
+      let serverTiming: string | null = null;
       let ok = false;
       let reason = "unknown";
       let errorCode: string | null = null;
@@ -62,7 +71,11 @@ export function readerConnections(reuse: boolean, sockets: number) {
             {
               agent: agents[protocol],
               signal,
-              headers: { "Accept-Encoding": "gzip", "Cache-Control": "no-store" },
+              headers: {
+                "Accept-Encoding": "gzip",
+                "Cache-Control": "no-store",
+                "X-Keepalive-Request": requestID,
+              },
             },
             (incoming) => {
               headersMs = performance.now() - started;
@@ -90,7 +103,13 @@ export function readerConnections(reuse: boolean, sockets: number) {
         });
         status = incoming.statusCode ?? null;
         const reportedRun = incoming.headers["x-keepalive-run"];
-        runID = typeof reportedRun === "string" ? reportedRun : null;
+        runID =
+          typeof reportedRun === "string" && /^srun_[A-Za-z0-9]{22}$/.test(reportedRun)
+            ? reportedRun
+            : null;
+        const timing = incoming.headers["server-timing"];
+        if (typeof timing === "string" && /^[\x20-\x7e]{1,8192}$/.test(timing))
+          serverTiming = timing;
         const encoding = incoming.headers["content-encoding"];
         incoming.on("data", (chunk: Buffer) => {
           encodedBodyBytes += chunk.byteLength;
@@ -127,7 +146,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
         )
           errorCode = error.code;
         reason = signal.aborted
-          ? "deadline_or_canceled"
+          ? abortReason(signal)
           : error instanceof Error
             ? error.message
             : "unknown";
@@ -137,7 +156,8 @@ export function readerConnections(reuse: boolean, sockets: number) {
             "upstream_status",
             "service_run_changed",
             "unsupported_encoding",
-            "deadline_or_canceled",
+            "deadline",
+            "canceled",
           ].includes(reason)
         )
           reason =
@@ -151,6 +171,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
               : "transport";
       }
       return {
+        requestID,
         path,
         status,
         reused,
@@ -165,6 +186,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
         reason,
         errorCode,
         runID,
+        serverTiming,
       };
     },
     close() {
@@ -194,6 +216,6 @@ export async function readerOpen(
     record(result);
     if (!result.ok) return { ok: false, reason: result.reason };
   }
-  signal.throwIfAborted();
+  if (signal.aborted) return { ok: false, reason: abortReason(signal) };
   return { ok: true, reason: "verified" };
 }

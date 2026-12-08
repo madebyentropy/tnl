@@ -6,10 +6,11 @@ import { parseRelease, readJSON } from "../src/release.ts";
 import { sameRun, type Host } from "../src/peers/host.ts";
 import { parseMessage } from "../src/peers/gossip.ts";
 import { MAX_MESSAGE_BYTES } from "../src/peers/report.ts";
+import { HEARTBEAT_MS } from "../src/peers/presence.ts";
 import {
   publisherArrivals,
   publisherAudienceTarget,
-  publisherWorkerHosts,
+  publisherWorkerUpdate,
   publisherWorkerJob,
 } from "./publisher-campaign.ts";
 import { PublisherAudience } from "./publisher-audience.ts";
@@ -38,24 +39,26 @@ const html = assets[0];
 assert(html);
 const deadline = setTimeout(stop, Math.max(0, job.endsAt - Date.now()));
 let hosts: Host[] = [];
+const audience = new PublisherAudience();
 const emit = (event: string, fields: object = {}) =>
   process.stdout.write(
     JSON.stringify({ at: Date.now(), id: job.id, region: job.region, event, ...fields }) + "\n",
   );
 process.stdout.on("error", stop);
 const updates = (async () => {
-  for (let line = await lines.next(); !line.done; line = await lines.next())
-    hosts = publisherWorkerHosts.parse(JSON.parse(line.value));
+  for (let line = await lines.next(); !line.done; line = await lines.next()) {
+    const update = publisherWorkerUpdate.parse(JSON.parse(line.value));
+    hosts = update.hosts;
+    for (const runID of update.closed) audience.retired(runID);
+  }
 })().catch((cause: unknown) => {
   emit("worker_failed", { stage: "host_updates", causes: networkFailure(cause) });
   stop();
 });
 
-const audience = new PublisherAudience();
-let nextPresenceAt = job.startAt;
 // independent agents keep readers out of publisher-copy and presence queues.
 const connections = readerConnections(true, Math.max(1, Math.ceil(job.readerRate * 6)));
-const totals = { scheduled: 0, successful: 0, failed: 0, skipped: 0 };
+const totals = { scheduled: 0, successful: 0, failed: 0, canceled: 0, skipped: 0 };
 const presence = { successful: 0, failed: 0, skipped: 0 };
 const readers = publisherArrivals(
   job.readerRate,
@@ -72,7 +75,7 @@ const readers = publisherArrivals(
         lifetime.signal,
         (sample) => emit("reader_transfer", { slot, ...sample }),
       );
-      totals[result.ok ? "successful" : "failed"]++;
+      totals[result.ok ? "successful" : result.reason === "canceled" ? "canceled" : "failed"]++;
       emit("reader_arrival", { slot, due, ms: performance.now() - began, result });
     } catch (cause) {
       totals.failed++;
@@ -91,18 +94,25 @@ const readers = publisherArrivals(
   },
 );
 const leases = publisherArrivals(
-  // this is the final rate; early ticks send only the live fleet's share.
-  Math.max(1, job.audience / 120),
+  // one round-robin pass every two minutes; disabled tabs wait for the next
+  // pass. missed ticks stay missed, and failures get no immediate retry.
+  (Math.max(1, job.audience) * 1_000) / HEARTBEAT_MS,
   job.startAt,
   lifetime.signal,
-  async () => {
+  async (slot) => {
+    if (job.audience === 0) return;
     const now = Date.now();
-    const target = publisherAudienceTarget(job.audience, hosts.length);
+    const target = publisherAudienceTarget(
+      job.audience,
+      now - job.startAt,
+      job.audienceRampSeconds,
+    );
     audience.setTarget(target);
-    if (target === 0 || now < nextPresenceAt) return;
-    nextPresenceAt = now + 120_000 / target;
-    const lease = audience.next(hosts, now);
-    if (!lease) return;
+    const lease = audience.next(hosts, slot % job.audience, now);
+    if (!lease) {
+      if (slot % job.audience < target) presence.skipped++;
+      return;
+    }
     const result = await probePresence(
       lease.host,
       lease.tab,
@@ -114,8 +124,7 @@ const leases = publisherArrivals(
     presence[result.ok ? "successful" : "failed"]++;
     if (result.ok) audience.accepted(lease, Date.now());
     else {
-      lease.pending = false;
-      lease.nextAt = Date.now() + 2_000;
+      audience.failed(lease);
       emit("presence_failed", { result });
     }
   },
@@ -163,7 +172,7 @@ const verification = (async () => {
       participants: snapshot.length,
       verified: checked.filter((entry) => entry.ok).map((entry) => entry.host),
     });
-    emit("audience", { ...audience.snapshot(Date.now()), presence });
+    emit("audience", { ...audience.snapshot(hosts, Date.now()), presence });
   }
 })();
 const work = [readers, leases, verification];

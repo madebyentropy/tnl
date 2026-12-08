@@ -24,8 +24,11 @@ const (
 
 // the host API exposes neither a native socket nor TLS facts. hiding the yamux
 // implementation's AcceptedPeer methods prevents callers from inventing source
-// authority from synthetic addresses.
-type hostWebSocketSession struct{ Session }
+// authority from synthetic addresses. retain yamux's measured RTT explicitly.
+type hostWebSocketSession struct {
+	Session
+	RTTReporter
+}
 
 func (c WebSocketConnector) Connect(ctx context.Context, endpoint Endpoint) (Session, error) {
 	if cause := context.Cause(ctx); cause != nil {
@@ -61,7 +64,7 @@ func (c WebSocketConnector) Connect(ctx context.Context, endpoint Endpoint) (Ses
 	if cause := context.Cause(ctx); cause != nil {
 		return nil, errors.Join(cause, session.Close())
 	}
-	return hostWebSocketSession{Session: session}, nil
+	return hostWebSocketSession{Session: session, RTTReporter: session}, nil
 }
 
 // AcceptWebSocket is native-only: js hosts cannot attest an accepted TCP source

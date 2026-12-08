@@ -11,7 +11,13 @@ import {
   observePath,
 } from "../path.ts";
 import { pagePathTiming } from "../path-display.ts";
-import { clientRTT, ingressObserver, matchingIngressRTT, type MeasureIngress } from "./path.ts";
+import {
+  clientRTT,
+  edgeColo,
+  ingressObserver,
+  matchingIngressRTT,
+  type MeasureIngress,
+} from "./path.ts";
 
 export function siteHeaders(type = "application/octet-stream") {
   return {
@@ -340,7 +346,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
       if (request.method !== "GET" || params.size !== 1 || !validPathChallenge(challenge))
         return new Response(null, { status: 400 });
       const started = performance.now();
-      const edge = request.headers.get("CF-Ray")?.split("-").at(-1) ?? "";
+      const edge = edgeColo(request);
       let attempts = 0;
       const lifetime = AbortSignal.any([request.signal, AbortSignal.timeout(6_000)]);
       const response = await fromHost(
@@ -364,7 +370,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
               {
                 path: parsed,
                 host: new URL(origin).hostname,
-                edge: /^[A-Z]{3}$/.test(edge) ? edge : null,
+                edge,
                 attempts,
                 elapsedMs: Math.round(performance.now() - started),
               },
@@ -454,7 +460,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
                 "Server-Timing",
                 pagePathTiming(
                   path,
-                  request.headers.get("CF-Ray")?.split("-").at(-1) ?? null,
+                  edgeColo(request),
                   reportedRun.success && reportedRun.data === selected?.runID
                     ? selected?.name
                     : undefined,

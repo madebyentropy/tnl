@@ -1,11 +1,36 @@
 import { expect, test, vi } from "vitest";
-import { clientRTT, ingressObserver, matchingIngressRTT } from "../src/edge/path.ts";
+import { clientRTT, edgeColo, ingressObserver, matchingIngressRTT } from "../src/edge/path.ts";
 import { observePath } from "../src/path.ts";
 import type { IngressMeasurement } from "@madebyentropy/tnl";
 
 function request(cf: unknown) {
   return Object.assign(new Request("https://keepalive.test"), { cf });
 }
+
+test("uses the worker's colo metadata without a CF-Ray header or suffix", () => {
+  expect(edgeColo(request({ colo: "SJC" }))).toBe("SJC");
+  const incoming = Object.assign(
+    new Request("https://keepalive.test", { headers: { "CF-Ray": "abc" } }),
+    { cf: { colo: "LAX" } },
+  );
+  expect(edgeColo(incoming)).toBe("LAX");
+  incoming.headers.set("CF-Ray", "abc-IAD");
+  expect(edgeColo(incoming)).toBe("LAX");
+});
+
+test.each([undefined, null, "SJC", {}, { colo: "" }, { colo: "sjc" }, { colo: "<script>" }])(
+  "keeps invalid or missing colo metadata unknown: %j",
+  (cf) => {
+    expect(edgeColo(request(cf))).toBeNull();
+    const incoming = Object.assign(
+      new Request("https://keepalive.test", { headers: { "CF-Ray": "abc-SJC" } }),
+      { cf },
+    );
+    expect(edgeColo(incoming)).toBe("SJC");
+    incoming.headers.set("CF-Ray", "untrusted");
+    expect(edgeColo(incoming)).toBeNull();
+  },
+);
 
 test.each(["HTTP/1.0", "HTTP/1.1", "HTTP/2"])(
   "uses Cloudflare's incoming TCP estimate for %s",

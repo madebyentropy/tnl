@@ -83,7 +83,7 @@ type yamuxSession struct {
 	abortErr error
 }
 
-func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, error) {
+func newYamuxSession(network net.Conn, client bool, maxIncoming int) (*yamuxSession, error) {
 	var (
 		session *yamux.Session
 		err     error

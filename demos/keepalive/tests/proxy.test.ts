@@ -59,9 +59,14 @@ it("proxies a fresh, bounded run-bound path check without forwarding private hea
     Response.json(observePath(new Headers(), release.id, `srun_${"0".repeat(22)}`, challenge)),
   );
   const response = await proxy.path(
-    request(`${PATH_CHECK}?challenge=${challenge}`, {
-      headers: { Cookie: "secret", "CF-Ray": "abc-SJC" },
-    }),
+    Object.assign(
+      request(`${PATH_CHECK}?challenge=${challenge}`, {
+        headers: { Cookie: "secret" },
+      }),
+      {
+        cf: { colo: "SJC" },
+      },
+    ),
   );
   expect(response.status).toBe(200);
   const body = await response.json();
@@ -107,8 +112,8 @@ it("carries the selected HTML response's path in navigation timing without chang
     }),
   );
   const response = await proxy.file(
-    Object.assign(request("/", { headers: { "CF-Ray": "abc-SJC" } }), {
-      cf: { httpProtocol: "HTTP/2", clientTcpRtt: 8.25 },
+    Object.assign(request("/"), {
+      cf: { colo: "SJC", httpProtocol: "HTTP/2", clientTcpRtt: 8.25 },
     }),
   );
   expect(await response.text()).toBe("<h1>keepalive</h1>");

@@ -1,6 +1,15 @@
 import type { IngressMeasurement, IngressOptions } from "@madebyentropy/tnl";
 import type { PathObservation } from "../path.ts";
 
+// the worker's own colo metadata survives requests without a CF-Ray suffix.
+export function edgeColo(request: Request): string | null {
+  const cf: unknown = "cf" in request ? request.cf : undefined;
+  const colo = typeof cf === "object" && cf !== null && "colo" in cf ? cf.colo : undefined;
+  if (typeof colo === "string" && /^[A-Z]{3}$/.test(colo)) return colo;
+  const rayColo = request.headers.get("CF-Ray")?.split("-").at(-1);
+  return rayColo !== undefined && /^[A-Z]{3}$/.test(rayColo) ? rayColo : null;
+}
+
 // use the incoming connection's own transport estimate, not a timed publisher
 // fetch: that fetch also includes ingress, relay, and publisher work.
 export function clientRTT(request: Request): number | null {

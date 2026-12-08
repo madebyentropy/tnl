@@ -15,6 +15,37 @@ The browser check runs that build under the site's CSP in Chrome with fixture
 peers and a fixture publisher worker. It checks background check-ins, host
 reports, asset verification, volunteering, stopping and failed lazy loads.
 
+### publisher admission
+
+The audience target remains one publisher per 50 active tab leases, with a
+minimum of three. Admission is a separate decision in `Gossip.maybeStart`:
+
+- a publisher serves for one minute before inviting another;
+- growth demand must remain unmet for 30 seconds; minimum redundancy and a
+  donor's own replacement do not wait for that growth check;
+- each one-minute window rotates eligible donors and spreads their start times;
+- each donor can spend its opportunity once, including an abandoned or failed
+  start; cancellation releases the invitation, not the time budget;
+- known starts consume a separate concurrency allowance.
+
+For a coherent view containing `H` publishers:
+
+```text
+growth allowance  = max(4, ceil(H / 10))
+starts/minute     = min(H, growth allowance + ceil(H / 15))
+concurrent starts = max(2, ceil(H / 5) + ceil(H / 10))
+```
+
+The replacement shares come from normal 15-minute turns and the three-minute
+startup deadline. They leave room for steady turnover rather than treating
+replacements as unlimited growth.
+
+This is backpressure over each publisher's gossip view, not a strict global
+quota. Incomplete or partitioned rosters can choose different donors. Tests cover
+the coherent-view budget, sustained demand, startup overlap, failed-attempt
+accounting, replacement priority, clock rollback, and turnover. No coordinator,
+new wire fields, or publisher identity resets are needed.
+
 `task go:test:integration:keepalive` starts actual Go/WASM publishers in Chrome
 against disposable control, ingress, relays, and PostgreSQL. It holds a peer copy
 and an exact-run readiness reply, copies the donor's certificate, and stops the
@@ -56,29 +87,67 @@ The caller still owns infrastructure observation, credential revocation, and
 endpoint-verified teardown. The harness retains the fresh volunteer profile until
 that owner verifies revocation; it never removes the production seed profile.
 
-Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
-ceiling of 16 GiB of decoded HTTP bodies and sixty minutes. The restart smoke
-retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
-before network work; neither counts multiplexed WSS overhead or provider billing.
-The campaign owner supplies smaller workload bounds and reserves time and bytes
-for cleanup.
+### publisher runs
 
-`recruitPublishers` refills a free startup slot without waiting for slower
-invitations. The owner reserves regional capacity before each start, releases
-failed or ended turns, and cancels and joins every pending start at shutdown.
-Transient startup, probe, and reader failures belong in the campaign report;
-they do not establish a publisher capacity limit or justify restarting a stage.
-Keep scheduled and failed reads in the denominator, and count the actual
-independently verified publishers in each sample rather than the requested target.
-Use `publisherCleanupResponseLimit` for cleanup: the independent demo's HTML
-has a 256 KiB decoded bound, while control and fleet responses keep 64 KiB.
+`js:keepalive:publishers` replaces the temporary publisher controllers. Copy
+`publisher.example.json` outside the checkout and fill in the existing deployment,
+seed profile, certificate fingerprint, and native CLI path. Pass the pinned
+release manifest separately.
 
-`PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
-normal recruitment. These are not actual browser visitor tabs. It keeps each UUID
-on one exact run, leaves space for real visitors, and waits for expiry before
-moving a lease. After independently proving a run closed, the owner can release
-its leases early, but must first stop and join pending presence requests.
-Count publishers only through independent exact-run asset probes.
+Inside `scripts/browser-workers.ts run --fleet ... -- <command>` from `tnl.dev`:
+
+```sh
+mise exec -- task js:keepalive:publishers \
+  CONFIG=/private/publishers.json MANIFEST=/private/release.json \
+  REPORT=/private/new-publishers.ndjson APPROVE_PRODUCTION_CAMPAIGN=1
+```
+
+The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
+instances when the command exits. The runner creates a fixed set of browser
+contexts, divided evenly between east and west. Each context retains its identity
+across failed and completed turns. Starts alternate regions and workers, with
+`startIntervalSeconds` between each navigation attempt, including retries
+(default: three seconds). A volunteer can keep waiting for an invitation.
+There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
+
+Browser requests travel directly from Chrome in its own region. Each runner also
+executes its reader, presence, and exact-run verification work locally. The
+controller receives measurements and host lists, not copied application bodies.
+Readers have their own connection pool. Slow requests and failed probes remain
+observations; failed reachability checks do not destroy a running publisher.
+
+The configuration supplies one run duration. A successful run reaches the target
+in complete independent verification rounds and holds it for `holdMinutes`.
+Missing or failed rounds restart that hold. `startupVerified` counts current
+turns that have passed at least one check; `independentlyVerified` counts only the
+current round. Each check verifies the exact run, asset, and certificate fingerprint.
+
+The synthetic audience ramps on a fixed timetable, independent of publisher
+count. `audienceRampSeconds` defaults to 600. Each worker has 50 virtual tabs
+per configured publisher slot and visits each tab once every two minutes.
+Tabs enabled during a pass begin on their next scheduled visit; there are no
+immediate retries or catch-up bursts. These are protocol leases, not browser tabs.
+Each UUID stays on one run until closure is confirmed or its old lease expires,
+including the possible refresh from a lost reply. Assignment leaves room for
+real visitors inside the app's per-host presence limit.
+
+Audience observations distinguish the requested target from acknowledged leases
+on current runs. An absent run is not counted live. Failed, missed, and pending
+heartbeats remain visible; insufficient offered demand is not server capacity.
+Readers retain the six-second HTML-plus-script budget, a per-transfer request ID
+for the edge's bounded attempt logs, and response `Server-Timing` observations.
+Shutdown cancellations are counted separately from reader failures.
+
+Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
+only identities created by this invocation. It verifies the original identities,
+seed directory, and empty public fleet. A private `REPORT.cleanup.json` retains
+outstanding run credentials and identity IDs for recovery. Cleanup has a
+80-second grace period inside the worker owner's 90-second cancellation grace;
+an incomplete cleanup exits unsuccessfully and retains that journal.
+
+Managed certificate issuance and requests outside the selected fleet/control
+origins are blocked. The restart smoke keeps its separate small-workload budget;
+the publisher runner does not use that network wrapper.
 
 ### measure a handoff
 

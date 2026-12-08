@@ -209,12 +209,3 @@ export class BoundedNetwork extends GuardedNetwork {
     super(options, { bytes: 128 * 1024 * 1024, milliseconds: 600_000 });
   }
 }
-
-// the publisher campaign has a separate aggregate budget. callers must still
-// pin the release, account for owned identities, and verify teardown. this does
-// not raise the restart smoke's limits or count multiplexed WSS wire overhead.
-export class PublisherLoadNetwork extends GuardedNetwork {
-  constructor(options: NetworkOptions) {
-    super(options, { bytes: 16 * 1024 ** 3, milliseconds: 60 * 60_000 });
-  }
-}

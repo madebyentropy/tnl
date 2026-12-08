@@ -54,6 +54,24 @@ const ASSET_SEARCH_MS = 20_000;
 const ASSET_READ_MS = 6_000;
 
 type Retain = (work: Promise<void>) => void;
+type ReadAttempt = {
+  path: string;
+  stage: "headers" | "body";
+  result: "verified" | "invalid" | "status" | "deadline" | "canceled" | "transport";
+  status: number | null;
+  headersMs: number | null;
+  totalMs: number;
+  runID: string | null;
+  visitorConnectionID: string | null;
+  ingressRunID: string | null;
+};
+export type ProxyRead = {
+  requestID: string;
+  path: string;
+  status: number | null;
+  totalMs: number;
+  attempts: ReadAttempt[];
+};
 type Candidate = {
   runID: string;
   name: string | undefined;
@@ -65,7 +83,12 @@ type Candidate = {
   stopped: boolean;
 };
 
-export function createProxy(release: Release, fetchHost = fetch, measureIngress?: MeasureIngress) {
+export function createProxy(
+  release: Release,
+  fetchHost = fetch,
+  measureIngress?: MeasureIngress,
+  record?: (sample: ProxyRead) => void,
+) {
   const ingress = ingressObserver(measureIngress);
   const assets = new Map(release.assets.map((asset) => [asset.path, asset]));
   const known = new Map<string, Candidate>();
@@ -120,8 +143,13 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
     signal: AbortSignal,
     check: (response: Response) => Promise<T>,
     headerBudget?: number,
+    attempts?: ReadAttempt[],
   ) {
+    const started = performance.now();
     let response: Response | undefined;
+    let stage: ReadAttempt["stage"] = "headers";
+    let result: ReadAttempt["result"] = "transport";
+    let headersMs: number | null = null;
     const headers = new AbortController();
     try {
       const timer =
@@ -133,56 +161,108 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
           redirect: "manual",
           signal: timer === undefined ? signal : AbortSignal.any([signal, headers.signal]),
         });
+        headersMs = performance.now() - started;
+        stage = "body";
       } finally {
         clearTimeout(timer);
       }
       const value = await check(response);
       signal.throwIfAborted();
+      result = value === undefined ? "invalid" : "verified";
       return value;
-    } catch {
+    } catch (error) {
+      if (
+        headers.signal.aborted ||
+        (signal.aborted &&
+          signal.reason instanceof DOMException &&
+          signal.reason.name === "TimeoutError")
+      )
+        result = "deadline";
+      else if (signal.aborted) result = "canceled";
+      else if (response !== undefined && response.status !== 200) result = "status";
+      else if (
+        error instanceof SyntaxError ||
+        (error instanceof Error &&
+          [
+            "Response does not match the release.",
+            "Response size does not match.",
+            "Response exceeds limit.",
+            "Response has no body.",
+          ].includes(error.message))
+      )
+        result = "invalid";
       return undefined;
     } finally {
       if (response?.bodyUsed === false) await response.body?.cancel().catch(() => {});
+      const id = (name: string, pattern: RegExp) => {
+        const value = response?.headers.get(name);
+        return value !== undefined && value !== null && pattern.test(value) ? value : null;
+      };
+      if (attempts !== undefined && attempts.length < 8)
+        attempts.push({
+          path,
+          stage,
+          result,
+          status: response?.status ?? null,
+          headersMs,
+          totalMs: performance.now() - started,
+          runID:
+            id("Tnl-Service-Run-Id", /^srun_[A-Za-z0-9]{22}$/) ?? known.get(origin)?.runID ?? null,
+          visitorConnectionID: id("Tnl-Visitor-Connection-Id", /^vc_[A-Za-z0-9]{22}$/),
+          ingressRunID: id("Tnl-Ingress-Run-Id", /^ir_[A-Za-z0-9]{22}$/),
+        });
     }
   }
 
-  async function probe(origin: string, shared: boolean, parent?: AbortSignal) {
+  async function probe(
+    origin: string,
+    shared: boolean,
+    parent?: AbortSignal,
+    attempts?: ReadAttempt[],
+  ) {
     const revision = outageRevision;
     const timeout = AbortSignal.timeout(3_000);
     const signal = parent === undefined ? timeout : AbortSignal.any([parent, timeout]);
-    return get(origin, PEERS_PATH, signal, async (response) => {
-      const body = await readJSON(response, MAX_MESSAGE_BYTES, signal);
-      const now = Date.now();
-      const message = parseMessage(body, release.id, now);
-      if (message === undefined || (!shared && origin !== message.from.origin)) return undefined;
-      if (revision === outageRevision) remember(message, now);
-      if (message.from.left || (message.from.endsAt ?? Infinity) <= now) return undefined;
-      if (revision !== outageRevision) return message;
-      liveRevision++;
-      const current = known.get(message.from.origin);
-      if (
-        current?.run === BigInt(message.from.runNumber) &&
-        current.sequence === message.from.seq
-      ) {
-        current.retryAt = 0;
-        if (message.audience !== undefined)
-          audience = { until: Math.min(now, message.from.reportedAt) + STALE_MS, message };
-      }
-      return message;
-    });
+    return get(
+      origin,
+      PEERS_PATH,
+      signal,
+      async (response) => {
+        const body = await readJSON(response, MAX_MESSAGE_BYTES, signal);
+        const now = Date.now();
+        const message = parseMessage(body, release.id, now);
+        if (message === undefined || (!shared && origin !== message.from.origin)) return undefined;
+        if (revision === outageRevision) remember(message, now);
+        if (message.from.left || (message.from.endsAt ?? Infinity) <= now) return undefined;
+        if (revision !== outageRevision) return message;
+        liveRevision++;
+        const current = known.get(message.from.origin);
+        if (
+          current?.run === BigInt(message.from.runNumber) &&
+          current.sequence === message.from.seq
+        ) {
+          current.retryAt = 0;
+          if (message.audience !== undefined)
+            audience = { until: Math.min(now, message.from.reportedAt) + STALE_MS, message };
+        }
+        return message;
+      },
+      undefined,
+      attempts,
+    );
   }
 
-  function refresh(origins: string[], retain?: Retain) {
+  function refresh(origins: string[], retain?: Retain, sharedHost?: string) {
     const now = Date.now();
     if (retain === undefined || refreshing || now < refreshAt) return;
-    const origin = origins[refreshCursor % origins.length];
+    const origin = origins[refreshCursor % origins.length] ?? sharedHost;
     if (origin === undefined) return;
     refreshCursor++;
     refreshing = true;
     refreshAt = now + REFRESH_MS + Math.floor(Math.random() * 2_000);
     // only share the resulting data across requests, not a fetch owned by one request.
     retain(
-      probe(origin, false)
+      probe(origin, origin === sharedHost)
         .then((message) => {
           if (message === undefined) coolDown(origin);
         })
@@ -208,6 +288,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
     ) => Promise<Response | undefined>,
     discover?: (message: GossipMessage) => Response,
     sharedFirst = false,
+    samples?: ReadAttempt[],
   ): Promise<Response> {
     const searchMs = discover === undefined ? ASSET_SEARCH_MS : PEER_DISCOVERY_MS;
     const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(searchMs)]);
@@ -215,7 +296,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
     let discovered = false;
     const attempted = new Set<string>();
     const initial = candidates(Date.now());
-    refresh(initial, retain);
+    refresh(initial, retain, sharedFirst ? sharedHost : undefined);
     const attempt = async (origin: string, signal: AbortSignal, alternate: boolean) => {
       const response = await read(origin, signal, alternate);
       if (response === undefined && !signal.aborted) coolDown(origin);
@@ -305,9 +386,10 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
       let origin = origins[cursor % origins.length];
       // after two cached aliases fail, use the remaining attempt on a host
       // answering the shared address. the roster may lag behind a turnover.
-      if (!discovered && (origin === undefined || attempted.size === ATTEMPTS - 1)) {
+      if (sharedFirst && attempted.size === 0) origin = sharedHost;
+      else if (!discovered && (origin === undefined || attempted.size === ATTEMPTS - 1)) {
         discovered = true;
-        const message = await probe(sharedHost, true, deadline);
+        const message = await probe(sharedHost, true, deadline, samples);
         if (message !== undefined && discover !== undefined) return discover(message);
         origins = candidates(Date.now()).filter((value) => !attempted.has(value));
         origin =
@@ -318,7 +400,6 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
       if (origin === undefined || deadline.aborted) break;
       // ordinary assets use ingress's regional selection on their first read.
       // exact aliases remain the bounded alternatives and peer destinations.
-      if (sharedFirst && attempted.size === 0) origin = sharedHost;
       // pick the starting position synchronously so concurrent requests rotate too.
       if (attempted.size === 0) cursor++;
       attempted.add(origin);
@@ -422,11 +503,19 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
       ) {
         return new Response(null, { status: 404 });
       }
-      const probeLifetime = new AbortController();
-      const measurement =
-        asset.path === "/index.html"
-          ? ingress(AbortSignal.any([request.signal, probeLifetime.signal]))
-          : Promise.resolve(undefined);
+      const started = performance.now();
+      const suppliedID = request.headers.get("X-Keepalive-Request");
+      const requestID = validPathChallenge(suppliedID) ? suppliedID : crypto.randomUUID();
+      const attempts: ReadAttempt[] = [];
+      let measurement: Awaited<ReturnType<typeof ingress>>;
+      // waitUntil owns the bounded probe and its cleanup. only a measurement
+      // already complete when HTML is ready may contribute to its diagram.
+      if (asset.path === "/index.html" && retain !== undefined)
+        retain(
+          ingress(request.signal).then((sample) => {
+            measurement = sample;
+          }),
+        );
       const read = (origin: string, deadline: AbortSignal, alternate: boolean) => {
         const signal = AbortSignal.any([deadline, AbortSignal.timeout(ASSET_READ_MS)]);
         const requested = known.get(origin);
@@ -445,6 +534,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
             if (selected !== undefined && (origin === sharedHost || known.get(origin) === selected))
               selected.seenAt = Date.now();
             const headers = new Headers(siteHeaders(contentType(asset.path)));
+            if (reportedRun.success) headers.set("X-Keepalive-Run", reportedRun.data);
             if (asset.path === "/index.html") {
               const path = observePath(
                 response.headers,
@@ -466,7 +556,7 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
                     : undefined,
                   {
                     clientRTTMs: clientRTT(request),
-                    ingressRTTMs: matchingIngressRTT(path, await measurement),
+                    ingressRTTMs: matchingIngressRTT(path, measurement),
                   },
                 ),
               );
@@ -474,13 +564,31 @@ export function createProxy(release: Release, fetchHost = fetch, measureIngress?
             return new Response(bytes, { headers });
           },
           alternate ? ALTERNATE_AFTER_MS : undefined,
+          attempts,
         );
       };
+      let status: number | null = null;
       try {
-        return await fromHost(request, sharedHost, retain, read, undefined, true);
+        const response = await fromHost(
+          request,
+          sharedHost,
+          retain,
+          read,
+          undefined,
+          true,
+          attempts,
+        );
+        status = response.status;
+        response.headers.set("X-Keepalive-Request", requestID);
+        return response;
       } finally {
-        probeLifetime.abort();
-        await measurement;
+        record?.({
+          requestID,
+          path: asset.path,
+          status,
+          totalMs: performance.now() - started,
+          attempts,
+        });
       }
     },
     peers(request: Request, sharedHost = SHARED_HOST, retain?: Retain) {

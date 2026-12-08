@@ -17,6 +17,7 @@ const errorNames = new Set([
   "AbortError",
   "TimeoutError",
   "AggregateError",
+  "AssertionError",
 ]);
 const errorCodes = new Set([
   "ECONNRESET",
@@ -29,6 +30,7 @@ const errorCodes = new Set([
   "EAI_AGAIN",
   "ABORT_ERR",
   "ERR_STREAM_PREMATURE_CLOSE",
+  "ERR_ASSERTION",
   "UND_ERR_SOCKET",
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_HEADERS_TIMEOUT",

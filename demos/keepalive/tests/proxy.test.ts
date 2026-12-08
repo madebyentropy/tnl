@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { HOST_PARENT, PEERS_PATH, SHARED_HOST } from "../src/peers/host.ts";
-import { createProxy } from "../src/edge/proxy.ts";
+import { createProxy, type ProxyRead } from "../src/edge/proxy.ts";
 import { WASM_PATH, WORKER_PATH, digest, parseRelease } from "../src/release.ts";
 import { NO_HOST_HEADER } from "../src/network.ts";
 import { PATH_CHECK, observePath } from "../src/path.ts";
@@ -13,7 +13,7 @@ const aliases = ["a", "b", "c"].map((letter) => `https://p-${letter.repeat(26)}.
 const request = (path: string, init?: RequestInit) =>
   new Request(`https://keepthisalive.com${path}`, init);
 
-async function setup(measure?: MeasureIngress) {
+async function setup(measure?: MeasureIngress, record?: (sample: ProxyRead) => void) {
   const files = {
     "/index.html": "<h1>keepalive</h1>",
     "/app.js": script,
@@ -48,8 +48,198 @@ async function setup(measure?: MeasureIngress) {
     }));
     return Response.json({ releaseID: release.id, startedAt: now, from, changes });
   };
-  return { release, fetchHost, report, proxy: createProxy(release, fetchHost, measure) };
+  const proxy = createProxy(release, fetchHost, measure, record);
+  const seed = async (response = report()) => {
+    fetchHost.mockResolvedValueOnce(response);
+    expect((await proxy.peers(request(PEERS_PATH))).status).toBe(200);
+  };
+  return { release, fetchHost, report, proxy, seed };
 }
+
+it.each(["/", "/app.js"])(
+  "reads a cold asset without making discovery a prerequisite: %s",
+  async (path) => {
+    const { proxy, fetchHost } = await setup();
+    fetchHost.mockImplementation(async (input) => {
+      expect(new URL(String(input)).pathname).toBe(path === "/" ? "/index.html" : path);
+      return new Response(path === "/" ? "<h1>keepalive</h1>" : script);
+    });
+    expect((await proxy.file(request(path))).status).toBe(200);
+    expect(fetchHost).toHaveBeenCalledTimes(1);
+  },
+);
+
+it("retains cold discovery in the background without delaying a healthy asset", async () => {
+  const { proxy, fetchHost } = await setup();
+  const discovering = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<Response>();
+  const retained: Promise<void>[] = [];
+  fetchHost.mockImplementation(async (input) => {
+    if (new URL(String(input)).pathname !== PEERS_PATH) return new Response(script);
+    discovering.resolve();
+    return reply.promise;
+  });
+  try {
+    const response = await proxy.file(request("/app.js"), SHARED_HOST, (work) =>
+      retained.push(work),
+    );
+    await discovering.promise;
+    expect(await response.text()).toBe(script);
+    expect(retained).toHaveLength(1);
+  } finally {
+    reply.resolve(new Response(null, { status: 503 }));
+    await Promise.all(retained);
+  }
+});
+
+it("returns healthy HTML while waitUntil retains optional measurement cancellation and cleanup", async () => {
+  const canceled = Promise.withResolvers<void>();
+  const cleanup = Promise.withResolvers<void>();
+  const measure: MeasureIngress = async ({ signal }) => {
+    assertSignal(signal);
+    await new Promise<void>((resolve) =>
+      signal.addEventListener(
+        "abort",
+        () => {
+          canceled.resolve();
+          resolve();
+        },
+        { once: true },
+      ),
+    );
+    await cleanup.promise;
+    throw new Error("fixture measurement canceled");
+  };
+  const { proxy, fetchHost } = await setup(measure);
+  fetchHost.mockImplementation(async () => new Response("<h1>keepalive</h1>"));
+  const lifetime = new AbortController();
+  const retained: Promise<void>[] = [];
+  let joined = false;
+  try {
+    const response = await proxy.file(
+      request("/", { signal: lifetime.signal }),
+      SHARED_HOST,
+      (work) => {
+        const measurement = retained.length === 0;
+        retained.push(
+          work.finally(() => {
+            if (measurement) joined = true;
+          }),
+        );
+      },
+    );
+    expect(await response.text()).toBe("<h1>keepalive</h1>");
+    expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain("RTT -- ms");
+    expect(joined).toBe(false);
+    lifetime.abort();
+    await canceled.promise;
+    expect(joined).toBe(false);
+  } finally {
+    lifetime.abort();
+    cleanup.resolve();
+    await Promise.all(retained);
+  }
+  expect(joined).toBe(true);
+});
+
+function assertSignal(signal: AbortSignal | undefined): asserts signal is AbortSignal {
+  if (!signal) throw new Error("fixture needs a measurement signal");
+}
+
+it("records bounded attempt results and correlates failures without logging remote error text", async () => {
+  const samples: ProxyRead[] = [];
+  const { proxy, fetchHost, report, seed } = await setup(undefined, (sample) =>
+    samples.push(sample),
+  );
+  await seed();
+  let assets = 0;
+  fetchHost.mockImplementation(async (input) => {
+    if (new URL(String(input)).pathname === PEERS_PATH) return report();
+    if (++assets === 1) return new Response("private upstream body", { status: 503 });
+    if (assets === 2) throw new Error("private transport detail");
+    return new Response(script, {
+      headers: {
+        "Tnl-Service-Run-Id": `srun_${"a".repeat(22)}`,
+        "Tnl-Visitor-Connection-Id": `vc_${"b".repeat(22)}`,
+        "Tnl-Ingress-Run-Id": `ir_${"c".repeat(22)}`,
+      },
+    });
+  });
+  const requestID = crypto.randomUUID();
+  const response = await proxy.file(
+    request("/app.js", {
+      headers: {
+        "X-Keepalive-Request": requestID,
+        Authorization: "Bearer private credential",
+      },
+    }),
+  );
+  expect(response.status).toBe(200);
+  expect(response.headers.get("X-Keepalive-Request")).toBe(requestID);
+  expect(response.headers.get("X-Keepalive-Run")).toBe(`srun_${"a".repeat(22)}`);
+  expect(samples).toHaveLength(1);
+  const sample = samples[0];
+  expect(sample?.requestID).toBe(requestID);
+  expect(
+    sample?.attempts
+      .filter((attempt) => attempt.path === "/app.js")
+      .map((attempt) => [attempt.stage, attempt.result, attempt.status]),
+  ).toEqual([
+    ["body", "status", 503],
+    ["headers", "transport", null],
+    ["body", "verified", 200],
+  ]);
+  expect(sample?.attempts.at(-1)).toMatchObject({
+    runID: `srun_${"a".repeat(22)}`,
+    visitorConnectionID: `vc_${"b".repeat(22)}`,
+    ingressRunID: `ir_${"c".repeat(22)}`,
+  });
+  expect(JSON.stringify(samples)).not.toContain("private");
+});
+
+it.each(["headers", "body"])(
+  "records the failing phase when a read hits its deadline: %s",
+  async (stage) => {
+    const samples: ProxyRead[] = [];
+    const { proxy, fetchHost } = await setup(undefined, (sample) => samples.push(sample));
+    const hit = Promise.withResolvers<void>();
+    fetchHost.mockImplementation(async (_input, init) => {
+      if (stage === "body")
+        return new Response(
+          new ReadableStream({
+            start() {
+              hit.resolve();
+            },
+          }),
+        );
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("private error detail")), {
+          once: true,
+        });
+        hit.resolve();
+      });
+    });
+    const lifetime = new AbortController();
+    const response = proxy.file(
+      request("/app.js", {
+        signal: lifetime.signal,
+        headers: {
+          "X-Keepalive-Request": "private untrusted identifier",
+        },
+      }),
+    );
+    await hit.promise;
+    lifetime.abort(new DOMException("deadline", "TimeoutError"));
+    expect((await response).status).toBe(503);
+    expect(samples[0]?.attempts).toHaveLength(1);
+    expect(samples[0]?.attempts[0]).toMatchObject({
+      stage,
+      result: "deadline",
+      status: stage === "body" ? 200 : null,
+    });
+    expect(JSON.stringify(samples)).not.toContain("private");
+  },
+);
 
 it("proxies a fresh, bounded run-bound path check without forwarding private headers", async () => {
   const { proxy, release, fetchHost, report } = await setup();
@@ -97,8 +287,8 @@ it("rejects replayed or wrong-run path observations and invalid queries", async 
 });
 
 it("carries the selected HTML response's path in navigation timing without changing pinned bytes", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
   fetchHost.mockResolvedValueOnce(
     new Response("<h1>keepalive</h1>", {
       headers: {
@@ -145,28 +335,31 @@ it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
         measuredAt: new Date(Date.now() - (kind === "stale" ? 20_000 : 0)).toISOString(),
       };
     });
-    const { proxy, fetchHost, report } = await setup(measure);
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1)));
-    fetchHost.mockResolvedValueOnce(
-      new Response("<h1>keepalive</h1>", {
-        headers: {
-          "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
-          "Tnl-Visitor-Connection-Id": "vc-fixture",
-          ...(kind === "missing"
-            ? {}
-            : {
-                "Tnl-Ingress-Id": kind === "other ingress" ? "ingress-west" : "ingress-east",
-                "Tnl-Ingress-Run-Id": kind === "restarted" ? `ir_${"b".repeat(22)}` : run,
-              }),
-        },
-      }),
+    const { proxy, fetchHost, report, seed } = await setup(measure);
+    await seed(report(aliases.slice(0, 1)));
+    const asset = new Response("<h1>keepalive</h1>", {
+      headers: {
+        "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
+        "Tnl-Visitor-Connection-Id": "vc-fixture",
+        ...(kind === "missing"
+          ? {}
+          : {
+              "Tnl-Ingress-Id": kind === "other ingress" ? "ingress-west" : "ingress-east",
+              "Tnl-Ingress-Run-Id": kind === "restarted" ? `ir_${"b".repeat(22)}` : run,
+            }),
+      },
+    });
+    fetchHost.mockImplementation(async (input) =>
+      new URL(String(input)).pathname === PEERS_PATH ? report(aliases.slice(0, 1)) : asset.clone(),
     );
-    const response = await proxy.file(request("/"));
+    const tasks: Promise<void>[] = [];
+    const response = await proxy.file(request("/"), SHARED_HOST, (work) => tasks.push(work));
+    await Promise.all(tasks);
     expect(await response.text()).toBe("<h1>keepalive</h1>");
     const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
     expect(diagram).toContain(` | https · RTT ${kind === "match" ? "21.3" : "--"} ms\n v\ningress`);
     expect(measure).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
-    expect(fetchHost).toHaveBeenCalledTimes(2);
+    expect(fetchHost).toHaveBeenCalledTimes(3); // seed, background refresh, asset
     expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
   },
 );
@@ -200,13 +393,13 @@ it("keeps each reader's connection RTT out of shared publisher state", async () 
     expect(await response.text()).toBe("<h1>keepalive</h1>");
     expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
   }
-  // one discovery and three ordinary HTML reads; no per-reader RTT probes.
-  expect(fetchHost).toHaveBeenCalledTimes(4);
+  // cold reads do not need a discovery request or a per-reader RTT probe.
+  expect(fetchHost).toHaveBeenCalledTimes(3);
 });
 
 it.each(["missing", "malformed"])("does not publish %s HTML path metadata", async (kind) => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
   fetchHost.mockResolvedValueOnce(
     new Response("<h1>keepalive</h1>", {
       headers:
@@ -231,8 +424,8 @@ it.each(["missing", "malformed"])("does not publish %s HTML path metadata", asyn
 });
 
 it("attributes a shared read to its responding run rather than the discovery run", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report(aliases, 0, ["quiet-pine", "silver-stone"]));
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases, 0, ["quiet-pine", "silver-stone"]));
   fetchHost.mockImplementation(
     async () =>
       new Response("<h1>keepalive</h1>", {
@@ -253,8 +446,8 @@ it("attributes a shared read to its responding run rather than the discovery run
 });
 
 it("does not attribute an exact fallback's path to a different run", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases.slice(0, 1), 0, ["quiet-pine"]));
   fetchHost.mockResolvedValueOnce(new Response(null, { status: 503 }));
   fetchHost.mockResolvedValueOnce(
     new Response("<h1>keepalive</h1>", {
@@ -275,8 +468,8 @@ it("does not attribute an exact fallback's path to a different run", async () =>
 it("shows the name of the browser that served the HTML after another browser fails", async () => {
   const random = vi.spyOn(Math, "random").mockReturnValue(0);
   try {
-    const { proxy, fetchHost, report } = await setup();
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 2), 0, ["quiet-pine", "silver-stone"]));
+    const { proxy, fetchHost, report, seed } = await setup();
+    await seed(report(aliases.slice(0, 2), 0, ["quiet-pine", "silver-stone"]));
     fetchHost.mockResolvedValueOnce(new Response(null, { status: 503 }));
     fetchHost.mockResolvedValueOnce(
       new Response("<h1>keepalive</h1>", {
@@ -304,8 +497,8 @@ it("does not contact a host for the old font URL", async () => {
 });
 
 it("checks the script before serving it and does not pass through credentials", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report());
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed();
   fetchHost.mockResolvedValueOnce(new Response("export const version = 2;"));
   fetchHost.mockResolvedValueOnce(
     new Response(script, {
@@ -313,14 +506,19 @@ it("checks the script before serving it and does not pass through credentials", 
       headers: { Location: "https://other.example/app.js" },
     }),
   );
+  fetchHost.mockResolvedValueOnce(report());
   fetchHost.mockResolvedValueOnce(new Response(script, { headers: { "Set-Cookie": "unsafe=1" } }));
 
   const response = await proxy.file(request("/app.js", { headers: { Cookie: "private=1" } }));
   expect(await response.text()).toBe(script);
   expect(response.headers.get("Set-Cookie")).toBeNull();
   expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
-  const [discovery, ...files] = fetchHost.mock.calls.map(([url]) => String(url));
-  expect(discovery).toBe(`${SHARED_HOST}${PEERS_PATH}`);
+  const calls = fetchHost.mock.calls.map(([url]) => String(url));
+  const files = calls.filter((url) => new URL(url).pathname === "/app.js");
+  expect(calls.filter((url) => new URL(url).pathname === PEERS_PATH)).toEqual([
+    `${SHARED_HOST}${PEERS_PATH}`,
+    `${SHARED_HOST}${PEERS_PATH}`,
+  ]);
   expect(files[0]).toBe(`${SHARED_HOST}/app.js`);
   expect(new Set(files).size).toBe(3);
   expect(files.slice(1).every((url) => aliases.some((origin) => url === `${origin}/app.js`))).toBe(
@@ -360,7 +558,7 @@ it("lets a peer check seed candidates and refreshes via a known alias", async ()
   ).toEqual(new Set([SHARED_HOST]));
 });
 
-it("uses the shared address only for discovery when hosts stop", async () => {
+it("tries the shared asset before discovery when hosts stop", async () => {
   const { proxy, fetchHost } = await setup();
   fetchHost.mockRejectedValue(new Error("No connection"));
   const response = await proxy.file(request("/"));
@@ -371,10 +569,10 @@ it("uses the shared address only for discovery when hosts stop", async () => {
   expect(response.headers.get("Location")).toBeNull();
   expect(response.headers.get(NO_HOST_HEADER)).toBeNull();
   expect((await proxy.file(request(WORKER_PATH))).status).toBe(404);
-  expect(fetchHost).toHaveBeenCalledExactlyOnceWith(
-    new URL(PEERS_PATH, SHARED_HOST),
-    expect.anything(),
-  );
+  expect(fetchHost.mock.calls.map(([url]) => String(url))).toEqual([
+    `${SHARED_HOST}/index.html`,
+    `${SHARED_HOST}${PEERS_PATH}`,
+  ]);
 });
 
 it("marks only completed peer searches and invalidates an older audience sample", async () => {
@@ -457,8 +655,8 @@ it("rediscovers a live publisher before spending the last asset attempt on stale
 });
 
 it("does not give an old forwarded alias a fresh lifetime", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report(aliases, 61_000));
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases, 61_000));
   fetchHost.mockImplementation(async () => new Response(script));
   expect((await proxy.file(request("/app.js"))).status).toBe(200);
   expect(fetchHost.mock.calls.map(([url]) => String(url))).toEqual([
@@ -468,10 +666,10 @@ it("does not give an old forwarded alias a fresh lifetime", async () => {
 });
 
 it("gives a publisher more than one second for headers even when there are alternatives", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report());
+    await seed();
     fetchHost.mockImplementationOnce(async (_input, init) => {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       init?.signal?.throwIfAborted();
@@ -487,10 +685,10 @@ it("gives a publisher more than one second for headers even when there are alter
 });
 
 it("switches away from a host silent before headers and lets the next body finish", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report());
+    await seed();
     let headerSignal: AbortSignal | null | undefined;
     fetchHost.mockImplementationOnce((_input, init) => {
       headerSignal = init?.signal;
@@ -556,8 +754,8 @@ it("returns an empty 503 without copying request or upstream error data", async 
 });
 
 it("recovers from a body transport failure with a complete alternate copy", async () => {
-  const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report());
+  const { proxy, fetchHost, seed } = await setup();
+  await seed();
   fetchHost.mockResolvedValueOnce(
     new Response(
       new ReadableStream({
@@ -575,10 +773,10 @@ it("recovers from a body transport failure with a complete alternate copy", asyn
 });
 
 it("uses an awake host when another stops partway through a file", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 2)));
+    await seed(report(aliases.slice(0, 2)));
     const canceled = vi.fn();
     fetchHost.mockResolvedValueOnce(
       new Response(
@@ -602,10 +800,10 @@ it("uses an awake host when another stops partway through a file", async () => {
 });
 
 it("keeps a slow complete copy if the alternate host fails", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 2)));
+    await seed(report(aliases.slice(0, 2)));
     let original: AbortSignal | null | undefined;
     fetchHost.mockImplementationOnce(async (_input, init) => {
       original = init?.signal;
@@ -634,12 +832,12 @@ it("keeps a slow complete copy if the alternate host fails", async () => {
 });
 
 it("joins a suspended host's canceled body before returning the alternate copy", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   const cleanup = Promise.withResolvers<void>();
   const canceling = Promise.withResolvers<void>();
   try {
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 2)));
+    await seed(report(aliases.slice(0, 2)));
     const canceled = vi.fn(() => {
       canceling.resolve();
       return cleanup.promise;
@@ -664,10 +862,10 @@ it("joins a suspended host's canceled body before returning the alternate copy",
 });
 
 it("cancels both reads when the visitor leaves without starting another host", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report());
+    await seed();
     const canceled = vi.fn();
     fetchHost.mockImplementation(
       async () => new Response(new ReadableStream({ cancel: canceled })),
@@ -722,7 +920,7 @@ it("briefly avoids a suspended host and lets it serve again after resuming", asy
 });
 
 it("keeps at most two file reads active and the original attempt and search limits", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
     const lifetime = new AbortController();
@@ -732,6 +930,7 @@ it("keeps at most two file reads active and the original attempt and search limi
   let active = 0;
   let peak = 0;
   try {
+    await seed();
     fetchHost.mockImplementation(async (input) => {
       if (new URL(String(input)).pathname === PEERS_PATH) return report();
       active++;
@@ -759,10 +958,10 @@ it("keeps at most two file reads active and the original attempt and search limi
 });
 
 it("keeps the original header budget for a sole publisher", async () => {
-  const { proxy, fetchHost, report } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   try {
-    fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1)));
+    await seed(report(aliases.slice(0, 1)));
     fetchHost.mockImplementationOnce(async (_input, init) => {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       init?.signal?.throwIfAborted();

@@ -1,4 +1,124 @@
 import { setTimeout as delay } from "node:timers/promises";
+import * as z from "zod/mini";
+import { hostSchema } from "../src/peers/host.ts";
+
+const positive = () => z.number().check(z.positive());
+export const publisherCampaignConfig = z.strictObject({
+  publishers: z.int().check(z.positive()),
+  readerRate: positive(),
+  minutes: positive(),
+  holdMinutes: positive(),
+  startIntervalSeconds: z.optional(positive()),
+  audienceRampSeconds: z.optional(positive()),
+  cli: z.string().check(z.minLength(1)),
+  controlURL: z.url({ protocol: /^https$/ }).check(z.refine((url) => new URL(url).origin === url)),
+  serviceID: z.string().check(z.regex(/^svc_[A-Za-z0-9]+$/)),
+  deploymentID: z.string().check(z.regex(/^dpl_[A-Za-z0-9]+$/)),
+  projectKey: z.string().check(z.minLength(1)),
+  teamID: z.string().check(z.minLength(1)),
+  seedProfile: z.string().check(z.minLength(1)),
+  seedPublisherID: z.string().check(z.regex(/^pub_[A-Za-z0-9]+$/)),
+  certificateFingerprint: z.string().check(z.regex(/^[a-f0-9]{64}$/)),
+});
+
+export const publisherWorkerJob = z.strictObject({
+  id: z.string(),
+  region: z.string(),
+  release: z.unknown(),
+  readerRate: positive(),
+  audience: z.int().check(z.nonnegative()),
+  audienceRampSeconds: positive(),
+  startAt: z.number(),
+  endsAt: z.number(),
+  certificateFingerprint: z.string(),
+});
+export const publisherWorkerHosts = z.array(hostSchema);
+export const publisherWorkerUpdate = z.object({
+  hosts: publisherWorkerHosts,
+  closed: z.array(z.string().check(z.regex(/^srun_[A-Za-z0-9]+$/))),
+});
+export const publisherWorkerRound = z.object({
+  event: z.literal("verified"),
+  round: z.int(),
+  participants: z.int().check(z.nonnegative()),
+  verified: publisherWorkerHosts,
+});
+
+export function publisherStartPacer(
+  intervalMs: number,
+  now = Date.now,
+  sleep = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }),
+) {
+  let nextAt = 0;
+  let tail = Promise.resolve();
+  return (signal: AbortSignal) => {
+    const work = tail.then(async () => {
+      signal.throwIfAborted();
+      await sleep(Math.max(0, nextAt - now()), signal);
+      signal.throwIfAborted();
+      // a delayed start never creates a catch-up burst.
+      nextAt = now() + intervalMs;
+    });
+    tail = work.catch(() => {});
+    return work;
+  };
+}
+
+export function publisherRoundRobin<T>(groups: readonly (readonly T[])[]): T[] {
+  return Array.from({ length: Math.max(0, ...groups.map((group) => group.length)) }, (_, index) =>
+    groups.flatMap((group) => {
+      const item = group[index];
+      return item === undefined ? [] : [item];
+    }),
+  ).flat();
+}
+
+export function publisherAudienceTarget(maximum: number, elapsedMs: number, rampSeconds: number) {
+  return Math.min(maximum, Math.floor((maximum * Math.max(0, elapsedMs)) / (rampSeconds * 1_000)));
+}
+
+// requests own their deadlines, so the offered rate bounds in-flight work.
+// there is no cumulative arrival budget or shared admission queue.
+export async function publisherArrivals(
+  rate: number,
+  startAt: number,
+  signal: AbortSignal,
+  issue: (slot: number, due: number) => Promise<void>,
+  skipped: (count: number) => void,
+) {
+  const stopped = new AbortController();
+  const lifetime = AbortSignal.any([signal, stopped.signal]);
+  const pending = new Set<Promise<void>>();
+  const failures: unknown[] = [];
+  let slot = 0;
+  try {
+    while (!lifetime.aborted) {
+      const due = startAt + (slot * 1_000) / rate;
+      await delay(Math.max(0, due - Date.now()), undefined, { signal: lifetime }).catch(
+        (cause: unknown) => {
+          if (!lifetime.aborted) throw cause;
+        },
+      );
+      if (lifetime.aborted) break;
+      const late = Math.floor(((Date.now() - due) * rate) / 1_000);
+      if (late > 0) {
+        skipped(late);
+        slot += late;
+      }
+      const current = slot++;
+      const work = issue(current, startAt + (current * 1_000) / rate)
+        .catch((cause: unknown) => {
+          failures.push(cause);
+          stopped.abort();
+        })
+        .finally(() => pending.delete(work));
+      pending.add(work);
+    }
+  } finally {
+    await Promise.allSettled(pending);
+  }
+  if (failures.length) throw new AggregateError(failures, "publisher arrival owner failed");
+}
 
 // reserve synchronously, counting both live publishers and pending starts.
 // each free worker refills immediately; one slow invitation cannot hold a batch.
@@ -9,14 +129,16 @@ export async function recruitPublishers<T>({
   reserve,
   start,
   failed,
+  sleep = (ms, lifetime) => delay(ms, undefined, { signal: lifetime }),
 }: {
   concurrency: number;
   signal: AbortSignal;
   reserve: () => T | undefined;
   start: (reservation: T, signal: AbortSignal) => Promise<void>;
   failed: (cause: unknown, reservation: T) => void;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 64)
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1)
     throw new Error("invalid publisher recruitment concurrency");
   const stopped = new AbortController();
   const lifetime = AbortSignal.any([signal, stopped.signal]);
@@ -33,7 +155,7 @@ export async function recruitPublishers<T>({
               if (!lifetime.aborted) failed(cause, reservation);
             }
           }
-          await delay(250, undefined, { signal: lifetime }).catch((cause: unknown) => {
+          await sleep(250, lifetime).catch((cause: unknown) => {
             if (!lifetime.aborted) throw cause;
           });
         }

@@ -90,6 +90,9 @@ It includes the regional reader program's aggregate scheduling and cancellation;
 no AWS resources or production requests are needed.
 See [Keepalive checks](demos/keepalive/tests/readme.md) for workload settings and
 the separate production-load approval requirements.
+`task js:keepalive:publishers` owns a production publisher run inside the regional
+worker owner's command. Its configuration selects the publisher target, reader
+rate, run duration, and hold duration; the worker owner stops the EC2 runners.
 
 For example, to check PostgreSQL migrations:
 

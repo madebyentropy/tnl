@@ -99,6 +99,7 @@ it("recruits for offered byte demand even when the reader population is small", 
     hosts: 10,
     scenario: "turnover",
     policy: "capacity",
+    durationMs: 600_000,
     readerBytesPerSecond: 2_000_000,
     safeBytesPerSecondPerHost: 100_000,
   });

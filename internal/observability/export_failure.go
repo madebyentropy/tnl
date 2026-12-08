@@ -53,6 +53,10 @@ func (e *ExportFailure) GoString() string { return e.Error() }
 func (e *ExportFailure) Unwrap() error    { return e.cause }
 
 func metricExportFailure(cause error, status int) *ExportFailure {
+	var classified *ExportFailure
+	if errors.As(cause, &classified) {
+		return &ExportFailure{Code: classified.Code, Classification: classified.Classification, Retryable: classified.Retryable, HTTPStatus: classified.HTTPStatus, cause: cause}
+	}
 	result := &ExportFailure{Code: "observability.metrics_export_failed", Classification: "export", HTTPStatus: status, cause: cause}
 	var network net.Error
 	var certificate x509.CertificateInvalidError

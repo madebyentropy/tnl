@@ -429,10 +429,10 @@ Copyright (C) 2013 Blake Mizerany
 License text: [MIT-1]
 
 --------------------------------------------------------------------------------
-Package: github.com/cenkalti/backoff/v5
-Version: v5.0.3
+Package: github.com/cenkalti/backoff/v7
+Version: v7.0.3
 License: MIT
-Source: https://pkg.go.dev/github.com/cenkalti/backoff/v5@v5.0.3?tab=licenses
+Source: https://pkg.go.dev/github.com/cenkalti/backoff/v7@v7.0.3?tab=licenses
 
 LICENSE
 
@@ -511,6 +511,22 @@ MIT License
 License text: [MIT-1]
 
 --------------------------------------------------------------------------------
+Package: github.com/ebitengine/purego
+Version: v0.11.3
+License: Apache-2.0 AND BSD-3-Clause
+Source: https://pkg.go.dev/github.com/ebitengine/purego@v0.11.3?tab=licenses
+
+Copyright 2022 The Ebitengine Authors
+
+License text: [Apache-2.0]
+
+Go runtime-derived support code:
+
+Copyright 2009 The Go Authors.
+
+License text: [BSD-3-Clause-1]
+
+--------------------------------------------------------------------------------
 Package: github.com/fxamacker/cbor/v2
 Version: v2.10.0
 License: MIT
@@ -576,9 +592,9 @@ License text: [BSD-3-Clause-2]
 
 --------------------------------------------------------------------------------
 Package: github.com/grpc-ecosystem/grpc-gateway/v2
-Version: v2.33.0
+Version: v2.34.0
 License: BSD-3-Clause
-Source: https://pkg.go.dev/github.com/grpc-ecosystem/grpc-gateway/v2@v2.33.0?tab=licenses
+Source: https://pkg.go.dev/github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0?tab=licenses
 
 LICENSE
 
@@ -1481,6 +1497,90 @@ LICENSE
 License text: [Apache-2.0]
 
 --------------------------------------------------------------------------------
+Package: github.com/shirou/gopsutil/v4
+Version: v4.26.11
+License: BSD-3-Clause
+Source: https://pkg.go.dev/github.com/shirou/gopsutil/v4@v4.26.11?tab=licenses
+
+LICENSE
+
+gopsutil is distributed under BSD license reproduced below.
+
+Copyright (c) 2014, WAKAYAMA Shirou
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification,
+are permitted provided that the following conditions are met:
+
+ * Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+ * Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+ * Neither the name of the gopsutil authors nor the names of its contributors
+   may be used to endorse or promote products derived from this software without
+   specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+internal/common/binary.go is copied and modified from Go's encoding/binary:
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+License text: [BSD-3-Clause-1]
+
+--------------------------------------------------------------------------------
+Package: github.com/tklauser/go-sysconf
+Version: v0.4.0
+License: BSD-3-Clause
+Source: https://pkg.go.dev/github.com/tklauser/go-sysconf@v0.4.0?tab=licenses
+
+Copyright (c) 2018-2022, Tobias Klauser
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--------------------------------------------------------------------------------
+Package: github.com/tklauser/numcpus
+Version: v0.12.0
+License: Apache-2.0
+Source: https://pkg.go.dev/github.com/tklauser/numcpus@v0.12.0?tab=licenses
+
+Copyright 2018-2022 Tobias Klauser
+
+License text: [Apache-2.0]
+
+--------------------------------------------------------------------------------
 Package: github.com/tailscale/hujson
 Version: v0.0.0-20260727124030-b80ff77dac4f
 License: BSD-3-Clause
@@ -1624,9 +1724,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/auto/sdk
-Version: v1.2.1
+Version: v1.2.2
 License: Apache-2.0
-Source: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.1?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/auto/sdk@v1.2.2?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1634,10 +1734,10 @@ LICENSE
 License text: [Apache-2.0]
 
 --------------------------------------------------------------------------------
-Package: go.opentelemetry.io/contrib/bridges/prometheus
-Version: v0.72.0
+Package: go.opentelemetry.io/contrib/instrumentation/runtime
+Version: v0.73.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/contrib/bridges/prometheus@v0.72.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/contrib/instrumentation/runtime@v0.73.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1652,9 +1752,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1669,9 +1769,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp
-Version: v0.23.0
+Version: v0.24.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1686,9 +1786,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1703,9 +1803,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/exporters/otlp/otlptrace
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1720,9 +1820,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1737,9 +1837,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/exporters/prometheus
-Version: v0.69.0
+Version: v0.70.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/prometheus@v0.69.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/exporters/prometheus@v0.70.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1754,9 +1854,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/log
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/log@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1771,9 +1871,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/metric
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/metric@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1787,10 +1887,19 @@ Copyright 2009 The Go Authors.
 License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
+Package: go.opentelemetry.io/otel/metric/x
+Version: v0.70.0
+License: Apache-2.0
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/metric/x@v0.70.0?tab=licenses
+Copyright The OpenTelemetry Authors
+
+License text: [Apache-2.0]
+
+--------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/sdk
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1805,9 +1914,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/sdk/log
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk/log@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk/log@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1822,9 +1931,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/sdk/metric
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk/metric@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/sdk/metric@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1839,9 +1948,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: go.opentelemetry.io/otel/trace
-Version: v1.47.0
+Version: v1.48.0
 License: Apache-2.0 AND BSD-3-Clause
-Source: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.47.0?tab=licenses
+Source: https://pkg.go.dev/go.opentelemetry.io/otel/trace@v1.48.0?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
@@ -1862,6 +1971,15 @@ Source: https://pkg.go.dev/go.opentelemetry.io/proto/otlp@v1.11.1?tab=licenses
 Copyright The OpenTelemetry Authors
 
 LICENSE
+
+License text: [Apache-2.0]
+
+--------------------------------------------------------------------------------
+Package: go.opentelemetry.io/proto/slim/otlp
+Version: v1.11.1
+License: Apache-2.0
+Source: https://pkg.go.dev/go.opentelemetry.io/proto/slim/otlp@v1.11.1?tab=licenses
+Copyright The OpenTelemetry Authors
 
 License text: [Apache-2.0]
 
@@ -2006,9 +2124,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: golang.org/x/net
-Version: v0.62.0
+Version: v0.63.0
 License: BSD-3-Clause
-Source: https://pkg.go.dev/golang.org/x/net@v0.62.0?tab=licenses
+Source: https://pkg.go.dev/golang.org/x/net@v0.63.0?tab=licenses
 
 LICENSE
 
@@ -2090,9 +2208,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: google.golang.org/genproto/googleapis/api
-Version: v0.0.0-20261026165753-2ffab32bce7e
+Version: v0.0.0-20261202194610-22e8acf14972
 License: Apache-2.0
-Source: https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261026165753-2ffab32bce7e?tab=licenses
+Source: https://pkg.go.dev/google.golang.org/genproto/googleapis/api@v0.0.0-20261202194610-22e8acf14972?tab=licenses
 Copyright Google LLC
 
 LICENSE
@@ -2101,9 +2219,9 @@ License text: [Apache-2.0]
 
 --------------------------------------------------------------------------------
 Package: google.golang.org/genproto/googleapis/rpc
-Version: v0.0.0-20261019180522-ce908d29299b
+Version: v0.0.0-20261202194610-22e8acf14972
 License: Apache-2.0
-Source: https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261019180522-ce908d29299b?tab=licenses
+Source: https://pkg.go.dev/google.golang.org/genproto/googleapis/rpc@v0.0.0-20261202194610-22e8acf14972?tab=licenses
 Copyright Google LLC
 
 LICENSE

@@ -37,8 +37,8 @@ func TestNativeDisabledProviderIgnoresAmbientEnvironment(t *testing.T) {
 		finish(nil)
 		m.ObserveOperationContext(ctx, OpCreateServiceRun, nil, time.Millisecond)
 		text := metricsText(t, m)
-		if strings.Contains(text, "tnl_") || !strings.Contains(text, "go_goroutines") {
-			t.Fatal("disabled owner must keep only passive runtime metrics")
+		if strings.TrimSpace(text) != "" {
+			t.Fatal("disabled owner must not collect or export metrics")
 		}
 		if err := m.ForceFlush(ctx); err != nil {
 			t.Fatal(err)

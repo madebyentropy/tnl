@@ -32,11 +32,10 @@ const (
 	KindCounter InstrumentKind = iota + 1
 	KindGauge
 	KindHistogram
-	KindSummary
 )
 
 func (v InstrumentKind) String() string {
-	return enumString([]string{"", "counter", "gauge", "histogram", "summary"}, int(v))
+	return enumString([]string{"", "counter", "gauge", "histogram"}, int(v))
 }
 
 func (v InstrumentKind) MarshalJSON() ([]byte, error) {

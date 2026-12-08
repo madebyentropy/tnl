@@ -246,6 +246,58 @@
       "dimension_policy": "trace_log"
     },
     {
+      "key": "go.cpu.detailed_state",
+      "values": [
+        "gc/mark/assist",
+        "gc/mark/dedicated",
+        "gc/mark/idle",
+        "gc/pause",
+        "scavenge/assist",
+        "scavenge/background"
+      ],
+      "semantics": "upstream OTel Go CPU detail",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.cpu.state",
+      "values": [
+        "user",
+        "gc",
+        "scavenge",
+        "idle"
+      ],
+      "semantics": "upstream OTel Go CPU state",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.memory.detailed_type",
+      "values": [
+        "heap/stacks",
+        "heap/free",
+        "heap/objects",
+        "heap/unused",
+        "metadata/mcache/free",
+        "metadata/mcache/inuse",
+        "metadata/mspan/free",
+        "metadata/mspan/inuse",
+        "metadata/other",
+        "os-stacks",
+        "other",
+        "profiling/buckets"
+      ],
+      "semantics": "upstream OTel Go runtime memory class",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.memory.type",
+      "values": [
+        "stack",
+        "other"
+      ],
+      "semantics": "upstream OTel Go memory class",
+      "dimension_policy": "bounded"
+    },
+    {
       "key": "http.request.method",
       "values": [
         "GET",
@@ -881,33 +933,81 @@
   ],
   "instruments": [
     {
-      "name": "go_gc_duration_seconds",
-      "semantics": "garbage collection pause duration summary from the Go collector",
-      "kind": "summary",
+      "name": "go.config.gogc",
+      "semantics": "configured GC heap growth target percentage",
+      "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_goroutines",
+      "name": "go.cpu.time",
+      "semantics": "opt-in estimated Go runtime CPU seconds",
+      "kind": "counter",
+      "dimensions": [
+        "go.cpu.state",
+        "go.cpu.detailed_state"
+      ]
+    },
+    {
+      "name": "go.goroutine.count",
       "semantics": "current goroutine count",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_heap_alloc_bytes",
-      "semantics": "currently allocated heap bytes",
+      "name": "go.memory.allocated",
+      "semantics": "cumulative heap allocation bytes",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.allocations",
+      "semantics": "cumulative heap allocation count",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.gc.cycles",
+      "semantics": "opt-in completed GC cycle count",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.gc.goal",
+      "semantics": "target heap bytes at the next GC cycle",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_heap_inuse_bytes",
-      "semantics": "heap spans in use in bytes",
+      "name": "go.memory.gc.pause.duration",
+      "semantics": "opt-in cumulative histogram of individual GC stop-the-world pause seconds; sum is estimated from bucket lower bounds",
+      "kind": "histogram",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.limit",
+      "semantics": "configured Go memory limit in bytes; absent when unlimited",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_sys_bytes",
-      "semantics": "bytes obtained from the operating system",
+      "name": "go.memory.used",
+      "semantics": "Go runtime memory bytes by memory class; cumulative non-monotonic sum",
       "kind": "gauge",
+      "dimensions": [
+        "go.memory.type",
+        "go.memory.detailed_type"
+      ]
+    },
+    {
+      "name": "go.processor.limit",
+      "semantics": "maximum threads executing Go code simultaneously",
+      "kind": "gauge",
+      "dimensions": []
+    },
+    {
+      "name": "go.schedule.duration",
+      "semantics": "cumulative histogram of runnable goroutine scheduling delay seconds; sum is estimated from bucket lower bounds",
+      "kind": "histogram",
       "dimensions": []
     },
     {

@@ -81,6 +81,10 @@ func VocabularyAttributes() []AttributeDefinition {
 	add(TLSKeyExchange, PolicyBounded, "negotiated TLS key exchange", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "X25519", "CurveP256", "CurveP384", "CurveP521", "other")
 	add(TLSResumed, PolicyBounded, "whether this TLS handshake resumed a session", "true", "false")
 	add(ResponseOrigin, PolicyBounded, "component authoring the HTTP response", "tnl", "local_service")
+	add(runtimeMemoryType, PolicyBounded, "upstream OTel Go memory class", "stack", "other")
+	add(runtimeMemoryDetail, PolicyBounded, "upstream OTel Go runtime memory class", "heap/stacks", "heap/free", "heap/objects", "heap/unused", "metadata/mcache/free", "metadata/mcache/inuse", "metadata/mspan/free", "metadata/mspan/inuse", "metadata/other", "os-stacks", "other", "profiling/buckets")
+	add(runtimeCPUState, PolicyBounded, "upstream OTel Go CPU state", "user", "gc", "scavenge", "idle")
+	add(runtimeCPUDetail, PolicyBounded, "upstream OTel Go CPU detail", "gc/mark/assist", "gc/mark/dedicated", "gc/mark/idle", "gc/pause", "scavenge/assist", "scavenge/background")
 	for _, k := range []attributeKey{VisitorConnectionID, RequestID, ServiceRunID, ServiceRunNumber, PublisherConnectionID, GrantID, ActorID, Revision, ImageHash, WorkloadSessionID, WorkloadRunID, WorkloadRunAttempt, WorkloadCheckRunID} {
 		add(k, PolicyTraceLog, "high-churn correlation only; prohibited as a metric dimension")
 	}

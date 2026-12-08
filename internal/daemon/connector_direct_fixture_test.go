@@ -11,6 +11,7 @@ import (
 	"time"
 
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
@@ -23,17 +24,12 @@ import (
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 	t.Helper()
-	f := newServiceRuntimeFixture(t, false, nil)
+	// install DNS before opening the database: pgx can start asynchronous dials
+	// during fixture startup, and net.Dialer reads net.DefaultResolver even for
+	// literal IPs. this earlier owner restores DNS after the runtime has joined.
+	dnsOwner := newRuntimeTopology(t)
+	var mu sync.RWMutex
 	hosts := make(map[string]bool)
-	for _, settings := range f.plannedRelays {
-		for _, address := range []string{settings.relayAddress, settings.connectorAddress} {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				t.Fatal(err)
-			}
-			hosts[dns.Fqdn(host)] = true
-		}
-	}
 	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +38,8 @@ func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 		response := new(dns.Msg)
 		response.SetReply(r)
 		response.Authoritative = true
+		mu.RLock()
+		defer mu.RUnlock()
 		for _, question := range r.Question {
 			if hosts[question.Name] && question.Qtype == dns.TypeA {
 				response.Answer = append(response.Answer, &dns.A{
@@ -51,14 +49,30 @@ func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 			}
 		}
 		_ = w.WriteMsg(response)
-	})}, f.owner)
+	})}, dnsOwner)
 	previous := net.DefaultResolver
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "udp4", packet.LocalAddr().String())
 	}}
-	// restore resolution only after every publisher, connector and relay has joined.
-	f.owner.cleanupResource(t, func() { net.DefaultResolver = previous })
-	return f
+	dnsOwner.cleanupResource(t, func() { net.DefaultResolver = previous })
+	plan := func(owner *runtimeTopology, config daemonconfig.Config, ca *testCertificateAuthority) []relayProcessSettings {
+		var planned []relayProcessSettings
+		mu.Lock()
+		defer mu.Unlock()
+		for _, id := range []string{"private-relay-0", "private-relay-1", "private-relay-spare"} {
+			settings := planFixtureRelay(t, owner, config, ca, id)
+			planned = append(planned, settings)
+			for _, address := range []string{settings.relayAddress, settings.connectorAddress} {
+				host, _, err := net.SplitHostPort(address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				hosts[dns.Fqdn(host)] = true
+			}
+		}
+		return planned
+	}
+	return newServiceRuntimeFixturePlan(t, false, nil, false, nil, plan)
 }
 
 type connectorDirectObservation struct {

@@ -15,6 +15,37 @@ The browser check runs that build under the site's CSP in Chrome with fixture
 peers and a fixture publisher worker. It checks background check-ins, host
 reports, asset verification, volunteering, stopping and failed lazy loads.
 
+### publisher admission
+
+The audience target remains one publisher per 50 active tab leases, with a
+minimum of three. Admission is a separate decision in `Gossip.maybeStart`:
+
+- a publisher serves for one minute before inviting another;
+- growth demand must remain unmet for 30 seconds; minimum redundancy and a
+  donor's own replacement do not wait for that growth check;
+- each one-minute window rotates eligible donors and spreads their start times;
+- each donor can spend its opportunity once, including an abandoned or failed
+  start; cancellation releases the invitation, not the time budget;
+- known starts consume a separate concurrency allowance.
+
+For a coherent view containing `H` publishers:
+
+```text
+growth allowance  = max(4, ceil(H / 10))
+starts/minute     = min(H, growth allowance + ceil(H / 15))
+concurrent starts = max(2, ceil(H / 5) + ceil(H / 10))
+```
+
+The replacement shares come from normal 15-minute turns and the three-minute
+startup deadline. They leave room for steady turnover rather than treating
+replacements as unlimited growth.
+
+This is backpressure over each publisher's gossip view, not a strict global
+quota. Incomplete or partitioned rosters can choose different donors. Tests cover
+the coherent-view budget, sustained demand, startup overlap, failed-attempt
+accounting, replacement priority, clock rollback, and turnover. No coordinator,
+new wire fields, or publisher identity resets are needed.
+
 `task go:test:integration:keepalive` starts actual Go/WASM publishers in Chrome
 against disposable control, ingress, relays, and PostgreSQL. It holds a peer copy
 and an exact-run readiness reply, copies the donor's certificate, and stops the

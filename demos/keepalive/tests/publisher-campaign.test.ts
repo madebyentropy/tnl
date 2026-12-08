@@ -91,3 +91,28 @@ test("an owner failure cancels siblings and retains the cause", async () => {
     }),
   ).rejects.toMatchObject({ errors: [cause] });
 });
+
+test("failed attempts do not exhaust recruitment while the owner still permits starts", async () => {
+  const lifetime = new AbortController();
+  let attempts = 0;
+  let failures = 0;
+  const work = recruitPublishers({
+    concurrency: 1,
+    signal: lifetime.signal,
+    reserve: () => ++attempts,
+    start: async (attempt) => {
+      if (attempt <= 1200) throw new Error("fixture transient failure");
+      lifetime.abort();
+    },
+    failed: () => failures++,
+    sleep: async () => {},
+  });
+  try {
+    await work;
+    expect(attempts).toBe(1201);
+    expect(failures).toBe(1200);
+  } finally {
+    lifetime.abort();
+    await work;
+  }
+});

@@ -9,12 +9,14 @@ export async function recruitPublishers<T>({
   reserve,
   start,
   failed,
+  sleep = (ms, lifetime) => delay(ms, undefined, { signal: lifetime }),
 }: {
   concurrency: number;
   signal: AbortSignal;
   reserve: () => T | undefined;
   start: (reservation: T, signal: AbortSignal) => Promise<void>;
   failed: (cause: unknown, reservation: T) => void;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
 }) {
   if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 64)
     throw new Error("invalid publisher recruitment concurrency");
@@ -33,7 +35,7 @@ export async function recruitPublishers<T>({
               if (!lifetime.aborted) failed(cause, reservation);
             }
           }
-          await delay(250, undefined, { signal: lifetime }).catch((cause: unknown) => {
+          await sleep(250, lifetime).catch((cause: unknown) => {
             if (!lifetime.aborted) throw cause;
           });
         }

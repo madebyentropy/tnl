@@ -307,8 +307,7 @@ func (e *countingTraceExporter) ExportSpans(ctx context.Context, _ []sdktrace.Re
 }
 func (*countingTraceExporter) Shutdown(context.Context) error { return nil }
 
-// the real OTLP export test also checks these definitions against actual bridge
-// data; a summary must never be mistaken for a bucket histogram by the consumer.
+// check the shared contract against actual OTLP runtime and process data.
 func assertRuntimeContract(t *testing.T, metrics []*metricspb.Metric) {
 	t.Helper()
 	seen := map[string]bool{}
@@ -318,14 +317,15 @@ func assertRuntimeContract(t *testing.T, metrics []*metricspb.Metric) {
 				continue
 			}
 			seen[m.Name] = true
-			if spec.Kind == KindGauge && m.GetGauge() == nil || spec.Kind == KindCounter && (m.GetSum() == nil || !m.GetSum().IsMonotonic || m.GetSum().AggregationTemporality != metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE) || spec.Kind == KindSummary && m.GetSummary() == nil {
-				t.Fatal("runtime bridge changed the shared semantic type", spec.Name)
+			gauge := m.GetGauge() != nil || m.GetSum() != nil && !m.GetSum().IsMonotonic && m.GetSum().AggregationTemporality == metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE
+			if spec.Kind == KindGauge && !gauge || spec.Kind == KindCounter && (m.GetSum() == nil || !m.GetSum().IsMonotonic || m.GetSum().AggregationTemporality != metricspb.AggregationTemporality_AGGREGATION_TEMPORALITY_CUMULATIVE) || spec.Kind == KindHistogram && m.GetHistogram() == nil {
+				t.Fatal("runtime instrumentation changed the shared semantic type", spec.Name)
 			}
 		}
 	}
-	for _, required := range []string{"go_goroutines", "go_gc_duration_seconds", "go_memstats_heap_alloc_bytes", "process_start_time_seconds"} {
+	for _, required := range []string{"go.goroutine.count", "go.schedule.duration", "go.memory.used", "process_start_time_seconds"} {
 		if !seen[required] {
-			t.Fatal("compiled bridge name missing", required)
+			t.Fatal("runtime or process instrument missing", required)
 		}
 	}
 }

@@ -133,5 +133,8 @@ var (
 	ingresspool            = metricStringKey{keyName{"tnl.ingress_pool"}}
 	databasePurpose        = metricStringKey{keyName{"tnl.database_purpose"}}
 	signalKey              = metricStringKey{keyName{"tnl.signal"}}
-	summaryQuantile        = metricStringKey{keyName{"quantile"}}
+	runtimeMemoryType      = metricStringKey{keyName{"go.memory.type"}}
+	runtimeMemoryDetail    = metricStringKey{keyName{"go.memory.detailed_type"}}
+	runtimeCPUState        = metricStringKey{keyName{"go.cpu.state"}}
+	runtimeCPUDetail       = metricStringKey{keyName{"go.cpu.detailed_state"}}
 )

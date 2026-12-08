@@ -186,7 +186,7 @@ func RunCadenceLoad(t *testing.T, newClient func(*Database, func() time.Time) (i
 			t.Error(err)
 			return
 		}
-		for _, name := range []string{"process_cpu_seconds_total", "process_resident_memory_bytes", "go_memstats_heap_inuse_bytes", "go_goroutines"} {
+		for _, name := range []string{"process_cpu_seconds_total", "process_resident_memory_bytes", "go_memory_allocated", "go_goroutine_count"} {
 			beforeValue, beforeOK := cadenceMetricValue(f.before[0], name)
 			afterValue, afterOK := cadenceMetricValue(after, name)
 			t.Logf("test_process %s before=%g after=%g available=%t", name, beforeValue, afterValue, beforeOK && afterOK)

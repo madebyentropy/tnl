@@ -1,21 +1,23 @@
 package observability
 
-// RuntimeInstrumentDefinitions names the supported subset of the pinned
-// Prometheus Go/process bridge, using actual OTLP names and data types. summary
-// is an OTLP summary, not an explicit-bucket histogram. process metrics can be
-// absent on platforms where their collector is unavailable. no prefix wildcard
-// admits newly introduced runtime metrics into the hosted contract. cloudwatch
-// receives summary counts as counters and sums and quantiles as gauges.
+// RuntimeInstrumentDefinitions names the pinned OTel runtime instruments and
+// process observations. semantic gauges can be cumulative non-monotonic sums.
+// GC cycles, GC pauses, and CPU time follow the upstream runtime opt-in setting.
+// unavailable OS process observations are omitted.
 func RuntimeInstrumentDefinitions() []InstrumentDefinition {
 	return []InstrumentDefinition{
-		{Name: "go_goroutines", Kind: KindGauge, Semantics: "current goroutine count", Dimensions: []Key{}},
-		{Name: "go_gc_duration_seconds", Kind: KindSummary, Semantics: "garbage collection pause duration summary from the Go collector", Dimensions: []Key{}},
-		{Name: "go_gc_duration_seconds_count", Kind: KindCounter, Semantics: "cumulative garbage collection pause count for CloudWatch", Dimensions: []Key{}},
-		{Name: "go_gc_duration_seconds_sum", Kind: KindGauge, Semantics: "cumulative garbage collection pause duration in seconds for CloudWatch", Dimensions: []Key{}},
-		{Name: "go_gc_duration_seconds_quantile", Kind: KindGauge, Semantics: "precomputed garbage collection pause quantiles for CloudWatch; not histogram buckets", Dimensions: []Key{summaryQuantile.Key()}},
-		{Name: "go_memstats_heap_alloc_bytes", Kind: KindGauge, Semantics: "currently allocated heap bytes", Dimensions: []Key{}},
-		{Name: "go_memstats_heap_inuse_bytes", Kind: KindGauge, Semantics: "heap spans in use in bytes", Dimensions: []Key{}},
-		{Name: "go_memstats_sys_bytes", Kind: KindGauge, Semantics: "bytes obtained from the operating system", Dimensions: []Key{}},
+		{Name: "go.config.gogc", Kind: KindGauge, Semantics: "configured GC heap growth target percentage", Dimensions: []Key{}},
+		{Name: "go.cpu.time", Kind: KindCounter, Semantics: "opt-in estimated Go runtime CPU seconds", Dimensions: []Key{runtimeCPUState.Key(), runtimeCPUDetail.Key()}},
+		{Name: "go.goroutine.count", Kind: KindGauge, Semantics: "current goroutine count", Dimensions: []Key{}},
+		{Name: "go.memory.allocated", Kind: KindCounter, Semantics: "cumulative heap allocation bytes", Dimensions: []Key{}},
+		{Name: "go.memory.allocations", Kind: KindCounter, Semantics: "cumulative heap allocation count", Dimensions: []Key{}},
+		{Name: "go.memory.gc.cycles", Kind: KindCounter, Semantics: "opt-in completed GC cycle count", Dimensions: []Key{}},
+		{Name: "go.memory.gc.goal", Kind: KindGauge, Semantics: "target heap bytes at the next GC cycle", Dimensions: []Key{}},
+		{Name: "go.memory.gc.pause.duration", Kind: KindHistogram, Semantics: "opt-in cumulative histogram of individual GC stop-the-world pause seconds; sum is estimated from bucket lower bounds", Dimensions: []Key{}},
+		{Name: "go.memory.limit", Kind: KindGauge, Semantics: "configured Go memory limit in bytes; absent when unlimited", Dimensions: []Key{}},
+		{Name: "go.memory.used", Kind: KindGauge, Semantics: "Go runtime memory bytes by memory class; cumulative non-monotonic sum", Dimensions: []Key{runtimeMemoryType.Key(), runtimeMemoryDetail.Key()}},
+		{Name: "go.processor.limit", Kind: KindGauge, Semantics: "maximum threads executing Go code simultaneously", Dimensions: []Key{}},
+		{Name: "go.schedule.duration", Kind: KindHistogram, Semantics: "cumulative histogram of runnable goroutine scheduling delay seconds; sum is estimated from bucket lower bounds", Dimensions: []Key{}},
 		{Name: "process_cpu_seconds_total", Kind: KindCounter, Semantics: "cumulative process CPU seconds", Dimensions: []Key{}},
 		{Name: "process_resident_memory_bytes", Kind: KindGauge, Semantics: "resident process memory bytes", Dimensions: []Key{}},
 		{Name: "process_virtual_memory_bytes", Kind: KindGauge, Semantics: "virtual process memory bytes", Dimensions: []Key{}},

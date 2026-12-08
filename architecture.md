@@ -141,6 +141,14 @@ Ingress measurement is an anonymous SDK operation in the caller's runtime.
 SDK; TypeScript and Python bindings exercise that exchange against the same
 ingress fixture. It needs no publisher or connector owner.
 
+## process telemetry
+
+`internal/observability` owns each native process's OTel providers, runtime
+instrumentation, and OS process observations. Application, runtime, and process
+metrics share those providers. OTLP and Prometheus `/metrics` are outputs of the
+same instrumentation; neither a Prometheus collector nor a receiver-specific
+metric conversion sits between them.
+
 ## find the code
 
 ```text

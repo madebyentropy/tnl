@@ -118,6 +118,7 @@ func serveRuntime(ctx context.Context, cfg daemonconfig.Config, options runtimeO
 		d.ctx = lifetime
 	}
 	defer func() { retErr = errors.Join(retErr, d.shutdown(cfg.DrainTimeout)) }()
+	d.startHostMetrics(cfg, metrics)
 	if cfg.Role.RunsIngress() {
 		metrics.SetCapacityLimit("client_hello_connections", int64(cfg.ClientHelloConnectionLimit))
 		metrics.SetCapacityLimit("public_connections", cfg.VisitorConnectionLimit)

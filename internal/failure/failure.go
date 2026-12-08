@@ -23,6 +23,9 @@ const (
 	SettingDatabaseDirectURL      Setting = "TNLD_DATABASE_DIRECT_URL"
 	SettingStorageKey             Setting = "TNLD_STORAGE_KEY"
 	SettingMetricsListen          Setting = "TNLD_METRICS_LISTEN"
+	SettingHostMetrics            Setting = "TNLD_HOST_METRICS"
+	SettingHostMetricsCWCluster   Setting = "TNLD_HOST_METRICS_CLOUDWATCH_CLUSTER"
+	SettingHostMetricsCWService   Setting = "TNLD_HOST_METRICS_CLOUDWATCH_SERVICE"
 	SettingControlListen          Setting = "TNLD_CONTROL_LISTEN"
 	SettingPrivateControlListen   Setting = "TNLD_PRIVATE_CONTROL_LISTEN"
 	SettingPrivateControlCert     Setting = "TNLD_PRIVATE_CONTROL_TLS_CERTIFICATE_FILE"
@@ -61,6 +64,7 @@ func (setting Setting) valid() bool {
 		"OTEL_EXPORTER_OTLP_TRACES_INSECURE", "OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "OTEL_EXPORTER_OTLP_TRACES_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_CERTIFICATE", "OTEL_EXPORTER_OTLP_TRACES_CLIENT_KEY":
 		return true
 	case SettingDatabaseURL, SettingDatabaseDirectURL, SettingStorageKey,
+		SettingHostMetrics, SettingHostMetricsCWCluster, SettingHostMetricsCWService,
 		SettingMetricsListen, SettingControlListen, SettingPrivateControlListen, SettingIngressListen,
 		SettingIngressHTTPListen,
 		SettingPrivateControlCert, SettingPrivateControlKey,

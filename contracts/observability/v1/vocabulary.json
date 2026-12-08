@@ -1897,6 +1897,70 @@
       ]
     },
     {
+      "name": "tnl_host_collector_healthy",
+      "semantics": "One after consecutive complete reads with a stable drop baseline; zero on initialization, read failure, CPU-count change or counter reset.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_count",
+      "semantics": "Linux conntrack entries, including recently closed connections; not process admission slots.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_dropped_packets_total",
+      "semantics": "New Linux conntrack packet drops after a stable per-CPU baseline; excludes historical drops and unknown intervals.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_limit",
+      "semantics": "Linux conntrack entry limit in this network namespace.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_utilization_percent",
+      "semantics": "Percentage of Linux conntrack entries used; can exceed 100 during limit changes.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_kernel_unreclaimable_bytes",
+      "semantics": "Host SUnreclaim, including but not limited to conntrack memory.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_available_bytes",
+      "semantics": "Host MemAvailable, not container memory headroom.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_sample_timestamp_seconds",
+      "semantics": "Time of the last host sampling attempt; passive reads do not refresh it.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_ingress_backend_streams",
       "semantics": "Tracked backend streams including streams being opened, challenges, and denied connections.",
       "kind": "gauge",

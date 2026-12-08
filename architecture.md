@@ -207,6 +207,7 @@ must not import its parent just to reach a helper.
 
 Some boundaries worth knowing:
 
+- `observability/hostmetrics` reads Linux connection tracking and host memory without a telemetry backend. The daemon owns its opt-in sampling worker and CloudWatch EMF adapter; the observability owner exposes passive snapshots through Prometheus and OTLP.
 - `control/state` owns transactional permission checks and updates; it never
   imports HTTP handlers. Ingress and relay use control API clients, not state.
 - `publisher/local` composes `app`, `localapi`, and `invocation`; the API does

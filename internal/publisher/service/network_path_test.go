@@ -26,12 +26,17 @@ func TestDemoPingRetiresHTTPConnectionForNextPathObservation(t *testing.T) {
 			app.SetPublicURL("https://demo.example")
 			f := newPendingHTTPFixture(t, 4, app)
 			var previous string
-			for i := range 2 {
-				client := newCompositionHTTPClient(t, f, uint8(i), h2, func(h *tunnelv1.ServiceForwardingHeader) {
+			for i := range 3 {
+				expired := i == 1
+				client := newCompositionHTTPClient(t, f, uint8(i%2), h2, func(h *tunnelv1.ServiceForwardingHeader) {
+					observed := time.Now()
+					if expired {
+						observed = observed.Add(-2 * muxsession.RTTMaxAge)
+					}
 					h.NetworkPath = &tunnelv1.ServiceNetworkPath{
 						Version: 1, IngressRegion: "aws:us-east-1",
 						IngressRelayTransport: "quic", IngressRelayRTTMillis: float64(i + 1),
-						IngressRelayRTTObservedAt: time.Now(),
+						IngressRelayRTTObservedAt: observed,
 					}
 				})
 				request, _ := http.NewRequestWithContext(f.ctx, http.MethodPost, "https://"+f.source.prepared.managedHostname+"/ping?challenge=fresh", nil)
@@ -45,16 +50,41 @@ func TestDemoPingRetiresHTTPConnectionForNextPathObservation(t *testing.T) {
 				_, drainErr := io.Copy(io.Discard, response.Body)
 				_ = response.Body.Close()
 				path := state.NetworkPath
+				wantRTT := float64(i + 1)
+				if expired {
+					wantRTT = 0
+				}
 				if err != nil || drainErr != nil || response.StatusCode != http.StatusOK ||
-					state.Challenge != "fresh" || path == nil || path.IngressRelayRTTMillis != float64(i+1) ||
+					state.Challenge != "fresh" || path == nil || path.IngressRelayRTTMillis != wantRTT ||
 					path.VisitorConnectionID == previous || path.VisitorConnectionID != client.visitor.header.VisitorConnectionID {
-					t.Fatal("ping did not use this visitor's fresh path", state, err, drainErr)
+					t.Fatal("ping did not use this visitor's current path", state, err, drainErr)
 				}
 				previous = path.VisitorConnectionID
-				if reused, err := client.roundTrip(request.Clone(f.ctx)); err == nil {
-					_ = reused.Body.Close()
-					t.Fatal("demo left its observation connection reusable")
+				if expired {
+					if reused, err := client.roundTrip(request.Clone(f.ctx)); err == nil {
+						_ = reused.Body.Close()
+						t.Fatal("demo left its expired observation connection reusable")
+					}
+					continue
 				}
+				for range 3 {
+					reused, err := client.roundTrip(request.Clone(f.ctx))
+					if err != nil {
+						t.Fatal("fresh ping forced a new visitor connection", err)
+					}
+					var next demo.State
+					err = json.NewDecoder(reused.Body).Decode(&next)
+					_, drainErr := io.Copy(io.Discard, reused.Body)
+					_ = reused.Body.Close()
+					if err != nil || drainErr != nil || reused.StatusCode != http.StatusOK || next.Challenge != "fresh" ||
+						next.RequestCount != state.RequestCount+1 || next.NetworkPath == nil ||
+						next.NetworkPath.VisitorConnectionID != previous || next.NetworkPath.IngressRelayRTTMillis != wantRTT {
+						t.Fatal("reused ping lost its current path or response", next, err, drainErr)
+					}
+					state = next
+				}
+				client.visitor.close()
+				client.visitor.join(t)
 			}
 		})
 	}

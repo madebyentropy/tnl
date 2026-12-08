@@ -9,16 +9,24 @@ const stateSchema = z.object({
   }),
 });
 const freshnessMs = 15_000;
-let state: z.infer<typeof stateSchema> | undefined;
+type State = z.infer<typeof stateSchema>;
+let state: State | undefined;
 let sample: Awaited<ReturnType<typeof ingress>> | undefined;
-let active: { control: string; lifetime: AbortController } | undefined;
+let active: { state: State; lifetime: AbortController } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let stopped = false;
+let retryAt = 0;
+
+function samePath(left: State | undefined, right: State | undefined) {
+  return (
+    left?.control_url === right?.control_url &&
+    left?.network_path.ingress_id === right?.network_path.ingress_id &&
+    left?.network_path.ingress_run_id === right?.network_path.ingress_run_id
+  );
+}
 
 function render() {
-  clearTimeout(timer);
   const node = document.getElementById("browser-ingress");
-  if (node === null) return;
   const observed = sample;
   const age = Date.now() - Date.parse(observed?.measuredAt ?? "");
   const matches =
@@ -28,33 +36,52 @@ function render() {
     observed.ingressRunId === state.network_path.ingress_run_id &&
     age >= -5_000 &&
     age < freshnessMs;
-  node.textContent = `https · RTT ${matches ? observed.rttMs.toFixed(1) : "--"} ms`;
-  if (matches && !stopped) timer = setTimeout(render, freshnessMs - age);
+  if (node !== null)
+    node.textContent = `https · RTT ${matches ? observed.rttMs.toFixed(1) : "--"} ms`;
+  return matches ? freshnessMs - age : 0;
 }
 
 function refresh() {
-  render();
-  if (state === undefined || stopped) return;
+  clearTimeout(timer);
+  const remaining = render();
+  if (state === undefined || stopped || document.hidden) return;
   if (active !== undefined) {
-    if (active.control !== state.control_url) active.lifetime.abort();
+    if (!samePath(active.state, state)) active.lifetime.abort();
     return;
   }
-  if (sample !== undefined && Date.parse(sample.measuredAt) > Date.now() - freshnessMs) return;
-  const operation = { control: state.control_url, lifetime: new AbortController() };
+  const delay = Math.max(remaining, retryAt - Date.now());
+  if (delay > 0) {
+    timer = setTimeout(refresh, delay);
+    return;
+  }
+  const operation = { state, lifetime: new AbortController() };
   active = operation;
-  void ingress({ controlUrl: operation.control, signal: operation.lifetime.signal })
+  void ingress({ controlUrl: operation.state.control_url, signal: operation.lifetime.signal })
     .then((value) => {
-      if (!operation.lifetime.signal.aborted && state?.control_url === operation.control)
-        sample = value;
+      if (!operation.lifetime.signal.aborted && samePath(state, operation.state)) sample = value;
     })
     .catch(() => {
       sample = undefined;
     })
     .finally(() => {
       active = undefined;
-      render();
-      if (!stopped && state !== undefined && state.control_url !== operation.control) refresh();
+      // failed or mismatched probes retry at a bounded rate. an interrupted
+      // probe must finish closing before a restored page starts its replacement.
+      retryAt = operation.lifetime.signal.aborted ? 0 : Date.now() + freshnessMs;
+      if (render() > 0) retryAt = 0;
+      refresh();
     });
+}
+
+function pause() {
+  active?.lifetime.abort();
+  clearTimeout(timer);
+  render();
+}
+
+function resume() {
+  retryAt = 0;
+  refresh();
 }
 
 window.addEventListener("tnl-demo-path", (event) => {
@@ -62,8 +89,9 @@ window.addEventListener("tnl-demo-path", (event) => {
     event instanceof CustomEvent ? (event.detail as unknown) : undefined,
   );
   const next = parsed.success ? parsed.data : undefined;
-  if (state?.control_url !== next?.control_url) {
+  if (!samePath(state, next)) {
     sample = undefined;
+    retryAt = 0;
     active?.lifetime.abort();
   }
   state = next;
@@ -71,10 +99,13 @@ window.addEventListener("tnl-demo-path", (event) => {
 });
 window.addEventListener("pagehide", () => {
   stopped = true;
-  active?.lifetime.abort();
-  clearTimeout(timer);
+  pause();
 });
 window.addEventListener("pageshow", () => {
   stopped = false;
-  refresh();
+  resume();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pause();
+  else resume();
 });

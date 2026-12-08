@@ -887,6 +887,18 @@
       "dimensions": []
     },
     {
+      "name": "go_gc_duration_seconds_count",
+      "semantics": "cumulative garbage collection pause count for CloudWatch",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go_gc_duration_seconds_sum",
+      "semantics": "cumulative garbage collection pause duration in seconds for CloudWatch",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
       "name": "go_goroutines",
       "semantics": "current goroutine count",
       "kind": "gauge",

@@ -4,11 +4,14 @@ package observability
 // Prometheus Go/process bridge, using actual OTLP names and data types. summary
 // is an OTLP summary, not an explicit-bucket histogram. process metrics can be
 // absent on platforms where their collector is unavailable. no prefix wildcard
-// admits newly introduced runtime metrics into the hosted contract.
+// admits newly introduced runtime metrics into the hosted contract. cloudwatch
+// receives the GC summary's count and sum as separate cumulative counters.
 func RuntimeInstrumentDefinitions() []InstrumentDefinition {
 	return []InstrumentDefinition{
 		{Name: "go_goroutines", Kind: KindGauge, Semantics: "current goroutine count", Dimensions: []Key{}},
 		{Name: "go_gc_duration_seconds", Kind: KindSummary, Semantics: "garbage collection pause duration summary from the Go collector", Dimensions: []Key{}},
+		{Name: "go_gc_duration_seconds_count", Kind: KindCounter, Semantics: "cumulative garbage collection pause count for CloudWatch", Dimensions: []Key{}},
+		{Name: "go_gc_duration_seconds_sum", Kind: KindCounter, Semantics: "cumulative garbage collection pause duration in seconds for CloudWatch", Dimensions: []Key{}},
 		{Name: "go_memstats_heap_alloc_bytes", Kind: KindGauge, Semantics: "currently allocated heap bytes", Dimensions: []Key{}},
 		{Name: "go_memstats_heap_inuse_bytes", Kind: KindGauge, Semantics: "heap spans in use in bytes", Dimensions: []Key{}},
 		{Name: "go_memstats_sys_bytes", Kind: KindGauge, Semantics: "bytes obtained from the operating system", Dimensions: []Key{}},

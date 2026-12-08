@@ -57,11 +57,21 @@ endpoint-verified teardown. The harness retains the fresh volunteer profile unti
 that owner verifies revocation; it never removes the production seed profile.
 
 Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
-ceiling of 16 GiB of decoded HTTP bodies and twenty minutes. The restart smoke
+ceiling of 16 GiB of decoded HTTP bodies and sixty minutes. The restart smoke
 retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
 before network work; neither counts multiplexed WSS overhead or provider billing.
 The campaign owner supplies smaller workload bounds and reserves time and bytes
 for cleanup.
+
+`recruitPublishers` refills a free startup slot without waiting for slower
+invitations. The owner reserves regional capacity before each start, releases
+failed or ended turns, and cancels and joins every pending start at shutdown.
+Transient startup, probe, and reader failures belong in the campaign report;
+they do not establish a publisher capacity limit or justify restarting a stage.
+Keep scheduled and failed reads in the denominator, and count the actual
+independently verified publishers in each sample rather than the requested target.
+Use `publisherCleanupResponseLimit` for cleanup: the independent demo's HTML
+has a 256 KiB decoded bound, while control and fleet responses keep 64 KiB.
 
 `PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
 normal recruitment. These are not actual browser visitor tabs. It keeps each UUID

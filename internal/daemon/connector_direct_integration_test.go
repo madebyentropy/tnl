@@ -14,6 +14,42 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 )
 
+func TestIntegrationConnectorDirectResolverLifetime(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	previous := net.DefaultResolver
+	t.Run("runtime", func(t *testing.T) {
+		f := newConnectorDirectFixture(t)
+		resolver := net.DefaultResolver
+		if resolver == previous {
+			t.Fatal("direct fixture did not install its local resolver")
+		}
+		// topology cleanup joins workers before invoking resource cleanup. the
+		// DNS override must remain available through that entire join.
+		f.owner.cleanupResource(t, func() {
+			if net.DefaultResolver != resolver {
+				t.Error("fixture resolver was restored before runtime cleanup completed")
+			}
+		})
+		for _, settings := range f.plannedRelays {
+			for _, address := range []string{settings.relayAddress, settings.connectorAddress} {
+				host, _, err := net.SplitHostPort(address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				ips, err := resolver.LookupNetIP(ctx, "ip", host)
+				cancel()
+				if err != nil || len(ips) != 1 || ips[0].String() != "127.0.0.1" {
+					t.Fatalf("fixture DNS for %s = %v: %v", host, ips, err)
+				}
+			}
+		}
+	})
+	if net.DefaultResolver != previous {
+		t.Fatal("direct fixture retained its local resolver after cleanup")
+	}
+}
+
 func TestIntegrationConnectorDirectDefaultComposition(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	f := newConnectorDirectFixture(t)

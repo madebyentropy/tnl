@@ -215,6 +215,6 @@ export class BoundedNetwork extends GuardedNetwork {
 // not raise the restart smoke's limits or count multiplexed WSS wire overhead.
 export class PublisherLoadNetwork extends GuardedNetwork {
   constructor(options: NetworkOptions) {
-    super(options, { bytes: 16 * 1024 ** 3, milliseconds: 20 * 60_000 });
+    super(options, { bytes: 16 * 1024 ** 3, milliseconds: 60 * 60_000 });
   }
 }

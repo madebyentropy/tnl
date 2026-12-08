@@ -168,6 +168,7 @@ tasks:
   keepalive:load:check:
     desc: Check the reader load task against a loopback compressed fixture
     cmds:
+      - pnpm exec vitest run demos/keepalive/tests/publisher-campaign.test.ts demos/keepalive/tests/bounded-network.test.ts
       - node demos/keepalive/tests/reader-load-check.ts
       - node demos/keepalive/tests/campaign-check.ts
 

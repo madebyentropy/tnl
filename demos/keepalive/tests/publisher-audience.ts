@@ -18,7 +18,7 @@ export class PublisherAudience {
   private target = 0;
 
   setTarget(count: number) {
-    if (!Number.isSafeInteger(count) || count < this.target)
+    if (!Number.isSafeInteger(count) || count < 0)
       throw new Error("invalid synthetic audience target");
     this.target = count;
   }
@@ -36,7 +36,8 @@ export class PublisherAudience {
           ? host
           : best;
       }, undefined);
-    for (const lease of this.leases) {
+    // excess leases expire naturally; shrinking the target never moves a UUID.
+    for (const lease of this.leases.slice(0, this.target)) {
       if (lease.pending || lease.nextAt > now) continue;
       if (!current.has(lease.host.runID)) {
         if (lease.expiresAt > now) continue;

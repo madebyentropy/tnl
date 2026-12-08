@@ -22,7 +22,12 @@ import { loadWorkerSchema, readerSSH, type LoadWorker } from "../tests/campaign.
 import { networkFailure } from "../tests/connection-diagnostics.ts";
 import { stopTurn } from "../tests/browser-samples.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
-import { publisherCampaignConfig, publisherWorkerRound } from "../tests/publisher-campaign.ts";
+import {
+  publisherCampaignConfig,
+  publisherRoundRobin,
+  publisherStartPacer,
+  publisherWorkerRound,
+} from "../tests/publisher-campaign.ts";
 
 const { values } = parseArgs({
   options: {
@@ -70,6 +75,8 @@ process.once("SIGINT", interrupt);
 process.once("SIGTERM", interrupt);
 const endsAt = Date.now() + config.minutes * 60_000;
 const deadline = setTimeout(() => stop("deadline"), endsAt - Date.now());
+const startIntervalSeconds = config.startIntervalSeconds ?? 3;
+const paceStart = publisherStartPacer(startIntervalSeconds * 1_000);
 const execute = promisify(execFile);
 const scope = [
   "--deployment",
@@ -335,8 +342,12 @@ async function turn(slot: Slot, bootstrap = false) {
 }
 async function keepPublishing(slot: Slot) {
   while (!lifetime.signal.aborted) {
+    await paceStart(lifetime.signal).catch((cause: unknown) => {
+      if (!lifetime.signal.aborted) throw cause;
+    });
+    if (lifetime.signal.aborted) break;
+    emit("starting", { slot: slot.id, region: slot.worker?.region });
     await turn(slot);
-    await delay(1_000, undefined, { signal: lifetime.signal }).catch(() => {});
   }
 }
 function checkRound(worker: LoadWorker, value: unknown) {
@@ -466,6 +477,7 @@ const work: Promise<void>[] = [];
 emit("start", {
   publishers: config.publishers,
   readerRate: config.readerRate,
+  startIntervalSeconds,
   endsAt,
   release: release.id,
 });
@@ -543,7 +555,13 @@ try {
   for (const [index, worker] of workers.entries())
     sessions.push(startWorker(worker, code, index, startAt));
   if (lifetime.signal.aborted) cancel();
-  for (const slot of slots) work.push(keepPublishing(slot));
+  const balancedWorkers = publisherRoundRobin(
+    regions.map((region) => workers.filter((worker) => worker.region === region)),
+  );
+  const startingSlots = publisherRoundRobin(
+    balancedWorkers.map((worker) => slots.filter((slot) => slot.worker?.id === worker.id)),
+  );
+  for (const slot of startingSlots) work.push(keepPublishing(slot));
   await Promise.all(work);
 } catch (cause) {
   failures.push(cause);

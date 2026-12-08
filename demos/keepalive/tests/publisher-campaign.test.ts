@@ -1,9 +1,83 @@
 import { expect, test } from "vitest";
 import {
   publisherArrivals,
+  publisherAudienceTarget,
   publisherCampaignConfig,
+  publisherRoundRobin,
+  publisherStartPacer,
   recruitPublishers,
 } from "./publisher-campaign.ts";
+
+test("initial starts and retries share one paced queue without catch-up bursts", async () => {
+  let now = 0;
+  let sleeps = 0;
+  const starts: number[] = [];
+  const pace = publisherStartPacer(
+    3_000,
+    () => now,
+    async (ms) => {
+      now += ms;
+      if (++sleeps === 2) now += 10_000;
+    },
+  );
+  const signal = new AbortController().signal;
+  await Promise.all(
+    Array.from({ length: 3 }, async () => {
+      await pace(signal);
+      starts.push(now);
+    }),
+  );
+  expect(starts).toEqual([0, 13_000, 16_000]);
+  await pace(signal);
+  expect(now).toBe(19_000);
+});
+
+test("cancellation joins paced starts without issuing queued attempts", async () => {
+  const lifetime = new AbortController();
+  const held = Promise.withResolvers<void>();
+  let sleeps = 0;
+  const pace = publisherStartPacer(3_000, Date.now, async () => {
+    sleeps++;
+    await held.promise;
+  });
+  const joined = Promise.allSettled(Array.from({ length: 3 }, () => pace(lifetime.signal)));
+  await Promise.resolve();
+  lifetime.abort();
+  held.resolve();
+  expect((await joined).map((result) => result.status)).toEqual([
+    "rejected",
+    "rejected",
+    "rejected",
+  ]);
+  expect(sleeps).toBe(1);
+});
+
+test("paced slots alternate regions and workers, including uneven groups", () => {
+  const workers = publisherRoundRobin([
+    ["east-a", "east-b"],
+    ["west-a", "west-b"],
+  ]);
+  expect(workers).toEqual(["east-a", "west-a", "east-b", "west-b"]);
+  expect(publisherRoundRobin(workers.map((worker) => [`${worker}-0`, `${worker}-1`]))).toEqual([
+    "east-a-0",
+    "west-a-0",
+    "east-b-0",
+    "west-b-0",
+    "east-a-1",
+    "west-a-1",
+    "east-b-1",
+    "west-b-1",
+  ]);
+  expect(publisherRoundRobin([[1, 3], [2]])).toEqual([1, 2, 3]);
+});
+
+test("synthetic presence follows live publishers rather than the final target", () => {
+  expect(publisherAudienceTarget(2_500, 0)).toBe(0);
+  expect(publisherAudienceTarget(2_500, 1)).toBe(150);
+  expect(publisherAudienceTarget(2_500, 10)).toBe(600);
+  expect(publisherAudienceTarget(2_500, 50)).toBe(2_500);
+  expect(publisherAudienceTarget(50, 1)).toBe(50);
+});
 
 test("reader arrivals continue past a stalled request and cancellation joins it", async () => {
   const lifetime = new AbortController();

@@ -74,7 +74,9 @@ mise exec -- task js:keepalive:publishers \
 The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
 instances when the command exits. The runner creates a fixed set of browser
 contexts, divided evenly between east and west. Each context retains its identity
-across failed and completed turns. A volunteer can keep waiting for an invitation.
+across failed and completed turns. Starts alternate regions and workers, with
+`startIntervalSeconds` between each navigation attempt, including retries
+(default: three seconds). A volunteer can keep waiting for an invitation.
 There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
 
 Browser requests travel directly from Chrome in its own region. Each runner also
@@ -89,8 +91,11 @@ Missing or failed rounds restart that hold. `startupVerified` counts current
 turns that have passed at least one check; `independentlyVerified` counts only the
 current round. Each check verifies the exact run, asset, and certificate fingerprint.
 
-The synthetic audience requests 50 protocol leases per target publisher and
-refreshes them on the normal lease schedule. These are not browser visitor tabs.
+The synthetic audience grows with the current published fleet: 50 protocol
+leases per publisher, plus two publishers of recruitment headroom per worker,
+up to the configured target. Its request rate grows with that audience instead
+of applying the final workload at startup. Excess leases expire naturally if
+the fleet shrinks. These are not browser visitor tabs.
 Each UUID stays on one run until its lease expires, leaving room for real visitors
 inside the app's per-host presence limit.
 

@@ -8,6 +8,7 @@ import { parseMessage } from "../src/peers/gossip.ts";
 import { MAX_MESSAGE_BYTES } from "../src/peers/report.ts";
 import {
   publisherArrivals,
+  publisherAudienceTarget,
   publisherWorkerHosts,
   publisherWorkerJob,
 } from "./publisher-campaign.ts";
@@ -51,7 +52,7 @@ const updates = (async () => {
 });
 
 const audience = new PublisherAudience();
-audience.setTarget(job.audience);
+let nextPresenceAt = job.startAt;
 // independent agents keep readers out of publisher-copy and presence queues.
 const connections = readerConnections(true, Math.max(1, Math.ceil(job.readerRate * 6)));
 const totals = { scheduled: 0, successful: 0, failed: 0, skipped: 0 };
@@ -90,12 +91,17 @@ const readers = publisherArrivals(
   },
 );
 const leases = publisherArrivals(
-  // fill or refresh the requested audience within two minutes.
+  // this is the final rate; early ticks send only the live fleet's share.
   Math.max(1, job.audience / 120),
   job.startAt,
   lifetime.signal,
   async () => {
-    const lease = audience.next(hosts, Date.now());
+    const now = Date.now();
+    const target = publisherAudienceTarget(job.audience, hosts.length);
+    audience.setTarget(target);
+    if (target === 0 || now < nextPresenceAt) return;
+    nextPresenceAt = now + 120_000 / target;
+    const lease = audience.next(hosts, now);
     if (!lease) return;
     const result = await probePresence(
       lease.host,

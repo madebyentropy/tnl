@@ -53,3 +53,21 @@ test("verified retirement requires joined presence requests before making leases
   const replacement = { ...pageHost, runID: "srun_bbbbbbbbbbbbbbbbbbbbbb" };
   expect(audience.next([replacement], 1)?.host).toBe(replacement);
 });
+
+test("a smaller audience stops refreshing excess leases without deleting or moving them", () => {
+  const audience = new PublisherAudience();
+  audience.setTarget(2);
+  const first = audience.next([pageHost], 0);
+  const second = audience.next([pageHost], 0);
+  assert(first && second);
+  audience.accepted(first, 0);
+  audience.accepted(second, 0);
+  audience.setTarget(1);
+  expect(audience.next([pageHost], HEARTBEAT_MS)).toBe(first);
+  audience.accepted(first, HEARTBEAT_MS);
+  expect(audience.next([pageHost], HEARTBEAT_MS)).toBeUndefined();
+  expect(audience.snapshot(TAB_LEASE_MS + 1)).toMatchObject({ records: 2, live: 1 });
+  audience.setTarget(2);
+  expect(audience.next([pageHost], HEARTBEAT_MS + 1)).toBe(second);
+  expect(second.host).toBe(pageHost);
+});

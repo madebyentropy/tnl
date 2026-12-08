@@ -8,6 +8,7 @@ export const publisherCampaignConfig = z.strictObject({
   readerRate: positive(),
   minutes: positive(),
   holdMinutes: positive(),
+  startIntervalSeconds: z.optional(positive()),
   cli: z.string().check(z.minLength(1)),
   controlURL: z.url({ protocol: /^https$/ }).check(z.refine((url) => new URL(url).origin === url)),
   serviceID: z.string().check(z.regex(/^svc_[A-Za-z0-9]+$/)),
@@ -36,6 +37,40 @@ export const publisherWorkerRound = z.object({
   participants: z.int().check(z.nonnegative()),
   verified: publisherWorkerHosts,
 });
+
+export function publisherStartPacer(
+  intervalMs: number,
+  now = Date.now,
+  sleep = (ms: number, signal: AbortSignal) => delay(ms, undefined, { signal }),
+) {
+  let nextAt = 0;
+  let tail = Promise.resolve();
+  return (signal: AbortSignal) => {
+    const work = tail.then(async () => {
+      signal.throwIfAborted();
+      await sleep(Math.max(0, nextAt - now()), signal);
+      signal.throwIfAborted();
+      // a delayed start never creates a catch-up burst.
+      nextAt = now() + intervalMs;
+    });
+    tail = work.catch(() => {});
+    return work;
+  };
+}
+
+export function publisherRoundRobin<T>(groups: readonly (readonly T[])[]): T[] {
+  return Array.from({ length: Math.max(0, ...groups.map((group) => group.length)) }, (_, index) =>
+    groups.flatMap((group) => {
+      const item = group[index];
+      return item === undefined ? [] : [item];
+    }),
+  ).flat();
+}
+
+export function publisherAudienceTarget(maximum: number, hosts: number) {
+  // two invitations of headroom per worker, not the final audience at startup.
+  return hosts === 0 ? 0 : Math.min(maximum, (hosts + 2) * 50);
+}
 
 // requests own their deadlines, so the offered rate bounds in-flight work.
 // there is no cumulative arrival budget or shared admission queue.

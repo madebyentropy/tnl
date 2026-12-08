@@ -3,6 +3,7 @@
   "readerRate": 5,
   "minutes": 45,
   "holdMinutes": 5,
+  "startIntervalSeconds": 3,
   "cli": "/path/to/tnl",
   "controlURL": "https://control.tnl.dev",
   "serviceID": "svc_REPLACE",

@@ -42,9 +42,11 @@ func (q *Queries) ConfirmDNSChallengeCache(ctx context.Context, arg ConfirmDNSCh
 }
 
 const getDNSChallengeChange = `-- name: GetDNSChallengeChange :one
-SELECT desired_digest, change_id
-FROM control.dns_challenge_changes
-WHERE zone_id = $1 AND record_name = $2
+SELECT changes.desired_digest, changes.change_id,
+    coalesce(cache.desired_digest=changes.desired_digest,false)::boolean AS cache_prepared
+FROM control.dns_challenge_changes changes
+LEFT JOIN control.dns_challenge_cache cache USING(zone_id,record_name)
+WHERE changes.zone_id = $1 AND changes.record_name = $2
 `
 
 type GetDNSChallengeChangeParams struct {
@@ -55,12 +57,13 @@ type GetDNSChallengeChangeParams struct {
 type GetDNSChallengeChangeRow struct {
 	DesiredDigest []byte
 	ChangeID      string
+	CachePrepared bool
 }
 
 func (q *Queries) GetDNSChallengeChange(ctx context.Context, arg GetDNSChallengeChangeParams) (GetDNSChallengeChangeRow, error) {
 	row := q.db.QueryRow(ctx, getDNSChallengeChange, arg.ZoneID, arg.RecordName)
 	var i GetDNSChallengeChangeRow
-	err := row.Scan(&i.DesiredDigest, &i.ChangeID)
+	err := row.Scan(&i.DesiredDigest, &i.ChangeID, &i.CachePrepared)
 	return i, err
 }
 

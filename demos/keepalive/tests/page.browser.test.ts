@@ -341,7 +341,8 @@ test("the production page checks in, expands hosts, volunteers and stops under C
   try {
     await f.open();
     await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(f.state.checkins).toBe(1);
+    // volunteering is available before the initial presence request completes.
+    await expect.poll(() => f.state.checkins).toBe(1);
     expect(f.state.treeReads).toBe(0);
     await f.page.getByLabel("network path", { exact: true }).waitFor();
     expect(f.scripts).toEqual(new Set([...f.built.initial, f.built.path]));
@@ -542,6 +543,9 @@ test("a missed check retains the clock and can recover without reloading", async
   try {
     await f.open();
     await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+    // finish the first observation before failing its renewal.
+    await f.page.getByText("~12 tabs · 2 hosts", { exact: true }).waitFor();
+    expect(f.state.checkins).toBe(1);
     f.state.presenceFailure = true;
     await f.advance(HEARTBEAT_MS + 1_000);
     await expect.poll(() => f.state.checkins).toBeGreaterThanOrEqual(2);

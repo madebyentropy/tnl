@@ -222,6 +222,13 @@ func TestIntegrationInfrastructureCertificateMigrationAndLegacyExclusion(t *test
 			if err := d.PrepareDNSChallengeCache(ctx, "Z1", "_acme-challenge.example.test", digest, 900*time.Second); err != nil {
 				t.Fatal(err)
 			}
+			if err := d.SaveDNSChallengeChange(ctx, "Z1", "_acme-challenge.example.test", digest, "change-1", at); err != nil {
+				t.Fatal(err)
+			}
+			receipt, found, err := d.GetDNSChallengeChange(ctx, "Z1", "_acme-challenge.example.test")
+			if err != nil || !found || !receipt.CachePrepared {
+				t.Fatal("runtime cannot read the prepared receipt", receipt, found, err)
+			}
 			deadline, err := d.ConfirmDNSChallengeCache(ctx, "Z1", "_acme-challenge.example.test", digest, "change-1", at)
 			if err != nil || !deadline.Equal(at.Add(900*time.Second)) {
 				t.Fatal("runtime cache deadline", deadline, err)

@@ -17,9 +17,11 @@ WHERE challenge_type = 'dns-01'
 ORDER BY id;
 
 -- name: GetDNSChallengeChange :one
-SELECT desired_digest, change_id
-FROM control.dns_challenge_changes
-WHERE zone_id = sqlc.arg(zone_id) AND record_name = sqlc.arg(record_name);
+SELECT changes.desired_digest, changes.change_id,
+    coalesce(cache.desired_digest=changes.desired_digest,false)::boolean AS cache_prepared
+FROM control.dns_challenge_changes changes
+LEFT JOIN control.dns_challenge_cache cache USING(zone_id,record_name)
+WHERE changes.zone_id = sqlc.arg(zone_id) AND changes.record_name = sqlc.arg(record_name);
 
 -- name: UpsertDNSChallengeChange :exec
 INSERT INTO control.dns_challenge_changes (zone_id, record_name, desired_digest, change_id, updated_at)

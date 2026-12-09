@@ -34,8 +34,15 @@ type fixture struct {
 	records         map[string]record
 }
 
+func newFixture(domain, address string) *fixture {
+	domain = dns.Fqdn(strings.ToLower(domain))
+	soa := record{Name: domain, Type: "SOA", TTL: 1,
+		Values: []value{{Value: "ns1." + domain + " hostmaster." + domain + " 1 60 60 60 1"}}}
+	return &fixture{domain: domain, address: address, records: map[string]record{domain + "/SOA": soa}}
+}
+
 func main() {
-	f := &fixture{domain: dns.Fqdn(os.Getenv("DNS_DOMAIN")), address: os.Getenv("DNS_ADDRESS"), records: map[string]record{}}
+	f := newFixture(os.Getenv("DNS_DOMAIN"), os.Getenv("DNS_ADDRESS"))
 	if f.domain == "." || f.address == "" {
 		log.Fatal("DNS_DOMAIN and DNS_ADDRESS are required")
 	}
@@ -144,19 +151,17 @@ func (f *fixture) dns(w dns.ResponseWriter, request *dns.Msg) {
 	response.Authoritative = true
 	for _, q := range request.Question {
 		name := strings.ToLower(q.Name)
-		add := func(value string) {
-			if rr, err := dns.NewRR(fmt.Sprintf("%s 1 IN %s %s", name, dns.TypeToString[q.Qtype], value)); err == nil {
+		add := func(value string, ttl int64) {
+			if rr, err := dns.NewRR(fmt.Sprintf("%s %d IN %s %s", name, ttl, dns.TypeToString[q.Qtype], value)); err == nil {
 				response.Answer = append(response.Answer, rr)
 			}
 		}
 		switch {
 		case (name == "ns1."+f.domain || name == "ns2."+f.domain) && q.Qtype == dns.TypeA:
-			add(f.address)
+			add(f.address, 1)
 		case name == f.domain && q.Qtype == dns.TypeNS:
-			add("ns1." + f.domain)
-			add("ns2." + f.domain)
-		case name == f.domain && q.Qtype == dns.TypeSOA:
-			add("ns1." + f.domain + " hostmaster." + f.domain + " 1 60 60 60 1")
+			add("ns1."+f.domain, 1)
+			add("ns2."+f.domain, 1)
 		default:
 			record := f.records[name+"/"+dns.TypeToString[q.Qtype]]
 			if len(record.Values) == 0 {
@@ -164,7 +169,7 @@ func (f *fixture) dns(w dns.ResponseWriter, request *dns.Msg) {
 				record = f.records["*."+parent+"/"+dns.TypeToString[q.Qtype]]
 			}
 			for _, value := range record.Values {
-				add(value.Value)
+				add(value.Value, record.TTL)
 			}
 		}
 	}

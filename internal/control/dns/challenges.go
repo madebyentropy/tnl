@@ -37,11 +37,12 @@ type ChallengeStore interface {
 
 var ErrChallengesNotConfigured = terminalReasonf(failure.ServerDNSConfigInvalid, "DNS challenge automation is not configured")
 
+// each mutation must prepare its pre-write cache bound durably before calling
+// the provider's write API. unchanged reads must not prepare a new bound.
 type ChallengeProvider interface {
-	ReconcileChallenge(context.Context, ChallengeRecord) (Zone, error)
-	RefreshChallenge(context.Context, ChallengeRecord) (Zone, error)
+	ReconcileChallenge(context.Context, ChallengeRecord, func(time.Duration) error) (Zone, error)
+	RefreshChallenge(context.Context, ChallengeRecord, func(time.Duration) error) (Zone, error)
 	ChangeReady(context.Context, string) (bool, error)
-	ChallengeCacheLifetime(context.Context, ChallengeRecord) (time.Duration, error)
 }
 
 type ChallengeChangeStore interface {
@@ -178,26 +179,23 @@ func reconcileChallengeChange(
 			return false, nil
 		}
 	}
-	// record bounds before writes, not after their replies: a crash can lose
-	// both the reply and the previous RRset's (possibly longer) positive TTL.
-	lifetime, err := provider.ChallengeCacheLifetime(ctx, record)
-	if err != nil {
-		return false, err
-	}
-	if err := store.PrepareDNSChallengeCache(ctx, zoneID, record.RecordName, digest, lifetime); err != nil {
-		return false, err
-	}
-	if found && change.DesiredDigest == digest && state == "presenting" {
+	if found && change.DesiredDigest == digest && change.CachePrepared && state == "presenting" {
 		return false, nil
 	}
-	zone, err := provider.ReconcileChallenge(ctx, record)
+	// the provider captures the actual previous RRset just before a write.
+	// idempotent reads must not substitute the new TTL for that persisted bound.
+	prepare := func(lifetime time.Duration) error {
+		return store.PrepareDNSChallengeCache(ctx, zoneID, record.RecordName, digest, lifetime)
+	}
+	zone, err := provider.ReconcileChallenge(ctx, record, prepare)
 	if err != nil {
 		return false, err
 	}
-	if zone.ChangeID == "" && (!found || change.DesiredDigest != digest) && len(values) != 0 {
+	if zone.ChangeID == "" && (!found || change.DesiredDigest != digest || !change.CachePrepared) && len(values) != 0 {
 		// a Route 53 write may succeed before a crash or lost response. an
 		// idempotent UPSERT obtains another durable receipt for the same values.
-		zone, err = provider.RefreshChallenge(ctx, record)
+		// old receipts without a pre-write bound need a new fenced receipt too.
+		zone, err = provider.RefreshChallenge(ctx, record, prepare)
 		if err != nil {
 			return false, err
 		}
@@ -206,7 +204,7 @@ func reconcileChallengeChange(
 		if err := store.SaveDNSChallengeChange(ctx, zoneID, record.RecordName, digest, zone.ChangeID, now()); err != nil {
 			return false, err
 		}
-		change, found = controlstate.DNSChallengeChange{DesiredDigest: digest, ChangeID: zone.ChangeID}, true
+		change, found = controlstate.DNSChallengeChange{DesiredDigest: digest, ChangeID: zone.ChangeID, CachePrepared: true}, true
 		checkedReady = false
 	}
 	if state == "presenting" {

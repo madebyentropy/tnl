@@ -38,6 +38,7 @@ type DNSChallengePresentation struct {
 type DNSChallengeChange struct {
 	DesiredDigest [32]byte
 	ChangeID      string
+	CachePrepared bool
 }
 
 // PrepareDNSChallengeCache persists the pre-write cache bound before any DNS
@@ -83,7 +84,7 @@ func (d *Database) GetDNSChallengeChange(ctx context.Context, zoneID, recordName
 	if len(row.DesiredDigest) != 32 || !validStateText(row.ChangeID) {
 		return DNSChallengeChange{}, false, errors.New("controlstate: invalid DNS challenge change row")
 	}
-	change := DNSChallengeChange{ChangeID: row.ChangeID}
+	change := DNSChallengeChange{ChangeID: row.ChangeID, CachePrepared: row.CachePrepared}
 	copy(change.DesiredDigest[:], row.DesiredDigest)
 	return change, true, nil
 }

@@ -410,6 +410,7 @@ func (s *challengeStoreStub) GetDNSAuthority(context.Context, string) (controlst
 
 func (s *challengeStoreStub) GetDNSChallengeChange(_ context.Context, zoneID, recordName string) (controlstate.DNSChallengeChange, bool, error) {
 	change, found := s.changes[zoneID+"/"+recordName]
+	change.CachePrepared = change.DesiredDigest == s.cacheDigest
 	return change, found, nil
 }
 
@@ -450,11 +451,7 @@ type challengeProviderStub struct {
 	cacheLifetime time.Duration
 }
 
-func (s *challengeProviderStub) ChallengeCacheLifetime(context.Context, ChallengeRecord) (time.Duration, error) {
-	return s.cacheLifetime, nil
-}
-
-func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record ChallengeRecord) (Zone, error) {
+func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
 	s.mu.Lock()
 	s.record = record
 	s.calls++
@@ -462,6 +459,9 @@ func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record C
 	s.mu.Unlock()
 	if reconcile != nil {
 		return reconcile(ctx, record)
+	}
+	if err := prepare(s.cacheLifetime); err != nil {
+		return Zone{}, err
 	}
 	if zone.ID == "" {
 		zone.ID = record.ZoneID
@@ -472,8 +472,11 @@ func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record C
 	return zone, nil
 }
 
-func (s *challengeProviderStub) RefreshChallenge(_ context.Context, record ChallengeRecord) (Zone, error) {
+func (s *challengeProviderStub) RefreshChallenge(_ context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
 	s.refreshCalls++
+	if err := prepare(s.cacheLifetime); err != nil {
+		return Zone{}, err
+	}
 	zone := s.zone
 	if zone.ID == "" {
 		zone.ID = record.ZoneID

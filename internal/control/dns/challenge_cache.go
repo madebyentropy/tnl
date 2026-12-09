@@ -22,22 +22,15 @@ func (e *challengeCacheInvalid) Code() string                  { return "dns.cha
 func (e *challengeCacheInvalid) Terminal() bool                { return true }
 func (e *challengeCacheInvalid) FailureReason() failure.Reason { return failure.ServerDNSConflict }
 
-// ChallengeCacheLifetime bounds both earlier positive answers and negative
-// answers (RFC 2308). read it before mutation and never shorten zone SOA TTLs
-// or unrelated records to make a certificate order appear ready sooner.
-func (p *Route53Provider) ChallengeCacheLifetime(ctx context.Context, record ChallengeRecord) (time.Duration, error) {
-	records, err := p.listRecordSets(ctx, record.ZoneID, record.RecordName)
-	if err != nil {
-		return 0, err
-	}
-	seconds := int64(60) // the positive TTL written by the challenge provider.
-	for _, rr := range records {
-		if rr.Type == types.RRTypeTxt {
-			if rr.TTL == nil || *rr.TTL < 0 || *rr.TTL > 4294967295 {
-				return 0, &challengeCacheInvalid{condition: "DNS challenge TXT cache lifetime is invalid"}
-			}
-			seconds = max(seconds, *rr.TTL)
+// challengeCacheLifetime uses the pre-write TXT snapshot and RFC 2308 negative
+// bound. the new RRset's TTL is not evidence of an earlier positive answer.
+func (p *Route53Provider) challengeCacheLifetime(ctx context.Context, record ChallengeRecord, existing *types.ResourceRecordSet) (time.Duration, error) {
+	var seconds int64
+	if existing != nil {
+		if existing.TTL == nil || *existing.TTL < 0 || *existing.TTL > 4294967295 {
+			return 0, &challengeCacheInvalid{condition: "DNS challenge TXT cache lifetime is invalid"}
 		}
+		seconds = *existing.TTL
 	}
 	apex, err := p.listRecordSets(ctx, record.ZoneID, record.ZoneDomain)
 	if err != nil {

@@ -70,18 +70,18 @@ func newPrivateFixtureDNS(t *testing.T, owner *runtimeTopology) *privateFixtureD
 	return f
 }
 
-func (f *privateFixtureDNS) ReconcileChallenge(_ context.Context, r controldns.ChallengeRecord) (controldns.Zone, error) {
+func (f *privateFixtureDNS) ReconcileChallenge(_ context.Context, r controldns.ChallengeRecord, prepare func(time.Duration) error) (controldns.Zone, error) {
+	// this isolated in-memory fixture has no recursive DNS caches.
+	if err := prepare(0); err != nil {
+		return controldns.Zone{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.txt[dns.Fqdn(r.RecordName)] = slices.Clone(r.DesiredOwnedValues)
 	return controldns.Zone{ID: r.ZoneID, Nameservers: []string{f.address}, ChangeID: "fixture-change"}, nil
 }
-func (f *privateFixtureDNS) RefreshChallenge(ctx context.Context, r controldns.ChallengeRecord) (controldns.Zone, error) {
-	return f.ReconcileChallenge(ctx, r)
-}
-
-func (f *privateFixtureDNS) ChallengeCacheLifetime(context.Context, controldns.ChallengeRecord) (time.Duration, error) {
-	return 0, nil
+func (f *privateFixtureDNS) RefreshChallenge(ctx context.Context, r controldns.ChallengeRecord, prepare func(time.Duration) error) (controldns.Zone, error) {
+	return f.ReconcileChallenge(ctx, r, prepare)
 }
 func (f *privateFixtureDNS) ChangeReady(context.Context, string) (bool, error) { return true, nil }
 func (f *privateFixtureDNS) VerifyChallenge(ctx context.Context, name, expected string, _ []string) (bool, error) {

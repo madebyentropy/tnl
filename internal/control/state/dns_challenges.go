@@ -38,6 +38,31 @@ type DNSChallengePresentation struct {
 type DNSChallengeChange struct {
 	DesiredDigest [32]byte
 	ChangeID      string
+	CachePrepared bool
+}
+
+// PrepareDNSChallengeCache persists the pre-write cache bound before any DNS
+// mutation. retaining the largest observed bound also covers lost responses.
+func (d *Database) PrepareDNSChallengeCache(ctx context.Context, zoneID, name string, digest [32]byte, lifetime time.Duration) error {
+	if lifetime < 0 || lifetime > time.Duration(4294967295)*time.Second {
+		return ErrDNSChallengeNotFound
+	}
+	_, err := controlstatedb.New(d.pool).PrepareDNSChallengeCache(ctx, controlstatedb.PrepareDNSChallengeCacheParams{
+		ZoneID: zoneID, RecordName: name, DesiredDigest: digest[:], CacheSeconds: int64((lifetime + time.Second - 1) / time.Second),
+	})
+	return err
+}
+
+// ConfirmDNSChallengeCache starts the deadline once per current receipt, after
+// INSYNC and current DNS proof. repeated reads and worker restarts do not extend it.
+func (d *Database) ConfirmDNSChallengeCache(ctx context.Context, zoneID, name string, digest [32]byte, changeID string, now time.Time) (time.Time, error) {
+	at, err := controlstatedb.New(d.pool).ConfirmDNSChallengeCache(ctx, controlstatedb.ConfirmDNSChallengeCacheParams{
+		ZoneID: zoneID, RecordName: name, DesiredDigest: digest[:], ChangeID: text(changeID), ConfirmedAt: timestamptz(now),
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return at.Time, nil
 }
 
 func (d *Database) GetDNSChallengeChange(ctx context.Context, zoneID, recordName string) (DNSChallengeChange, bool, error) {
@@ -59,7 +84,7 @@ func (d *Database) GetDNSChallengeChange(ctx context.Context, zoneID, recordName
 	if len(row.DesiredDigest) != 32 || !validStateText(row.ChangeID) {
 		return DNSChallengeChange{}, false, errors.New("controlstate: invalid DNS challenge change row")
 	}
-	change := DNSChallengeChange{ChangeID: row.ChangeID}
+	change := DNSChallengeChange{ChangeID: row.ChangeID, CachePrepared: row.CachePrepared}
 	copy(change.DesiredDigest[:], row.DesiredDigest)
 	return change, true, nil
 }

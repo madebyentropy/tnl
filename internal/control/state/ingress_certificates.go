@@ -172,6 +172,9 @@ func (d *Database) ClaimIngressCertificateOrderWork(ctx context.Context, worker 
 	if err != nil {
 		return work, false, err
 	}
+	if err := adoptInfrastructureCertificateOrder(ctx, q, &work); err != nil {
+		return work, false, err
+	}
 	return work, true, tx.Commit(ctx)
 }
 
@@ -245,7 +248,7 @@ func (d *Database) SaveIngressCertificateOrderWork(ctx context.Context, work Inf
 	}
 	row, err := q.SaveIngressCertificateOrder(ctx, controlstatedb.SaveIngressCertificateOrderParams{
 		ID: work.ID, Origin: work.IngressOrigin, TlsServerName: work.TLSServerName, CsrDigest: work.CSRDigest[:],
-		State: string(work.State), AvailableAt: timestamptz(work.AvailableAt), ExpectedOrderRevision: positive(work.OrderRevision),
+		State: string(work.State), ExpectedOrderRevision: positive(work.OrderRevision),
 		Now: timestamptz(now), WorkOwner: text(work.WorkerID), WorkEpoch: int64(work.WorkEpoch),
 		OrderUrl: nullableText(work.OrderURL), FinalizeUrl: nullableText(work.FinalizeURL),
 		CertificateUrl: nullableText(work.CertificateURL), AuthorizationUrl: nullableText(work.AuthorizationURL),
@@ -260,6 +263,9 @@ func (d *Database) SaveIngressCertificateOrderWork(ctx context.Context, work Inf
 		return result, ErrRelayCertificateWorkStale
 	}
 	if err != nil {
+		return result, err
+	}
+	if err := saveInfrastructureCertificateProgress(ctx, q, work); err != nil {
 		return result, err
 	}
 	if work.State == "complete" {
@@ -280,6 +286,9 @@ func (d *Database) SaveIngressCertificateOrderWork(ctx context.Context, work Inf
 	}
 	result, err = d.ingressCertificateOrderWork(ctx, q, row, entry.IngressPoolID, work.Account)
 	if err != nil {
+		return result, err
+	}
+	if err := loadInfrastructureCertificateProgress(ctx, q, &result); err != nil {
 		return result, err
 	}
 	return result, tx.Commit(ctx)
@@ -311,6 +320,9 @@ func (d *Database) GetIngressDNSChallengeContext(ctx context.Context, id string)
 		}
 		copy(presentation.ChallengeDigest[:], other.ChallengeDigest)
 		result.Presentations = append(result.Presentations, presentation)
+	}
+	if err := appendInfrastructureCertificatePresentations(ctx, q, &result); err != nil {
+		return RelayDNSChallengeContext{}, err
 	}
 	return result, nil
 }

@@ -2,7 +2,6 @@ package certificates
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -181,24 +180,18 @@ func (w *InfrastructureWorker) processOne(ctx context.Context) (_ bool, retErr e
 }
 
 func (w *InfrastructureWorker) advance(ctx context.Context, client acmeAPI, work *controlstate.InfrastructureCertificateOrderWork, now time.Time) error {
-	work.LastError = ""
-	if work.State == "authorizing" || work.State == "presenting" || work.State == "presented" || work.State == "validating" {
-		// recover orders created before the deadline was persisted without
-		// depending on DNS propagation after an upgrade.
-		if work.AuthorizationURL != "" && work.AuthorizationExpiresAt == nil {
-			authorization, err := client.GetAuthorization(ctx, work.AuthorizationURL)
-			if err != nil {
-				return err
+	if work.State != "failed_cleaning" && work.State != "failed" {
+		work.LastError = ""
+	}
+	switch work.State {
+	case "authorizing", "presenting", "presented", "validating", "authorization_cleaning":
+		if len(work.Authorizations) == 0 {
+			if work.AuthorizationExpiresAt != nil && !work.AuthorizationExpiresAt.After(now) {
+				return terminalf("infrastructure authorization expired")
 			}
-			if authorization.URL != work.AuthorizationURL || authorization.Identifier.Type != "dns" ||
-				!infrastructureAuthorizationMatches(authorization, *work) {
-				return terminalf("ACME authorization identity changed")
-			}
-			work.AuthorizationExpiresAt = infrastructureAuthorizationExpiry(authorization.Expires, nil, now)
+			return w.authorize(ctx, client, work, now)
 		}
-		if work.AuthorizationExpiresAt != nil && !work.AuthorizationExpiresAt.After(now) {
-			return terminalf("infrastructure authorization expired")
-		}
+		return w.advanceInfrastructureAuthorizations(ctx, client, work, now)
 	}
 	switch work.State {
 	case "pending":
@@ -211,48 +204,6 @@ func (w *InfrastructureWorker) advance(ctx context.Context, client acmeAPI, work
 			return err
 		}
 		return w.applyOrder(work, order, now)
-	case "authorizing":
-		return w.authorize(ctx, client, work, now)
-	case "authorization_cleaning":
-		if err := w.config.DNSChallenges.Cleanup(ctx, work.ID); err != nil {
-			return err
-		}
-		work.AuthorizationURL, work.ChallengeURL, work.ChallengeToken, work.PresentationReference = "", "", "", ""
-		work.AuthorizationExpiresAt, work.ChallengeDigest = nil, [32]byte{}
-		work.State, work.AvailableAt = "authorizing", now
-		return nil
-	case "presenting":
-		if _, err := work.Challenge(); err != nil {
-			return terminalf("infrastructure challenge payload is incomplete")
-		}
-		if err := w.config.DNSChallenges.Present(ctx, work.ID); err != nil {
-			return err
-		}
-		work.State = "presented"
-		work.AvailableAt = now.Add(w.config.PollInterval)
-		return nil
-	case "presented":
-		challenge, err := work.Challenge()
-		if err != nil {
-			return terminalf("infrastructure challenge payload is incomplete")
-		}
-		verified, err := w.config.DNSChallenges.Verify(ctx, work.ID)
-		if err != nil {
-			return err
-		}
-		if !verified {
-			work.AvailableAt = now.Add(w.config.PollInterval)
-			return nil
-		}
-		retryAfter, err := client.AcceptChallenge(ctx, challenge.ChallengeURL)
-		if err != nil {
-			return err
-		}
-		work.State = "validating"
-		work.AvailableAt = pollAt(now, w.config.PollInterval, retryAfter)
-		return nil
-	case "validating":
-		return w.validateAuthorization(ctx, client, work, now)
 	case "ready_to_finalize":
 		return w.finalize(ctx, client, work, now)
 	case "finalizing":
@@ -262,8 +213,10 @@ func (w *InfrastructureWorker) advance(ctx context.Context, client acmeAPI, work
 		if err != nil {
 			return terminalf("infrastructure cleanup certificate payload is incomplete")
 		}
-		if err := w.config.DNSChallenges.Cleanup(ctx, work.ID); err != nil {
-			return err
+		if work.ChallengeURL != "" {
+			if err := w.config.DNSChallenges.Cleanup(ctx, work.ID); err != nil {
+				return err
+			}
 		}
 		work.State = "complete"
 		work.AvailableAt = certificate.RenewAt
@@ -285,120 +238,110 @@ func (w *InfrastructureWorker) authorize(ctx context.Context, client acmeAPI, wo
 	if err != nil {
 		return err
 	}
-	if order.Status != "pending" {
+	if err := validateInfrastructureOrder(order, *work); err != nil {
+		return err
+	}
+	if order.Status != "pending" && order.Status != "ready" {
+		work.State = "authorizing"
 		return w.applyOrder(work, order, now)
 	}
-	if work.AuthorizationURL != "" {
-		work.AvailableAt = pollAt(now, w.config.PollInterval, order.RetryAfter)
-		return nil
-	}
 	names, err := work.Identifiers()
-	if err != nil || len(order.Authorizations) != len(names) {
-		return terminalf("ACME order has %d authorizations", len(order.Authorizations))
-	}
-	var selected *acme.Authorization
-	seen := make(map[bool]bool, len(names))
-	for _, authorizationURL := range order.Authorizations {
-		authorization, err := client.GetAuthorization(ctx, authorizationURL)
-		if err != nil {
-			return err
-		}
-		if authorization.URL != authorizationURL || !infrastructureAuthorizationMatches(authorization, *work) || seen[authorization.Wildcard] {
-			return terminalf("ACME authorization identity does not match the infrastructure certificate")
-		}
-		seen[authorization.Wildcard] = true
-		if authorization.Status != "valid" && selected == nil {
-			selected = &authorization
-		}
-	}
-	if selected == nil {
-		work.AvailableAt = pollAt(now, w.config.PollInterval, order.RetryAfter)
-		return nil
-	}
-	authorization := *selected
-	expiresAt := infrastructureAuthorizationExpiry(authorization.Expires, order.Expires, now)
-	if !expiresAt.After(now) {
-		return terminalf("infrastructure authorization expired")
-	}
-	work.AuthorizationExpiresAt = expiresAt
-	if authorization.Status == "valid" {
-		work.AuthorizationURL = authorization.URL
-		work.AvailableAt = now.Add(w.config.PollInterval)
-		return nil
-	}
-	if authorization.Status != "pending" {
-		return terminalf("ACME authorization is %q", authorization.Status)
-	}
-	for _, challenge := range authorization.Challenges {
-		if challenge.Type != "dns-01" {
-			continue
-		}
-		if challenge.URL == "" || challenge.Token == "" {
-			return terminalf("ACME authorization has an incomplete DNS-01 challenge")
-		}
-		keyAuthorization, err := client.KeyAuthorization(challenge.Token)
-		if err != nil {
-			return err
-		}
-		work.AuthorizationURL = authorization.URL
-		work.ChallengeURL = challenge.URL
-		work.ChallengeToken = challenge.Token
-		work.ChallengeDigest = sha256.Sum256([]byte(keyAuthorization))
-		work.PresentationReference, err = opaqueid.New(opaqueid.RelayACMEPresentationPrefix)
-		if err != nil {
-			return err
-		}
-		work.State = "presenting"
-		work.AvailableAt = now
-		return nil
-	}
-	return terminalf("ACME authorization has no DNS-01 challenge")
-}
-
-func infrastructureAuthorizationExpiry(authorizationExpires, orderExpires *time.Time, now time.Time) *time.Time {
-	if authorizationExpires != nil {
-		return authorizationExpires
-	}
-	if orderExpires != nil {
-		return orderExpires
-	}
-	fallback := now.Add(5 * time.Minute)
-	return &fallback
-}
-
-func (w *InfrastructureWorker) validateAuthorization(
-	ctx context.Context,
-	client acmeAPI,
-	work *controlstate.InfrastructureCertificateOrderWork,
-	now time.Time,
-) error {
-	challenge, err := work.Challenge()
 	if err != nil {
-		return terminalf("infrastructure challenge payload is incomplete")
+		return terminalf("infrastructure CSR identity is invalid")
 	}
-	authorization, err := client.GetAuthorization(ctx, challenge.AuthorizationURL)
+	authorizations, err := discoverAuthorizations(ctx, client, names, certificateidentity.ChallengeDNS01, order, now)
 	if err != nil {
 		return err
 	}
-	if authorization.URL != challenge.AuthorizationURL || authorization.Identifier.Type != "dns" ||
-		!infrastructureAuthorizationMatches(authorization, *work) {
-		return terminalf("ACME authorization identity changed")
-	}
-	switch authorization.Status {
-	case "pending", "processing":
-		work.AvailableAt = pollAt(now, w.config.PollInterval, authorization.RetryAfter)
-	case "valid":
-		work.State = "authorizing"
-		if names, err := work.Identifiers(); err == nil && len(names) == 2 {
-			work.State = controlstate.RelayCertificateAuthorizationCleaning
+	for index := range authorizations {
+		authorization := &authorizations[index]
+		if authorization.ChallengeType == "" {
+			continue
 		}
-		work.AvailableAt = now
-	case "invalid", "deactivated", "expired", "revoked":
-		return terminalf("ACME authorization became %q", authorization.Status)
-	default:
-		return fmt.Errorf("certificates: unknown infrastructure authorization status %q", authorization.Status)
+		authorization.PresentationReference, err = opaqueid.New(opaqueid.RelayACMEPresentationPrefix)
+		if err != nil {
+			return err
+		}
+		// retain a legacy presentation and its progress instead of removing it
+		// during adoption. newly discovered siblings are still presented first.
+		if authorization.AuthorizationURL == work.AuthorizationURL {
+			if authorization.ChallengeURL != work.ChallengeURL || authorization.ChallengeToken != work.ChallengeToken ||
+				authorization.ChallengeDigest != work.ChallengeDigest {
+				return terminalf("persisted infrastructure challenge identity changed")
+			}
+			authorization.PresentationReference = work.PresentationReference
+			if work.AuthorizationExpiresAt == nil {
+				work.AuthorizationExpiresAt = authorization.ExpiresAt
+			} else if work.AuthorizationExpiresAt.Before(*authorization.ExpiresAt) {
+				authorization.ExpiresAt = work.AuthorizationExpiresAt
+			}
+			if work.State == "presented" || work.State == "validating" {
+				authorization.State = controlstate.ACMEAuthorizationState(work.State)
+				authorization.PresentedAt = timePointer(now)
+			}
+		}
+		if work.AuthorizationURL == "" {
+			work.AuthorizationURL, work.ChallengeURL, work.ChallengeToken = authorization.AuthorizationURL, authorization.ChallengeURL, authorization.ChallengeToken
+			work.ChallengeDigest, work.PresentationReference = authorization.ChallengeDigest, authorization.PresentationReference
+			work.AuthorizationExpiresAt = authorization.ExpiresAt
+		}
 	}
+	work.Authorizations = authorizations
+	work.State = infrastructureAuthorizationStage(authorizations)
+	work.AvailableAt = now
 	return nil
+}
+
+func infrastructureAuthorizationStage(authorizations []controlstate.ACMEAuthorizationWork) controlstate.RelayCertificateOrderState {
+	for _, phase := range []controlstate.ACMEAuthorizationState{"presenting", "presented", "validating"} {
+		if slices.ContainsFunc(authorizations, func(a controlstate.ACMEAuthorizationWork) bool { return a.State == phase }) {
+			return controlstate.RelayCertificateOrderState(phase)
+		}
+	}
+	return "authorizing"
+}
+
+func (w *InfrastructureWorker) advanceInfrastructureAuthorizations(ctx context.Context, client acmeAPI, work *controlstate.InfrastructureCertificateOrderWork, now time.Time) error {
+	for _, authorization := range work.Authorizations {
+		if authorization.ExpiresAt == nil || !authorization.ExpiresAt.After(now) {
+			return terminalf("infrastructure authorization expired")
+		}
+	}
+	if err := validateActiveAuthorizations(work.Authorizations); err != nil {
+		return err
+	}
+	order, err := client.GetOrder(ctx, work.OrderURL)
+	if err != nil {
+		return err
+	}
+	if err := validateInfrastructureOrder(order, *work); err != nil {
+		return err
+	}
+	if !sameAuthorizationURLs(order.Authorizations, work.Authorizations) {
+		return terminalf("order authorization URLs changed")
+	}
+	if order.Status != "pending" {
+		if order.Status == "invalid" {
+			return invalidOrder(ctx, client, work.Authorizations)
+		}
+		if order.Status == "ready" || order.Status == "processing" || order.Status == "valid" {
+			markAuthorizationsValid(work.Authorizations, now)
+		}
+		work.State = "authorizing"
+		return w.applyOrder(work, order, now)
+	}
+	if allAuthorizationsValid(work.Authorizations) {
+		work.State = "authorizing"
+		return w.applyOrder(work, order, now)
+	}
+	_, err = advanceAuthorizationSet(ctx, client, work.Authorizations, now, w.config.PollInterval,
+		func(*controlstate.ACMEAuthorizationWork) error { return w.config.DNSChallenges.Present(ctx, work.ID) },
+		func(*controlstate.ACMEAuthorizationWork) (bool, error) {
+			return w.config.DNSChallenges.Verify(ctx, work.ID)
+		})
+	work.State = infrastructureAuthorizationStage(work.Authorizations)
+	work.AvailableAt = nextAuthorizationAt(work.Authorizations, now)
+	return err
 }
 
 func (w *InfrastructureWorker) finalize(ctx context.Context, client acmeAPI, work *controlstate.InfrastructureCertificateOrderWork, now time.Time) error {
@@ -481,16 +424,24 @@ func (w *InfrastructureWorker) applyOrder(work *controlstate.InfrastructureCerti
 		return err
 	}
 	work.OrderURL, work.FinalizeURL, work.CertificateURL = order.URL, order.Finalize, order.Certificate
+	if order.Status == "ready" && len(work.Authorizations) == 0 {
+		// cached-valid authorizations still need complete identity validation.
+		work.State, work.AvailableAt = "authorizing", now
+		return nil
+	}
 	work.State, work.AvailableAt = controlstate.RelayCertificateOrderState(stage), availableAt
 	return nil
 }
 
 func (w *InfrastructureWorker) applyFailure(work *controlstate.InfrastructureCertificateOrderWork, operationErr error, now time.Time) {
-	work.LastError = storedFailureReason(operationErr)
 	work.AvailableAt = now.Add(5 * time.Second)
 	if work.State == "failed_cleaning" {
+		if work.LastError == "" {
+			work.LastError = storedFailureReason(operationErr)
+		}
 		return
 	}
+	work.LastError = storedFailureReason(operationErr)
 	var acmeError *acme.Error
 	if errors.As(operationErr, &acmeError) && !acmeError.RetryAfter.IsZero() {
 		work.AvailableAt = acmeError.RetryAfter
@@ -523,12 +474,6 @@ func validateInfrastructureOrder(order acme.Order, work controlstate.Infrastruct
 		return terminalf("ACME order identity does not match the infrastructure certificate")
 	}
 	return nil
-}
-
-func infrastructureAuthorizationMatches(authorization acme.Authorization, work controlstate.InfrastructureCertificateOrderWork) bool {
-	names, err := work.Identifiers()
-	return err == nil && authorization.Identifier.Type == "dns" && authorization.Identifier.Value == work.TLSServerName &&
-		(!authorization.Wildcard || slices.Contains(names, "*."+work.TLSServerName))
 }
 
 func validateInfrastructureCertificate(certificatePEM, csrDER []byte, hostname string, now time.Time) (time.Time, time.Time, error) {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/route53"
@@ -137,17 +138,20 @@ func (p *Route53Provider) RemoveAddress(ctx context.Context, record AddressRecor
 	return AddressRemoval{Zone: zone}, nil
 }
 
-func (p *Route53Provider) ReconcileChallenge(ctx context.Context, record ChallengeRecord) (Zone, error) {
-	return p.reconcileChallenge(ctx, record, false)
+func (p *Route53Provider) ReconcileChallenge(ctx context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
+	return p.reconcileChallenge(ctx, record, false, prepare)
 }
 
 // RefreshChallenge obtains a new change ID when an earlier Route 53 write
 // succeeded but its receipt was lost before it could be saved.
-func (p *Route53Provider) RefreshChallenge(ctx context.Context, record ChallengeRecord) (Zone, error) {
-	return p.reconcileChallenge(ctx, record, true)
+func (p *Route53Provider) RefreshChallenge(ctx context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
+	return p.reconcileChallenge(ctx, record, true, prepare)
 }
 
-func (p *Route53Provider) reconcileChallenge(ctx context.Context, record ChallengeRecord, force bool) (Zone, error) {
+func (p *Route53Provider) reconcileChallenge(ctx context.Context, record ChallengeRecord, force bool, prepare func(time.Duration) error) (Zone, error) {
+	if prepare == nil {
+		return Zone{}, &challengeCacheInvalid{condition: "DNS challenge change requires cache-bound persistence"}
+	}
 	zoneRecord := AddressRecord{
 		ZoneID: record.ZoneID, ZoneDomain: record.ZoneDomain, CustomZone: record.CustomZone,
 		AuthorityReference: record.AuthorityReference, TeamID: record.TeamID, DomainID: record.DomainID,
@@ -217,6 +221,13 @@ func (p *Route53Provider) reconcileChallenge(ctx context.Context, record Challen
 		change.ResourceRecordSet = existing
 	} else {
 		change.ResourceRecordSet = simpleRecordSet(record.RecordName, types.RRTypeTxt, nextValues)
+	}
+	lifetime, err := p.challengeCacheLifetime(ctx, record, existing)
+	if err != nil {
+		return Zone{}, err
+	}
+	if err := prepare(lifetime); err != nil {
+		return Zone{}, err
 	}
 	result, err := p.client.ChangeResourceRecordSets(ctx, &route53.ChangeResourceRecordSetsInput{
 		HostedZoneId: aws.String(zone.ID),

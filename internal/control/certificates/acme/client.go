@@ -83,6 +83,11 @@ type Problem struct {
 	Status int    `json:"status"`
 }
 
+// Error deliberately excludes arbitrary provider detail and challenge material.
+func (p *Problem) Error() string {
+	return fmt.Sprintf("certificate challenge failed (HTTP %d)", p.Status)
+}
+
 type Error struct {
 	Status     int
 	Type       string

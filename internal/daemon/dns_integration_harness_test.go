@@ -138,6 +138,10 @@ func newIntegrationRoute53(t *testing.T, zoneID, domain string, owner *runtimeTo
 			records: make(map[string]integrationDNSRecord),
 		},
 	}
+	f.zone.records[f.zone.Name+"/SOA"] = integrationDNSRecord{
+		Name: f.zone.Name, Type: "SOA", TTL: 1,
+		Values: []integrationDNSValue{{Value: "ns1.integration.test. hostmaster.integration.test. 1 60 60 60 1"}},
+	}
 	listener, err := net.Listen("tcp", f.address)
 	if err != nil {
 		t.Fatalf("authoritative DNS integration requires free TCP/UDP port 53 on localhost (CI permits unprivileged port 53): %v", err)
@@ -308,22 +312,20 @@ func (f *integrationRoute53) serveDNS(w dns.ResponseWriter, request *dns.Msg) {
 		if name == f.zone.Name || strings.HasSuffix(name, "."+f.zone.Name) {
 			zone = f.zone
 		}
-		add := func(value string) {
-			record, err := dns.NewRR(fmt.Sprintf("%s 1 IN %s %s", name, dns.TypeToString[question.Qtype], value))
+		add := func(value string, ttl int) {
+			record, err := dns.NewRR(fmt.Sprintf("%s %d IN %s %s", name, ttl, dns.TypeToString[question.Qtype], value))
 			if err == nil {
 				response.Answer = append(response.Answer, record)
 			}
 		}
 		if question.Qtype == dns.TypeA && (strings.HasPrefix(name, "ns1.") || strings.HasPrefix(name, "ns2.") ||
 			strings.HasPrefix(name, "control.") || strings.HasPrefix(name, "relay.") || strings.HasPrefix(name, "relay-")) {
-			add("127.0.0.1")
+			add("127.0.0.1", 1)
 		} else if zone != nil {
 			switch {
 			case name == zone.Name && question.Qtype == dns.TypeNS:
-				add("ns1.integration.test.")
-				add("ns2.integration.test.")
-			case name == zone.Name && question.Qtype == dns.TypeSOA:
-				add("ns1.integration.test. hostmaster.integration.test. 1 60 60 60 1")
+				add("ns1.integration.test.", 1)
+				add("ns2.integration.test.", 1)
 			default:
 				selected := zone.records[name+"/"+dns.TypeToString[question.Qtype]]
 				if len(selected.Values) == 0 {
@@ -342,7 +344,7 @@ func (f *integrationRoute53) serveDNS(w dns.ResponseWriter, request *dns.Msg) {
 					}
 				}
 				for _, value := range selected.Values {
-					add(value.Value)
+					add(value.Value, selected.TTL)
 				}
 			}
 		}

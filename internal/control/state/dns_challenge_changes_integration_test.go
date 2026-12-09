@@ -30,15 +30,22 @@ func TestIntegrationDNSChallengeChangeReceiptSurvivesRestart(t *testing.T) {
 	}
 	t.Cleanup(restarted.Close)
 	change, found, err := restarted.GetDNSChallengeChange(t.Context(), "ZMANAGED", recordName)
-	if err != nil || !found || change.ChangeID != "/change/old" || change.DesiredDigest != oldDigest {
+	if err != nil || !found || change.ChangeID != "/change/old" || change.DesiredDigest != oldDigest || change.CachePrepared {
 		t.Fatalf("restarted change = %#v, found=%t, error=%v", change, found, err)
+	}
+	if err := restarted.PrepareDNSChallengeCache(t.Context(), "ZMANAGED", recordName, oldDigest, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	change, found, err = restarted.GetDNSChallengeChange(t.Context(), "ZMANAGED", recordName)
+	if err != nil || !found || !change.CachePrepared {
+		t.Fatalf("prepared change = %#v, found=%t, error=%v", change, found, err)
 	}
 	newDigest := sha256.Sum256([]byte("values after another authorization finished"))
 	if err := restarted.SaveDNSChallengeChange(t.Context(), "ZMANAGED", recordName, newDigest, "/change/new", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	change, found, err = restarted.GetDNSChallengeChange(t.Context(), "ZMANAGED", recordName)
-	if err != nil || !found || change.ChangeID != "/change/new" || change.DesiredDigest != newDigest {
+	if err != nil || !found || change.ChangeID != "/change/new" || change.DesiredDigest != newDigest || change.CachePrepared {
 		t.Fatalf("superseding change = %#v, found=%t, error=%v", change, found, err)
 	}
 	if _, found, err := restarted.GetDNSChallengeChange(t.Context(), "ZOTHER", recordName); err != nil || found {

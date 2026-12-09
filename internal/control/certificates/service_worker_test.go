@@ -140,7 +140,9 @@ func TestServiceWorkerReportsACMEChallengeProblem(t *testing.T) {
 		}},
 	}
 	err := worker.advance(t.Context(), api, &work, now)
-	if err == nil || !strings.Contains(err.Error(), "urn:ietf:params:acme:error:connection: connection refused") {
+	var rejected *authorizationRejected
+	if !errors.As(err, &rejected) || !errors.Is(err, api.authorization.Challenges[0].Error) ||
+		strings.Contains(err.Error(), "connection refused") || rejected.Code() != "certificate.authorization_rejected" {
 		t.Fatalf("challenge failure = %v", err)
 	}
 }
@@ -207,8 +209,8 @@ func TestServiceWorkerReportsChallengeWhenOrderInvalidatesBeforeAuthorizationPol
 	}
 	worker := &ServiceWorker{config: ServiceConfig{PollInterval: time.Second, DNSChallenges: &dnsChallengesStub{}}}
 	err := worker.advance(t.Context(), api, &work, now)
-	if err == nil || !strings.Contains(err.Error(), "ACME order became invalid: authorization for") ||
-		!strings.Contains(err.Error(), "urn:ietf:params:acme:error:connection: connection refused") {
+	var rejected *authorizationRejected
+	if !errors.As(err, &rejected) || !errors.Is(err, api.authorization.Challenges[0].Error) || strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("invalid order problem = %v", err)
 	}
 	if len(api.authorizationURLs) != 1 || api.authorizationURLs[0] != authorizationURL {
@@ -216,7 +218,7 @@ func TestServiceWorkerReportsChallengeWhenOrderInvalidatesBeforeAuthorizationPol
 	}
 
 	api.getAuthorizationErr = errors.New("authorization temporarily unavailable")
-	if err := worker.advance(t.Context(), api, &work, now); err == nil || err.Error() != "certificates: ACME order became invalid" {
+	if err := worker.advance(t.Context(), api, &work, now); err == nil || err.Error() != "ACME order became invalid" {
 		t.Fatalf("invalid order fallback = %v", err)
 	}
 }

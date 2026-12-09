@@ -13,6 +13,8 @@ import (
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 )
 
+func discardChallengeCacheBound(time.Duration) error { return nil }
+
 func TestRoute53ProviderCreatesTagsAndReleasesOwnedZone(t *testing.T) {
 	work := testDNSWork(time.Now().UTC())
 	zone := &types.HostedZone{
@@ -189,7 +191,7 @@ func TestRoute53ProviderPreservesForeignChallengeValuesDuringReplacementAndClean
 		ZoneID: "Z123", ZoneDomain: "tunnels.example.test", RecordName: recordName,
 		DesiredOwnedValues: []string{"new-owned"}, PreviouslyOwnedValues: []string{"old-owned", "new-owned"},
 	}
-	if _, err := provider.ReconcileChallenge(t.Context(), record); err != nil {
+	if _, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound); err != nil {
 		t.Fatal(err)
 	}
 	values := client.changes[0].ResourceRecordSet.ResourceRecords
@@ -198,7 +200,7 @@ func TestRoute53ProviderPreservesForeignChallengeValuesDuringReplacementAndClean
 	}
 	client.recordSets[dnsName(recordName)] = []types.ResourceRecordSet{*client.changes[0].ResourceRecordSet}
 	record.DesiredOwnedValues = nil
-	if _, err := provider.ReconcileChallenge(t.Context(), record); err != nil {
+	if _, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound); err != nil {
 		t.Fatal(err)
 	}
 	values = client.changes[0].ResourceRecordSet.ResourceRecords
@@ -217,7 +219,7 @@ func TestRoute53ProviderDoesNotRewriteUnchangedChallenge(t *testing.T) {
 		ZoneID: "Z123", ZoneDomain: "tunnels.example.test", RecordName: recordName,
 		DesiredOwnedValues: []string{"owned"}, PreviouslyOwnedValues: []string{"owned"},
 	}
-	if _, err := provider.ReconcileChallenge(t.Context(), record); err != nil {
+	if _, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound); err != nil {
 		t.Fatal(err)
 	}
 	if len(client.changes) != 0 {
@@ -231,7 +233,7 @@ func TestRoute53ProviderWaitsForItsChallengeChange(t *testing.T) {
 		ZoneID: "Z123", ZoneDomain: "tunnels.example.test", RecordName: "_acme-challenge.member.tunnels.example.test",
 		DesiredOwnedValues: []string{"owned"}, PreviouslyOwnedValues: []string{"owned"},
 	}
-	zone, err := provider.ReconcileChallenge(t.Context(), record)
+	zone, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound)
 	if err != nil || zone.ChangeID != "/change/test" {
 		t.Fatalf("challenge change receipt = %#v, %v", zone, err)
 	}
@@ -248,7 +250,7 @@ func TestRoute53ProviderWaitsForItsChallengeChange(t *testing.T) {
 	client.recordSets[dnsName(record.RecordName)] = []types.ResourceRecordSet{
 		*simpleRecordSet(record.RecordName, types.RRTypeTxt, []string{`"foreign"`, `"owned"`}),
 	}
-	zone, err = provider.RefreshChallenge(t.Context(), record)
+	zone, err = provider.RefreshChallenge(t.Context(), record, discardChallengeCacheBound)
 	if err != nil || zone.ChangeID != "/change/test" || len(client.changes) != 1 ||
 		len(client.changes[0].ResourceRecordSet.ResourceRecords) != 2 {
 		t.Fatalf("recovered change receipt = %#v, writes=%#v, error=%v", zone, client.changes, err)

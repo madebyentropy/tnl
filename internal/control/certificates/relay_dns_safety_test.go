@@ -44,6 +44,16 @@ func TestRelayWorkerDNSFailureDoesNotAdvance(t *testing.T) {
 					AuthorizationURL: "https://acme.example.test/authorization/1", AuthorizationExpiresAt: timePointer(now.Add(time.Hour)),
 					ChallengeURL: "https://acme.example.test/challenge/1", ChallengeToken: "token-1", ChallengeDigest: [32]byte{1}, PresentationReference: "presentation_1",
 				}
+				work.CSRDER, _ = testCertificate(t, work.TLSServerName, now)
+				work.OrderURL = "https://acme.example.test/order/1"
+				work.Authorizations = []controlstate.ACMEAuthorizationWork{{
+					Identifier: work.TLSServerName, AuthorizationURL: work.AuthorizationURL, ChallengeURL: work.ChallengeURL,
+					ChallengeType: "dns-01", ChallengeToken: work.ChallengeToken, ChallengeDigest: work.ChallengeDigest,
+					PresentationReference: work.PresentationReference, ExpiresAt: work.AuthorizationExpiresAt,
+					State: controlstate.ACMEAuthorizationState(phase),
+				}}
+				api.order = acme.Order{URL: work.OrderURL, Finalize: work.OrderURL + "/finalize", Status: "pending",
+					Identifiers: []acme.Identifier{{Type: "dns", Value: work.TLSServerName}}, Authorizations: []string{work.AuthorizationURL}}
 				err := worker.advance(t.Context(), api, &work, now)
 				if (err != nil) != unavailable || work.State != controlstate.RelayCertificateOrderState(phase) || api.acceptedChallenge != "" {
 					t.Fatalf("DNS failure: error %v, state %q, accepted %q", err, work.State, api.acceptedChallenge)

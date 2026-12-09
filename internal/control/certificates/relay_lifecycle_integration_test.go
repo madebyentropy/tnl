@@ -93,7 +93,10 @@ func TestIntegrationRelayLifecycleCleanupCrossesCertificateExpiry(t *testing.T) 
 	}
 	var state, lastError string
 	var availableAt time.Time
-	if err := sql.QueryRow(t.Context(), `SELECT state, last_error, available_at FROM control.relay_certificate_orders WHERE id = $1`, work.ID).Scan(&state, &lastError, &availableAt); err != nil {
+	if err := sql.QueryRow(t.Context(), `SELECT orders.state,orders.last_error,progress.available_at
+		FROM control.relay_certificate_orders orders
+		JOIN control.infrastructure_certificate_progress progress ON progress.relay_order_id=orders.id
+		WHERE orders.id=$1`, work.ID).Scan(&state, &lastError, &availableAt); err != nil {
 		t.Fatal(err)
 	}
 	if state != "failed" || lastError == "" || dns.cleaned != work.ID || !availableAt.Equal(notAfter.Add(time.Hour)) {

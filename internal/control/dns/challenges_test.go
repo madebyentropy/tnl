@@ -47,7 +47,7 @@ func TestChallengeManagerReconcilesDurablePresentationSet(t *testing.T) {
 	}
 	store.challenge.State = "presented"
 	verified, err := manager.VerifySubject(t.Context(), serviceDNSSubject("svc_1"), "acme_authorization_1")
-	if err != nil || !verified || verifier.expected != base64.RawURLEncoding.EncodeToString(current[:]) {
+	if err != nil || !verified || !slices.Contains(verifier.expectedValues, base64.RawURLEncoding.EncodeToString(current[:])) || verifier.calls != 2 {
 		t.Fatalf("verified = %v, expected %q, error %v", verified, verifier.expected, err)
 	}
 	store.challenge.State = "cleaning"
@@ -372,6 +372,10 @@ type challengeStoreStub struct {
 	lockRequested  func()
 	changes        map[string]controlstate.DNSChallengeChange
 	saveChangeErr  error
+	cacheLifetime  time.Duration
+	cacheDigest    [32]byte
+	cacheChangeID  string
+	cacheReadyAt   time.Time
 }
 
 func (s *challengeStoreStub) WithDNSRecordLock(_ context.Context, _ string, run func() error) error {
@@ -406,6 +410,7 @@ func (s *challengeStoreStub) GetDNSAuthority(context.Context, string) (controlst
 
 func (s *challengeStoreStub) GetDNSChallengeChange(_ context.Context, zoneID, recordName string) (controlstate.DNSChallengeChange, bool, error) {
 	change, found := s.changes[zoneID+"/"+recordName]
+	change.CachePrepared = change.DesiredDigest == s.cacheDigest
 	return change, found, nil
 }
 
@@ -420,17 +425,33 @@ func (s *challengeStoreStub) SaveDNSChallengeChange(_ context.Context, zoneID, r
 	return nil
 }
 
-type challengeProviderStub struct {
-	mu           sync.Mutex
-	record       ChallengeRecord
-	zone         Zone
-	calls        int
-	refreshCalls int
-	pending      bool
-	reconcile    func(context.Context, ChallengeRecord) (Zone, error)
+func (s *challengeStoreStub) PrepareDNSChallengeCache(_ context.Context, _, _ string, digest [32]byte, lifetime time.Duration) error {
+	if s.cacheDigest != digest || lifetime > s.cacheLifetime {
+		s.cacheChangeID, s.cacheReadyAt = "", time.Time{}
+	}
+	s.cacheDigest, s.cacheLifetime = digest, max(s.cacheLifetime, lifetime)
+	return nil
 }
 
-func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record ChallengeRecord) (Zone, error) {
+func (s *challengeStoreStub) ConfirmDNSChallengeCache(_ context.Context, _, _ string, _ [32]byte, changeID string, now time.Time) (time.Time, error) {
+	if s.cacheChangeID != changeID {
+		s.cacheChangeID, s.cacheReadyAt = changeID, now.Add(s.cacheLifetime)
+	}
+	return s.cacheReadyAt, nil
+}
+
+type challengeProviderStub struct {
+	mu            sync.Mutex
+	record        ChallengeRecord
+	zone          Zone
+	calls         int
+	refreshCalls  int
+	pending       bool
+	reconcile     func(context.Context, ChallengeRecord) (Zone, error)
+	cacheLifetime time.Duration
+}
+
+func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
 	s.mu.Lock()
 	s.record = record
 	s.calls++
@@ -438,6 +459,9 @@ func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record C
 	s.mu.Unlock()
 	if reconcile != nil {
 		return reconcile(ctx, record)
+	}
+	if err := prepare(s.cacheLifetime); err != nil {
+		return Zone{}, err
 	}
 	if zone.ID == "" {
 		zone.ID = record.ZoneID
@@ -448,8 +472,11 @@ func (s *challengeProviderStub) ReconcileChallenge(ctx context.Context, record C
 	return zone, nil
 }
 
-func (s *challengeProviderStub) RefreshChallenge(_ context.Context, record ChallengeRecord) (Zone, error) {
+func (s *challengeProviderStub) RefreshChallenge(_ context.Context, record ChallengeRecord, prepare func(time.Duration) error) (Zone, error) {
 	s.refreshCalls++
+	if err := prepare(s.cacheLifetime); err != nil {
+		return Zone{}, err
+	}
 	zone := s.zone
 	if zone.ID == "" {
 		zone.ID = record.ZoneID
@@ -463,15 +490,17 @@ func (s *challengeProviderStub) ChangeReady(context.Context, string) (bool, erro
 }
 
 type challengeVerifierStub struct {
-	expected    string
-	verified    bool
-	calls       int
-	recordName  string
-	nameservers []string
+	expected       string
+	verified       bool
+	calls          int
+	recordName     string
+	nameservers    []string
+	expectedValues []string
 }
 
 func (s *challengeVerifierStub) VerifyChallenge(_ context.Context, recordName, expected string, nameservers []string) (bool, error) {
 	s.expected = expected
+	s.expectedValues = append(s.expectedValues, expected)
 	s.calls++
 	s.recordName, s.nameservers = recordName, slices.Clone(nameservers)
 	return s.verified, nil

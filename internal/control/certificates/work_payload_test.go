@@ -1,6 +1,7 @@
 package certificates
 
 import (
+	"crypto/sha256"
 	"testing"
 	"time"
 
@@ -42,16 +43,22 @@ func TestCertificateCleanupRequiresIssuedPayloadBeforeDNS(t *testing.T) {
 func TestRelayWorkerRecoversDeadlineBeforeChallengeView(t *testing.T) {
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 	const authorizationURL = "https://acme.example/authz"
-	api := &acmeStub{authorization: acme.Authorization{URL: authorizationURL, Identifier: acme.Identifier{Type: "dns", Value: "relay-a.example.test"}}}
+	api := &acmeStub{authorization: acme.Authorization{URL: authorizationURL, Status: "pending", Identifier: acme.Identifier{Type: "dns", Value: "relay-a.example.test"},
+		Challenges: []acme.Challenge{{Type: "dns-01", URL: "https://acme.example/challenge", Token: "token"}}},
+		order: acme.Order{URL: "https://acme.example/order", Finalize: "https://acme.example/finalize", Status: "pending",
+			Identifiers: []acme.Identifier{{Type: "dns", Value: "relay-a.example.test"}}, Authorizations: []string{authorizationURL}}}
 	dns := &relayDNSChallengesStub{}
 	worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns}}
 	csr, _ := testCertificate(t, "relay-a.example.test", now)
 	work := controlstate.RelayCertificateOrderWork{
 		ID: "order", State: controlstate.RelayCertificatePresenting, TLSServerName: "relay-a.example.test", CSRDER: csr,
-		AuthorizationURL: authorizationURL, ChallengeURL: "https://acme.example/challenge", ChallengeToken: "token", ChallengeDigest: [32]byte{1}, PresentationReference: "presentation",
+		AuthorizationURL: authorizationURL, ChallengeURL: "https://acme.example/challenge", ChallengeToken: "token", ChallengeDigest: sha256.Sum256([]byte("token.thumbprint")), PresentationReference: "presentation",
 	}
-	if err := worker.advance(t.Context(), api, &work, now); err != nil || work.AuthorizationExpiresAt == nil || !work.AuthorizationExpiresAt.Equal(now.Add(5*time.Minute)) || len(dns.presentCalls) != 1 || work.State != controlstate.RelayCertificatePresented {
+	if err := worker.advance(t.Context(), api, &work, now); err != nil || work.AuthorizationExpiresAt == nil || !work.AuthorizationExpiresAt.Equal(now.Add(5*time.Minute)) || len(dns.presentCalls) != 0 || work.State != controlstate.RelayCertificatePresenting {
 		t.Fatal("legacy challenge deadline was not recovered before presentation", err)
+	}
+	if err := worker.advance(t.Context(), api, &work, now); err != nil || len(dns.presentCalls) != 1 || work.State != controlstate.RelayCertificatePresented {
+		t.Fatal("adopted challenge did not resume", err)
 	}
 }
 
@@ -108,7 +115,10 @@ func TestServiceWorkerChallengeMethodPayloadBoundary(t *testing.T) {
 				ChallengeType: certificateidentity.ChallengeMethod(test.method), ChallengeToken: "token", ChallengeDigest: [32]byte{1},
 				PresentationReference: test.reference, ExpiresAt: timePointer(now.Add(time.Hour)),
 			}
-			err := worker.acceptAuthorizationWork(t.Context(), api, &work, &authorization, now)
+			err := acceptAuthorization(t.Context(), api, &authorization, now, worker.config.PollInterval,
+				func(a *controlstate.ACMEAuthorizationWork) (bool, error) {
+					return worker.verifySubject(t.Context(), &work, a.ID)
+				})
 			if test.valid {
 				if err != nil || api.acceptCalls != 1 || len(dns.verifyCalls) != 1 || authorization.State != controlstate.ACMEAuthorizationValidating {
 					t.Fatal("valid DNS challenge did not verify before acceptance", err)

@@ -33,9 +33,12 @@ INSERT INTO control.ingress_certificate_orders (
 
 -- name: ClaimIngressCertificateOrder :one
 WITH candidate AS (
-  SELECT id FROM control.ingress_certificate_orders WHERE state NOT IN ('complete','failed')
-    AND available_at<=sqlc.arg(now) AND (work_owner IS NULL OR work_expires_at<=sqlc.arg(now))
-  ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+  SELECT orders.id FROM control.ingress_certificate_orders orders
+  LEFT JOIN control.infrastructure_certificate_progress progress ON progress.ingress_order_id=orders.id
+  WHERE orders.state NOT IN ('complete','failed')
+    AND (progress.protocol IS NULL OR progress.protocol=2)
+    AND coalesce(progress.available_at,orders.available_at)<=sqlc.arg(now) AND (work_owner IS NULL OR work_expires_at<=sqlc.arg(now))
+  ORDER BY coalesce(progress.available_at,orders.available_at),orders.id FOR UPDATE OF orders SKIP LOCKED LIMIT 1
 )
 UPDATE control.ingress_certificate_orders o SET work_owner=sqlc.arg(work_owner),
     work_epoch=o.work_epoch+1,work_expires_at=sqlc.arg(work_expires_at),
@@ -52,7 +55,7 @@ SET state=sqlc.arg(state),order_revision=order_revision+1,
     challenge_digest=sqlc.narg(challenge_digest),presentation_reference=sqlc.narg(presentation_reference),
     certificate_pem=sqlc.narg(certificate_pem),not_before=sqlc.narg(not_before),
     not_after=sqlc.narg(not_after),renew_at=sqlc.narg(renew_at),
-    available_at=sqlc.arg(available_at),last_error=sqlc.narg(last_error),
+    available_at='infinity',last_error=sqlc.narg(last_error),
     updated_at=sqlc.arg(now),work_owner=NULL,work_expires_at=NULL
 WHERE id=sqlc.arg(id) AND work_owner=sqlc.arg(work_owner) AND work_epoch=sqlc.arg(work_epoch)
     AND work_expires_at>GREATEST(sqlc.arg(now),clock_timestamp())

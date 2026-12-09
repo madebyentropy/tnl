@@ -5,6 +5,7 @@ package observability
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -46,27 +47,37 @@ func (m *Metrics) runHostSampling(ctx context.Context, proc fs.FS) {
 }
 
 type hostSampler struct {
-	previous []uint64
-	total    uint64
+	previous [hostCounterCount][]uint64
+	total    [hostCounterCount]uint64
 }
 
 func (s *hostSampler) sample(next hostSample, now time.Time) hostSample {
 	next.at = now
-	next.dropBaseline = len(next.drops) > 0 && len(next.drops) == len(s.previous)
-	var delta uint64
-	if next.dropBaseline {
-		for i, value := range next.drops {
-			if value < s.previous[i] {
-				next.dropBaseline = false
-				break
+	for counter, reading := range next.counters {
+		stable := len(reading.raw) > 0 && len(reading.raw) == len(s.previous[counter])
+		var delta uint64
+		if stable {
+			for cpu, value := range reading.raw {
+				if value < s.previous[counter][cpu] {
+					stable = false
+					break
+				}
+				increase := value - s.previous[counter][cpu]
+				if increase > math.MaxUint64-delta {
+					stable = false
+					break
+				}
+				delta += increase
 			}
-			delta += value - s.previous[i]
 		}
+		stable = stable && delta <= math.MaxUint64-s.total[counter]
+		if stable {
+			s.total[counter] += delta
+		}
+		s.previous[counter] = slices.Clone(reading.raw)
+		next.counters[counter] = hostCounterValue{hostValue: hostValue{
+			value: float64(s.total[counter]) / hostCounters[counter].divisor, valid: stable,
+		}}
 	}
-	if next.dropBaseline {
-		s.total += delta
-	}
-	s.previous = slices.Clone(next.drops)
-	next.drops, next.dropTotal = nil, s.total
 	return next
 }

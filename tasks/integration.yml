@@ -171,6 +171,19 @@ tasks:
     cmds:
       - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationConnectorDirect' -count=1 -timeout=5m -args -tnl-test-tier=integration"
 
+  connector-direct:nat:
+    desc: Check verified Linux NAT profiles and retained TCP/PostgreSQL sessions (SCENARIO=all, COUNT=1)
+    vars:
+      SCENARIO: '{{default "all" .SCENARIO}}'
+      COUNT: '{{default "1" .COUNT}}'
+      RESULTS: '{{default "bench-results/connector-nat" .RESULTS}}'
+    env:
+      SCENARIO: "{{.SCENARIO}}"
+      COUNT: "{{.COUNT}}"
+      RESULTS: "{{.RESULTS}}"
+    cmds:
+      - go -C tools/testharness run . connector-nat
+
   connector-rebinding:
     desc: Check retained connector sessions and relay replacements with disposable PostgreSQL
     vars:

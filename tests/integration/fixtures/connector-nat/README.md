@@ -173,5 +173,5 @@ the loopback tests and changes no production traversal code.
 
 It does not test router brands, Wi-Fi roaming, every multi-interface layout,
 or non-Linux host firewalls. It adds no router programming, port guessing,
-raw-packet/BPF workaround, or extra relay tier. It does not establish
-Tailscale feature parity or a real-world direct-connection success rate.
+raw-packet/BPF workaround, or extra relay tier. These cases do not measure
+real-world direct-connection success rates.

@@ -25,7 +25,7 @@ func TestIntegrationRelayCertificateOrderWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := database.RegisterRelay(t.Context(), relayLifecycleRegistration("relay-certificate"), now, time.Minute)
+	lease, err := database.RegisterRelay(t.Context(), relayLifecycleRegistration("relay-certificate"), now, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,9 @@ func TestIntegrationRelayCertificateOrderWork(t *testing.T) {
 	if created, err := database.PrepareRelayCertificateOrder(t.Context(), account.ID, now, time.Hour); err != nil || created {
 		t.Fatalf("duplicate relay order = %t, %v", created, err)
 	}
-	work, found, err := database.ClaimRelayCertificateOrderWork(t.Context(), "first", now, 10*time.Millisecond)
+	// advance virtual time for lease takeover; do not require the claim's real
+	// PostgreSQL and decryption work to finish within a ten-millisecond budget.
+	work, found, err := database.ClaimRelayCertificateOrderWork(t.Context(), "first", now, time.Minute)
 	if err != nil || !found || work.State != "pending" || work.Account.AccountURL != account.AccountURL || work.RelayServiceID != lease.RelayServiceID || work.TLSServerName != lease.TLSServerName {
 		t.Fatalf("claimed relay order = %#v, %t, %v", work, found, err)
 	}
@@ -59,10 +61,11 @@ func TestIntegrationRelayCertificateOrderWork(t *testing.T) {
 	if _, found, err := database.ClaimRelayCertificateOrderWork(t.Context(), "other", now, time.Minute); err != nil || found {
 		t.Fatalf("concurrent relay order = %t, %v", found, err)
 	}
-	recovered, found, err := database.ClaimRelayCertificateOrderWork(t.Context(), "other", now.Add(10*time.Millisecond), time.Minute)
+	recovered, found, err := database.ClaimRelayCertificateOrderWork(t.Context(), "other", now.Add(time.Minute), time.Minute)
 	if err != nil || !found || recovered.ID != work.ID || recovered.WorkEpoch != work.WorkEpoch+1 {
 		t.Fatalf("recovered relay order = %#v, %t, %v", recovered, found, err)
 	}
+	now = now.Add(time.Minute)
 	work.AvailableAt = now
 	if _, err := database.SaveRelayCertificateOrderWork(t.Context(), work, now.Add(11*time.Millisecond)); !errors.Is(err, ErrRelayCertificateWorkStale) {
 		t.Fatalf("stale relay order: %v", err)

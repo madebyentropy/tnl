@@ -11,6 +11,7 @@ x-runtime: &runtime
     - ${RUNTIME_DATABASE_TLS_DIR:-.}:/database-fixture:ro
     - ${RESULTS:?results directory required}:/results
   environment: &environment
+    TNL_NO_TELEMETRY: "1"
     PATH: /artifacts:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   command:
     - sh
@@ -419,6 +420,9 @@ services:
     environment:
       <<: *environment
       SEPARATED_COMPONENT: coordinator
+      # leave room for race-detector state and artifact page cache in the cgroup.
+      # this limits the observer's go memory, not any serving process or workload.
+      GOMEMLIMIT: "${COORDINATOR_GOMEMLIMIT:-16MiB}"
     volumes:
       - artifacts:/artifacts:ro
       - coordination:/load

@@ -56,6 +56,20 @@ type HTTPControlClient struct {
 	client ingressv1.ClientWithResponsesInterface
 }
 
+func (c *HTTPControlClient) GetIngressRTTCertificate(ctx context.Context, id ingressv1.IngressID, params ingressv1.GetIngressRTTCertificateParams) (ingressv1.IngressRTTCertificate, error) {
+	response, err := c.client.GetIngressRTTCertificateWithResponse(ctx, id, &params)
+	if err != nil {
+		return ingressv1.IngressRTTCertificate{}, err
+	}
+	if response == nil {
+		return ingressv1.IngressRTTCertificate{}, ingressHTTPProblem(0, nil)
+	}
+	if response.JSON200 == nil {
+		return ingressv1.IngressRTTCertificate{}, ingressHTTPProblem(response.StatusCode(), response.ApplicationproblemJSONDefault)
+	}
+	return *response.JSON200, nil
+}
+
 func NewHTTPControlClient(client ingressv1.ClientWithResponsesInterface) (*HTTPControlClient, error) {
 	if client == nil {
 		return nil, errors.New("ingress: generated control client is required")

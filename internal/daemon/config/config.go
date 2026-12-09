@@ -71,9 +71,13 @@ func (r Role) RunsRelay() bool   { return r == RoleStandalone || r == RoleRelay 
 type Config struct {
 	Role Role `name:"role" env:"TNLD_ROLE" default:"standalone" enum:"standalone,control,ingress,relay" help:"Process role: ${enum}."`
 
-	DatabaseURL               string `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
-	DisablePreparedStatements bool   `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
-	MetricsListen             string `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
+	DatabaseURL                      string   `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
+	DisablePreparedStatements        bool     `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
+	MetricsListen                    string   `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
+	HostedAdoptionEnabled            bool     `name:"hosted-adoption-enabled" env:"TNLD_HOSTED_ADOPTION_ENABLED" help:"Opt in to aggregate counts of OIDC accounts owning a service with a ready service run in the current 1, 7, and 30 UTC calendar days. Configure exact internal exclusions before enabling."`
+	HostedAdoptionExcludedSubjects   []string `name:"hosted-adoption-excluded-subject" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_SUBJECTS" help:"Exact account subjects at the configured OIDC issuer excluded from hosted adoption. No account identifiers enter exported metrics."`
+	HostedAdoptionExcludedTeams      []string `name:"hosted-adoption-excluded-team" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_TEAMS" help:"Exact team IDs excluded from hosted adoption, including internal and monitoring teams."`
+	HostedAdoptionExcludedPublishers []string `name:"hosted-adoption-excluded-publisher" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_PUBLISHERS" help:"Exact publisher identity IDs excluded from hosted adoption."`
 
 	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."`
 
@@ -85,6 +89,7 @@ type Config struct {
 	IngressHTTPListen          string            `name:"ingress-http-listen" env:"TNLD_INGRESS_HTTP_LISTEN" help:"Optional plaintext HTTP listener that redirects to the same hostname on HTTPS port 443."`
 	IngressHTTPConnectionLimit int               `name:"ingress-http-connection-limit" env:"TNLD_INGRESS_HTTP_CONNECTION_LIMIT" default:"-1" help:"Maximum concurrent HTTP redirect connections per process; -1 sizes from process resources."`
 	RelayTCPListen             string            `name:"relay-tcp-listen" env:"TNLD_RELAY_TCP_LISTEN" help:"Public WSS publisher-connection listen address."`
+	AllowClassicalRelayTLS     bool              `name:"allow-classical-relay-tls" env:"TNLD_ALLOW_CLASSICAL_RELAY_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement on public relay WSS. Hybrid remains preferred; QUIC and internal forwarding stay hybrid-only."`
 	RelayUDPListen             string            `name:"relay-udp-listen" env:"TNLD_RELAY_UDP_LISTEN" help:"Public QUIC publisher-connection listen address."`
 	InternalRelayListen        string            `name:"internal-relay-listen" env:"TNLD_INTERNAL_RELAY_LISTEN" help:"Internal forwarding listen address (QUIC/UDP and WSS/TCP)."`
 	DNSServer                  string            `name:"dns-server" env:"TNLD_DNS_SERVER" help:"DNS resolver used to verify custom domains. Defaults to the system resolver."`
@@ -98,15 +103,21 @@ type Config struct {
 	ManagedDomainMaxMemberChildLabels int                   `name:"managed-domain-max-member-child-labels" env:"TNLD_MANAGED_DOMAIN_MAX_MEMBER_CHILD_LABELS" default:"0" help:"Maximum labels beneath a member namespace on the managed domain; 0 uses DNS length limits only."`
 	CustomDomainsEnabled              bool                  `name:"custom-domains-enabled" env:"TNLD_CUSTOM_DOMAINS_ENABLED" help:"Allow teams to add custom domains; requires managed DNS automation."`
 
-	ControlTLSCertificateFile string `name:"private-control-tls-certificate-file" env:"TNLD_PRIVATE_CONTROL_TLS_CERTIFICATE_FILE" type:"path" help:"Certificate chain for authenticated internal control HTTPS."`
-	ControlTLSPrivateKeyFile  string `name:"private-control-tls-private-key-file" env:"TNLD_PRIVATE_CONTROL_TLS_PRIVATE_KEY_FILE" type:"path" help:"Private key for authenticated internal control HTTPS."`
-	RelayTLSCertificateFile   string `name:"relay-tls-certificate-file" env:"TNLD_RELAY_TLS_CERTIFICATE_FILE" type:"path" help:"Optional static relay transport certificate chain."`
-	RelayTLSPrivateKeyFile    string `name:"relay-tls-private-key-file" env:"TNLD_RELAY_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional static relay transport private key."`
-	ACMEDirectoryURL          string `name:"acme-directory-url" env:"TNLD_ACME_DIRECTORY_URL" help:"ACME directory URL for automatic public certificates."`
-	ACMEEmail                 string `name:"acme-email" env:"TNLD_ACME_EMAIL" help:"ACME account contact email."`
-	ACMEAcceptTerms           bool   `name:"acme-accept-terms" env:"TNLD_ACME_ACCEPT_TERMS" help:"Explicitly accept the ACME directory terms."`
-	ACMEProfile               string `name:"acme-profile" env:"TNLD_ACME_PROFILE" default:"tlsserver" help:"ACME certificate profile."`
-	ServiceCertificateWorkers int    `name:"service-certificate-workers" env:"TNLD_SERVICE_CERTIFICATE_WORKERS" default:"8" help:"Concurrent service certificate workers per control process (positive integer)."`
+	ControlTLSCertificateFile       string            `name:"private-control-tls-certificate-file" env:"TNLD_PRIVATE_CONTROL_TLS_CERTIFICATE_FILE" type:"path" help:"Certificate chain for authenticated internal control HTTPS."`
+	ControlTLSPrivateKeyFile        string            `name:"private-control-tls-private-key-file" env:"TNLD_PRIVATE_CONTROL_TLS_PRIVATE_KEY_FILE" type:"path" help:"Private key for authenticated internal control HTTPS."`
+	RelayTLSCertificateFile         string            `name:"relay-tls-certificate-file" env:"TNLD_RELAY_TLS_CERTIFICATE_FILE" type:"path" help:"Optional static relay transport certificate chain."`
+	RelayTLSPrivateKeyFile          string            `name:"relay-tls-private-key-file" env:"TNLD_RELAY_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional static relay transport private key."`
+	IngressRTTURL                   string            `name:"ingress-rtt-url" env:"TNLD_INGRESS_RTT_URL" help:"Opt-in experimental ingress RTT HTTPS origin served by this ingress process; must be explicitly advertised by control."`
+	IngressEntrypoints              map[string]string `name:"ingress-entrypoint" env:"TNLD_INGRESS_ENTRYPOINTS" help:"Opt-in experimental ingress RTT endpoints advertised by control (HTTPS_ORIGIN=INGRESS_POOL_ID). Repeat for independently reachable services."`
+	IngressTLSCertificateFile       string            `name:"ingress-tls-certificate-file" env:"TNLD_INGRESS_TLS_CERTIFICATE_FILE" type:"path" help:"Optional mounted certificate chain for the ingress RTT hostname only."`
+	IngressTLSPrivateKeyFile        string            `name:"ingress-tls-private-key-file" env:"TNLD_INGRESS_TLS_PRIVATE_KEY_FILE" type:"path" help:"Optional mounted private key for the ingress RTT hostname only."`
+	IngressRTTConnectionLimit       int               `name:"ingress-rtt-connection-limit" env:"TNLD_INGRESS_RTT_CONNECTION_LIMIT" default:"64" help:"Concurrent ingress RTT probes per process; excess probes are rejected without affecting visitor connections."`
+	IngressRTTSourceConnectionLimit int               `name:"ingress-rtt-source-connection-limit" env:"TNLD_INGRESS_RTT_SOURCE_CONNECTION_LIMIT" default:"4" help:"Concurrent ingress RTT probes per source IP on each process; excess probes are rejected."`
+	ACMEDirectoryURL                string            `name:"acme-directory-url" env:"TNLD_ACME_DIRECTORY_URL" help:"ACME directory URL for automatic public certificates."`
+	ACMEEmail                       string            `name:"acme-email" env:"TNLD_ACME_EMAIL" help:"ACME account contact email."`
+	ACMEAcceptTerms                 bool              `name:"acme-accept-terms" env:"TNLD_ACME_ACCEPT_TERMS" help:"Explicitly accept the ACME directory terms."`
+	ACMEProfile                     string            `name:"acme-profile" env:"TNLD_ACME_PROFILE" default:"tlsserver" help:"ACME certificate profile."`
+	ServiceCertificateWorkers       int               `name:"service-certificate-workers" env:"TNLD_SERVICE_CERTIFICATE_WORKERS" default:"8" help:"Concurrent service certificate workers per control process (positive integer)."`
 
 	OIDCIssuer              string            `name:"oidc-issuer" env:"TNLD_OIDC_ISSUER" help:"OIDC issuer used by the authority."`
 	OIDCClientID            string            `name:"oidc-client-id" env:"TNLD_OIDC_CLIENT_ID" help:"OIDC client ID used by the authority."`
@@ -180,7 +191,7 @@ type Config struct {
 
 	IngressID             string            `name:"ingress-id" env:"TNLD_INGRESS_ID" help:"Stable ingress process identity."`
 	Region                region.ID         `name:"region" env:"TNLD_REGION" default:"local" help:"Provider-qualified region, such as fly:sjc or aws:us-west-2; local makes no geographic claim."`
-	RegionalRelays        map[string]string `name:"regional-relay" env:"TNLD_REGIONAL_RELAYS" help:"Deployed provider:region=hostname:port relay entry endpoints advertised for automatic publisher latency probes."`
+	RelayEntrypoints      map[string]string `name:"relay-entrypoint" env:"TNLD_RELAY_ENTRYPOINTS" help:"Deployed provider:region=hostname:port relay entrypoints advertised for automatic publisher latency probes."`
 	IngressPoolID         ingresspool.ID    `name:"ingress-pool-id" env:"TNLD_INGRESS_POOL_ID" default:"ingress-a" help:"Ingress pool served by this ingress process."`
 	ServicePortRanges     []string          `name:"service-port-ranges" env:"TNLD_SERVICE_PORT_RANGES" help:"Primary pool allocation ranges on control (default: 20000-20015). Ingress learns them from control; an explicit ingress value asserts equality."`
 	RelayServiceID        string            `name:"relay-service-id" env:"TNLD_RELAY_SERVICE_ID" help:"Stable relay service identity for this relay process."`
@@ -214,12 +225,15 @@ func (c Config) Validate() (retErr error) {
 			}
 		}
 	}()
-	if len(c.RegionalRelays) > region.MaxPreferences {
-		return errors.New("too many regional relay probe endpoints")
+	if err := c.validateIngressRTT(); err != nil {
+		return err
 	}
-	for id, address := range c.RegionalRelays {
+	if len(c.RelayEntrypoints) > region.MaxPreferences {
+		return errors.New("too many relay entrypoints")
+	}
+	for id, address := range c.RelayEntrypoints {
 		if !region.ID(id).Valid() {
-			return errors.New("regional relay probe needs a canonical provider:region ID")
+			return errors.New("relay entrypoint needs a canonical provider:region ID")
 		}
 		if err := validateRelayAddress(address); err != nil {
 			return err
@@ -230,6 +244,9 @@ func (c Config) Validate() (retErr error) {
 	}
 	if c.Region != "" && !c.Region.Valid() {
 		return region.ErrPreference
+	}
+	if err := c.validateHostedAdoption(); err != nil {
+		return err
 	}
 	if c.Role.RunsControl() || c.Role.RunsIngress() {
 		if _, err := c.ServicePortInventory(); err != nil {

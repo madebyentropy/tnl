@@ -6,7 +6,13 @@ import {
   releaseInvitation,
   waitForWork,
 } from "../src/peers/http.ts";
-import { INVITATION_ACK_MS, STARTUP_MS, UPLOAD_BYTES } from "../src/policy.ts";
+import {
+  ADMISSION_WINDOW_MS,
+  INVITATION_ACK_MS,
+  STARTUP_MS,
+  STARTUP_MARGIN_MS,
+  UPLOAD_BYTES,
+} from "../src/policy.ts";
 import { INVITATION_PATH, READY_HEADER } from "../src/enrollment.ts";
 import { Gossip, parseMessage } from "../src/peers/gossip.ts";
 import { HOST_PARENT, PEERS_PATH, type Host } from "../src/peers/host.ts";
@@ -61,7 +67,7 @@ it("allows five seconds at the donor plus time for the request to reach it", asy
   try {
     await donor.start(
       host,
-      Date.now(),
+      Date.now() - ADMISSION_WINDOW_MS,
       undefined,
       undefined,
       () => {},
@@ -154,11 +160,11 @@ async function verifyReplacement(lost: boolean) {
     throw new Error("unexpected request outside peers");
   });
   try {
-    const offeredAt = Date.now();
+    const offeredAt = Math.floor(Date.now() / ADMISSION_WINDOW_MS) * ADMISSION_WINDOW_MS;
     const clock = vi.spyOn(Date, "now").mockReturnValue(offeredAt);
     await first.start(
       a,
-      offeredAt,
+      offeredAt - ADMISSION_WINDOW_MS,
       undefined,
       undefined,
       () => {},
@@ -169,7 +175,7 @@ async function verifyReplacement(lost: boolean) {
     expect(first.pendingHandoff).toBe(true);
     clock.mockReturnValue(offeredAt + INVITATION_ACK_MS - 1);
     expect(await waitForWork(a, lifetime.signal)).toBeNull();
-    clock.mockReturnValue(offeredAt + INVITATION_ACK_MS + 1);
+    clock.mockReturnValue(offeredAt + ADMISSION_WINDOW_MS + 1);
     const offers = await Promise.all([
       waitForWork(a, lifetime.signal),
       waitForWork(a, lifetime.signal),
@@ -202,7 +208,7 @@ async function verifyReplacement(lost: boolean) {
     expect(first.replacementReady).toBe(false);
     expect(await checkUpload(a, invitation, lifetime.signal)).toBe(true);
     expect((await confirm()).status).toBe(204);
-    clock.mockReturnValue(offeredAt + 2 * INVITATION_ACK_MS + 2);
+    clock.mockReturnValue(offeredAt + ADMISSION_WINDOW_MS + 2 * INVITATION_ACK_MS + 2);
     expect((await confirm()).status).toBe(204);
     expect(await waitForWork(a, lifetime.signal)).toBeNull();
     await expect(readInviterCertificate(a, crypto.randomUUID(), lifetime.signal)).rejects.toThrow();
@@ -306,70 +312,80 @@ async function verifyReplacement(lost: boolean) {
   }
 }
 
-it.each([8_000, 20_000])(
-  "bounds handoff work by a donor's %i ms remaining turn",
-  async (remaining) => {
-    const release = "a".repeat(64);
-    const page = "https://keepthisalive.com";
-    const lifetime = new AbortController();
-    const host: Host = {
-      origin: `https://p-${"a".repeat(26)}.${HOST_PARENT}`,
-      publisherID: `pub_${"a".repeat(22)}`,
-      runID: `srun_${"a".repeat(22)}`,
-      runNumber: "1",
-    };
-    const donor = peerServer(release, [page], async () => new Response(), lifetime.signal);
-    const now = Date.now();
-    const endsAt = now + remaining;
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-    vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
-      const headers = new Headers(init.headers);
-      headers.set("Origin", page);
-      return donor.fetch(new Request(url, { ...init, headers }));
-    });
-    try {
-      await donor.start(
-        host,
-        now,
-        undefined,
-        undefined,
-        () => {},
-        () => true,
-        { endsAt },
-      );
-      const invitation = await waitForWork(host, lifetime.signal);
-      if (!invitation) throw new Error("missing invitation");
-      expect(donor.pendingHandoff).toBe(true);
-      const report = () =>
-        donor
-          .fetch(new Request(new URL(PEERS_PATH, host.origin)))
-          .then((response) => response.json());
-      expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(
-        Math.min(now + INVITATION_ACK_MS, endsAt),
-      );
-      clock.mockReturnValue(now + Math.min(INVITATION_ACK_MS - 1, remaining - 2_000));
-      expect(await checkUpload(host, invitation, lifetime.signal)).toBe(true);
-      expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(endsAt);
-      clock.mockReturnValue(endsAt - 1);
-      expect(await checkUpload(host, invitation, lifetime.signal)).toBe(true);
-      expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(endsAt);
-      expect(donor.pendingHandoff).toBe(true);
-      clock.mockReturnValue(endsAt);
+it.each([
+  1_000,
+  6_000,
+  8_000,
+  20_000,
+  STARTUP_MS + STARTUP_MARGIN_MS - 1,
+  STARTUP_MS + STARTUP_MARGIN_MS,
+  STARTUP_MS + 10_000,
+])("bounds handoff work by a donor's %i ms remaining turn", async (remaining) => {
+  const release = "a".repeat(64);
+  const page = "https://keepthisalive.com";
+  const lifetime = new AbortController();
+  const host: Host = {
+    origin: `https://p-${"a".repeat(26)}.${HOST_PARENT}`,
+    publisherID: `pub_${"a".repeat(22)}`,
+    runID: `srun_${"a".repeat(22)}`,
+    runNumber: "1",
+  };
+  const donor = peerServer(release, [page], async () => new Response(), lifetime.signal);
+  const now = Date.now();
+  const endsAt = now + remaining;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    headers.set("Origin", page);
+    return donor.fetch(new Request(url, { ...init, headers }));
+  });
+  try {
+    await donor.start(
+      host,
+      now - ADMISSION_WINDOW_MS,
+      undefined,
+      undefined,
+      () => {},
+      () => true,
+      { endsAt },
+    );
+    const invitation = await waitForWork(host, lifetime.signal);
+    if (remaining < STARTUP_MS + STARTUP_MARGIN_MS) {
+      expect(invitation).toBeNull();
       expect(donor.pendingHandoff).toBe(false);
-      await expect(checkUpload(host, invitation, lifetime.signal)).rejects.toBeInstanceOf(
-        InvitationUnavailable,
-      );
-      expect(await waitForWork(host, lifetime.signal)).toBeNull();
-    } finally {
-      lifetime.abort();
-      await donor.stop();
-      vi.restoreAllMocks();
-      vi.unstubAllGlobals();
+      return;
     }
-  },
-);
+    if (!invitation) throw new Error("missing invitation");
+    expect(donor.pendingHandoff).toBe(true);
+    const report = () =>
+      donor
+        .fetch(new Request(new URL(PEERS_PATH, host.origin)))
+        .then((response) => response.json());
+    expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(
+      Math.min(now + INVITATION_ACK_MS, endsAt),
+    );
+    clock.mockReturnValue(now + Math.min(INVITATION_ACK_MS - 1, remaining - 2_000));
+    expect(await checkUpload(host, invitation, lifetime.signal)).toBe(true);
+    expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(endsAt);
+    clock.mockReturnValue(endsAt - 1);
+    expect(await checkUpload(host, invitation, lifetime.signal)).toBe(true);
+    expect(parseMessage(await report(), release, Date.now())?.from.startingUntil).toBe(endsAt);
+    expect(donor.pendingHandoff).toBe(true);
+    clock.mockReturnValue(endsAt);
+    expect(donor.pendingHandoff).toBe(false);
+    await expect(checkUpload(host, invitation, lifetime.signal)).rejects.toBeInstanceOf(
+      InvitationUnavailable,
+    );
+    expect(await waitForWork(host, lifetime.signal)).toBeNull();
+  } finally {
+    lifetime.abort();
+    await donor.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
-it("releases only the matching invitation and reoffers without waiting for startup", async () => {
+it("releases only the matching invitation and reoffers in the next admission window", async () => {
   const release = "a".repeat(64);
   const page = "https://keepthisalive.com";
   const lifetime = new AbortController();
@@ -386,11 +402,11 @@ it("releases only the matching invitation and reoffers without waiting for start
     return donor.fetch(new Request(url, { ...init, headers }));
   });
   try {
-    const now = Date.now();
+    const now = Math.floor(Date.now() / ADMISSION_WINDOW_MS) * ADMISSION_WINDOW_MS;
     const clock = vi.spyOn(Date, "now").mockReturnValue(now);
     await donor.start(
       host,
-      now,
+      now - ADMISSION_WINDOW_MS,
       undefined,
       undefined,
       () => {},
@@ -428,6 +444,8 @@ it("releases only the matching invitation and reoffers without waiting for start
     expect(await checkUpload(host, invitation, lifetime.signal)).toBe(true);
     expect(await waitForWork(host, lifetime.signal)).toBeNull();
     await releaseInvitation(host, invitation, release);
+    expect(await waitForWork(host, lifetime.signal)).toBeNull();
+    clock.mockReturnValue(now + ADMISSION_WINDOW_MS + 1);
     const next = await waitForWork(host, lifetime.signal);
     expect(next).not.toBeNull();
     expect(next).not.toBe(invitation);

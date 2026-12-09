@@ -3,7 +3,6 @@ package certificates
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"slices"
 	"time"
 
@@ -14,35 +13,9 @@ import (
 
 // discoverAuthorizations stores a complete set only after every CA identity is checked.
 func (w *ServiceWorker) discoverAuthorizations(ctx context.Context, client acmeAPI, work *controlstate.ACMEOrderWork, order acme.Order, now time.Time) error {
-	expected := make(map[string]struct{}, len(work.CertificateIdentifiers))
-	for _, identifier := range work.CertificateIdentifiers {
-		expected[identifier] = struct{}{}
-	}
-	seen := make(map[string]struct{}, len(order.Authorizations))
-	authorizations := make([]controlstate.ACMEAuthorizationWork, 0, len(order.Authorizations))
-	for _, authorizationURL := range order.Authorizations {
-		authorization, err := client.GetAuthorization(ctx, authorizationURL)
-		if err != nil {
-			return err
-		}
-		if authorizationURL == "" || authorization.URL != authorizationURL || authorization.Identifier.Type != "dns" {
-			return terminalf("order authorization identity does not match %q", authorizationURL)
-		}
-		value, err := authorizationWork(client, authorization, work.ChallengeMethod, order.Expires, now)
-		if err != nil {
-			return err
-		}
-		if _, exists := expected[value.Identifier]; !exists {
-			return terminalf("order authorization identifier %q is not in the certificate plan", value.Identifier)
-		}
-		if _, exists := seen[value.Identifier]; exists {
-			return terminalf("order repeats authorization identifier %q", value.Identifier)
-		}
-		seen[value.Identifier] = struct{}{}
-		authorizations = append(authorizations, value)
-	}
-	if len(authorizations) != len(expected) || !sameAuthorizationURLs(order.Authorizations, authorizations) {
-		return terminalf("pending order authorizations do not match the certificate plan")
+	authorizations, err := discoverAuthorizations(ctx, client, work.CertificateIdentifiers, work.ChallengeMethod, order, now)
+	if err != nil {
+		return err
 	}
 	work.Authorizations = authorizations
 	if allAuthorizationsValid(authorizations) {
@@ -50,6 +23,42 @@ func (w *ServiceWorker) discoverAuthorizations(ctx context.Context, client acmeA
 	}
 	work.AvailableAt = pollAt(now, w.config.PollInterval, order.RetryAfter)
 	return nil
+}
+
+// the caller supplies its approved identifiers and owns the durable order save.
+func discoverAuthorizations(ctx context.Context, client acmeAPI, identifiers []string, method certificateidentity.ChallengeMethod, order acme.Order, now time.Time) ([]controlstate.ACMEAuthorizationWork, error) {
+	expected := make(map[string]struct{}, len(identifiers))
+	for _, identifier := range identifiers {
+		expected[identifier] = struct{}{}
+	}
+	seen := make(map[string]struct{}, len(order.Authorizations))
+	authorizations := make([]controlstate.ACMEAuthorizationWork, 0, len(order.Authorizations))
+	for _, authorizationURL := range order.Authorizations {
+		authorization, err := client.GetAuthorization(ctx, authorizationURL)
+		if err != nil {
+			return nil, err
+		}
+		if authorizationURL == "" || authorization.URL != authorizationURL || authorization.Identifier.Type != "dns" {
+			return nil, terminalf("order authorization identity does not match")
+		}
+		identifier := authorizationIdentifier(authorization)
+		if _, exists := expected[identifier]; !exists {
+			return nil, terminalf("order authorization identifier is not in the certificate plan")
+		}
+		if _, exists := seen[identifier]; exists {
+			return nil, terminalf("order repeats authorization identifier")
+		}
+		value, err := authorizationWork(client, authorization, method, order.Expires, now)
+		if err != nil {
+			return nil, err
+		}
+		seen[value.Identifier] = struct{}{}
+		authorizations = append(authorizations, value)
+	}
+	if len(authorizations) != len(expected) || !sameAuthorizationURLs(order.Authorizations, authorizations) {
+		return nil, terminalf("pending order authorizations do not match the certificate plan")
+	}
+	return authorizations, nil
 }
 
 func validateActiveAuthorizations(authorizations []controlstate.ACMEAuthorizationWork) error {
@@ -68,59 +77,82 @@ func validateActiveAuthorizations(authorizations []controlstate.ACMEAuthorizatio
 // advanceAuthorizations performs at most one action per claim. present every
 // challenge before checking any presented one so shared DNS names are complete.
 func (w *ServiceWorker) advanceAuthorizations(ctx context.Context, client acmeAPI, work *controlstate.ACMEOrderWork, now time.Time) (bool, error) {
+	handled, err := advanceAuthorizationSet(ctx, client, work.Authorizations, now, w.config.PollInterval,
+		func(authorization *controlstate.ACMEAuthorizationWork) error {
+			return w.presentSubject(ctx, work, authorization.ID)
+		},
+		func(authorization *controlstate.ACMEAuthorizationWork) (bool, error) {
+			return w.verifySubject(ctx, work, authorization.ID)
+		})
+	work.AvailableAt = nextAuthorizationAt(work.Authorizations, now)
+	return handled, err
+}
+
+// advanceAuthorizationSet owns phase ordering and per-authorization progress,
+// not authorization authority, DNS subject selection, or order persistence.
+func advanceAuthorizationSet(ctx context.Context, client acmeAPI, authorizations []controlstate.ACMEAuthorizationWork, now time.Time, interval time.Duration,
+	present func(*controlstate.ACMEAuthorizationWork) error,
+	verify func(*controlstate.ACMEAuthorizationWork) (bool, error),
+) (bool, error) {
 	for _, phase := range []controlstate.ACMEAuthorizationState{
 		controlstate.ACMEAuthorizationPresenting, controlstate.ACMEAuthorizationPresented, controlstate.ACMEAuthorizationValidating,
 	} {
-		for index := range work.Authorizations {
-			authorization := &work.Authorizations[index]
-			if authorization.State != phase || authorization.AvailableAt.After(now) {
+		waitingPresentation := false
+		for index := range authorizations {
+			authorization := &authorizations[index]
+			if authorization.State != phase {
+				continue
+			}
+			if phase == controlstate.ACMEAuthorizationPresenting {
+				waitingPresentation = true
+			}
+			if authorization.AvailableAt.After(now) {
 				continue
 			}
 			var err error
 			switch phase {
 			case controlstate.ACMEAuthorizationPresenting:
-				err = w.presentDNSAuthorizationWork(ctx, work, authorization, now)
+				if _, err := authorization.Challenge(); err != nil {
+					return true, terminalf("authorization challenge payload is incomplete")
+				}
+				err = present(authorization)
+				if err == nil {
+					authorization.State = controlstate.ACMEAuthorizationPresented
+					authorization.Attempts++
+					authorization.PresentedAt = timePointer(now)
+					authorization.AvailableAt = now.Add(interval)
+				}
 			case controlstate.ACMEAuthorizationPresented:
-				err = w.acceptAuthorizationWork(ctx, client, work, authorization, now)
+				err = acceptAuthorization(ctx, client, authorization, now, interval, verify)
 			case controlstate.ACMEAuthorizationValidating:
-				err = w.pollAuthorization(ctx, client, authorization, now)
+				err = pollAuthorization(ctx, client, authorization, now, interval)
 			}
 			if err != nil {
 				return true, err
 			}
-			work.AvailableAt = w.nextAuthorizationAt(work, now)
 			return true, nil
+		}
+		if waitingPresentation {
+			return false, nil // a future presentation is still a barrier to acceptance.
 		}
 	}
 	return false, nil
 }
 
-func (w *ServiceWorker) presentDNSAuthorizationWork(ctx context.Context, work *controlstate.ACMEOrderWork, authorization *controlstate.ACMEAuthorizationWork, now time.Time) error {
-	if _, err := authorization.Challenge(); err != nil {
-		return terminalf("authorization challenge payload is incomplete")
-	}
-	if err := w.presentSubject(ctx, work, authorization.ID); err != nil {
-		return err
-	}
-	authorization.State = controlstate.ACMEAuthorizationPresented
-	authorization.Attempts++
-	authorization.PresentedAt = timePointer(now)
-	authorization.AvailableAt = now.Add(w.config.PollInterval)
-	return nil
-}
-
-func (w *ServiceWorker) acceptAuthorizationWork(ctx context.Context, client acmeAPI, work *controlstate.ACMEOrderWork, authorization *controlstate.ACMEAuthorizationWork, now time.Time) error {
+func acceptAuthorization(ctx context.Context, client acmeAPI, authorization *controlstate.ACMEAuthorizationWork, now time.Time, interval time.Duration,
+	verify func(*controlstate.ACMEAuthorizationWork) (bool, error),
+) error {
 	challenge, err := authorization.Challenge()
 	if err != nil {
 		return terminalf("authorization challenge payload is incomplete")
 	}
 	if challenge.Method == certificateidentity.ChallengeDNS01 {
-		verified, err := w.verifySubject(ctx, work, authorization.ID)
+		verified, err := verify(authorization)
 		if err != nil {
 			return err
 		}
 		if !verified {
-			authorization.AvailableAt = now.Add(w.config.PollInterval)
+			authorization.AvailableAt = now.Add(interval)
 			return nil
 		}
 	}
@@ -130,11 +162,11 @@ func (w *ServiceWorker) acceptAuthorizationWork(ctx context.Context, client acme
 	}
 	authorization.State = controlstate.ACMEAuthorizationValidating
 	authorization.Attempts++
-	authorization.AvailableAt = pollAt(now, w.config.PollInterval, retryAfter)
+	authorization.AvailableAt = pollAt(now, interval, retryAfter)
 	return nil
 }
 
-func (w *ServiceWorker) pollAuthorization(ctx context.Context, client acmeAPI, authorization *controlstate.ACMEAuthorizationWork, now time.Time) error {
+func pollAuthorization(ctx context.Context, client acmeAPI, authorization *controlstate.ACMEAuthorizationWork, now time.Time, interval time.Duration) error {
 	challenge, err := authorization.Challenge()
 	if err != nil {
 		return terminalf("authorization challenge payload is incomplete")
@@ -149,7 +181,7 @@ func (w *ServiceWorker) pollAuthorization(ctx context.Context, client acmeAPI, a
 	}
 	switch remote.Status {
 	case "pending", "processing":
-		authorization.AvailableAt = pollAt(now, w.config.PollInterval, remote.RetryAfter)
+		authorization.AvailableAt = pollAt(now, interval, remote.RetryAfter)
 	case "valid":
 		if remote.Expires != nil && !remote.Expires.After(now) {
 			return terminalf("authorization for %q expired", authorization.Identifier)
@@ -159,19 +191,22 @@ func (w *ServiceWorker) pollAuthorization(ctx context.Context, client acmeAPI, a
 		authorization.AvailableAt = now
 	case "invalid", "deactivated", "expired", "revoked":
 		authorization.State = controlstate.ACMEAuthorizationFailed
-		if problem := authorizationChallengeProblem(remote, authorization.ChallengeType, challenge.ChallengeURL); problem != "" {
-			return terminalf("authorization for %q became %q: %s", authorization.Identifier, remote.Status, problem)
-		}
-		return terminalf("authorization for %q became %q", authorization.Identifier, remote.Status)
+		return rejectedAuthorization(remote, authorization.ChallengeURL)
 	default:
-		return fmt.Errorf("certificates: unknown service authorization status %q", remote.Status)
+		return &authorizationStatusUnknown{}
 	}
 	return nil
 }
 
-func (w *ServiceWorker) nextAuthorizationAt(work *controlstate.ACMEOrderWork, now time.Time) time.Time {
+func nextAuthorizationAt(authorizations []controlstate.ACMEAuthorizationWork, now time.Time) time.Time {
 	var next time.Time
-	for _, authorization := range work.Authorizations {
+	presenting := slices.ContainsFunc(authorizations, func(a controlstate.ACMEAuthorizationWork) bool {
+		return a.State == controlstate.ACMEAuthorizationPresenting
+	})
+	for _, authorization := range authorizations {
+		if presenting && authorization.State != controlstate.ACMEAuthorizationPresenting {
+			continue
+		}
 		if authorization.State == controlstate.ACMEAuthorizationValid || authorization.State == controlstate.ACMEAuthorizationComplete {
 			continue
 		}
@@ -185,29 +220,15 @@ func (w *ServiceWorker) nextAuthorizationAt(work *controlstate.ACMEOrderWork, no
 	return next
 }
 
-func authorizationChallengeProblem(authorization acme.Authorization, challengeType certificateidentity.ChallengeMethod, challengeURL string) string {
-	for _, challenge := range authorization.Challenges {
-		if challenge.Type != string(challengeType) || challenge.URL != challengeURL || challenge.Error == nil {
-			continue
-		}
-		problem := challenge.Error
-		switch {
-		case problem.Type != "" && problem.Detail != "":
-			return fmt.Sprintf("%s: %s", problem.Type, problem.Detail)
-		case problem.Type != "":
-			return problem.Type
-		default:
-			return problem.Detail
-		}
-	}
-	return ""
-}
-
 // an order can become invalid before the next authorization poll. fetch the
 // failed challenge while the original order is still available, so replacement
 // issuance retains the CA's reason rather than only "order became invalid".
 func (w *ServiceWorker) invalidOrder(ctx context.Context, client acmeAPI, work *controlstate.ACMEOrderWork) error {
-	for _, authorization := range work.Authorizations {
+	return invalidOrder(ctx, client, work.Authorizations)
+}
+
+func invalidOrder(ctx context.Context, client acmeAPI, authorizations []controlstate.ACMEAuthorizationWork) error {
+	for _, authorization := range authorizations {
 		if authorization.AuthorizationURL == "" || authorization.ChallengeURL == "" {
 			continue
 		}
@@ -216,8 +237,8 @@ func (w *ServiceWorker) invalidOrder(ctx context.Context, client acmeAPI, work *
 			remote.Identifier.Type != "dns" || authorizationIdentifier(remote) != authorization.Identifier {
 			continue
 		}
-		if problem := authorizationChallengeProblem(remote, authorization.ChallengeType, authorization.ChallengeURL); problem != "" {
-			return terminalf("ACME order became invalid: authorization for %q: %s", authorization.Identifier, problem)
+		if remote.Status == "invalid" || remote.Status == "deactivated" || remote.Status == "expired" || remote.Status == "revoked" {
+			return rejectedAuthorization(remote, authorization.ChallengeURL)
 		}
 	}
 	return terminalf("ACME order became invalid")
@@ -260,7 +281,7 @@ func authorizationWork(
 	case "invalid", "deactivated", "expired", "revoked":
 		return result, terminalf("authorization for %q is %q", result.Identifier, authorization.Status)
 	default:
-		return result, fmt.Errorf("certificates: unknown service authorization status %q", authorization.Status)
+		return result, &authorizationStatusUnknown{}
 	}
 	for _, challenge := range authorization.Challenges {
 		if challenge.Type != string(challengeMethod) {

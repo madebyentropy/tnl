@@ -93,6 +93,7 @@ async function fixture(
       failTree: false,
       failTurn: false,
       failCertificate: false,
+      failWorkerStop: false,
       corrupt: "",
       holdTurn: false,
       turnRequested: false,
@@ -137,6 +138,7 @@ async function fixture(
           ),
           "SJC",
           "quiet-pine",
+          { clientRTTMs: 8.25 },
         );
       response.writeHead(200, headers);
       response.end(body);
@@ -212,7 +214,9 @@ async function fixture(
       } else if (url.pathname === "/__keepalive/config") {
         await json({
           controlURL: "https://control.example.test",
-          siteOrigin: "https://keepalive.example.test",
+          siteOrigin: state.failWorkerStop
+            ? "https://fail-stop.example.test"
+            : "https://keepalive.example.test",
           startHost: "start.example.test",
         });
       } else if (url.pathname === "/__keepalive/certificate") {
@@ -300,12 +304,45 @@ async function fixture(
   }
 }
 
+test("a serving failure racing a requested stop retains its diagnostic and failed outcome", async () => {
+  const f = await fixture({ clock: false });
+  try {
+    f.state.failWorkerStop = true;
+    await f.open();
+    await f.page.getByRole("button", { name: "i'll keep it alive", exact: true }).click();
+    await f.page.locator(".host-activity").waitFor();
+    await f.page.getByRole("button", { name: "stop", exact: true }).click();
+    await f.page
+      .getByText("This tab couldn't host the site. Try again.", { exact: true })
+      .waitFor();
+    const evidence = await f.page.evaluate(() => ({
+      outcome: (performance.getEntriesByName("keepalive ended").at(-1) as PerformanceMark).detail,
+      diagnostic: (performance.getEntriesByName("keepalive diagnostic").at(-1) as PerformanceMark)
+        .detail,
+    }));
+    expect(evidence).toEqual({
+      outcome: "failed",
+      diagnostic: {
+        type: "failed",
+        diagnostic: {
+          stage: "serving",
+          reason: "transport",
+          causes: [{ name: "Error", code: "ECONNRESET" }],
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test("the production page checks in, expands hosts, volunteers and stops under CSP", async () => {
   const f = await fixture();
   try {
     await f.open();
     await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(f.state.checkins).toBe(1);
+    // volunteering is available before the initial presence request completes.
+    await expect.poll(() => f.state.checkins).toBe(1);
     expect(f.state.treeReads).toBe(0);
     await f.page.getByLabel("network path", { exact: true }).waitFor();
     expect(f.scripts).toEqual(new Set([...f.built.initial, f.built.path]));
@@ -350,41 +387,56 @@ test("the production page checks in, expands hosts, volunteers and stops under C
   }
 });
 
-test("the page always shows its own navigation path without checks or extra copy on mobile", async () => {
-  // the fake performance clock has no real navigation entries.
-  const f = await fixture({ clock: false });
-  try {
-    await f.page.setViewportSize({ width: 320, height: 900 });
-    await f.open();
-    await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(f.state.pathReads).toBe(0);
-    const diagram = f.page.getByLabel("network path", { exact: true });
-    await expect.poll(() => diagram.textContent()).toContain("aws:us-west-1");
-    expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
-    expect(await diagram.textContent()).toContain("ingress (aws:us-east-1)");
-    expect(await diagram.textContent()).toContain("relay (aws:us-west-1)");
-    expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
-    expect(await diagram.textContent()).toContain("wss · RTT 12.0 ms · slot 1");
-    expect(await f.page.locator("section[aria-label=keepalive] > pre").count()).toBe(1);
-    expect(await f.page.getByRole("button", { name: /check path/ }).count()).toBe(0);
-    expect(await f.page.locator("main").innerText()).not.toMatch(
-      /You can help keep it online|Checked at| via |This check may|RTTs describe/,
-    );
-    expect(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-    f.state.pagePath = false;
-    await f.open();
-    await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
-    expect(await diagram.textContent()).not.toContain("aws:us-west-1");
-    expect(await diagram.textContent()).toContain("ingress (unknown)");
-    expect(await diagram.textContent()).toContain("hosting browser (unknown)");
-    expect(f.state.pathReads).toBe(0);
-    expect(f.errors).toEqual([]);
-  } finally {
-    await f.close();
-  }
-});
+test.each([320, 390, 480, 481, 768, 1440])(
+  "the page shows its navigation path without checks or extra copy at %ipx",
+  async (width) => {
+    // the fake performance clock has no real navigation entries.
+    const f = await fixture({ clock: false });
+    try {
+      await f.page.setViewportSize({ width, height: 900 });
+      await f.open();
+      await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+      expect(f.state.pathReads).toBe(0);
+      const diagram = f.page.getByLabel("network path", { exact: true });
+      await expect.poll(() => diagram.textContent()).toContain("aws:us-west-1");
+      expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
+      expect(await diagram.textContent()).toContain("ingress (aws:us-east-1)");
+      expect(await diagram.textContent()).toContain(
+        "you\n | https · RTT 8.3 ms\n v\nedge (cloudflare:sjc)",
+      );
+      expect(await diagram.textContent()).toContain(" | https · RTT -- ms\n v\ningress");
+      expect(await diagram.textContent()).not.toContain("from your browser");
+      expect(await diagram.textContent()).not.toContain("tls");
+      expect(await diagram.locator("[title], [role=tooltip]").count()).toBe(0);
+      expect(await diagram.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(await diagram.textContent()).toContain("relay (aws:us-west-1)");
+      expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
+      expect(await diagram.textContent()).toContain("wss · RTT 12.0 ms · slot 1");
+      expect(await f.page.locator("section[aria-label=keepalive] > pre").count()).toBe(1);
+      expect(await f.page.getByRole("button", { name: /check path/ }).count()).toBe(0);
+      expect(await f.page.locator("main").innerText()).not.toMatch(
+        /You can help keep it online|Checked at| via |This check may|RTTs describe/,
+      );
+      expect(await f.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+        true,
+      );
+      f.state.pagePath = false;
+      await f.open();
+      await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+      expect(await diagram.textContent()).not.toContain("aws:us-west-1");
+      expect(await diagram.textContent()).toContain("ingress (unknown)");
+      expect(await diagram.textContent()).toContain("hosting browser (unknown)");
+      expect(await diagram.textContent()).toContain(
+        "you\n | https · RTT -- ms\n v\nedge (unknown)",
+      );
+      expect(await diagram.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      expect(f.state.pathReads).toBe(0);
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.close();
+    }
+  },
+);
 
 test("stopping while the volunteer chunk loads never starts a late turn", async () => {
   const f = await fixture();
@@ -491,10 +543,14 @@ test("a missed check retains the clock and can recover without reloading", async
   try {
     await f.open();
     await f.page.getByRole("button", { name: "i'll keep it alive" }).waitFor();
+    // finish the first observation before failing its renewal.
+    await f.page.getByText("~12 tabs · 2 hosts", { exact: true }).waitFor();
+    expect(f.state.checkins).toBe(1);
     f.state.presenceFailure = true;
     await f.advance(HEARTBEAT_MS + 1_000);
     await expect.poll(() => f.state.checkins).toBeGreaterThanOrEqual(2);
     await f.page.getByText("Checking for a host…", { exact: true }).waitFor();
+    expect(await f.page.getByRole("button", { name: "i'll keep it alive" }).isEnabled()).toBe(true);
     expect(await f.page.locator(".experiment-age strong").innerText()).not.toBe("00h 00m 00s");
     f.state.presenceFailure = false;
     await f.advance(13_000);

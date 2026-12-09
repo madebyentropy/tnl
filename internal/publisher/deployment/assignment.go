@@ -102,6 +102,7 @@ func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.D
 			return ErrAssignment
 		}
 		app := demo.New(*p.Demo)
+		app.SetControlURL(native.ControlURL())
 		run.Handler = app
 		publisherservice.ConfigureDemo(&run, app)
 		run.Prepared = func(ready controlv1.ServiceRunPreparation) error {

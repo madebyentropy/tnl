@@ -14,11 +14,10 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/buildinfo"
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/otlptranslator"
-	bridge "go.opentelemetry.io/contrib/bridges/prometheus"
+	otelruntime "go.opentelemetry.io/contrib/instrumentation/runtime"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -34,15 +33,16 @@ import (
 )
 
 type processMetrics struct {
-	meterProvider   *sdkmetric.MeterProvider
-	tracerProvider  *sdktrace.TracerProvider
-	loggerProvider  *sdklog.LoggerProvider
-	spanQueue       *spanQueue
-	logProcessor    *sdklog.BatchProcessor
-	cancelExports   context.CancelFunc
-	resource        *resource.Resource
-	registry        *prometheus.Registry
-	runtimeRegistry *prometheus.Registry
+	meterProvider  *sdkmetric.MeterProvider
+	tracerProvider *sdktrace.TracerProvider
+	loggerProvider *sdklog.LoggerProvider
+	spanQueue      *spanQueue
+	logProcessor   *sdklog.BatchProcessor
+	cancelExports  context.CancelFunc
+	hostCancel     context.CancelFunc
+	hostDone       chan struct{}
+	resource       *resource.Resource
+	registry       *prometheus.Registry
 }
 
 func (p processMetrics) tracer() trace.Tracer {
@@ -53,12 +53,12 @@ func (p processMetrics) tracer() trace.Tracer {
 }
 
 func (m *Metrics) Handler() http.Handler {
-	return promhttp.HandlerFor(prometheus.Gatherers{m.registry, m.runtimeRegistry}, promhttp.HandlerOpts{})
+	return promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{})
 }
 
-// Gather captures this process's registry using only passive collectors.
+// Gather captures the OTel scrape output without probing application services.
 func (m *Metrics) Gather() ([]*dto.MetricFamily, error) {
-	return (prometheus.Gatherers{m.registry, m.runtimeRegistry}).Gather()
+	return m.registry.Gather()
 }
 
 // StartProcess is called once by the native process entry point. child workers
@@ -72,6 +72,7 @@ func StartProcess(ctx context.Context, role string) (context.Context, *Metrics, 
 	if err != nil {
 		return ctx, nil, safeExportError("initialize observability exporters", err)
 	}
+	m.startHostSampling(role)
 	return WithMetrics(ctx, m), m, nil
 }
 
@@ -109,7 +110,7 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 		// are applied after their ambient defaults have been parsed and logged.
 		m := &Metrics{
 			meter:          &contractMeter{Meter: noop.NewMeterProvider().Meter(scope), specs: make(map[string]InstrumentDefinition)},
-			processMetrics: processMetrics{registry: prometheus.NewRegistry(), runtimeRegistry: newRuntimeRegistry()},
+			processMetrics: processMetrics{registry: prometheus.NewRegistry()},
 		}
 		m.initInstruments(parsedRole)
 		return m, nil
@@ -157,11 +158,9 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 	attrs = append(attrs, ServiceNamespace.String("tnl"), ServiceName.String(name), ServiceVersion.String(buildinfo.Version), RoleKey.Value(parsedRole))
 	res := resource.NewSchemaless(attrs...)
 	registry := prometheus.NewRegistry()
-	// the supported bridge exports runtime/process collectors to OTLP. the OTel
-	// Prometheus exporter deliberately skips bridged metrics, so scrape them from
-	// the same runtime registry directly. application metrics never use the bridge.
-	runtime := newRuntimeRegistry()
-	scrape, err := otelprom.New(otelprom.WithRegisterer(registry), otelprom.WithoutScopeInfo(), otelprom.WithoutTargetInfo(), otelprom.WithTranslationStrategy(otlptranslator.UnderscoreEscapingWithoutSuffixes))
+	// all instrumentation belongs to OTel; Prometheus is only a scrape exporter.
+	runtime := otelruntime.NewProducer()
+	scrape, err := otelprom.New(otelprom.WithRegisterer(registry), otelprom.WithProducer(runtime), otelprom.WithoutScopeInfo(), otelprom.WithoutTargetInfo(), otelprom.WithTranslationStrategy(otlptranslator.UnderscoreEscapingWithoutSuffixes))
 	if err != nil {
 		return nil, err
 	}
@@ -190,12 +189,12 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 		if err != nil {
 			return nil, err
 		}
-		metricExport = &metricExporter{Exporter: e, state: exports}
+		metricExport = &metricExporter{Exporter: batchMetricExporter{e}, state: exports}
 		interval := config.Interval
 		if interval <= 0 {
 			interval = 60 * time.Second
 		}
-		reader := sdkmetric.NewPeriodicReader(metricExport, sdkmetric.WithInterval(interval), sdkmetric.WithTimeout(s.Timeout), sdkmetric.WithProducer(bridge.NewMetricProducer(bridge.WithGatherer(runtime))))
+		reader := sdkmetric.NewPeriodicReader(metricExport, sdkmetric.WithInterval(interval), sdkmetric.WithTimeout(s.Timeout), sdkmetric.WithProducer(runtime))
 		opts = append(opts, sdkmetric.WithReader(reader))
 	}
 	mp := sdkmetric.NewMeterProvider(opts...)
@@ -203,8 +202,14 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 	m := &Metrics{
 		meter: catalog,
 		processMetrics: processMetrics{
-			meterProvider: mp, registry: registry, runtimeRegistry: runtime, resource: res, cancelExports: cancelExports,
+			meterProvider: mp, registry: registry, resource: res, cancelExports: cancelExports,
 		},
+	}
+	if err := otelruntime.Start(otelruntime.WithMeterProvider(mp)); err != nil {
+		return nil, errors.Join(err, m.Shutdown(context.Background()))
+	}
+	if err := registerProcessMetrics(mp.Meter(scope), currentProcess()); err != nil {
+		return nil, errors.Join(err, m.Shutdown(context.Background()))
 	}
 	m.initInstruments(parsedRole)
 	describe(m.meter, "tnl_observability_export_failures_total", "Failed export batches after bounded retries; never gates readiness.", KindCounter, nil, signalKey)
@@ -264,12 +269,6 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 	return m, nil
 }
 
-func newRuntimeRegistry() *prometheus.Registry {
-	runtime := prometheus.NewRegistry()
-	runtime.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
-	return runtime
-}
-
 // Shutdown has one shared deadline, independent of the canceled traffic context.
 // callers invoke it after draining workers; export errors never become traffic
 // errors. the providers themselves make repeated shutdown harmless.
@@ -279,6 +278,9 @@ func (m *Metrics) Shutdown(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, ShutdownTimeout)
 	defer cancel()
+	if m.hostCancel != nil {
+		m.hostCancel()
+	}
 	if m.cancelExports != nil {
 		stop := context.AfterFunc(ctx, m.cancelExports)
 		defer stop()
@@ -310,6 +312,15 @@ func (m *Metrics) Shutdown(ctx context.Context) error {
 	}, func(ctx context.Context) error {
 		if m.meterProvider != nil {
 			return m.meterProvider.Shutdown(ctx)
+		}
+		return nil
+	}, func(ctx context.Context) error {
+		if m.hostDone != nil {
+			select {
+			case <-m.hostDone:
+			case <-ctx.Done():
+				return safeExportError("stop host metrics", ctx.Err())
+			}
 		}
 		return nil
 	})
@@ -377,7 +388,7 @@ func (e *metricExporter) Export(ctx context.Context, data *metricdata.ResourceMe
 	}
 	if err := e.Exporter.Export(ctx, data); err != nil {
 		e.state.metricsFailures.Add(1)
-		return metricExportFailure(err, int(observation.status.Load()))
+		return observedMetricExportFailure(err, observation)
 	}
 	return nil
 }

@@ -7,11 +7,39 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	quic "github.com/quic-go/quic-go"
 )
+
+func TestCopyCauseMarkersRetainIndependentReturningCallsAndBounds(t *testing.T) {
+	first := &reportCopyStep{"read", "visitor", "visitor_to_publisher", syscall.ECONNRESET}
+	second := &reportCopyStep{"write", "relay", "visitor_to_publisher", syscall.EPIPE}
+	values, truncated := copyCauseMarkers(errors.Join(first, second))
+	if truncated || len(values) != 2 || values[0].cause != first || values[1].cause != second {
+		t.Fatal("joined returning calls lost their independent causes")
+	}
+	if values[0].endpoint != "visitor" || values[1].operation != "write" {
+		t.Fatal("returning method labels changed")
+	}
+	var many []error
+	for range 9 {
+		many = append(many, first)
+	}
+	values, truncated = copyCauseMarkers(errors.Join(many...))
+	if len(values) != 8 || !truncated {
+		t.Fatal("copy causes exceeded observation bound")
+	}
+	if _, truncated := copyCauseMarkers(new(cyclicReportCause)); !truncated {
+		t.Fatal("cyclic causes were not bounded")
+	}
+	values, _ = copyCauseMarkers(&reportCopyStep{"secret", "secret", "secret", unprintableReportCause{}})
+	if len(values) != 0 {
+		t.Fatal("unapproved operation labels escaped")
+	}
+}
 
 // Error must never be invoked by the observation projection.
 type unprintableReportCause struct{}
@@ -82,9 +110,10 @@ func TestOperationalReportObserverCannotChangeProductionReporting(t *testing.T) 
 
 func TestOperationalCopyOperationProjectionAllowsOnlyConsistentSafeLabels(t *testing.T) {
 	for _, operation := range []string{"read", "write", "half_close", "copy_abort_close"} {
-		for _, endpoint := range []string{"ingress", "publisher"} {
+		for _, endpoint := range []string{"ingress", "publisher", "visitor", "relay"} {
 			direction := "publisher_to_visitor"
-			if operation == "read" && endpoint == "ingress" || operation != "read" && endpoint == "publisher" {
+			if operation == "read" && (endpoint == "ingress" || endpoint == "visitor") ||
+				operation != "read" && (endpoint == "publisher" || endpoint == "relay") {
 				direction = "visitor_to_publisher"
 			}
 			if operation == "copy_abort_close" {

@@ -8,9 +8,11 @@ it("budgets the entire initial graph separately from all optional scripts", asyn
   const reader = scripts.filter(([path]) => initial.has(path));
   expect(reader.reduce((size, [, bytes]) => size + bytes.length, 0)).toBeLessThan(115_000);
   expect(reader.reduce((size, [, bytes]) => size + gzipSync(bytes).length, 0)).toBeLessThan(35_000);
-  expect(scripts.reduce((size, [, bytes]) => size + bytes.length, 0)).toBeLessThan(160_000);
+  // optional hosting code includes validated lifecycle and failure observations.
+  // the reader's initial budget above stays unchanged.
+  expect(scripts.reduce((size, [, bytes]) => size + bytes.length, 0)).toBeLessThan(164_000);
   expect(scripts.reduce((size, [, bytes]) => size + gzipSync(bytes).length, 0)).toBeLessThan(
-    58_000,
+    59_000,
   );
   const modules = chunks
     .filter((chunk) => initial.has(`/${chunk.fileName}`))

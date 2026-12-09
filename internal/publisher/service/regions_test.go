@@ -30,13 +30,13 @@ func TestExplicitRegionsSkipAutomaticDiscovery(t *testing.T) {
 }
 
 func TestRegionalRankingBeyondEightRegions(t *testing.T) {
-	var relays []controlv1.RegionalRelay
+	var relays []controlv1.InfrastructureEntrypoint
 	for i, r := range region.All()[:12] {
 		host := fmt.Sprintf("relay-%d.example.test", i)
-		relays = append(relays, controlv1.RegionalRelay{Region: string(r.ID), RelayAddress: host + ":443", TlsServerName: host})
+		relays = append(relays, controlv1.InfrastructureEntrypoint{Region: new(string(r.ID)), Url: "https://" + host})
 	}
 	var active, peak atomic.Int32
-	ranked, err := rankRegionalRelays(t.Context(), relays, func(_ context.Context, r controlv1.RegionalRelay) (time.Duration, error) {
+	ranked, err := rankRelayEntrypoints(t.Context(), relays, func(_ context.Context, r controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 		current := active.Add(1)
 		defer active.Add(-1)
 		for {
@@ -45,16 +45,16 @@ func TestRegionalRankingBeyondEightRegions(t *testing.T) {
 				break
 			}
 		}
-		index := slices.IndexFunc(relays, func(candidate controlv1.RegionalRelay) bool { return candidate.Region == r.Region })
+		index := slices.IndexFunc(relays, func(candidate controlv1.InfrastructureEntrypoint) bool { return *candidate.Region == *r.Region })
 		return time.Duration(len(relays)-index) * time.Millisecond, nil
 	})
-	if err != nil || len(ranked) != 12 || ranked[0] != relays[11].Region || ranked[11] != relays[0].Region || peak.Load() > regionProbeConcurrency {
+	if err != nil || len(ranked) != 12 || ranked[0] != *relays[11].Region || ranked[11] != *relays[0].Region || peak.Load() > regionProbeConcurrency {
 		t.Fatal("regional ranking lost ordering or bounded work", ranked, peak.Load(), err)
 	}
 }
 
 func TestRegionalRankingJoinsCanceledWorkersAndPreservesCleanup(t *testing.T) {
-	r := controlv1.RegionalRelay{Region: "local", RelayAddress: "relay.example.test:443", TlsServerName: "relay.example.test"}
+	r := controlv1.InfrastructureEntrypoint{Region: new("local"), Url: "https://relay.example.test"}
 	for _, cleanupFailure := range []bool{false, true} {
 		t.Run(fmt.Sprint(cleanupFailure), func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -63,7 +63,7 @@ func TestRegionalRankingJoinsCanceledWorkersAndPreservesCleanup(t *testing.T) {
 			done := make(chan error, 1)
 			sentinel := errors.New("close failed")
 			go func() {
-				_, err := rankRegionalRelays(ctx, []controlv1.RegionalRelay{r}, func(ctx context.Context, _ controlv1.RegionalRelay) (time.Duration, error) {
+				_, err := rankRelayEntrypoints(ctx, []controlv1.InfrastructureEntrypoint{r}, func(ctx context.Context, _ controlv1.InfrastructureEntrypoint) (time.Duration, error) {
 					close(started)
 					<-ctx.Done()
 					defer close(exited)
@@ -129,29 +129,91 @@ func TestRegionalCacheCoalescesAndReturnsIndependentOrders(t *testing.T) {
 }
 
 func TestRegionProbeUsesWSSFallbackWithoutSendingPublisherAuthority(t *testing.T) {
-	synctest.Test(t, testRegionProbeUsesWSSFallbackWithoutSendingPublisherAuthority)
+	synctest.Test(t, func(t *testing.T) {
+		r := controlv1.InfrastructureEntrypoint{Region: new("local"), Url: "https://relay.example.test"}
+		var quic, wss, closed atomic.Int32
+		options := ConnectOptions{
+			QUIC: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
+				quic.Add(1)
+				return nil, errors.New("UDP unavailable")
+			}),
+			WebSocket: muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+				time.Sleep(time.Millisecond)
+				if endpoint.Address != "relay.example.test:443" || endpoint.ServerName != "relay.example.test" {
+					t.Fatal("discovery lost the relay's port or TLS identity", endpoint)
+				}
+				wss.Add(1)
+				return &regionProbeSession{closed: &closed}, nil
+			}),
+		}
+		if elapsed, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || elapsed <= 0 || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
+			t.Fatal("probe lost fallback or cleanup", elapsed, quic.Load(), wss.Load(), closed.Load(), err)
+		}
+		options.PreferWebSocket = true
+		if _, err := measureRelayEntrypoint(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
+			t.Fatal("WSS-only publication attempted QUIC", err)
+		}
+	})
 }
 
-func testRegionProbeUsesWSSFallbackWithoutSendingPublisherAuthority(t *testing.T) {
-	r := controlv1.RegionalRelay{Region: "local", RelayAddress: "relay.example.test:443", TlsServerName: "relay.example.test"}
-	var quic, wss, closed atomic.Int32
-	options := ConnectOptions{
-		QUIC: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
-			quic.Add(1)
-			return nil, errors.New("UDP unavailable")
-		}),
-		WebSocket: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
-			wss.Add(1)
+func TestRelayDiscoveryRejectsInvalidOriginsAndUnknownRegions(t *testing.T) {
+	for _, relay := range []controlv1.InfrastructureEntrypoint{
+		{Url: "https://relay.example.test", Region: nil},
+		{Url: "https://relay.example.test", Region: new("invalid")},
+		{Url: "http://relay.example.test", Region: new("local")},
+		{Url: "https://relay.example.test/path", Region: new("local")},
+		{Url: "https://user:secret@relay.example.test", Region: new("local")},
+		{Url: "https://relay.example.test:0", Region: new("local")},
+	} {
+		ranked, err := rankRelayEntrypoints(t.Context(), []controlv1.InfrastructureEntrypoint{relay}, func(context.Context, controlv1.InfrastructureEntrypoint) (time.Duration, error) {
+			t.Fatal("probed an invalid discovery endpoint")
+			return 0, nil
+		})
+		if err != nil || len(ranked) != 0 {
+			t.Fatal("invalid hints prevented capacity fallback", ranked, err)
+		}
+	}
+}
+
+func TestRelayOriginRetainsNonDefaultPortForBothTransports(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := controlv1.InfrastructureEntrypoint{Url: "https://relay.example.test:8443", Region: new("local")}
+		var closed atomic.Int32
+		connect := muxsession.ConnectorFunc(func(_ context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+			// advance simulated handshake time, not a runner's wall clock.
+			time.Sleep(time.Millisecond)
+			if endpoint.Address != "relay.example.test:8443" || endpoint.ServerName != "relay.example.test" {
+				t.Fatal("origin changed the relay endpoint", endpoint)
+			}
 			return &regionProbeSession{closed: &closed}, nil
-		}),
-	}
-	if elapsed, err := measureRegionalRelay(t.Context(), r, options); err != nil || elapsed != time.Nanosecond || quic.Load() != 3 || wss.Load() != 3 || closed.Load() != 3 {
-		t.Fatal("probe lost fallback or cleanup", elapsed, quic.Load(), wss.Load(), closed.Load(), err)
-	}
-	options.PreferWebSocket = true
-	if _, err := measureRegionalRelay(t.Context(), r, options); err != nil || quic.Load() != 3 || wss.Load() != 6 || closed.Load() != 6 {
-		t.Fatal("WSS-only publication attempted QUIC", err)
-	}
+		})
+		for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
+			if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured != time.Millisecond {
+				t.Fatal("could not measure the configured origin", measured, err)
+			}
+		}
+		if closed.Load() != 6 {
+			t.Fatal("measurement did not close every transport", closed.Load())
+		}
+	})
+}
+
+func TestRegionProbeRetainsSuccessWithinClockResolution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := controlv1.InfrastructureEntrypoint{Url: "https://relay.example.test", Region: new("local")}
+		var closed atomic.Int32
+		connect := muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
+			return &regionProbeSession{closed: &closed}, nil
+		})
+		for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
+			if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured != time.Nanosecond {
+				t.Fatal("successful handshake was lost within clock resolution", measured, err)
+			}
+		}
+		if closed.Load() != 6 {
+			t.Fatal("measurement did not close every transport", closed.Load())
+		}
+	})
 }
 
 type regionDiscoveryControl struct {
@@ -172,7 +234,7 @@ func TestRegionalDiscoveryAndProbeFailuresFallBackToCapacity(t *testing.T) {
 	for _, failDiscovery := range []bool{false, true} {
 		t.Run(fmt.Sprint(failDiscovery), func(t *testing.T) {
 			control := &regionDiscoveryControl{url: "https://control.example.test" + t.TempDir(), facts: controlv1.ControlDiscovery{
-				RegionalRelays: new([]controlv1.RegionalRelay{{Region: "local", RelayAddress: "relay.example.test:443", TlsServerName: "relay.example.test"}}),
+				RelayEntrypoints: new([]controlv1.InfrastructureEntrypoint{{Region: new("local"), Url: "https://relay.example.test"}}),
 			}}
 			if failDiscovery {
 				control.failure = errors.New("discovery unavailable")

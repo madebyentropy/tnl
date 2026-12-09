@@ -1,0 +1,41 @@
+version: "3"
+
+tasks:
+  sdk:build:
+    desc: Build and package this checkout's SDK for CI consumers
+    cmds:
+      - task: :js:build
+      - node scripts/ci/sdk-artifact.ts pack dist/ci/sdk
+
+  sdk:restore:
+    desc: Verify and restore this run's SDK artifact
+    cmds:
+      - node scripts/ci/sdk-artifact.ts restore dist/ci/sdk
+
+  tests:build:
+    desc: Prepare one native integration build group for CI
+    requires:
+      vars: [GROUP]
+    cmds:
+      - |
+        set -eu
+        case "{{.GROUP}}" in
+          state) package=./internal/control/state ;;
+          daemon) package=./internal/daemon ;;
+          cli) package=./cmd/tnl ;;
+          connector) package=./tests/integration/connector ;;
+          *) echo "unknown integration build group" >&2; exit 1 ;;
+        esac
+        mkdir -p dist/ci
+        go -C tools/testharness run . prepare --tnl-test-build-directory="{{.ROOT_DIR}}/dist/ci/go-{{.GROUP}}" -- go test -race "$package"
+        tar -cf "dist/ci/go-{{.GROUP}}.tar" -C dist/ci "go-{{.GROUP}}"
+
+  tests:restore:
+    desc: Restore one same-run native integration build group
+    requires:
+      vars: [GROUP]
+    cmds:
+      - |
+        set -eu
+        case "{{.GROUP}}" in state|daemon|cli|connector) ;; *) exit 1 ;; esac
+        tar -xf "dist/ci/go-{{.GROUP}}.tar" -C dist/ci

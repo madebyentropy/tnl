@@ -37,15 +37,19 @@ type ChallengeStore interface {
 
 var ErrChallengesNotConfigured = terminalReasonf(failure.ServerDNSConfigInvalid, "DNS challenge automation is not configured")
 
+// each mutation must prepare its pre-write cache bound durably before calling
+// the provider's write API. unchanged reads must not prepare a new bound.
 type ChallengeProvider interface {
-	ReconcileChallenge(context.Context, ChallengeRecord) (Zone, error)
-	RefreshChallenge(context.Context, ChallengeRecord) (Zone, error)
+	ReconcileChallenge(context.Context, ChallengeRecord, func(time.Duration) error) (Zone, error)
+	RefreshChallenge(context.Context, ChallengeRecord, func(time.Duration) error) (Zone, error)
 	ChangeReady(context.Context, string) (bool, error)
 }
 
 type ChallengeChangeStore interface {
 	GetDNSChallengeChange(context.Context, string, string) (controlstate.DNSChallengeChange, bool, error)
 	SaveDNSChallengeChange(context.Context, string, string, [32]byte, string, time.Time) error
+	PrepareDNSChallengeCache(context.Context, string, string, [32]byte, time.Duration) error
+	ConfirmDNSChallengeCache(context.Context, string, string, [32]byte, string, time.Time) (time.Time, error)
 }
 
 // ErrChallengePropagationPending means a durable provider change is not ready
@@ -69,6 +73,7 @@ type ChallengeManager struct {
 	provider ChallengeProvider
 	verifier ChallengeVerifier
 	config   Config
+	now      func() time.Time
 }
 
 func NewChallengeManager(
@@ -80,7 +85,7 @@ func NewChallengeManager(
 	if store == nil || provider == nil || verifier == nil || config.ManagedDomain == "" || config.ManagedZoneID == "" {
 		return nil, errors.New("dnscontroller: invalid DNS challenge configuration")
 	}
-	return &ChallengeManager{store: store, provider: provider, verifier: verifier, config: config}, nil
+	return &ChallengeManager{store: store, provider: provider, verifier: verifier, config: config, now: time.Now}, nil
 }
 
 func (m *ChallengeManager) PresentSubject(ctx context.Context, subject controlstate.CertificateSubject, authorizationID string) error {
@@ -138,7 +143,7 @@ func (m *ChallengeManager) reconcileContext(ctx context.Context, load func() (co
 		if challenge.State != state || record.RecordName != recordName {
 			return terminalf("cannot reconcile DNS challenge in state %q for %q", challenge.State, record.RecordName)
 		}
-		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state))
+		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state), m.now)
 		return err
 	})
 	return verified, err
@@ -148,7 +153,7 @@ func (m *ChallengeManager) reconcileContext(ctx context.Context, load func() (co
 // including wildcard and exact-name authorizations across control processes.
 func reconcileChallengeChange(
 	ctx context.Context, store ChallengeChangeStore, provider ChallengeProvider, verifier ChallengeVerifier,
-	record ChallengeRecord, expected, state string,
+	record ChallengeRecord, expected, state string, now func() time.Time,
 ) (bool, error) {
 	values := slices.Clone(record.DesiredOwnedValues)
 	slices.Sort(values)
@@ -163,11 +168,6 @@ func reconcileChallengeChange(
 	// DNS replicas have it; wait for the durable change receipt to complete.
 	checkedReady := false
 	if found {
-		if change.DesiredDigest == digest && state == "presenting" {
-			// this presentation already has a receipt. verification waits for
-			// propagation and checks DNS before the CA validates the challenge.
-			return false, nil
-		}
 		checkedReady, err = provider.ChangeReady(ctx, change.ChangeID)
 		if err != nil {
 			return false, err
@@ -179,23 +179,32 @@ func reconcileChallengeChange(
 			return false, nil
 		}
 	}
-	zone, err := provider.ReconcileChallenge(ctx, record)
+	if found && change.DesiredDigest == digest && change.CachePrepared && state == "presenting" {
+		return false, nil
+	}
+	// the provider captures the actual previous RRset just before a write.
+	// idempotent reads must not substitute the new TTL for that persisted bound.
+	prepare := func(lifetime time.Duration) error {
+		return store.PrepareDNSChallengeCache(ctx, zoneID, record.RecordName, digest, lifetime)
+	}
+	zone, err := provider.ReconcileChallenge(ctx, record, prepare)
 	if err != nil {
 		return false, err
 	}
-	if zone.ChangeID == "" && (!found || change.DesiredDigest != digest) && len(values) != 0 {
+	if zone.ChangeID == "" && (!found || change.DesiredDigest != digest || !change.CachePrepared) && len(values) != 0 {
 		// a Route 53 write may succeed before a crash or lost response. an
 		// idempotent UPSERT obtains another durable receipt for the same values.
-		zone, err = provider.RefreshChallenge(ctx, record)
+		// old receipts without a pre-write bound need a new fenced receipt too.
+		zone, err = provider.RefreshChallenge(ctx, record, prepare)
 		if err != nil {
 			return false, err
 		}
 	}
 	if zone.ChangeID != "" {
-		if err := store.SaveDNSChallengeChange(ctx, zoneID, record.RecordName, digest, zone.ChangeID, time.Now()); err != nil {
+		if err := store.SaveDNSChallengeChange(ctx, zoneID, record.RecordName, digest, zone.ChangeID, now()); err != nil {
 			return false, err
 		}
-		change, found = controlstate.DNSChallengeChange{DesiredDigest: digest, ChangeID: zone.ChangeID}, true
+		change, found = controlstate.DNSChallengeChange{DesiredDigest: digest, ChangeID: zone.ChangeID, CachePrepared: true}, true
 		checkedReady = false
 	}
 	if state == "presenting" {
@@ -225,7 +234,18 @@ func reconcileChallengeChange(
 		return false, nil
 	}
 	if state == "presented" {
-		return verifier.VerifyChallenge(ctx, record.RecordName, expected, zone.Nameservers)
+		if !slices.Contains(values, expected) {
+			return false, &challengeCacheInvalid{condition: "DNS challenge is not in the current presentation set"}
+		}
+		for _, value := range values {
+			ready, err := verifier.VerifyChallenge(ctx, record.RecordName, value, zone.Nameservers)
+			if err != nil || !ready {
+				return false, err
+			}
+		}
+		confirmedAt := now()
+		readyAt, err := store.ConfirmDNSChallengeCache(ctx, zoneID, record.RecordName, digest, change.ChangeID, confirmedAt)
+		return err == nil && !confirmedAt.Before(readyAt), err
 	}
 	return false, nil
 }

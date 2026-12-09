@@ -70,8 +70,8 @@ func VocabularyAttributes() []AttributeDefinition {
 	add(recoveryKind, PolicyBounded, "sampled relay-connectivity recovery boundary", "connectivity", "redundancy")
 	add(connectorOperation, PolicyBounded, "relay connector-delivery operation, not an application stream", "claim", "activate", "renew", "session")
 	add(Event, PolicyBounded, "closed lifecycle event; bound is an SDK listener, registered is a native registration transition, and publication_ready is native routability; company reconciliation uses busy, completed, and partial_failed; status/watch readers do not emit transitions", events[1:]...)
-	add(CertificateKind, PolicyBounded, "certificate worker domain", "relay", "service", "control", "service_queue")
-	add(DNSKind, PolicyBounded, "DNS worker domain", "authority", "service", "alias_wildcard", "service_challenge", "relay_challenge")
+	add(CertificateKind, PolicyBounded, "certificate worker domain", "relay", "ingress", "service", "control", "service_queue")
+	add(DNSKind, PolicyBounded, "DNS worker domain", "authority", "service", "alias_wildcard", "service_challenge", "relay_challenge", "ingress_challenge")
 	add(CleanupKind, PolicyBounded, "cleanup domain", "service_runs", "routing_floor", "routing_prune", "service_audit", "guest_private_state", "workloads")
 	add(CapacityResource, PolicyBounded, "admission capacity domain", admissionResources...)
 	add(HTTPMethod, PolicyBounded, "standard HTTP method; unknown methods normalize to _OTHER", "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "_OTHER")
@@ -81,6 +81,10 @@ func VocabularyAttributes() []AttributeDefinition {
 	add(TLSKeyExchange, PolicyBounded, "negotiated TLS key exchange", "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "X25519", "CurveP256", "CurveP384", "CurveP521", "other")
 	add(TLSResumed, PolicyBounded, "whether this TLS handshake resumed a session", "true", "false")
 	add(ResponseOrigin, PolicyBounded, "component authoring the HTTP response", "tnl", "local_service")
+	add(runtimeMemoryType, PolicyBounded, "upstream OTel Go memory class", "stack", "other")
+	add(runtimeMemoryDetail, PolicyBounded, "upstream OTel Go runtime memory class", "heap/stacks", "heap/free", "heap/objects", "heap/unused", "metadata/mcache/free", "metadata/mcache/inuse", "metadata/mspan/free", "metadata/mspan/inuse", "metadata/other", "os-stacks", "other", "profiling/buckets")
+	add(runtimeCPUState, PolicyBounded, "upstream OTel Go CPU state", "user", "gc", "scavenge", "idle")
+	add(runtimeCPUDetail, PolicyBounded, "upstream OTel Go CPU detail", "gc/mark/assist", "gc/mark/dedicated", "gc/mark/idle", "gc/pause", "scavenge/assist", "scavenge/background")
 	for _, k := range []attributeKey{VisitorConnectionID, RequestID, ServiceRunID, ServiceRunNumber, PublisherConnectionID, GrantID, ActorID, Revision, ImageHash, WorkloadSessionID, WorkloadRunID, WorkloadRunAttempt, WorkloadCheckRunID} {
 		add(k, PolicyTraceLog, "high-churn correlation only; prohibited as a metric dimension")
 	}
@@ -106,7 +110,7 @@ func errorTypeValues() []string {
 	return slices.Compact(values)
 }
 
-var admissionResources = []string{"client_hello_connections", "public_connections", "service_connections", "denied_connections", "control_connections", "relay_tcp_connections", "publisher_connections", "connector_sessions", "connector_run_sessions", "connector_leg_sessions", "relay_streams", "process_connection_rate", "source_connection_rate", "source_connections", "pending_source_capacity", "pending_source_connections", "pending_service_connections", "pending_source_rate", "traffic_keys", "traffic_bandwidth", "invalid_traffic_projection", "other"}
+var admissionResources = []string{"client_hello_connections", "public_connections", "service_connections", "denied_connections", "control_connections", "relay_tcp_connections", "ingress_rtt_connections", "ingress_rtt_source_connections", "publisher_connections", "connector_sessions", "connector_run_sessions", "connector_leg_sessions", "relay_streams", "process_connection_rate", "source_connection_rate", "source_connections", "pending_source_capacity", "pending_source_connections", "pending_service_connections", "pending_source_rate", "traffic_keys", "traffic_bandwidth", "invalid_traffic_projection", "other"}
 
 var attributeValues = func() map[Key][]string {
 	out := make(map[Key][]string)

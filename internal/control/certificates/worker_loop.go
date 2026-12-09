@@ -115,11 +115,12 @@ func certificateFailureReason(err error) failure.Reason {
 type terminalError struct{ message string }
 
 func (e *terminalError) Error() string                 { return e.message }
+func (e *terminalError) Code() string                  { return string(failure.ServerCertificateRejected) }
 func (e *terminalError) Terminal() bool                { return true }
 func (e *terminalError) FailureReason() failure.Reason { return failure.ServerCertificateRejected }
 
 func terminalf(format string, arguments ...any) error {
-	return &terminalError{message: fmt.Sprintf("certificates: "+format, arguments...)}
+	return &terminalError{message: fmt.Sprintf(format, arguments...)}
 }
 
 func isTerminal(err error) bool {

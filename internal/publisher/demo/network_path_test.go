@@ -56,3 +56,27 @@ func TestDemoReadsHeadersAndEchoesBoundedChallenge(t *testing.T) {
 		t.Fatal(demo.state)
 	}
 }
+
+func TestDemoReusesFreshPathsAndRetiresUnavailableObservations(t *testing.T) {
+	for _, path := range []string{"/state", "/ping"} {
+		for _, sample := range []string{"0.125", "", "0", "-1", "NaN"} {
+			t.Run(path+"/"+sample, func(t *testing.T) {
+				app := New(Options{})
+				app.SetPublicURL("https://demo.test")
+				method := http.MethodGet
+				if path == "/ping" {
+					method = http.MethodPost
+				}
+				request := httptest.NewRequest(method, path, nil)
+				request.Header.Set("Tnl-Visitor-Connection-Id", "vc-real")
+				request.Header.Set("Tnl-Ingress-Relay-Transport", "quic")
+				request.Header.Set("Tnl-Ingress-Relay-Rtt-Ms", sample)
+				response := httptest.NewRecorder()
+				app.ServeHTTP(response, request)
+				if response.Code != http.StatusOK || (response.Header().Get("Connection") == "close") != (sample != "0.125") {
+					t.Fatal("connection retirement did not follow observation freshness", response.Code, response.Header())
+				}
+			})
+		}
+	}
+}

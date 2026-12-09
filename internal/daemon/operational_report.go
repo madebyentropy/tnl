@@ -79,6 +79,7 @@ func snapshotOperationalReport(operation failure.Operation, reason failure.Reaso
 		result.service, result.run, result.visitor, result.number = visitor.ForwardingScope()
 		result.candidate, result.candidateNumber = visitor.ForwardingCandidate()
 		result.phase, result.denial, result.admitted = visitor.ForwardingPhase(), visitor.ForwardingDenialReason(), visitor.ForwardingAdmitted()
+		result.copyMethodsObserved = visitor.ForwardingCopyMethodsObserved()
 		result.operationResult = snapshotCauses(visitor.ForwardingOperation())
 		result.copyResult = snapshotCauses(visitor.ForwardingCopyResult())
 		result.cleanup = snapshotCauses(visitor.ForwardingCleanup())
@@ -143,7 +144,7 @@ func snapshotCauses(cause error) causeSnapshot {
 }
 
 func validCopyOperationLabels(operation, endpoint, direction string) bool {
-	if endpoint != "ingress" && endpoint != "publisher" {
+	if endpoint != "ingress" && endpoint != "publisher" && endpoint != "visitor" && endpoint != "relay" {
 		return false
 	}
 	if operation == "copy_abort_close" {
@@ -152,7 +153,8 @@ func validCopyOperationLabels(operation, endpoint, direction string) bool {
 	if operation != "read" && operation != "write" && operation != "half_close" {
 		return false
 	}
-	toPublisher := operation == "read" && endpoint == "ingress" || operation != "read" && endpoint == "publisher"
+	toPublisher := operation == "read" && (endpoint == "ingress" || endpoint == "visitor") ||
+		operation != "read" && (endpoint == "publisher" || endpoint == "relay")
 	if toPublisher {
 		return direction == "visitor_to_publisher"
 	}

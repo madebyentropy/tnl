@@ -13,7 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
 )
 
-func TestControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
+func TestPrivateControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 	const hostname = "control.example.test"
 	certificate := visitorfixture.Certificate(t, hostname)
 	base := &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12}
@@ -22,7 +22,7 @@ func TestControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 		return &tls.Config{Certificates: []tls.Certificate{certificate}}, nil
 	}
 	var requests atomic.Int32
-	server := controlHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := privateControlHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		if r.TLS.Version != tls.VersionTLS13 || r.TLS.CurveID != tls.X25519MLKEM768 || r.TLS.DidResume {
 			t.Error("control accepted a connection without fresh hybrid keys")
@@ -97,5 +97,8 @@ func TestControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 	}
 	if controlHTTPServer(http.NotFoundHandler(), nil).TLSConfig != nil {
 		t.Fatal("loopback proxy backend unexpectedly enabled TLS")
+	}
+	if controlHTTPServer(http.NotFoundHandler(), base).TLSConfig != base {
+		t.Fatal("shared HTTP mechanics changed the deployment proxy's TLS policy")
 	}
 }

@@ -384,12 +384,13 @@ it("keeps capacity for expiring turns but does not replace surplus hosts", () =>
   expect(a.tabs(now + FRESH_REPORT_MS)).toBe(50);
   expect(a.canRetire(now + FRESH_REPORT_MS, 2, a.hosts(now + FRESH_REPORT_MS))).toBe(false);
   expect(a.canRetire(now, 3, a.hosts(now))).toBe(false);
-  expect(a.maybeStart(now, 2, () => true)).toBe(false);
-  expect(a.maybeStart(now, 3, () => true)).toBe(true);
-  expect(a.maybeStart(now, 3, () => true)).toBe(false);
-  b.receive(a.message(now), now);
-  expect(b.maybeStart(now, 3, () => true)).toBe(false);
-  expect(b.maybeStart(now + STARTUP_MS, 3, () => true)).toBe(true);
+  const admissionAt = now + 60_000;
+  expect(a.maybeStart(admissionAt, 2, () => true)).toBe(false);
+  expect(a.maybeStart(admissionAt, 3, () => true)).toBe(true);
+  expect(a.maybeStart(admissionAt, 3, () => true)).toBe(false);
+  b.receive(a.message(admissionAt), admissionAt);
+  expect(b.maybeStart(admissionAt, 3, () => true)).toBe(false);
+  expect(b.maybeStart(now + STARTUP_MS + 60_000 - 1, 3, () => true)).toBe(true);
 });
 
 it("refreshes the presence view on a new report and at tab and host expiry", () => {

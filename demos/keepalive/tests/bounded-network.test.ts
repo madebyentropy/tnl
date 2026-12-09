@@ -2,7 +2,8 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { gzipSync } from "node:zlib";
 import { afterEach, expect, test } from "vitest";
-import { BoundedNetwork, PublisherLoadNetwork, SmokeError } from "./bounded-network.ts";
+import { BoundedNetwork, SmokeError } from "./bounded-network.ts";
+import { publisherCleanupResponseLimit } from "./publisher-campaign.ts";
 
 const close: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -165,31 +166,31 @@ test("rejects invalid ceilings and expires once without retries", async () => {
   expect(guard.snapshot().requests).toBe(0);
 });
 
-test("publisher load uses its own ceiling and still blocks issuance before network work", async () => {
-  let requests = 0;
-  const options = {
-    bytes: 8 * 1024 ** 3,
-    milliseconds: 15 * 60_000,
-    allow: () => true,
-    responseLimit: () => 32,
-    get: async () => {
-      requests++;
-      return new Response(null, { status: 204 });
-    },
-  };
-  expect(() => new BoundedNetwork(options)).toThrow(SmokeError);
-  expect(() => new PublisherLoadNetwork({ ...options, bytes: 16 * 1024 ** 3 + 1 })).toThrow(
-    SmokeError,
-  );
-  expect(() => new PublisherLoadNetwork({ ...options, milliseconds: 20 * 60_000 + 1 })).toThrow(
-    SmokeError,
-  );
-  const guard = new PublisherLoadNetwork(options);
+test("cleanup accepts the demo HTML but still bounds decoded responses", async () => {
+  const body = "x".repeat(121_330);
+  const { origin } = await fixture(gzipSync(body), { "Content-Encoding": "gzip" });
+  const guard = new BoundedNetwork({
+    bytes: 1024 * 1024,
+    milliseconds: 5000,
+    allow: (url) => url.origin === origin,
+    responseLimit: (url) => publisherCleanupResponseLimit(url, origin),
+  });
   close.push(() => guard.close());
-  await expect(
-    guard.fetch("https://fixture.test/v1/services/a/runs/b/certificate-issuances", {
-      method: "POST",
-    }),
-  ).rejects.toMatchObject({ code: "smoke.issuance_blocked" });
-  expect(requests).toBe(0);
+  expect(await (await guard.fetch(origin)).text()).toBe(body);
+  expect(guard.snapshot().decodedReceivedBytes).toBe(121_330);
+  expect(publisherCleanupResponseLimit(new URL("https://control.test"), origin)).toBe(64 * 1024);
+
+  const oversized = await fixture(gzipSync("x".repeat(256 * 1024 + 1)), {
+    "Content-Encoding": "gzip",
+  });
+  const bounded = new BoundedNetwork({
+    bytes: 1024 * 1024,
+    milliseconds: 5000,
+    allow: (url) => url.origin === oversized.origin,
+    responseLimit: (url) => publisherCleanupResponseLimit(url, oversized.origin),
+  });
+  close.push(() => bounded.close());
+  await expect(bounded.fetch(oversized.origin)).rejects.toMatchObject({
+    code: "smoke.response_limit",
+  });
 });

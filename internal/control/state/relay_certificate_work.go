@@ -26,10 +26,15 @@ var (
 	ErrRelayCertificateWorkInvalid = errors.New("controlstate: relay certificate work is invalid")
 )
 
-type RelayCertificateOrderWork struct {
+// InfrastructureCertificateOrderWork is the shared DNS-01 lifecycle payload.
+// ingress orders authorize one exact hostname; relay orders may also authorize
+// the same service's connector wildcard.
+type InfrastructureCertificateOrderWork struct {
 	ID                     string
 	Account                ACMEAccount
 	RelayServiceID         string
+	IngressPoolID          string
+	IngressOrigin          string
 	TLSServerName          string
 	PrivateKeyPEM          []byte
 	CSRDER                 []byte
@@ -57,7 +62,10 @@ type RelayCertificateOrderWork struct {
 	WorkerID               string
 	WorkEpoch              uint64
 	WorkExpiresAt          time.Time
+	Authorizations         []ACMEAuthorizationWork
 }
+
+type RelayCertificateOrderWork = InfrastructureCertificateOrderWork
 
 type RelayDNSChallengeContext struct {
 	OrderID               string
@@ -178,6 +186,9 @@ func (d *Database) ClaimRelayCertificateOrderWork(
 	if err != nil {
 		return RelayCertificateOrderWork{}, false, err
 	}
+	if err := adoptInfrastructureCertificateOrder(ctx, queries, &work); err != nil {
+		return RelayCertificateOrderWork{}, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return RelayCertificateOrderWork{}, false, fmt.Errorf("controlstate: claim relay certificate work: commit: %w", err)
 	}
@@ -216,7 +227,7 @@ func (d *Database) SaveRelayCertificateOrderWork(
 		ChallengeDigest:       nullableBytes(work.ChallengeDigest[:], work.AuthorizationURL != ""),
 		PresentationReference: nullableText(work.PresentationReference), CertificatePem: nullableBytes(work.CertificatePEM, len(work.CertificatePEM) != 0),
 		NotBefore: nullableTime(work.NotBefore), NotAfter: nullableTime(work.NotAfter), RenewAt: nullableTime(work.RenewAt),
-		AvailableAt: timestamptz(work.AvailableAt), LastError: nullableText(work.LastError), CompletedAt: timestamptz(now),
+		LastError: nullableText(work.LastError), CompletedAt: timestamptz(now),
 		OrderID: work.ID, WorkOwner: text(work.WorkerID), WorkEpoch: positive(work.WorkEpoch),
 		ExpectedOrderRevision: positive(work.OrderRevision),
 	})
@@ -225,6 +236,9 @@ func (d *Database) SaveRelayCertificateOrderWork(
 	}
 	if err != nil {
 		return RelayCertificateOrderWork{}, fmt.Errorf("controlstate: save relay certificate work: %w", err)
+	}
+	if err := saveInfrastructureCertificateProgress(ctx, queries, work); err != nil {
+		return RelayCertificateOrderWork{}, err
 	}
 	if work.State == "complete" {
 		if err := validateRelayCertificateMaterial(work, now); err != nil {
@@ -257,6 +271,9 @@ func (d *Database) SaveRelayCertificateOrderWork(
 	}
 	result, err = d.relayCertificateOrderWork(ctx, queries, row, account, false)
 	if err != nil {
+		return RelayCertificateOrderWork{}, err
+	}
+	if err := loadInfrastructureCertificateProgress(ctx, queries, &result); err != nil {
 		return RelayCertificateOrderWork{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -302,6 +319,9 @@ func (d *Database) GetRelayDNSChallengeContext(ctx context.Context, orderID stri
 		result.Presentations[index].Active = presentation.State == "authorizing" || presentation.State == "presenting" ||
 			presentation.State == "presented" || presentation.State == "validating" ||
 			presentation.State == "ready_to_finalize" || presentation.State == "finalizing"
+	}
+	if err := appendInfrastructureCertificatePresentations(ctx, queries, &result); err != nil {
+		return RelayDNSChallengeContext{}, err
 	}
 	return result, nil
 }
@@ -370,7 +390,8 @@ func validateRelayCertificateOrderWork(work RelayCertificateOrderWork) error {
 		work.PresentationReference != ""
 	challengeComplete := validStateText(work.AuthorizationURL) && validStateText(work.ChallengeURL) &&
 		validStateText(work.ChallengeToken) && work.ChallengeDigest != ([32]byte{}) && validStateText(work.PresentationReference)
-	if !validStateText(work.ID) || !validStateText(work.RelayServiceID) || !validStateText(work.TLSServerName) ||
+	if !validStateText(work.ID) || (work.RelayServiceID == "") == (work.IngressPoolID == "") ||
+		(!validStateText(work.RelayServiceID) && !validStateText(work.IngressPoolID)) || !validStateText(work.TLSServerName) ||
 		len(work.PrivateKeyPEM) == 0 || len(work.CSRDER) == 0 || work.CSRDigest == ([32]byte{}) || !validState ||
 		work.OrderRevision == 0 || work.OrderRevision > math.MaxInt64 || work.Attempts == 0 || work.Attempts > math.MaxInt64 ||
 		work.AvailableAt.IsZero() || len(work.LastError) > 1024 || !validStateText(work.WorkerID) ||

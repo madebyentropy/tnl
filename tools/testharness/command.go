@@ -157,7 +157,12 @@ func runBuild(ctx context.Context, root string, arguments []string) error {
 	return nil
 }
 
-func (p *preparedTests) close() error { return os.RemoveAll(p.directory) }
+func (p *preparedTests) close() error {
+	if p.directory == "" {
+		return nil
+	}
+	return os.RemoveAll(p.directory)
+}
 
 func (p *preparedTests) run(ctx context.Context, flags []string) error {
 	var result error
@@ -189,6 +194,11 @@ func runTestProcess(ctx context.Context, command *exec.Cmd) (result error) {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
+	environment := command.Environ()
+	environment = slices.DeleteFunc(environment, func(entry string) bool {
+		return strings.HasPrefix(entry, "TNL_NO_TELEMETRY=")
+	})
+	command.Env = append(environment, "TNL_NO_TELEMETRY=1")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// discovery captures output; a retained descriptor must not block Wait forever.
 	command.WaitDelay = time.Second
@@ -268,7 +278,13 @@ func signalTestGroup(group int, signal syscall.Signal) error {
 }
 
 func runTestCommand(ctx context.Context, root string, arguments harnessArguments) (retErr error) {
-	prepared, err := prepareTests(ctx, root, arguments.Command)
+	var prepared *preparedTests
+	var err error
+	if arguments.BuildDirectory == "" {
+		prepared, err = prepareTests(ctx, root, arguments.Command)
+	} else {
+		prepared, err = reuseTestBuild(ctx, root, arguments.BuildDirectory, arguments.Command)
+	}
 	if err != nil {
 		return err
 	}

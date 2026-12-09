@@ -2,11 +2,10 @@ package relay
 
 import (
 	"errors"
-	"io"
 	"net"
-	"reflect"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -87,13 +86,13 @@ const (
 	copyPublisher
 )
 
-type copyOperation uint8
+type copyOperation = streamcopy.Operation
 
 const (
-	copyRead copyOperation = iota + 1
-	copyWrite
-	copyHalfClose
-	copyAbortClose
+	copyRead       = streamcopy.Read
+	copyWrite      = streamcopy.Write
+	copyHalfClose  = streamcopy.HalfClose
+	copyAbortClose = streamcopy.AbortClose
 )
 
 // copyOperationError identifies the returning copy-interface call, not an
@@ -104,7 +103,8 @@ type copyOperationError struct {
 	cause     error
 }
 
-func (*copyOperationError) Error() string      { return "relay: stream copy operation failed" }
+func (*copyOperationError) Error() string      { return "stream copy operation failed" }
+func (*copyOperationError) Code() string       { return "relay.copy_operation_failed" }
 func (e *copyOperationError) GoString() string { return e.Error() }
 func (e *copyOperationError) Unwrap() error    { return e.cause }
 
@@ -144,65 +144,6 @@ type copyHalfCloser interface{ CloseWrite() error }
 type copyReadCloser interface{ CloseRead() error }
 type copyResetter interface{ Reset(uint32) error }
 
-type copyDiagnosticConn struct {
-	net.Conn
-	endpoint copyEndpoint
-}
-
-func (c *copyDiagnosticConn) mark(operation copyOperation, err error) error {
-	if err == nil {
-		return nil
-	}
-	return &copyOperationError{operation: operation, endpoint: c.endpoint, cause: err}
-}
-
-func (c *copyDiagnosticConn) Read(p []byte) (int, error) {
-	n, err := c.Conn.Read(p)
-	// io.Copy consumes only this exact read sentinel. wrapped/joined EOF is
-	// still a failure, as is EOF returned by Write rather than Read.
-	if err == io.EOF {
-		return n, err
-	}
-	return n, c.mark(copyRead, err)
-}
-
-func (c *copyDiagnosticConn) Write(p []byte) (int, error) {
-	n, err := c.Conn.Write(p)
-	return n, c.mark(copyWrite, err)
-}
-
-func (c *copyDiagnosticConn) Close() error {
-	return c.mark(copyAbortClose, c.Conn.Close())
-}
-
-type copyDiagnosticHalfConn struct {
-	*copyDiagnosticConn
-	half copyHalfCloser
-}
-
-func (c *copyDiagnosticHalfConn) CloseWrite() error {
-	err := c.half.CloseWrite()
-	// preserve the exact capability result tested by streamcopy.Copy.
-	if err == errors.ErrUnsupported {
-		return err
-	}
-	return c.mark(copyHalfClose, err)
-}
-
-type copyDiagnosticReadHalfConn struct {
-	*copyDiagnosticHalfConn
-	read copyReadCloser
-}
-
-func (c *copyDiagnosticReadHalfConn) CloseRead() error { return c.read.CloseRead() }
-
-type copyDiagnosticResetHalfConn struct {
-	*copyDiagnosticHalfConn
-	reset copyResetter
-}
-
-func (c *copyDiagnosticResetHalfConn) Reset(code uint32) error { return c.reset.Reset(code) }
-
 // only the references passed to Copy are adapted. its abort closes are therefore
 // distinct from the owner's deferred closes of the original objects. unknown
 // method sets, including future ReaderFrom/WriterTo paths, keep both originals.
@@ -216,45 +157,7 @@ func copyDiagnosticArguments(left, right net.Conn) (net.Conn, net.Conn, bool) {
 }
 
 func copyDiagnosticArgument(connection net.Conn, endpoint copyEndpoint) (net.Conn, bool) {
-	if connection == nil {
-		return connection, false
-	}
-	half, hasHalf := connection.(copyHalfCloser)
-	read, hasRead := connection.(copyReadCloser)
-	reset, hasReset := connection.(copyResetter)
-	methods := reflect.TypeOf(connection)
-	for i := range methods.NumMethod() {
-		switch methods.Method(i).Name {
-		case "Read", "Write", "Close", "LocalAddr", "RemoteAddr", "SetDeadline", "SetReadDeadline", "SetWriteDeadline":
-		case "CloseWrite":
-			if !hasHalf {
-				return connection, false
-			}
-		case "CloseRead":
-			if !hasRead {
-				return connection, false
-			}
-		case "Reset":
-			if !hasReset {
-				return connection, false
-			}
-		default:
-			return connection, false
-		}
-	}
-	if !hasHalf && (hasRead || hasReset) || hasRead && hasReset {
-		return connection, false
-	}
-	base := &copyDiagnosticConn{Conn: connection, endpoint: endpoint}
-	if !hasHalf {
-		return base, true
-	}
-	closed := &copyDiagnosticHalfConn{copyDiagnosticConn: base, half: half}
-	if hasRead {
-		return &copyDiagnosticReadHalfConn{copyDiagnosticHalfConn: closed, read: read}, true
-	}
-	if hasReset {
-		return &copyDiagnosticResetHalfConn{copyDiagnosticHalfConn: closed, reset: reset}, true
-	}
-	return closed, true
+	return streamcopy.DiagnosticArgument(connection, func(operation streamcopy.Operation, cause error) error {
+		return &copyOperationError{operation: operation, endpoint: endpoint, cause: cause}
+	})
 }

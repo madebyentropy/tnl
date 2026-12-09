@@ -117,6 +117,13 @@ func TestWASMWebSocketSessionCapabilitiesAndSetupCancellation(t *testing.T) {
 	if _, ok := session.(DatagramSession); ok {
 		t.Fatal("host session advertised UDP datagrams")
 	}
+	reporter, ok := session.(RTTReporter)
+	if !ok {
+		t.Fatal("host session lost the yamux RTT capability")
+	}
+	if sample := reporter.RTT(); sample != (RTTSample{}) {
+		t.Fatal("host session invented a sample before the peer replied", sample)
+	}
 	if fakeHostSocket().Get("url").String() != "wss://relay.test:443"+WebSocketPath ||
 		fakeHostSocket().Get("binaryType").String() != "arraybuffer" {
 		t.Fatal("host connection lost WSS path or binary transport")
@@ -128,6 +135,9 @@ func TestWASMWebSocketSessionCapabilitiesAndSetupCancellation(t *testing.T) {
 	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if sample := reporter.RTT(); sample != (RTTSample{}) {
+		t.Fatal("closed host session retained RTT", sample)
 	}
 	if fakeHostSocket().Get("listeners").Int() != 0 {
 		t.Fatal("close leaked Go callbacks")

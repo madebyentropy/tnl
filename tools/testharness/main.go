@@ -30,9 +30,10 @@ const (
 )
 
 type harnessArguments struct {
-	TestShard string
-	Service   string
-	Command   []string
+	TestShard      string
+	BuildDirectory string
+	Service        string
+	Command        []string
 }
 
 func parseHarnessArguments(arguments []string) (harnessArguments, error) {
@@ -41,13 +42,25 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 		RunE: func(*cobra.Command, []string) error { return errors.New("suite is required") }}
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().StringVar(&parsed.TestShard, "tnl-test-shard", "", "Run one stable test-name shard, numbered 1/N through N/N.")
-	for _, suite := range []string{"postgres", "postgres-pooler", "postgres-tls", "mysql", "mysql-tls", "redis", "deployment-database", "connector-wasm", "connections", "dns", "runtime", "publisher-install"} {
+	root.PersistentFlags().StringVar(&parsed.BuildDirectory, "tnl-test-build-directory", "", "Reuse checked test executables from this exact checkout and build variant.")
+	root.AddCommand(&cobra.Command{Use: "prepare", RunE: func(cmd *cobra.Command, args []string) error {
+		if parsed.BuildDirectory == "" || parsed.TestShard != "" || cmd.ArgsLenAtDash() != 0 || len(args) == 0 {
+			return errors.New("usage: testharness prepare --tnl-test-build-directory=DIR -- go test [build options] [packages]")
+		}
+		parsed.Service, parsed.Command = "prepare", args
+		return nil
+	}})
+	for _, suite := range []string{"postgres", "postgres-pooler", "postgres-tls", "mysql", "mysql-tls", "redis", "deployment-database", "connector-wasm", "connections", "dns", "runtime", "publisher-install", "connector-nat"} {
 		root.AddCommand(&cobra.Command{Use: suite, RunE: func(cmd *cobra.Command, args []string) error {
 			parsed.Service = suite
 			switch suite {
+			case "connector-nat":
+				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 {
+					return errors.New("connector-nat does not take a test command")
+				}
 			case "dns", "runtime", "publisher-install":
-				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 || parsed.TestShard != "" {
-					return errors.New("dns, runtime, and publisher-install do not take a test command or shard")
+				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 || parsed.TestShard != "" || parsed.BuildDirectory != "" {
+					return fmt.Errorf("%s does not take a test command, shard, or prepared build", suite)
 				}
 			default:
 				if cmd.ArgsLenAtDash() != 0 || len(args) == 0 {
@@ -86,6 +99,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if arguments.Service == "prepare" {
+		return prepareTestBuild(ctx, root, arguments.BuildDirectory, arguments.Command)
+	}
 	if arguments.Service == "dns" {
 		return runDNS(ctx, root)
 	}
@@ -94,6 +110,9 @@ func run() error {
 	}
 	if arguments.Service == "publisher-install" {
 		return runPublisherInstall(ctx, root)
+	}
+	if arguments.Service == "connector-nat" {
+		return runConnectorNAT(ctx, root, arguments)
 	}
 	return runTestCommand(ctx, root, arguments)
 }
@@ -153,11 +172,16 @@ func repositoryRoot() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root := filepath.Clean(filepath.Join(directory, "../.."))
-	if _, err := os.Stat(filepath.Join(root, "Taskfile.yml")); err != nil {
-		return "", fmt.Errorf("locate repository root: %w", err)
+	for {
+		if _, err := os.Stat(filepath.Join(directory, "Taskfile.yml")); err == nil {
+			return directory, nil
+		}
+		parent := filepath.Dir(directory)
+		if parent == directory {
+			return "", errors.New("locate repository root: Taskfile.yml not found")
+		}
+		directory = parent
 	}
-	return root, nil
 }
 
 func loopbackPort(port string) testcontainers.CustomizeRequestOption {

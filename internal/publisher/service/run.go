@@ -768,11 +768,18 @@ func (b *Bound) serveBody(ctx context.Context, ref tunnelv1.ServicePublisherConn
 			reserve = func(call context.Context) error { return owned.http.reserveCapacity(call, exchange) }
 		}
 		reserveCapacity = func(call context.Context) error {
+			diagnostic, _ := ctx.Value(publicVisitorDiagnosticKey{}).(*publicVisitorDiagnostic)
+			if diagnostic != nil {
+				diagnostic.capacityRequested.Store(true)
+			}
 			if reserve == nil {
 				return ErrPrivateStream
 			}
 			if err := reserve(call); err != nil {
 				return err
+			}
+			if diagnostic != nil {
+				diagnostic.capacityAcknowledged.Store(true)
 			}
 			if err := context.Cause(call); err != nil {
 				return err

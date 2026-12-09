@@ -28,7 +28,7 @@ func TestRelayWildcardOrderAuthorizesAndCleansBothNames(t *testing.T) {
 			Challenges: []acme.Challenge{{Type: "dns-01", URL: url + "/challenge", Token: url + "/token"}}}
 	}
 	dns := &relayDNSChallengesStub{verified: true}
-	worker := &RelayWorker{config: RelayConfig{DNSChallenges: dns, PollInterval: time.Second, Profile: "tlsserver"}}
+	worker := &InfrastructureWorker{config: InfrastructureConfig{DNSChallenges: dns, PollInterval: time.Second, Profile: "tlsserver"}}
 	work := controlstate.RelayCertificateOrderWork{ID: "wildcard-order", TLSServerName: host, CSRDER: csr, State: "pending"}
 	step := func() {
 		t.Helper()
@@ -41,29 +41,25 @@ func TestRelayWildcardOrderAuthorizesAndCleansBothNames(t *testing.T) {
 	if !slices.Equal(api.newOrders[0].identifiers, names) {
 		t.Fatal("order omitted wildcard scope")
 	}
+	step() // discover the complete authorization set before publishing DNS.
+	if len(work.Authorizations) != 2 || work.State != "presenting" {
+		t.Fatal("did not persist both authorizations")
+	}
+	step()
+	step()
+	if work.State != "presented" || api.acceptCalls != 0 || len(dns.cleanupCalls) != 0 {
+		t.Fatal("accepted or cleaned a challenge before all presentations")
+	}
 	for _, url := range api.order.Authorizations {
-		step() // select a pending authorization
-		if work.AuthorizationURL != url || work.State != "presenting" {
-			t.Fatal("wrong authorization selected", work.AuthorizationURL, work.State)
-		}
-		step() // present DNS
-		step() // accept the verified challenge
+		step() // accept without changing the complete desired TXT set.
 		authorization := api.authorizations[url]
 		authorization.Status = "valid"
 		api.authorizations[url] = authorization
-		step()
-		if work.State != controlstate.RelayCertificateAuthorizationCleaning {
-			t.Fatal("validated authorization skipped durable cleanup", work.State)
-		}
-		dns.err = errors.New("temporary DNS cleanup failure")
-		if err := worker.advance(t.Context(), api, &work, now); err == nil || work.AuthorizationURL != url {
-			t.Fatal("failed cleanup discarded its presentation")
-		}
-		dns.err = nil
-		step()
-		if work.State != "authorizing" || work.AuthorizationURL != "" || work.ChallengeURL != "" {
-			t.Fatal("cleanup did not reset the next authorization")
-		}
+	}
+	step()
+	step()
+	if len(dns.cleanupCalls) != 0 {
+		t.Fatal("removed a value while the order was authorizing")
 	}
 	api.order.Status = "ready"
 	step()
@@ -72,7 +68,13 @@ func TestRelayWildcardOrderAuthorizesAndCleansBothNames(t *testing.T) {
 	step()
 	api.order.Status, api.order.Certificate = "valid", "https://acme.example/certificate"
 	step()
-	if work.State != "complete" || !slices.Equal(work.CertificatePEM, certificate) || len(dns.cleanupCalls) != 4 {
+	dns.err = errors.New("temporary DNS cleanup failure")
+	if err := worker.advance(t.Context(), api, &work, now); err == nil || work.State != "cleaning" || len(work.Authorizations) != 2 {
+		t.Fatal("failed cleanup discarded its owned set")
+	}
+	dns.err = nil
+	step()
+	if work.State != "complete" || !slices.Equal(work.CertificatePEM, certificate) || len(dns.cleanupCalls) != 2 {
 		t.Fatal("dual authorization did not complete with cleaned DNS", work.State, len(dns.cleanupCalls))
 	}
 }
@@ -87,7 +89,7 @@ func TestRelayWildcardOrderRejectsChangedScope(t *testing.T) {
 		for _, name := range names {
 			order.Identifiers = append(order.Identifiers, acme.Identifier{Type: "dns", Value: name})
 		}
-		if err := validateRelayOrder(order, work); err == nil {
+		if err := validateInfrastructureOrder(order, work); err == nil {
 			t.Fatal("changed certificate scope accepted", names)
 		}
 	}

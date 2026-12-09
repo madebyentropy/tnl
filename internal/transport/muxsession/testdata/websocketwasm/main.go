@@ -52,6 +52,9 @@ func probe() error {
 	if _, ok := transport.(muxsession.DatagramSession); ok {
 		return errors.New("host transport advertised UDP")
 	}
+	if _, ok := transport.(muxsession.RTTReporter); !ok {
+		return errors.New("host transport lost measured RTT")
+	}
 	session, err := tunnel.Dial(ctx, transport, tunnelv1.Message{
 		Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version,
 		Role: tunnelv1.Ingress, Credential: "portable-fixture-only",
@@ -108,6 +111,16 @@ func probe() error {
 		if err := <-results; err != nil {
 			return err
 		}
+	}
+	sample := session.RTT()
+	if sample.Duration <= 0 || sample.ObservedAt.IsZero() || time.Since(sample.ObservedAt) > muxsession.RTTMaxAge {
+		return fmt.Errorf("host transport omitted fresh measured RTT: %+v", sample)
+	}
+	if err := session.Close(); err != nil {
+		return err
+	}
+	if sample := session.RTT(); sample != (muxsession.RTTSample{}) {
+		return fmt.Errorf("closed host transport retained RTT: %+v", sample)
 	}
 	return nil
 }

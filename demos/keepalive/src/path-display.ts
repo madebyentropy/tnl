@@ -1,7 +1,17 @@
 import type { PathObservation } from "./path.ts";
 
-export function pagePathTiming(path: PathObservation, edge: string | null, name?: string) {
-  return `keepalive;desc="${encodeURIComponent(pathDiagram(path, edge !== null && /^[A-Z]{3}$/.test(edge) ? edge : null, name))}"`;
+export type EdgeRTTs = {
+  clientRTTMs?: number | null;
+  ingressRTTMs?: number | null;
+};
+
+export function pagePathTiming(
+  path: PathObservation,
+  edge: string | null,
+  name?: string,
+  timings?: EdgeRTTs,
+) {
+  return `keepalive;desc="${encodeURIComponent(pathDiagram(path, edge !== null && /^[A-Z]{3}$/.test(edge) ? edge : null, name, timings))}"`;
 }
 
 export function navigationPath(timings: readonly { name: string; description: string }[]) {
@@ -15,21 +25,27 @@ export function navigationPath(timings: readonly { name: string; description: st
   }
 }
 
-export function pathDiagram(path?: PathObservation, edge?: string | null, name?: string) {
+export function pathDiagram(
+  path?: PathObservation,
+  edge?: string | null,
+  name?: string,
+  timings: EdgeRTTs = {},
+) {
   const value = (v: string | number | null | undefined) => v ?? "unknown";
-  const timing = (v: number | null | undefined) => (v == null ? "unknown" : `${v.toFixed(1)} ms`);
+  const timing = (v: number | null | undefined) =>
+    v != null && Number.isFinite(v) && v > 0 && v <= 60_000 ? v.toFixed(1) : "--";
   return [
     "you",
-    " | https",
+    ` | https · RTT ${timing(timings.clientRTTMs)} ms`,
     " v",
     `edge (${edge == null ? "unknown" : `cloudflare:${edge.toLowerCase()}`})`,
-    " | https",
+    ` | https · RTT ${timing(timings.ingressRTTMs)} ms`,
     " v",
     `ingress (${value(path?.ingressRegion)})`,
-    ` | ${value(path?.ingressRelayTransport)} · RTT ${timing(path?.ingressRelayRTTMs)}`,
+    ` | ${path?.ingressRelayTransport ?? "--"} · RTT ${timing(path?.ingressRelayRTTMs)} ms`,
     " v",
     `relay (${value(path?.relayRegion)})`,
-    ` | ${value(path?.publisherTransport)} · RTT ${timing(path?.publisherRTTMs)} · slot ${value(path?.slot)}`,
+    ` | ${path?.publisherTransport ?? "--"} · RTT ${timing(path?.publisherRTTMs)} ms · slot ${path?.slot ?? "--"}`,
     " v",
     `hosting browser (${value(name)})`,
   ].join("\n");

@@ -25,14 +25,21 @@ import (
 //go:embed page.html
 var pageTemplate []byte
 
+//go:embed ingress.js
+var ingressScript []byte
+
+var measuredPage = bytes.Replace(pageTemplate, []byte("<!-- ingress measurement -->"),
+	append(append([]byte("<script>"), ingressScript...), []byte("</script>")...), 1)
+
 var page = func() []byte {
 	_, path := toolbar.Script()
-	return bytes.Replace(pageTemplate, []byte("<!-- favicon -->"), []byte(browserpage.FaviconLink()+`<script type="module" src="`+path+`"></script>`), 1)
+	return bytes.Replace(measuredPage, []byte("<!-- favicon -->"), []byte(browserpage.FaviconLink()+`<script type="module" src="`+path+`"></script>`), 1)
 }()
 
-var localPage = bytes.Replace(pageTemplate, []byte("<!-- favicon -->"), []byte(browserpage.FaviconLink()), 1)
+var localPage = bytes.Replace(measuredPage, []byte("<!-- favicon -->"), []byte(browserpage.FaviconLink()), 1)
 
 type State struct {
+	ControlURL           string                     `json:"control_url,omitempty"`
 	NetworkPath          *observability.NetworkPath `json:"network_path,omitempty"`
 	PublicURL            string                     `json:"public_url"`
 	RequestCount         uint64                     `json:"request_count"`
@@ -134,6 +141,13 @@ func (d *Server) SetPublicURL(value string) {
 	d.mu.Unlock()
 }
 
+// SetControlURL supplies the selected control origin, not a derived hostname.
+func (d *Server) SetControlURL(value string) {
+	d.mu.Lock()
+	d.state.ControlURL = value
+	d.mu.Unlock()
+}
+
 func (d *Server) SetGuest() {
 	d.mu.Lock()
 	d.state.Guest = true
@@ -165,7 +179,7 @@ func (d *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	switch {
 	case r.URL.Path == "/" && r.Method == http.MethodGet:
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -236,9 +250,12 @@ func requestState(state State, r *http.Request) State {
 }
 
 func writeState(w http.ResponseWriter, state State) {
-	// ingress RTT arrives with the visitor connection. retire this finite
-	// reply so the next observation can receive a fresh transport sample.
-	w.Header().Set("Connection", "close")
+	// ingress RTT arrives with the visitor connection and expires at the
+	// publisher. reuse fresh observations; retire unavailable ones so the next
+	// request can receive a new sample without reconnecting on every ping.
+	if path := state.NetworkPath; path != nil && path.IngressRelayTransport != "" && path.IngressRelayRTTMillis == 0 {
+		w.Header().Set("Connection", "close")
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(state)
 }

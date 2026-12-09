@@ -20,6 +20,11 @@ type VisitorError struct {
 	phase, denial              string
 	operation, copyResult      error
 	cleanup, result            error
+	guard                      error
+	copyMethodsObserved        bool
+	elapsed                    time.Duration
+	setupDeadline              time.Time
+	deadlineKind               string
 	hello                      [16]byte
 	previous                   []RelayAttempt
 	last                       RelayAttempt
@@ -68,12 +73,18 @@ func (e *VisitorError) ForwardingCandidate() (run string, number uint64) {
 	return e.candidate, e.candidateNumber
 }
 
-func (e *VisitorError) ForwardingAdmitted() bool       { return e.admitted }
-func (e *VisitorError) ForwardingPhase() string        { return e.phase }
-func (e *VisitorError) ForwardingDenialReason() string { return e.denial }
-func (e *VisitorError) ForwardingOperation() error     { return e.operation }
-func (e *VisitorError) ForwardingCopyResult() error    { return e.copyResult }
-func (e *VisitorError) ForwardingCleanup() error       { return e.cleanup }
+func (e *VisitorError) ForwardingAdmitted() bool            { return e.admitted }
+func (e *VisitorError) ForwardingPhase() string             { return e.phase }
+func (e *VisitorError) ForwardingDenialReason() string      { return e.denial }
+func (e *VisitorError) ForwardingOperation() error          { return e.operation }
+func (e *VisitorError) ForwardingCopyResult() error         { return e.copyResult }
+func (e *VisitorError) ForwardingCleanup() error            { return e.cleanup }
+func (e *VisitorError) ForwardingGuard() error              { return e.guard }
+func (e *VisitorError) ForwardingElapsed() time.Duration    { return e.elapsed }
+func (e *VisitorError) ForwardingCopyMethodsObserved() bool { return e.copyMethodsObserved }
+func (e *VisitorError) ForwardingDeadline() (string, time.Time) {
+	return e.deadlineKind, e.setupDeadline
+}
 
 // one accepted connection owns this diagnostic carrier through physical release.
 // concurrent capacity and routing stops write only their atomic flags. none

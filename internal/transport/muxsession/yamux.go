@@ -31,6 +31,15 @@ func transportTLSConfigForALPN(config *tls.Config, serverName string, server boo
 		return nil, errors.New("muxsession: TLS configuration is required")
 	}
 	result := tlspolicy.RequirePostQuantum(config)
+	withTransportALPN(result, alpn)
+	if !server {
+		result.ServerName = serverName
+	}
+	return result, nil
+}
+
+// the policy owns this configuration and every dynamically selected clone.
+func withTransportALPN(result *tls.Config, alpn string) {
 	result.NextProtos = []string{alpn}
 	if selectConfig := result.GetConfigForClient; selectConfig != nil {
 		result.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
@@ -42,10 +51,6 @@ func transportTLSConfigForALPN(config *tls.Config, serverName string, server boo
 			return selected, nil
 		}
 	}
-	if !server {
-		result.ServerName = serverName
-	}
-	return result, nil
 }
 
 func requireTransportALPN(state tls.ConnectionState, alpn string) error {
@@ -93,7 +98,7 @@ type yamuxSession struct {
 	abortErr error
 }
 
-func newYamuxSession(network net.Conn, client bool, maxIncoming int) (Session, error) {
+func newYamuxSession(network net.Conn, client bool, maxIncoming int) (*yamuxSession, error) {
 	var (
 		session *yamux.Session
 		err     error

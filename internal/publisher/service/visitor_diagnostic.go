@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,15 +22,16 @@ import (
 type publicVisitorDiagnosticKey struct{}
 
 type publicVisitorDiagnostic struct {
-	header        tunnelv1.ServiceForwardingHeader
-	transport     tunnel.Transport
-	step          string
-	started       time.Time
-	tls, setup    time.Duration
-	cause         error
-	refusal       string
-	used, limit   int
-	summaryBudget *operatorlog.Budget
+	header                                                tunnelv1.ServiceForwardingHeader
+	transport                                             tunnel.Transport
+	step                                                  string
+	started                                               time.Time
+	tls, setup                                            time.Duration
+	cause                                                 error
+	refusal                                               string
+	used, limit                                           int
+	summaryBudget                                         *operatorlog.Budget
+	httpReceived, capacityRequested, capacityAcknowledged atomic.Bool
 }
 
 // a persistent outage must not turn every browser console or native publisher
@@ -88,7 +90,24 @@ func (d *publicVisitorDiagnostic) finish(ctx context.Context, err error) {
 	if d.cause != nil {
 		err = errors.Join(err, d.cause)
 	}
-	if (err == nil && d.setup < time.Second) || failure.Only(err, context.Canceled) {
+	// portable diagnostics also retain routine disconnects; presentation's
+	// quiet-console policy cannot erase their exact visitor milestones.
+	sampled := observability.ForwardingDiagnosticSample(d.header.VisitorConnectionID)
+	if sink, _ := ctx.Value(diagnosticKey{}).(*diagnosticSink); sink != nil &&
+		(err != nil || d.setup >= time.Second || sampled) {
+		value := Diagnostic{Kind: "visitor", Phase: d.step, RunID: d.header.ServiceRunID,
+			VisitorConnectionID: d.header.VisitorConnectionID, PublisherConnectionID: d.header.PublisherConnectionID,
+			RelayRunID: d.header.RelayRunID, Result: operatorlog.CauseClass(err), NativeCode: operatorlog.NativeCode(err),
+			ElapsedMS: time.Since(d.started).Milliseconds(), TLSCompleted: d.tls != 0,
+			HTTPRequestReceived: d.httpReceived.Load(), CapacityRequested: d.capacityRequested.Load(),
+			CapacityAcknowledged: d.capacityAcknowledged.Load()}
+		value.Sampled = sampled
+		if d.header.PublicService != nil {
+			value.IngressRunID = d.header.PublicService.IngressRunID
+		}
+		sink.emit(ctx, value)
+	}
+	if (err == nil && d.setup < time.Second && !sampled) || failure.Only(err, context.Canceled) {
 		return
 	}
 	summary := "tnl: A visitor connection could not be served."
@@ -124,6 +143,14 @@ func (d *publicVisitorDiagnostic) finish(ctx context.Context, err error) {
 		slog.String("step", d.step), slog.String("result", operatorlog.CauseClass(err)),
 		slog.Int64("elapsed_ms", time.Since(d.started).Milliseconds()),
 		slog.Int64("suppressed", suppressed),
+		slog.Bool("diagnostic_sample", sampled),
+		slog.Bool("tls_completed", d.tls != 0),
+		slog.Bool("http_request_received", d.httpReceived.Load()),
+		slog.Bool("capacity_requested", d.capacityRequested.Load()),
+		slog.Bool("capacity_acknowledged", d.capacityAcknowledged.Load()),
+	}
+	if code := operatorlog.NativeCode(err); code != "" {
+		fields = append(fields, slog.String("native_code", code))
 	}
 	if d.tls != 0 {
 		fields = append(fields, slog.Int64("tls_done_ms", d.tls.Milliseconds()))

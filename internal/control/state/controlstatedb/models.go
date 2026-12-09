@@ -462,6 +462,15 @@ type ControlDnsAuthority struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+type ControlDnsChallengeCache struct {
+	ZoneID        string
+	RecordName    string
+	DesiredDigest []byte
+	CacheSeconds  int64
+	ChangeID      pgtype.Text
+	ReadyAt       pgtype.Timestamptz
+}
+
 type ControlDnsChallengeChange struct {
 	ID            int64
 	ZoneID        string
@@ -559,6 +568,64 @@ type ControlIdentityConnection struct {
 	CreatedByIdentityID string
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+}
+
+type ControlInfrastructureCertificateProgress struct {
+	OrderID        string
+	Protocol       int16
+	RelayOrderID   pgtype.Text
+	IngressOrderID pgtype.Text
+	AvailableAt    pgtype.Timestamptz
+	Authorizations []byte
+}
+
+type ControlIngressCertificate struct {
+	Origin                 string
+	IngressPoolID          string
+	Hostname               string
+	Managed                bool
+	Enabled                bool
+	CertificatePem         []byte
+	PrivateKeyCiphertext   []byte
+	PrivateKeyStorageKeyID pgtype.Text
+	NotAfter               pgtype.Timestamptz
+	RenewAt                pgtype.Timestamptz
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
+}
+
+type ControlIngressCertificateOrder struct {
+	ID                     string
+	Origin                 string
+	AccountID              string
+	TlsServerName          string
+	PrivateKeyCiphertext   []byte
+	PrivateKeyStorageKeyID string
+	CsrDer                 []byte
+	CsrDigest              []byte
+	State                  string
+	OrderRevision          int64
+	OrderUrl               pgtype.Text
+	FinalizeUrl            pgtype.Text
+	CertificateUrl         pgtype.Text
+	AuthorizationUrl       pgtype.Text
+	AuthorizationExpiresAt pgtype.Timestamptz
+	ChallengeUrl           pgtype.Text
+	ChallengeToken         pgtype.Text
+	ChallengeDigest        []byte
+	PresentationReference  pgtype.Text
+	CertificatePem         []byte
+	NotBefore              pgtype.Timestamptz
+	NotAfter               pgtype.Timestamptz
+	RenewAt                pgtype.Timestamptz
+	WorkOwner              pgtype.Text
+	WorkEpoch              int64
+	WorkExpiresAt          pgtype.Timestamptz
+	Attempts               int64
+	AvailableAt            pgtype.Timestamptz
+	LastError              pgtype.Text
+	CreatedAt              pgtype.Timestamptz
+	UpdatedAt              pgtype.Timestamptz
 }
 
 type ControlIngressLease struct {

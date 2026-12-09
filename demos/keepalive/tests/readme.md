@@ -15,6 +15,37 @@ The browser check runs that build under the site's CSP in Chrome with fixture
 peers and a fixture publisher worker. It checks background check-ins, host
 reports, asset verification, volunteering, stopping and failed lazy loads.
 
+### publisher admission
+
+The audience target remains one publisher per 50 active tab leases, with a
+minimum of three. Admission is a separate decision in `Gossip.maybeStart`:
+
+- a publisher serves for one minute before inviting another;
+- growth demand must remain unmet for 30 seconds; minimum redundancy and a
+  donor's own replacement do not wait for that growth check;
+- each one-minute window rotates eligible donors and spreads their start times;
+- each donor can spend its opportunity once, including an abandoned or failed
+  start; cancellation releases the invitation, not the time budget;
+- known starts consume a separate concurrency allowance.
+
+For a coherent view containing `H` publishers:
+
+```text
+growth allowance  = max(4, ceil(H / 10))
+starts/minute     = min(H, growth allowance + ceil(H / 15))
+concurrent starts = max(2, ceil(H / 5) + ceil(H / 10))
+```
+
+The replacement shares come from normal 15-minute turns and the three-minute
+startup deadline. They leave room for steady turnover rather than treating
+replacements as unlimited growth.
+
+This is backpressure over each publisher's gossip view, not a strict global
+quota. Incomplete or partitioned rosters can choose different donors. Tests cover
+the coherent-view budget, sustained demand, startup overlap, failed-attempt
+accounting, replacement priority, clock rollback, and turnover. No coordinator,
+new wire fields, or publisher identity resets are needed.
+
 `task go:test:integration:keepalive` starts actual Go/WASM publishers in Chrome
 against disposable control, ingress, relays, and PostgreSQL. It holds a peer copy
 and an exact-run readiness reply, copies the donor's certificate, and stops the
@@ -56,19 +87,129 @@ The caller still owns infrastructure observation, credential revocation, and
 endpoint-verified teardown. The harness retains the fresh volunteer profile until
 that owner verifies revocation; it never removes the production seed profile.
 
-Publisher-count campaigns use `PublisherLoadNetwork` with a separate aggregate
-ceiling of 16 GiB of decoded HTTP bodies and twenty minutes. The restart smoke
-retains its 128 MiB and ten-minute ceilings. Both guards block managed issuance
-before network work; neither counts multiplexed WSS overhead or provider billing.
-The campaign owner supplies smaller workload bounds and reserves time and bytes
-for cleanup.
+### publisher runs
 
-`PublisherAudience` generates at most 10,000 synthetic protocol leases to exercise
-normal recruitment. These are not actual browser visitor tabs. It keeps each UUID
-on one exact run, leaves space for real visitors, and waits for expiry before
-moving a lease. After independently proving a run closed, the owner can release
-its leases early, but must first stop and join pending presence requests.
-Count publishers only through independent exact-run asset probes.
+`js:keepalive:publishers` replaces the temporary publisher controllers. Copy
+`publisher.example.json` outside the checkout and fill in the existing deployment,
+seed profile, certificate fingerprint, and native CLI path. Pass the pinned
+release manifest separately.
+
+Inside `scripts/browser-workers.ts run --fleet ... -- <command>` from `tnl.dev`:
+
+```sh
+mise exec -- task js:keepalive:publishers \
+  CONFIG=/private/publishers.json MANIFEST=/private/release.json \
+  REPORT=/private/new-publishers.ndjson APPROVE_PRODUCTION_CAMPAIGN=1
+```
+
+The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
+instances when the command exits. The runner creates a fixed set of browser
+contexts, divided evenly between east and west. Each context retains its identity
+across failed and completed turns. Starts alternate regions and workers, with
+`startIntervalSeconds` between each navigation attempt, including retries
+(default: three seconds). A volunteer can keep waiting for an invitation.
+There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
+
+Browser requests travel directly from Chrome in its own region. Each runner also
+executes its reader, presence, and exact-run verification work locally. The
+controller receives measurements and host lists, not copied application bodies.
+Readers have their own connection pool. Slow requests and failed probes remain
+observations; failed reachability checks do not destroy a running publisher.
+
+The configuration supplies one run duration. A successful run reaches the target
+in complete independent verification rounds and holds it for `holdMinutes`.
+Missing or failed rounds restart that hold. `startupVerified` counts current
+turns that have passed at least one check; `independentlyVerified` counts only the
+current round. Each check verifies the exact run, asset, and certificate fingerprint.
+
+The synthetic audience ramps on a fixed timetable, independent of publisher
+count. `audienceRampSeconds` defaults to 600. Each worker has 50 virtual tabs
+per configured publisher slot and visits each tab once every two minutes.
+Tabs enabled during a pass begin on their next scheduled visit; there are no
+immediate retries or catch-up bursts. These are protocol leases, not browser tabs.
+Each UUID stays on one run until closure is confirmed or its old lease expires,
+including the possible refresh from a lost reply. Assignment leaves room for
+real visitors inside the app's per-host presence limit.
+
+Audience observations distinguish the requested target from acknowledged leases
+on current runs. An absent run is not counted live. Failed, missed, and pending
+heartbeats remain visible; insufficient offered demand is not server capacity.
+Readers retain the six-second HTML-plus-script budget, a per-transfer request ID
+for the edge's bounded attempt logs, and response `Server-Timing` observations.
+Shutdown cancellations are counted separately from reader failures.
+
+Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
+only identities created by this invocation. It verifies the original identities,
+seed directory, and empty public fleet. A private `REPORT.cleanup.json` retains
+outstanding run credentials and identity IDs for recovery. Cleanup has a
+80-second grace period inside the worker owner's 90-second cancellation grace;
+an incomplete cleanup exits unsuccessfully and retains that journal.
+
+Managed certificate issuance and requests outside the selected fleet/control
+origins are blocked. The restart smoke keeps its separate small-workload budget;
+the publisher runner does not use that network wrapper.
+
+### failure evidence and the continuous-host target
+
+Exact-run probes report `ok`, `reason`, `stage`, HTTP `status` when received,
+`expectedRunID`, `expectedRunNumber`, a validated `observedRunID`, and bounded
+cause names/codes. Response, run-header, body, and hash failures stay separate.
+`abortSource` distinguishes the caller's signal from the probe's six-second
+deadline; a caller's `TimeoutError` remains a deadline, not a requested stop. A failed probe is
+not retried inside that observation, including a reused-socket reset.
+
+Browser terminal messages keep their existing fields. Optional diagnostics name
+the startup or serving stage, reason, status, and safe causes; independent cleanup
+failures are retained separately. `keepalive diagnostic` records that terminal
+message without changing the existing `keepalive ended` string. The publisher
+runner includes these facts and the available milestone times in `turn_failed`
+and `turn_ended`. Normal ends distinguish expiry, confirmed replacement, surplus
+retirement, and a requested stop. The old `expired` field still includes voluntary
+retirement for compatibility. Publication is a milestone, not proof that peer
+confirmation or an independent visitor has succeeded.
+
+The worker cannot voluntarily retire before its replacement window, about eleven
+minutes into a normal fifteen-minute turn. A pending handoff blocks early
+retirement. A replacement must be the exact confirmed successor run; otherwise
+retirement requires a fresh surplus beyond the audience target. Accepted requests
+retain their own deadlines while the publication drains. These guards do not
+explain a published turn ending in under fifteen seconds; a startup, publication,
+or cleanup failure needs its own evidence.
+
+The fixed 200-slot campaign has no spare volunteer after every slot is hosting.
+The seed stops after three participants verify and is not a hold-time spare.
+Each slot closes its old turn before navigating to volunteer again. Thus a
+replacement cannot become ready before its slot's old publication ends:
+
+```text
+slot              old publication        new publication
+ |                       |                       |
+ |---- stop ------------>|                       |
+ |<--- joined drain -----|                       |
+ |---- navigate, volunteer, copy, publish ------->|
+ |<---------------- independent verification ----|
+        <--- a real gap in the 200-host count --->
+```
+
+At three seconds between starts, 200 successful attempts span 597 seconds before
+startup and verification delays. Adding the five-minute hold gives 897 seconds
+from the first attempt. Normal turns become replacement-eligible 660 seconds
+after publication and expire at 900 seconds. Even the ideal schedule has almost
+no expiry margin; failures, startup variation, and verification rounds can put
+the hold across turnover. This is not proof that every ideal five-minute hold
+must cross expiry, but once it does, the fixed slots cannot maintain 200 during
+replacement. A strict continuous-200 claim across turnover needs an explicitly
+approved spare/overlap model, not hidden extra publishers, longer turns, weaker
+verification, or ignored gaps. Twenty-second rounds sample availability rather
+than proving continuous coverage. The current campaign must count observed gaps
+as failures.
+
+Audience loss is separate: leases on an absent run are not live demand. A
+confirmed closed run permits reassignment at the next fixed heartbeat slot;
+without that proof the UUID stays fenced until its possible old lease expires
+(up to six minutes plus the request budget). This avoids double-counting after
+a lost reply, but it can reduce acknowledged demand and the gossip target during
+turnover. Do not raise the offered audience or move leases early to conceal it.
 
 ### measure a handoff
 

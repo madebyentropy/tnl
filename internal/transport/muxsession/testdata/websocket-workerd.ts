@@ -16,6 +16,7 @@ const input = z
     certificate: z.string(),
     wasm: z.string(),
     wasmExec: z.string(),
+    allowClassicalTLS: z.boolean(),
   })
   .parse(JSON.parse(Buffer.concat(chunks).toString("utf8")));
 const require = createRequire(import.meta.url);
@@ -46,11 +47,11 @@ try {
             globalThis.tnlWASMEndpoint = ${JSON.stringify(input.server)};
             const go = new Go();
             const instance = await WebAssembly.instantiate(wasm, go.importObject);
-             await go.run(instance);
-             // the relay must reject platforms without hybrid TLS before the hello.
-             // Go independently checks the offered groups and the TLS failure.
-             if (globalThis.tnlWASMErrorCode === "host_upgrade_failed") return;
-             if (globalThis.tnlWASMResult !== "ok") {
+            await go.run(instance);
+            // only the strict case may reject the host before its hello.
+            // compatibility must execute the complete Go/WASM wire proof.
+            if (!${JSON.stringify(input.allowClassicalTLS)} && globalThis.tnlWASMErrorCode === "host_upgrade_failed") return;
+            if (globalThis.tnlWASMResult !== "ok") {
               throw new Error("WASM conformance: " + globalThis.tnlWASMResult);
             }
           }

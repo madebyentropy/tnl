@@ -405,7 +405,8 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 		endedWithoutReply := diagnostic.phase == "copy" && (diagnostic.closeTrigger == "publisher_connection_lost" ||
 			incoming.Header.PublicService != nil && incoming.Header.PublicService.DestinationPort == 443 &&
 				diagnostic.sent > 0 && diagnostic.returned == 0)
-		if retErr == nil && ctx.Err() == nil && (rejected != nil || endedWithoutReply) && a.observeClose != nil {
+		if retErr == nil && ctx.Err() == nil &&
+			(rejected != nil || endedWithoutReply || observability.ForwardingDiagnosticSample(diagnostic.visitor)) && a.observeClose != nil {
 			diagnostic.operation = rejected
 			a.observeClose(&diagnostic)
 		}

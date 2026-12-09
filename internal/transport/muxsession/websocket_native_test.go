@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 )
 
 func TestWebSocketNativeTrustIsRequired(t *testing.T) {
@@ -31,7 +33,7 @@ func TestWebSocketServerRequiresHybridAndClonesDynamicConfig(t *testing.T) {
 	base := &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.CurveP256}}
 	selected := base.Clone()
 	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return selected, nil }
-	wss, err := webSocketServerTLSConfig(base)
+	wss, err := webSocketServerTLSConfig(base, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func TestWebSocketNativeClientStillRequiresHybridTLS(t *testing.T) {
 		defer connection.Close()
 		done <- connection.(*tls.Conn).HandshakeContext(ctx)
 	}()
-	session, err := (WebSocketConnector{TLSConfig: roots, Config: WebSocketConfig{DisableProxy: true}}).Connect(ctx, Endpoint{
+	session, err := (WebSocketConnector{TLSConfig: roots, Config: WebSocketConfig{DisableProxy: true, AllowClassicalTLS: true}}).Connect(ctx, Endpoint{
 		Address: listener.Addr().String(), ServerName: "relay.test",
 	})
 	if session != nil {
@@ -99,6 +101,89 @@ func TestWebSocketNativeClientStillRequiresHybridTLS(t *testing.T) {
 	serverErr := <-done
 	if err == nil || serverErr == nil {
 		t.Fatal("native WSS client downgraded to classical key agreement", err)
+	}
+}
+
+func TestWebSocketCompatibilityTLSIsVerifiedFreshAndHybridPreferred(t *testing.T) {
+	serverTLS, trust := testTLSConfigs(t)
+	selected := serverTLS.Clone()
+	serverTLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return selected, nil }
+	config, err := webSocketServerTLSConfig(serverTLS, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dynamic, err := config.GetConfigForClient(&tls.ClientHelloInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range []*tls.Config{config, dynamic} {
+		if candidate.MinVersion != tls.VersionTLS13 || candidate.MaxVersion != tls.VersionTLS13 ||
+			!candidate.SessionTicketsDisabled || candidate.ClientSessionCache != nil ||
+			candidate.WrapSession != nil || candidate.UnwrapSession != nil ||
+			!slices.Equal(candidate.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}) ||
+			!slices.Equal(candidate.NextProtos, []string{"http/1.1"}) {
+			t.Fatal("WSS exception relaxed more than key agreement", candidate)
+		}
+	}
+	for _, original := range []*tls.Config{serverTLS, selected} {
+		if original.SessionTicketsDisabled || len(original.CurvePreferences) != 0 {
+			t.Fatal("WSS exception changed the certificate owner's configuration")
+		}
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	}))
+	server.TLS = config
+	server.StartTLS()
+	defer server.Close()
+	for _, variant := range []string{"hybrid_preferred", "classical", "tls12", "wrong_hostname", "untrusted_certificate"} {
+		t.Run(variant, func(t *testing.T) {
+			clientTLS := trust.Clone()
+			clientTLS.ServerName = "relay.test"
+			clientTLS.CurvePreferences = []tls.CurveID{tls.X25519, tls.X25519MLKEM768}
+			clientTLS.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+			switch variant {
+			case "classical":
+				clientTLS.CurvePreferences = []tls.CurveID{tls.X25519}
+			case "tls12":
+				clientTLS.MaxVersion = tls.VersionTLS12
+			case "wrong_hostname":
+				clientTLS.ServerName = "another.relay.test"
+			case "untrusted_certificate":
+				_, otherTrust := testTLSConfigs(t)
+				clientTLS.RootCAs = otherTrust.RootCAs
+			}
+			transport := &http.Transport{TLSClientConfig: clientTLS, DisableKeepAlives: true}
+			defer transport.CloseIdleConnections()
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+			for range 2 {
+				response, err := client.Get(server.URL)
+				accepted := variant == "hybrid_preferred" || variant == "classical"
+				if (err == nil) != accepted {
+					t.Fatal("WSS exception lost the expected trust boundary", err)
+				}
+				if err != nil {
+					continue
+				}
+				_, readErr := io.Copy(io.Discard, response.Body)
+				closeErr := response.Body.Close()
+				if err := errors.Join(readErr, closeErr); err != nil {
+					t.Fatal(err)
+				}
+				want := tls.X25519MLKEM768
+				if variant == "classical" {
+					want = tls.X25519
+				}
+				if response.TLS == nil || response.TLS.Version != tls.VersionTLS13 ||
+					response.TLS.CurveID != want || response.TLS.DidResume {
+					t.Fatal("WSS did not negotiate fresh preferred key agreement", response.TLS)
+				}
+			}
+		})
+	}
+	// the accepting listener's exception cannot mutate the shared strict policy.
+	if strict := tlspolicy.RequirePostQuantum(serverTLS); !slices.Equal(strict.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768}) {
+		t.Fatal("WSS exception escaped to another transport")
 	}
 }
 

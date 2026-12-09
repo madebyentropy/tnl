@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
 let browser: Browser;
@@ -10,10 +10,37 @@ afterAll(async () => {
   await browser?.close();
 });
 
+async function demoPage(bootstrap?: () => void) {
+  const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+  const script = await readFile(new URL("./ingress.js", import.meta.url), "utf8");
+  return html.replace(
+    "<!-- ingress measurement -->",
+    () => `<script>${bootstrap ? `(${bootstrap.toString()})();` : ""}${script}</script>`,
+  );
+}
+
+function measurementProtocol() {
+  // the mock cannot negotiate subprotocols; real negotiation has its own
+  // ingress RTT integration suite.
+  const Socket = WebSocket;
+  window.WebSocket = class extends Socket {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols);
+      Object.defineProperty(this, "protocol", {
+        value: typeof protocols === "string" ? protocols : (protocols?.[0] ?? ""),
+      });
+      this.addEventListener("close", () => {
+        const data = document.documentElement.dataset;
+        data.closedProbes = String(Number(data.closedProbes ?? 0) + 1);
+      });
+    }
+  };
+}
+
 test.each([320, 390, 480, 481, 768, 1440])(
   "fills the diagram width without overflowing publisher values at %ipx",
   async (width) => {
-    const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+    const html = await demoPage();
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
     try {
       await page.route("http://demo.test/**", async (route) => {
@@ -32,6 +59,57 @@ test.each([320, 390, 480, 481, 768, 1440])(
       });
       await page.goto("http://demo.test/");
       await expect.poll(() => page.locator("#publisher-label").textContent()).toBe("aws:us-west-1");
+      expect(await page.locator("#browser-ingress").textContent()).toBe("https · RTT -- ms");
+      expect(
+        await page.locator("#network-diagram [title], #network-diagram [role=tooltip]").count(),
+      ).toBe(0);
+      expect(await page.locator("#network-diagram").textContent()).not.toContain("ping over HTTPS");
+      const hopStyles = await page.evaluate(() =>
+        ["browser-ingress", "ingress-relay", "relay-publisher"].map((id) => {
+          const node = document.getElementById(id);
+          if (!node) throw new Error("hop label is missing");
+          const style = getComputedStyle(node);
+          return [style.color, style.fontSize, style.lineHeight];
+        }),
+      );
+      expect(hopStyles[0]).toEqual(hopStyles[1]);
+      expect(hopStyles[1]).toEqual(hopStyles[2]);
+      const connectors = await page.locator("#network-diagram > pre").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const first = node.firstChild;
+          const last = node.lastChild;
+          if (!(first instanceof Text) || !(last instanceof Text))
+            throw new Error("connector markers are missing");
+          const left = (text: Text, index: number) => {
+            const range = document.createRange();
+            range.setStart(text, index);
+            range.setEnd(text, index + 1);
+            return range.getBoundingClientRect().left;
+          };
+          const style = getComputedStyle(node);
+          return {
+            pipe: left(first, first.data.indexOf("|")),
+            arrow: left(last, last.data.lastIndexOf("v")),
+            fontSize: style.fontSize,
+            color: style.color,
+          };
+        }),
+      );
+      expect(connectors).toHaveLength(4);
+      const markers = connectors.flatMap(({ pipe, arrow }) => [pipe, arrow]);
+      expect(Math.max(...markers) - Math.min(...markers)).toBeLessThan(0.5);
+      expect(new Set(connectors.map(({ fontSize, color }) => `${fontSize}/${color}`)).size).toBe(1);
+      const nodeLefts = await page.evaluate(() => {
+        const browser = document.getElementById("browser-label");
+        const url = document.getElementById("public-url");
+        const ingress = document.getElementById("ingress-region")?.parentElement;
+        const relay = document.getElementById("relay-region")?.parentElement;
+        return [browser, url, ingress, relay].map((node) => {
+          if (!node) throw new Error("path node is missing");
+          return node.getBoundingClientRect().left;
+        });
+      });
+      expect(Math.max(...nodeLefts) - Math.min(...nodeLefts)).toBeLessThan(0.5);
       const expectFilled = async () => {
         const bounds = await page.locator(".computer").evaluate((publisher) => {
           const diagram = publisher.parentElement;
@@ -64,7 +142,7 @@ test.each([320, 390, 480, 481, 768, 1440])(
 test.each([320, 390, 1440])(
   "shows loading without greying out the ping button at %ipx",
   async (width) => {
-    const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+    const html = await demoPage();
     const state = Promise.withResolvers<void>();
     const ping = Promise.withResolvers<void>();
     const page = await browser.newPage({ viewport: { width, height: 1000 } });
@@ -150,7 +228,7 @@ test.each([320, 390, 1440])(
 );
 
 test.each(["failure", "not ready"])("can retry after startup is %s", async (kind) => {
-  const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+  const html = await demoPage();
   const page = await browser.newPage();
   let stateRequests = 0;
   try {
@@ -182,7 +260,7 @@ test.each(["failure", "not ready"])("can retry after startup is %s", async (kind
 });
 
 test("updates compact hop labels and clears unavailable observations", async () => {
-  const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
+  const html = await demoPage();
   const page = await browser.newPage({ viewport: { width: 320, height: 1000 } });
   let count = 0;
   try {
@@ -213,8 +291,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
                   connection_slot: count,
                   publisher_connection_id: "pc-" + count,
                   visitor_connection_id: "vc-" + count,
-                  publisher_transport: "wss",
-                  ingress_relay_transport: "quic",
+                  publisher_transport: count === 0 ? "wss" : "quic",
+                  ingress_relay_transport: count === 0 ? "quic" : "wss",
                   publisher_rtt_ms: 12.3,
                 },
               }),
@@ -227,6 +305,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await expect.poll(() => path.textContent()).toContain("relay (aws:us-west-1)");
     expect(await path.textContent()).toContain("ingress (aws:us-east-1)");
     expect(await path.textContent()).toContain("publisher (chase-mac.local)");
+    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 0");
+    expect(await path.textContent()).toContain("quic · RTT -- ms");
     expect(await path.textContent()).not.toContain("<->");
     expect(await path.textContent()).not.toContain("publisher computer");
     expect(await path.textContent()).not.toContain("tnl -> local demo");
@@ -244,8 +324,8 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await page.getByRole("button", { name: "ping", exact: true }).click();
     await expect.poll(() => page.locator("#relay-region").textContent()).toBe("aws:us-east-1");
     expect(await path.textContent()).toContain("relay (aws:us-east-1)");
-    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 1");
-    expect(await path.textContent()).toContain("quic · RTT -- ms");
+    expect(await path.textContent()).toContain("quic · RTT 12.3 ms · slot 1");
+    expect(await path.textContent()).toContain("wss · RTT -- ms");
     await page.getByRole("button", { name: "ping", exact: true }).click();
     await expect
       .poll(() => page.locator("#relay-publisher").textContent())
@@ -256,3 +336,295 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await page.close();
   }
 });
+
+test.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
+  "fills only the browser's matching fresh ingress measurement: %s",
+  async (kind) => {
+    // Playwright's mock does not negotiate subprotocols. real TLS/WebSocket
+    // negotiation is covered by go:test:integration:ingress-rtt.
+    const html = await demoPage(measurementProtocol);
+    const page = await browser.newPage();
+    const run = `ir_${"a".repeat(22)}`;
+    let closed = 0;
+    let pings = 0;
+    const diagnostics: string[] = [];
+    page.on("pageerror", (error) => diagnostics.push(String(error)));
+    page.on("console", (message) => {
+      if (message.type() === "error") diagnostics.push(message.text());
+    });
+    try {
+      await page.clock.install();
+      await page.route("https://control.measure.test/v1/discovery", (route) =>
+        route.fulfill({
+          headers: { "Access-Control-Allow-Origin": "*" },
+          json: { ingress_entrypoints: [{ url: "https://ingress.measure.test", region: null }] },
+        }),
+      );
+      await page.routeWebSocket("wss://ingress.measure.test/tnl/v1/ingress", (socket) => {
+        let acknowledged = false;
+        socket.onClose(() => {
+          if (acknowledged) return;
+          acknowledged = true;
+          closed++;
+          socket.close();
+        });
+        if (kind === "failed") {
+          socket.close();
+          return;
+        }
+        socket.send(
+          JSON.stringify({
+            schema: 1,
+            ingress_id: "ingress-east",
+            ingress_run_id: run,
+            region: null,
+            rtt_ms: 21.25,
+            measured_at: new Date(Date.now() - (kind === "stale" ? 20_000 : 0)).toISOString(),
+          }),
+        );
+      });
+      await page.route("http://demo.test/**", async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/") {
+          await route.fulfill({ contentType: "text/html", body: html });
+          return;
+        }
+        if (path === "/ping") pings++;
+        await route.fulfill({
+          json: {
+            control_url: "https://control.measure.test",
+            public_url: "https://demo.example.test",
+            request_count: pings,
+            generated_at: "2026-12-01T12:00:00Z",
+            network_path:
+              kind === "missing" || pings > 0
+                ? {}
+                : {
+                    ingress_id: kind === "other ingress" ? "ingress-west" : "ingress-east",
+                    ingress_run_id: kind === "restarted" ? `ir_${"b".repeat(22)}` : run,
+                  },
+          },
+        });
+      });
+      await page.goto("http://demo.test/");
+      const label = page.locator("#browser-ingress");
+      await expect.poll(() => page.locator("#ping").textContent()).toBe("ping");
+      if (kind === "match") {
+        await expect
+          .poll(async () => [await label.textContent(), diagnostics])
+          .toEqual(["https · RTT 21.3 ms", []]);
+        await expect.poll(() => closed).toBe(1);
+        await page.clock.fastForward(15_001);
+        await expect.poll(() => label.textContent()).toBe("https · RTT -- ms");
+      } else {
+        if (kind !== "missing") await expect.poll(() => closed).toBe(1);
+        expect(await label.textContent()).toBe("https · RTT -- ms");
+      }
+      expect(await page.locator("#request-count").textContent()).toBe("0");
+      await page.getByRole("button", { name: "ping", exact: true }).click();
+      await expect.poll(() => page.getByRole("status").textContent()).toBe("pong");
+      expect(await label.textContent()).toBe("https · RTT -- ms");
+      expect(pings).toBe(1);
+    } finally {
+      await page.close();
+    }
+  },
+);
+
+async function measurementPage() {
+  const html = await demoPage(measurementProtocol);
+  const page = await browser.newPage();
+  const state = {
+    control_url: "https://control.measure.test",
+    public_url: "https://demo.example.test",
+    request_count: 0,
+    generated_at: "2026-12-01T12:00:00Z",
+    network_path: {
+      ingress_id: "ingress-east",
+      ingress_run_id: `ir_${"a".repeat(22)}`,
+    },
+  };
+  const probes: { socket: WebSocketRoute; closing: boolean; holdClose: boolean }[] = [];
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const closed = async () => Number(await page.locator("html").getAttribute("data-closed-probes"));
+  await page.clock.install();
+  await page.route(/https:\/\/control\.(measure|other)\.test\/v1\/discovery/, (route) =>
+    route.fulfill({
+      headers: { "Access-Control-Allow-Origin": "*" },
+      json: { ingress_entrypoints: [{ url: "https://ingress.measure.test", region: null }] },
+    }),
+  );
+  await page.routeWebSocket("wss://ingress.measure.test/tnl/v1/ingress", (socket) => {
+    const probe = { socket, closing: false, holdClose: false };
+    probes.push(probe);
+    socket.onClose(() => {
+      probe.closing = true;
+      if (!probe.holdClose) socket.close();
+    });
+  });
+  await page.route("http://demo.test/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/") return route.fulfill({ contentType: "text/html", body: html });
+    if (path === "/ping") state.request_count++;
+    return route.fulfill({ json: state });
+  });
+  await page.goto("http://demo.test/");
+  const label = page.locator("#browser-ingress");
+  const ping = async () => {
+    await page.getByRole("button", { name: "ping", exact: true }).click();
+    await expect.poll(() => page.getByRole("status").textContent()).toBe("pong");
+  };
+  const probe = (index: number) => {
+    const result = probes[index];
+    if (result === undefined) throw new Error(`measurement ${index} has not started`);
+    return result;
+  };
+  const answer = async (index: number, rtt: number, ingressId = state.network_path.ingress_id) => {
+    await expect.poll(() => probes.length).toBe(index + 1);
+    probe(index).socket.send(
+      JSON.stringify({
+        schema: 1,
+        ingress_id: ingressId,
+        ingress_run_id: state.network_path.ingress_run_id,
+        region: null,
+        rtt_ms: rtt,
+        measured_at: await page.evaluate(() => new Date().toISOString()),
+      }),
+    );
+    await expect.poll(closed).toBe(index + 1);
+  };
+  return { page, state, probes, probe, errors, label, ping, answer, closed };
+}
+
+async function visibility(page: Page, kind: "tab" | "page cache", visible: boolean) {
+  await page.evaluate(
+    ({ kind, visible }) => {
+      if (kind === "tab") {
+        Object.defineProperty(document, "hidden", { configurable: true, value: !visible });
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          value: visible ? "visible" : "hidden",
+        });
+        document.dispatchEvent(new Event("visibilitychange"));
+      } else {
+        window.dispatchEvent(
+          new PageTransitionEvent(visible ? "pageshow" : "pagehide", { persisted: true }),
+        );
+      }
+    },
+    { kind, visible },
+  );
+}
+
+test("renews visible RTT after expiry without measuring on every ping", async () => {
+  const f = await measurementPage();
+  try {
+    await f.answer(0, 21.25);
+    await expect.poll(() => f.label.textContent()).toBe("https · RTT 21.3 ms");
+    for (let i = 0; i < 6; i++) await f.ping();
+    expect(f.probes).toHaveLength(1);
+    expect(f.state.request_count).toBe(6);
+    await f.page.clock.fastForward(15_001);
+    await expect.poll(() => f.probes.length).toBe(2);
+    expect(await f.label.textContent()).toBe("https · RTT -- ms");
+    await f.answer(1, 12.5);
+    await expect.poll(() => f.label.textContent()).toBe("https · RTT 12.5 ms");
+    expect(f.state.request_count).toBe(6);
+    expect(f.errors).toEqual([]);
+  } finally {
+    await f.page.close();
+  }
+});
+
+test.each(["tab", "page cache"] as const)(
+  "refreshes expired RTT on return from %s",
+  async (kind) => {
+    const f = await measurementPage();
+    try {
+      await f.answer(0, 21.25);
+      await visibility(f.page, kind, false);
+      await f.page.clock.fastForward(60_000);
+      expect(f.probes).toHaveLength(1);
+      await visibility(f.page, kind, true);
+      await expect.poll(() => f.probes.length).toBe(2);
+      expect(await f.label.textContent()).toBe("https · RTT -- ms");
+      await f.answer(1, 11.5);
+      await expect.poll(() => f.label.textContent()).toBe("https · RTT 11.5 ms");
+      expect(f.state.request_count).toBe(0);
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.page.close();
+    }
+  },
+);
+
+test.each(["tab", "page cache"] as const)(
+  "joins an interrupted probe before restarting on return from %s",
+  async (kind) => {
+    const f = await measurementPage();
+    try {
+      await expect.poll(() => f.probes.length).toBe(1);
+      f.probe(0).holdClose = true;
+      await visibility(f.page, kind, false);
+      await expect.poll(() => f.probe(0).closing).toBe(true);
+      await visibility(f.page, kind, true);
+      await f.ping();
+      expect(f.probes).toHaveLength(1);
+      expect(await f.closed()).toBe(0);
+      expect(await f.label.textContent()).toBe("https · RTT -- ms");
+      f.probe(0).socket.close();
+      await f.answer(1, 13.5);
+      await expect.poll(() => f.label.textContent()).toBe("https · RTT 13.5 ms");
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.page.close();
+    }
+  },
+);
+
+test.each(["failed", "mismatched"] as const)(
+  "bounds retries after a %s probe and recovers without a click",
+  async (kind) => {
+    const f = await measurementPage();
+    try {
+      await expect.poll(() => f.probes.length).toBe(1);
+      if (kind === "failed") f.probe(0).socket.close();
+      else await f.answer(0, 21.25, "ingress-west");
+      await expect.poll(f.closed).toBe(1);
+      for (let i = 0; i < 3; i++) await f.ping();
+      expect(f.probes).toHaveLength(1);
+      expect(await f.label.textContent()).toBe("https · RTT -- ms");
+      await f.page.clock.fastForward(15_001);
+      await f.answer(1, 14.5);
+      await expect.poll(() => f.label.textContent()).toBe("https · RTT 14.5 ms");
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.page.close();
+    }
+  },
+);
+
+test.each(["control", "ingress", "run"] as const)(
+  "replaces an active probe when its %s changes",
+  async (kind) => {
+    const f = await measurementPage();
+    try {
+      await expect.poll(() => f.probes.length).toBe(1);
+      f.probe(0).holdClose = true;
+      if (kind === "control") f.state.control_url = "https://control.other.test";
+      if (kind === "ingress") f.state.network_path.ingress_id = "ingress-west";
+      if (kind === "run") f.state.network_path.ingress_run_id = `ir_${"b".repeat(22)}`;
+      await f.ping();
+      await expect.poll(() => f.probe(0).closing).toBe(true);
+      expect(f.probes).toHaveLength(1);
+      expect(await f.label.textContent()).toBe("https · RTT -- ms");
+      f.probe(0).socket.close();
+      await f.answer(1, 15.5);
+      await expect.poll(() => f.label.textContent()).toBe("https · RTT 15.5 ms");
+      expect(f.errors).toEqual([]);
+    } finally {
+      await f.page.close();
+    }
+  },
+);

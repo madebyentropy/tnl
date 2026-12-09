@@ -41,7 +41,7 @@ export const loadWorkerSchema = z.object({
     knownHosts: z.string().check(z.minLength(1)),
   }),
   endpoint: z.optional(z.url({ protocol: /^ws$/ })),
-  capacity: z.optional(positive(55)),
+  capacity: z.optional(z.int().check(z.positive())),
 });
 export type LoadWorker = z.infer<typeof loadWorkerSchema>;
 

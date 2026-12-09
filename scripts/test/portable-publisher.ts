@@ -326,10 +326,18 @@ async function startWorker(configuration: string) {
     return {
       close,
       async request(route: string) {
-        const response = await fetch(`http://127.0.0.1:${port}${route}`, {
-          method: "POST",
-          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(120_000)]),
-        });
+        let response: Response;
+        try {
+          response = await fetch(`http://127.0.0.1:${port}${route}`, {
+            method: "POST",
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(120_000)]),
+          });
+        } catch (error) {
+          throw new Error(
+            `actual Go/WASM durable publisher ${route} did not respond: ${redact(diagnostics.slice(-1500))}`,
+            { cause: error },
+          );
+        }
         if (!response.ok) {
           throw new Error(
             `actual Go/WASM durable publisher ${route} failed: HTTP ${response.status} ${redact((await response.text()).slice(0, 4096))}; ${redact(diagnostics.slice(-1500))}`,
@@ -390,20 +398,13 @@ async function workerdSmoke(configuration: PublisherFixture) {
   );
   let worker = await startWorker(config);
   try {
-    if (
-      !(await observeHostTLS(
-        await (await worker.request("/post-quantum")).json(),
-        configuration.post_quantum_probe,
-        lifetime.signal,
-      ))
-    )
-      return {
-        supported: false,
-        reason: "post_quantum_tls_unavailable",
-        rejectedBeforeCredentials: true,
-        conformance: "not_run",
-      };
-    // retain the durable lifecycle proofs for hosts that negotiate hybrid TLS.
+    const strictRelayTLSAvailable = await observeHostTLS(
+      await (await worker.request("/post-quantum")).json(),
+      configuration.post_quantum_probe,
+      lifetime.signal,
+    );
+    // the actual fixture relays opt into classical WSS. strict rejection above
+    // is a separate proof, never a substitute for the durable lifecycle tests.
     const privateOrigin = `https://${configuration.private_host}`;
     const first = await worker.call("/start");
     check(
@@ -526,6 +527,8 @@ async function workerdSmoke(configuration: PublisherFixture) {
       "managed publisher did not join its private service run",
     );
     return {
+      strictRelayTLSAvailable,
+      classicalRelayTLSAllowed: true,
       actualGoWasm: true,
       sqliteDurableObject: true,
       survivedInitiatingRequest: true,

@@ -22,9 +22,12 @@ const (
 // js/wasm rejects Dialer and DisableProxy: the host owns dialing and proxies.
 type WebSocketConfig struct {
 	MaxIncomingStreams int
-	Dialer             *net.Dialer
-	DisableProxy       bool
-	IPv4Only           bool
+	// AllowClassicalTLS applies only to the accepting WSS listener. native
+	// connectors retain their hybrid-only policy, even when this field is set.
+	AllowClassicalTLS bool
+	Dialer            *net.Dialer
+	DisableProxy      bool
+	IPv4Only          bool
 }
 
 // WebSocketConnector uses native TLS policy or, on js/wasm, host-managed WSS.

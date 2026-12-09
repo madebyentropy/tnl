@@ -1,8 +1,7 @@
-import { navigationPath } from "../path-display.ts";
+import { navigationPath, pathDiagram } from "../path-display.ts";
 import { createSignal, onCleanup, onMount } from "solid-js";
 
-const unknownPath =
-  "you\n | https\n v\nedge (unknown)\n | https\n v\ningress (unknown)\n | unknown\n v\nrelay (unknown)\n | unknown\n v\nhosting browser (unknown)";
+const unknownPath = pathDiagram();
 
 export default function PathView() {
   const [path, setPath] = createSignal(unknownPath);

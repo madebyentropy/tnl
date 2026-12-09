@@ -76,15 +76,24 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 			t.Errorf("demo page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"browser pong", "↓", `id="feedback-guide"`, "open the feedback toolbar and sign in", "demo activity resets at midnight Pacific time.", "tnl -> local demo"} {
+	for _, unwanted := range []string{"browser pong", "↓", `id="feedback-guide"`, "open the feedback toolbar and sign in", "demo activity resets at midnight Pacific time.", "tnl -> local demo", "ping over HTTPS", "from your browser"} {
 		if strings.Contains(html, unwanted) {
 			t.Errorf("demo page still contains %q", unwanted)
 		}
 	}
-	for _, connector := range []string{"\n your browser\n  | ping over HTTPS\n  v", "\n  |\n  v", `id="ingress-relay"`, `id="relay-publisher"`} {
+	for _, connector := range []string{
+		`<div id="browser-label">your browser</div>`,
+		"<pre class=\"path-connector\">\n| ping\nv</pre>",
+		"<pre class=\"path-connector\">| <span id=\"browser-ingress\">https · RTT -- ms</span>\nv</pre>",
+		`id="ingress-relay"`,
+		`id="relay-publisher"`,
+	} {
 		if !strings.Contains(string(page), connector) {
 			t.Errorf("demo diagram missing aligned connector %q", connector)
 		}
+	}
+	if got := strings.Count(string(page), `<pre class="path-connector">`); got != 4 {
+		t.Errorf("demo has %d consistently styled connectors, want 4", got)
 	}
 }
 
@@ -161,6 +170,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 		t.Fatalf("ping before ready = %d", response.StatusCode)
 	}
 	demo.SetPublicURL("https://actual.generated.tnl.dev")
+	demo.SetControlURL("https://control.selected.test")
 	demo.SetGuest()
 	for count := uint64(1); count <= 2; count++ {
 		response, err := client.Post(demo.Target()+"/ping", "", nil)
@@ -172,7 +182,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 		_, _ = io.Copy(io.Discard, response.Body)
 		response.Body.Close()
 		if err != nil || response.StatusCode != http.StatusOK || pong.PublicURL != "https://actual.generated.tnl.dev" ||
-			pong.RequestCount != count || !response.Close {
+			pong.RequestCount != count || response.Close {
 			t.Fatalf("pong %d = %+v, status %d, error %v", count, pong, response.StatusCode, err)
 		}
 		if generated, err := time.Parse(time.RFC3339Nano, pong.GeneratedAt); err != nil ||
@@ -192,7 +202,7 @@ func TestDemoPingUsesLocalStateAndStopsWithServer(t *testing.T) {
 	}
 	_, _ = io.Copy(io.Discard, stateResponse.Body)
 	stateResponse.Body.Close()
-	if state.PublicURL != "https://actual.generated.tnl.dev" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest || !stateResponse.Close {
+	if state.PublicURL != "https://actual.generated.tnl.dev" || state.ControlURL != "https://control.selected.test" || state.RequestCount != 2 || state.GeneratedAt == "" || !state.Guest || stateResponse.Close {
 		t.Fatalf("state = %+v", state)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

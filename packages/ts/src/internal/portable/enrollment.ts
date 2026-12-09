@@ -250,6 +250,7 @@ export async function enrollPortablePublisher(
           storage,
           signal: parsed.signal === undefined ? signal : AbortSignal.any([signal, parsed.signal]),
           certificate: parsed.certificate,
+          onDiagnostic: parsed.onDiagnostic,
           retain: (p) => publications.add(p),
           release: (p) => publications.delete(p),
         });

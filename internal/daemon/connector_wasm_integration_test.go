@@ -318,6 +318,9 @@ func wasmFixtureRelays(t *testing.T) (*privateSeparatedFixture, *githubtest.Issu
 				relayServiceID: id, relayID: id, relayAddress: address, connectorAddress: processAddress, tlsServerName: host, transportTLS: serviceRuntimeTLS(t, ca, host, processHost),
 				internalListener: internal, internalPacket: forwarding, internalAddress: internal.Addr().String(), tcpListener: listener, udpPacket: packets, udpListen: packets.LocalAddr().String(),
 				quic: config.RelayQUICConfig(), runtime: relaySettingsFrom(config),
+				// standalone workerd needs the operator's public WSS exception.
+				// QUIC, internal forwarding, and inner peer TLS stay strict.
+				allowClassicalTLS: true,
 			}
 			planned = append(planned, settings)
 			proxies[address] = proxy

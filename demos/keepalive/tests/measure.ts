@@ -1,6 +1,15 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { HOST_PARENT, hostOrigin, type Host } from "../src/peers/host.ts";
-import { ARTIFACT_PREFIX, readAssetResponse, type Asset, type Release } from "../src/release.ts";
+import { HOST_PARENT, hostOrigin, runIDSchema, type Host } from "../src/peers/host.ts";
+import {
+  ARTIFACT_PREFIX,
+  AssetIntegrityFailure,
+  readBytes,
+  verifyAsset,
+  type Asset,
+  type Release,
+} from "../src/release.ts";
+import { canceledBy, safeCauses } from "../src/diagnostics.ts";
+import { TransportFailure } from "../src/network.ts";
 
 export type RecordSample = (event: string, fields: Record<string, unknown>) => void;
 
@@ -59,30 +68,121 @@ export function copyTransfers(release: Release, startOrigin: string, parent = HO
   };
 }
 
+export type ProbeObservation = {
+  ok: boolean;
+  reason:
+    | "verified"
+    | "canceled"
+    | "deadline"
+    | "status"
+    | "wrong_run"
+    | "integrity"
+    | "transport"
+    | "body"
+    | "unexpected";
+  stage: "response" | "run" | "body" | "integrity";
+  status: number | null;
+  expectedRunID: string;
+  expectedRunNumber: string;
+  observedRunID: string | null;
+  causes: ReturnType<typeof safeCauses>;
+  abortSource: "caller" | "probe" | null;
+};
+
+export class HostProbeFailure extends Error {
+  readonly code = "keepalive.host_probe_failed";
+  readonly observation: ProbeObservation;
+  constructor(observation: ProbeObservation, cause?: unknown) {
+    super("The exact publisher run did not serve the pinned asset.", { cause });
+    this.observation = observation;
+  }
+  get retryable() {
+    const { reason, status } = this.observation;
+    return (
+      reason === "deadline" ||
+      reason === "transport" ||
+      reason === "body" ||
+      (reason === "status" && (status === 429 || (status !== null && status >= 500)))
+    );
+  }
+}
+export type HostProbeResult =
+  | { ok: true; observation: ProbeObservation }
+  | { ok: false; observation: ProbeObservation; failure: HostProbeFailure };
+
 export async function probeHost(
   host: Host,
   asset: Asset,
   signal: AbortSignal,
   get = fetch,
   parent = HOST_PARENT,
-) {
+): Promise<HostProbeResult> {
   if (!hostOrigin(host.origin, parent)) throw new Error("invalid publisher address");
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(6_000)]);
+  const observation: ProbeObservation = {
+    ok: false,
+    reason: "unexpected",
+    stage: "response",
+    status: null,
+    expectedRunID: host.runID,
+    expectedRunNumber: host.runNumber,
+    observedRunID: null,
+    causes: [],
+    abortSource: null,
+  };
+  const fail = (reason: ProbeObservation["reason"], cause?: unknown): HostProbeResult => {
+    observation.reason = reason;
+    observation.causes = safeCauses(cause);
+    return { ok: false, observation, failure: new HostProbeFailure(observation, cause) };
+  };
   try {
+    timeout.throwIfAborted();
     const response = await get(new URL(asset.path, host.origin), {
       signal: timeout,
       redirect: "manual",
       credentials: "omit",
       cache: "no-store",
     });
-    if (response.status !== 200 || response.headers.get("X-Keepalive-Run") !== host.runID) {
-      await response.body?.cancel();
-      return false;
+    observation.status = response.status;
+    const run = runIDSchema.safeParse(response.headers.get("X-Keepalive-Run"));
+    observation.observedRunID = run.success ? run.data : null;
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      return fail("status");
     }
-    await readAssetResponse(asset, response, timeout);
-    return true;
-  } catch {
-    return false;
+    observation.stage = "run";
+    if (observation.observedRunID !== host.runID) {
+      await response.body?.cancel().catch(() => {});
+      return fail("wrong_run");
+    }
+    observation.stage = "body";
+    const bytes = await readBytes(response, asset.size, timeout, asset.size);
+    observation.stage = "integrity";
+    await verifyAsset(asset, bytes);
+    timeout.throwIfAborted();
+    observation.ok = true;
+    observation.reason = "verified";
+    return { ok: true, observation };
+  } catch (cause) {
+    const aborted = canceledBy(cause, timeout);
+    if (aborted)
+      observation.abortSource =
+        signal.aborted && timeout.reason === signal.reason ? "caller" : "probe";
+    return fail(
+      aborted
+        ? observation.abortSource === "probe" ||
+          (timeout.reason instanceof Error && timeout.reason.name === "TimeoutError")
+          ? "deadline"
+          : "canceled"
+        : cause instanceof AssetIntegrityFailure
+          ? "integrity"
+          : cause instanceof TransportFailure || cause instanceof TypeError
+            ? "transport"
+            : observation.stage === "body"
+              ? "body"
+              : "unexpected",
+      cause,
+    );
   }
 }
 

@@ -12,7 +12,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function verifyWorkerStop(trigger: "stop" | "resume") {
+async function verifyWorkerStop(trigger: "stop" | "resume" | "stop_then_expire") {
   vi.resetModules();
   vi.useFakeTimers({
     toFake: ["Date", "setTimeout", "setInterval", "clearTimeout", "clearInterval"],
@@ -115,7 +115,10 @@ async function verifyWorkerStop(trigger: "stop" | "resume") {
     await refreshing.promise;
     if (application === undefined) throw new Error("missing publisher application");
     if (trigger === "resume") vi.setSystemTime(Date.now() + BOOTSTRAP_TURN_MS);
-    else stop();
+    else {
+      stop();
+      if (trigger === "stop_then_expire") vi.setSystemTime(Date.now() + BOOTSTRAP_TURN_MS);
+    }
     // only the real publisher admits work; this models its callback reaching
     // the application after admission but before joined drain.
     const response = await application(new Request(host.origin + "/index.html"));
@@ -130,6 +133,7 @@ async function verifyWorkerStop(trigger: "stop" | "resume") {
     expect(await stopped.promise).toMatchObject({
       type: "stopped",
       expired: trigger === "resume",
+      reason: trigger === "resume" ? "expired" : "stopped",
     });
     expect(close).toHaveBeenCalledOnce();
   } finally {
@@ -140,7 +144,7 @@ async function verifyWorkerStop(trigger: "stop" | "resume") {
   }
 }
 
-test.each(["stop", "resume"] as const)(
+test.each(["stop", "resume", "stop_then_expire"] as const)(
   "the hosting worker drains and joins on %s without extending its turn",
   verifyWorkerStop,
 );

@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"sync"
 	"time"
-
-	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 )
 
 // matchedAPIPattern also probes known HTTP methods when the router reports a
@@ -34,9 +32,6 @@ func matchedAPIPattern(request *http.Request, match func(*http.Request) string) 
 }
 
 func controlHTTPServer(handler http.Handler, tlsConfig *tls.Config) *http.Server {
-	if tlsConfig != nil {
-		tlsConfig = tlspolicy.RequirePostQuantum(tlsConfig)
-	}
 	pending := &controlHTTPPending{connections: make(map[net.Conn]struct{})}
 	server := &http.Server{
 		Handler: handler, TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second,

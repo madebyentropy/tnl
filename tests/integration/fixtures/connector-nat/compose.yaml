@@ -1,0 +1,142 @@
+x-node: &node
+  image: ${NAT_IMAGE}
+  init: true
+  cap_drop: [ALL]
+  cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, CHOWN]
+  security_opt: [no-new-privileges:true]
+  volumes:
+    - ${NAT_PRIVATE}:/lab
+  tmpfs:
+    - /tmp
+  stop_grace_period: 20s
+
+x-router: &router
+  <<: *node
+  cap_add: [NET_ADMIN, SETUID, SETGID, SETPCAP, CHOWN]
+  sysctls:
+    net.ipv4.ip_forward: "1"
+    net.ipv4.conf.all.rp_filter: "0"
+    net.ipv4.conf.default.rp_filter: "0"
+    net.ipv6.conf.all.forwarding: "1"
+    net.netfilter.nf_conntrack_udp_timeout: "15"
+    net.netfilter.nf_conntrack_udp_timeout_stream: "15"
+
+services:
+  infra:
+    <<: *node
+    networks:
+      transit:
+        ipv4_address: ${NAT_PREFIX}.0.10
+        ipv6_address: fd42:${NAT_V6}:0::10
+      database:
+        ipv4_address: ${NAT_PREFIX}.4.10
+  connector:
+    <<: *router
+    sysctls:
+      net.ipv4.ip_local_port_range: "38000 38999"
+    networks:
+      connector:
+        ipv4_address: ${NAT_PREFIX}.1.10
+        ipv6_address: fd42:${NAT_V6}:1::10
+  publisher:
+    <<: *router
+    sysctls:
+      net.ipv4.ip_local_port_range: "40000 40999"
+    networks:
+      publisher:
+        ipv4_address: ${NAT_PREFIX}.2.10
+        ipv6_address: fd42:${NAT_V6}:2::10
+  router-a:
+    <<: *router
+    networks:
+      connector:
+        ipv4_address: ${NAT_PREFIX}.1.2
+        ipv6_address: fd42:${NAT_V6}:1::2
+      transit:
+        ipv4_address: ${NAT_PREFIX}.0.2
+        ipv6_address: fd42:${NAT_V6}:0::2
+      middle:
+        ipv4_address: ${NAT_PREFIX}.3.2
+        ipv6_address: fd42:${NAT_V6}:3::2
+  router-b:
+    <<: *router
+    networks:
+      publisher:
+        ipv4_address: ${NAT_PREFIX}.2.2
+        ipv6_address: fd42:${NAT_V6}:2::2
+      transit:
+        ipv4_address: ${NAT_PREFIX}.0.3
+        ipv6_address: fd42:${NAT_V6}:0::3
+      middle:
+        ipv4_address: ${NAT_PREFIX}.3.3
+        ipv6_address: fd42:${NAT_V6}:3::3
+  outer:
+    <<: *router
+    networks:
+      transit:
+        ipv4_address: ${NAT_PREFIX}.0.4
+        ipv6_address: fd42:${NAT_V6}:0::4
+      middle:
+        ipv4_address: ${NAT_PREFIX}.3.4
+        ipv6_address: fd42:${NAT_V6}:3::4
+  postgres:
+    image: docker.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    environment:
+      POSTGRES_PASSWORD: disposable-control-only
+    networks:
+      database:
+        ipv4_address: ${NAT_PREFIX}.4.20
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+  target:
+    image: docker.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    environment:
+      POSTGRES_PASSWORD: disposable-target-only
+    networks:
+      publisher:
+        ipv4_address: ${NAT_PREFIX}.2.30
+        ipv6_address: fd42:${NAT_V6}:2::30
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres"]
+      interval: 1s
+      timeout: 2s
+      retries: 60
+
+networks:
+  transit:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.gateway_mode_ipv6: "nat-unprotected"
+    ipam:
+      config: [{ subnet: "${NAT_PREFIX}.0.0/24" }, { subnet: "fd42:${NAT_V6}:0::/64" }]
+  connector:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.gateway_mode_ipv6: "nat-unprotected"
+    ipam:
+      config: [{ subnet: "${NAT_PREFIX}.1.0/24" }, { subnet: "fd42:${NAT_V6}:1::/64" }]
+  publisher:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.gateway_mode_ipv6: "nat-unprotected"
+    ipam:
+      config: [{ subnet: "${NAT_PREFIX}.2.0/24" }, { subnet: "fd42:${NAT_V6}:2::/64" }]
+  middle:
+    enable_ipv6: true
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.gateway_mode_ipv6: "nat-unprotected"
+    ipam:
+      config: [{ subnet: "${NAT_PREFIX}.3.0/24" }, { subnet: "fd42:${NAT_V6}:3::/64" }]
+  database:
+    internal: true
+    ipam:
+      config: [{ subnet: "${NAT_PREFIX}.4.0/24" }]

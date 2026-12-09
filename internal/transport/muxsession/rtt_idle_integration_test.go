@@ -15,6 +15,11 @@ func CheckRTTFirstReadAfterIdle(t *testing.T) {
 			} else {
 				client, server = newWebSocketPairLifetime(t, 2*time.Minute)
 			}
+			defer func() {
+				if t.Failed() {
+					t.Logf("idle transport failure: client=%v server=%v", client.Err(), server.Err())
+				}
+			}()
 			assertRoundTrip(t, client, server, "authentication traffic")
 			// deliberately idle beyond the sample lifetime. transport keepalives
 			// and its sampler continue, but no visitor requests or RTT reads run.

@@ -24,5 +24,9 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
+	// ordinary CLI fixtures must not send anonymous reports to production.
+	if err := os.Setenv("TNL_NO_TELEMETRY", "1"); err != nil {
+		panic(err)
+	}
 	os.Exit(m.Run())
 }

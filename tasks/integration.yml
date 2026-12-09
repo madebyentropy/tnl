@@ -1,5 +1,11 @@
 version: "3"
 
+env:
+  TNL_NO_TELEMETRY: "1"
+
+vars:
+  HARNESS: 'go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}}'
+
 tasks:
   post-quantum:
     desc: Check pinned Node TLS and ML-DSA-65 interoperability with Go and Go/WASM
@@ -24,28 +30,47 @@ tasks:
       - go test -race -v ./internal/client/state -run='^TestIntegrationKeychain(StateAcrossProcesses|LockedStateRecovers)$' -count=1 -timeout=2m -args -tnl-test-tier=integration
 
   publisher-wasm:
-    desc: Check browser publishers and qualify or reject workerd TLS with disposable PostgreSQL
+    desc: Check browser and workerd publishers with disposable PostgreSQL and explicit workerd WSS compatibility
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'
     cmds:
       - task: :js:build
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationPublisherWASMFixture$' -count=1 -timeout=15m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command='["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'
+      - task: publisher-wasm:run
+        vars: { RUNTIME: "{{.RUNTIME}}" }
+
+  publisher-wasm:run:
+    desc: Reuse the SDK and optional prepared Go build for portable publishers
+    vars:
+      RUNTIME: '{{default "all" .RUNTIME}}'
+    cmds:
+      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=15m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'''
 
   publisher-native:
     desc: Check native publisher identity ownership and real relay traffic in Node, Bun, and Python
     cmds:
       - task: :js:build
-      - go test -race -v ./internal/daemon -run='^TestIntegrationNativePublisherFactory$' -count=1 -timeout=8m -args -tnl-test-tier=integration
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationNativePublisherRelayTraffic$' -count=1 -timeout=8m -args -tnl-test-tier=integration
+      - task: :py:sync
+      - task: publisher-native:run
+
+  publisher-native:run:
+    desc: Reuse SDK environments and the optional prepared native publisher build
+    cmds:
+      - "{{.HARNESS}} connections -- go test -race -v ./internal/daemon -run='^TestIntegrationNativePublisherFactory$' -count=1 -timeout=8m -args -tnl-test-tier=integration"
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationNativePublisherRelayTraffic$' -count=1 -timeout=8m -args -tnl-test-tier=integration"
 
   keepalive:
     desc: Check Keepalive handoff, drain, and suspended-host fallback through real browser publishers
     cmds:
       - task: :js:build
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationPublisherWASMFixture$' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command='["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"]'
+      - task: keepalive:run
+
+  keepalive:run:
+    desc: Reuse SDK and optional prepared Go builds for the Keepalive fixture
+    cmds:
+      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"]'''
 
   websocket:
-    desc: Check portable WebSocket/yamux conformance or rejection of platforms without hybrid TLS
+    desc: Check portable WebSocket/yamux conformance, strict rejection, and explicit classical WSS compatibility
     cmds:
       - go test -race -v ./internal/transport/muxsession -run='^TestIntegrationWebSocket(WASMClient|WorkerdClient)$' -count=1 -timeout=2m -args -tnl-test-tier=integration
 
@@ -64,6 +89,23 @@ tasks:
     cmds:
       - go -C tools/testharness run . postgres -- go test -race -v {{.PACKAGES}} -run='{{.RUN}}' -count=1 -timeout=8m -args -tnl-test-tier=integration
 
+  ingress-rtt:
+    desc: Measure a real ingress endpoint from Go, Python, Node, Bun, Chrome, and workerd
+    cmds:
+      - task: :js:build
+      - task: :py:sync
+      - task: ingress-rtt:run
+
+  ingress-rtt:run:
+    desc: Reuse the SDK build and Python environment for ingress measurements
+    preconditions:
+      - sh: test -d packages/py/.venv
+        msg: Run task py:sync before reusing the ingress fixture
+    vars:
+      COUNT: '{{default "1" .COUNT}}'
+    cmds:
+      - go test -race -v ./internal/ingress -run='^TestIntegrationIngressRTTBrowserAndWorker$' -count={{.COUNT}} -timeout=2m -args -tnl-test-tier=integration
+
   state:shard:
     desc: Check control state with disposable PostgreSQL (optional SHARD=1/16, COUNT=1, FLAGS, TIMEOUT=20m)
     vars:
@@ -73,7 +115,7 @@ tasks:
       FLAGS: '{{default "" .FLAGS}}'
       TIMEOUT: '{{default "20m" .TIMEOUT}}'
     cmds:
-      - go -C tools/testharness run . --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v {{.FLAGS}} ./internal/control/state -run='{{.RUN}}' -count={{.COUNT}} -timeout='{{.TIMEOUT}}' -args -tnl-test-tier=integration
+      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v {{.FLAGS}} ./internal/control/state -run='{{.RUN}}' -count={{.COUNT}} -timeout='{{.TIMEOUT}}' -args -tnl-test-tier=integration"
 
   state:pooler:
     desc: Check enrollment, audit, renewals, and turnover through disposable transaction-pooled PostgreSQL
@@ -101,27 +143,35 @@ tasks:
     cmds:
       - task: :js:build
       - task: :py:sync
-      - go -C tools/testharness run . --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v ./internal/daemon -run='^TestIntegration' -skip='^TestIntegration(NativePublisher(Factory|RelayTraffic)$|ConnectorDirect|WorkloadTransport(Lifecycle|Closure)$|WorkloadHTTPPublicStreamRenewal$|PrivateDefaultLeaseCycles$|ConnectorRebindingRetainsApplicationAndTarget$|ConnectorSourceRebindingRetainsApplicationAndTarget$|ConnectorRebindingRetainsPostgresTransaction$)' -count=1 -timeout=12m -args -tnl-test-tier=integration
+      - task: runtime:shard:run
+        vars: { SHARD: "{{.SHARD}}" }
+
+  runtime:shard:run:
+    desc: Reuse SDK environments and optional Go builds for one runtime shard
+    requires:
+      vars: [SHARD]
+    cmds:
+      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v ./internal/daemon -run='^TestIntegration' -skip='^TestIntegration(NativePublisher(Factory|RelayTraffic)$|ConnectorDirect|WorkloadTransport(Lifecycle|Closure)$|WorkloadHTTPPublicStreamRenewal$|PrivateDefaultLeaseCycles$|ConnectorRebindingRetainsApplicationAndTarget$|ConnectorSourceRebindingRetainsApplicationAndTarget$|ConnectorRebindingRetainsPostgresTransaction$)' -count=1 -timeout=12m -args -tnl-test-tier=integration"
 
   runtime:leases:
     desc: Cross production private visitor lease cycles and outage deadlines on real sockets
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationPrivateDefaultLeaseCycles$' -count=1 -timeout=5m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationPrivateDefaultLeaseCycles$' -count=1 -timeout=5m -args -tnl-test-tier=integration"
 
   runtime:workload:
     desc: Retain capped and uncapped workload streams across real lease, proof, and hard deadlines
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadTransportLifecycle$' -count=1 -timeout=10m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadTransportLifecycle$' -count=1 -timeout=10m -args -tnl-test-tier=integration"
 
   runtime:workload:closure:
     desc: Close workload TCP, HTTP, and PostgreSQL streams after revocation or an unrenewed lease
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadTransportClosure$' -count=1 -timeout=5m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadTransportClosure$' -count=1 -timeout=5m -args -tnl-test-tier=integration"
 
   runtime:workload:public:
     desc: Retain original public workload HTTP responses across renewal, proof turnover, and control outage
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadHTTPPublicStreamRenewal$' -count=1 -timeout=5m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationWorkloadHTTPPublicStreamRenewal$' -count=1 -timeout=5m -args -tnl-test-tier=integration"
 
   runtime:publisher-alias-wildcard:
     desc: Verify generated publisher alias DNS and public traffic through separated ingress and relays
@@ -131,7 +181,21 @@ tasks:
   connector-direct:
     desc: Check relay-first ICE upgrades, repeated direct fallback, and retained application sessions with disposable PostgreSQL
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationConnectorDirect' -count=1 -timeout=5m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='^TestIntegrationConnectorDirect' -count=1 -timeout=5m -args -tnl-test-tier=integration"
+
+  connector-direct:nat:
+    desc: Check verified Linux NAT profiles and retained TCP/PostgreSQL sessions (SCENARIO=all, COUNT=1, SHARD=1/4)
+    vars:
+      SCENARIO: '{{default "all" .SCENARIO}}'
+      COUNT: '{{default "1" .COUNT}}'
+      RESULTS: '{{default "bench-results/connector-nat" .RESULTS}}'
+      SHARD: '{{default "1/1" .SHARD}}'
+    env:
+      SCENARIO: "{{.SCENARIO}}"
+      COUNT: "{{.COUNT}}"
+      RESULTS: "{{.RESULTS}}"
+    cmds:
+      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' connector-nat"
 
   connector-rebinding:
     desc: Check retained connector sessions and relay replacements with disposable PostgreSQL
@@ -183,7 +247,7 @@ tasks:
       - sh: test "$(uname -s)" = Linux
         msg: CLI integration requires Linux for isolated credential protection
     cmds:
-      - go -C tools/testharness run . --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v ./cmd/tnl -run='{{.RUN}}' -skip='{{.SKIP}}' -count=1 -timeout='{{.TIMEOUT}}' -args -tnl-test-tier=integration
+      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v ./cmd/tnl -run='{{.RUN}}' -skip='{{.SKIP}}' -count=1 -timeout='{{.TIMEOUT}}' -args -tnl-test-tier=integration"
 
   cli:shard:
     desc: Run an ordinary CLI shard, excluding the separately scheduled identity restart smoke
@@ -209,7 +273,15 @@ tasks:
     vars:
       RUN: '{{default "^TestIntegration" .RUN}}'
     cmds:
-      - go -C tools/testharness run . connections -- go test -race -v ./tests/integration/connector -run='{{.RUN}}' -count=1 -timeout=8m -args -tnl-test-tier=integration
+      - task: connections:run
+        vars: { RUN: "{{.RUN}}" }
+
+  connections:run:
+    desc: Reuse SDK environments and optional prepared connector test builds
+    vars:
+      RUN: '{{default "^TestIntegration" .RUN}}'
+    cmds:
+      - "{{.HARNESS}} connections -- go test -race -v ./tests/integration/connector -run='{{.RUN}}' -count=1 -timeout=8m -args -tnl-test-tier=integration"
 
   owner-lifecycle:
     desc: Check shared HTTP/PostgreSQL owner isolation with disposable PostgreSQL
@@ -230,7 +302,12 @@ tasks:
     desc: Check the explicit local deployment SDK against disposable PostgreSQL without sign-in
     deps: [":js:build"]
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./tests/integration/connector -run='^TestPostgresLocalDeployment$' -count=1 -timeout=3m -args -tnl-test-tier=integration
+      - task: local-database:run
+
+  local-database:run:
+    desc: Reuse SDK and optional prepared connector builds for local PostgreSQL
+    cmds:
+      - "{{.HARNESS}} postgres -- go test -race -v ./tests/integration/connector -run='^TestPostgresLocalDeployment$' -count=1 -timeout=3m -args -tnl-test-tier=integration"
 
   deployment-database:
     desc: Run psql through a staged deployment and check verified TLS, connector shutdown, and revocation
@@ -240,17 +317,27 @@ tasks:
       - sh: command -v psql >/dev/null && psql --version | awk '{split($3, version, "."); exit !(version[1] >= 16)}'
         msg: Deployment database integration requires psql 16 or newer on PATH
     cmds:
-      - go -C tools/testharness run . deployment-database -- go test -race -v ./cmd/tnl -run='^TestDeploymentDatabaseWorkflow$' -count=1 -timeout=4m -args -tnl-test-tier=integration
+      - "{{.HARNESS}} deployment-database -- go test -race -v ./cmd/tnl -run='^TestDeploymentDatabaseWorkflow$' -count=1 -timeout=4m -args -tnl-test-tier=integration"
 
   management-sdk:
     desc: Check the generated HTTP management SDK against real control and disposable PostgreSQL
     deps: [":js:build"]
+    cmds:
+      - task: management-sdk:run
+
+  management-sdk:run:
+    desc: Reuse the SDK build for management HTTP tests
     cmds:
       - go -C tools/testharness run . postgres -- go test -race -v ./packages/ts/test/http -run='^TestIntegrationGeneratedManagementHTTP$' -count=1 -timeout=3m -args -tnl-test-tier=integration
 
   tcp-clients:
     desc: Check both SDKs against disposable PostgreSQL and MySQL with verified TLS
     deps: [":js:build", ":py:sync"]
+    cmds:
+      - task: tcp-clients:run
+
+  tcp-clients:run:
+    desc: Reuse SDK environments for the verified database driver tests
     cmds:
       - go -C tools/testharness run . postgres-tls -- go test -race -v ./internal/publisher/service/stream -run='^TestIntegration(ManagedDatabaseProviders|DatabaseSDKSmoke|ManagedPostgres)' -count=1 -timeout=5m -args -tnl-test-tier=integration
       - go -C tools/testharness run . mysql-tls -- go test -race -v ./internal/publisher/service/stream -run='^TestIntegration(ManagedDatabaseProviders|DatabaseSDKSmoke)/mysql' -count=1 -timeout=5m -args -tnl-test-tier=integration
@@ -265,7 +352,19 @@ tasks:
       - sh: test "$(uname -s)" = Linux
         msg: Binary integration requires Linux
     cmds:
-      - go -C tools/testharness run . postgres -- go test -race -v ./internal/daemon -run='{{.RUN}}' -count=1 -timeout=15m -args -tnl-test-tier=binary -tnl-test-compose-host-address='{{.COMPOSE_HOST_ADDRESS}}'
+      - task: binary:run
+        vars: { RUN: "{{.RUN}}", COMPOSE_HOST_ADDRESS: "{{.COMPOSE_HOST_ADDRESS}}" }
+
+  binary:run:
+    desc: Reuse SDK and optional native builds for built-process tests
+    vars:
+      RUN: '{{default "^TestBinaryIntegration" .RUN}}'
+      COMPOSE_HOST_ADDRESS: '{{default "host-gateway" .COMPOSE_HOST_ADDRESS}}'
+    preconditions:
+      - sh: test "$(uname -s)" = Linux
+        msg: Binary integration requires Linux
+    cmds:
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='{{.RUN}}' -count=1 -timeout=15m -args -tnl-test-tier=binary -tnl-test-compose-host-address='{{.COMPOSE_HOST_ADDRESS}}'"
 
   sshd:
     desc: Check an existing OpenSSH daemon through QUIC and WSS visitor streams
@@ -302,9 +401,17 @@ tasks:
       - go -C tools/testharness run . postgres -- go test -race -v ./internal/control/certificates -run='^TestIntegrationRoute53StagingACME$' -count=1 -timeout=12m -args -tnl-test-tier=route53 -tnl-route53-zone-id='{{.ZONE_ID}}'
 
   connector-wasm:
-    desc: Check portable connectors and qualify or reject workerd TLS with disposable databases
+    desc: Check browser and workerd connectors with disposable databases and explicit workerd WSS compatibility
     deps: [":js:build"]
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'
     cmds:
-      - go -C tools/testharness run . connector-wasm -- go test -race -v ./internal/daemon -run='^TestIntegrationConnectorWASMFixture$' -count=1 -timeout=10m -args -tnl-test-tier=integration -tnl-wasm-fixture-duration=7m -tnl-wasm-fixture-command='["node","scripts/test/portable-sdk.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'
+      - task: connector-wasm:run
+        vars: { RUNTIME: "{{.RUNTIME}}" }
+
+  connector-wasm:run:
+    desc: Reuse the SDK and optional native builds for portable connector tests
+    vars:
+      RUNTIME: '{{default "all" .RUNTIME}}'
+    cmds:
+      - '{{.HARNESS}} connector-wasm -- go test -race -v ./internal/daemon -run=''^TestIntegrationConnectorWASMFixture$'' -count=1 -timeout=10m -args -tnl-test-tier=integration -tnl-wasm-fixture-duration=7m -tnl-wasm-fixture-command=''["node","scripts/test/portable-sdk.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'''

@@ -333,7 +333,7 @@ func (w *ServiceWorker) authorizeOrder(ctx context.Context, client acmeAPI, work
 		work.State = "ready_to_finalize"
 		work.AvailableAt = now
 	} else {
-		work.AvailableAt = w.nextAuthorizationAt(work, now)
+		work.AvailableAt = nextAuthorizationAt(work.Authorizations, now)
 	}
 	return nil
 }

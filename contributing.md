@@ -37,6 +37,25 @@ mise exec -- task go:test:focused PACKAGES=./internal/publisher/target RUN=Test
 For a race-sensitive test, add `FLAGS='-race -shuffle=on' COUNT=10`.
 Keep tests beside the code they check.
 
+Test, integration, load, and package-check tasks disable client telemetry with
+`TNL_NO_TELEMETRY=1`. Disposable client state must not report to production.
+Telemetry tests explicitly enable reporting only with an injected local receiver.
+Do not set `CI` just to move local test traffic into a different reporting cohort.
+
+Integration targets build their SDK dependencies by default. Their `:run`
+variants reuse an existing SDK build and Python environment. For example:
+
+```sh
+mise exec -- task js:build py:sync
+mise exec -- task go:test:integration:runtime:shard:run SHARD=1/16
+```
+
+To reuse a compiled native test group, commit source changes first, run
+`task ci:tests:build GROUP=state`, then add
+`BUILD_DIRECTORY="$PWD/dist/ci/go-state"` to `task go:test:integration:state:shard`.
+Reuse rejects a different checkout, toolchain, build flags, or modified artifact;
+omit `BUILD_DIRECTORY` to compile normally.
+
 Inspect server configuration without starting it:
 
 ```sh
@@ -56,18 +75,42 @@ Browser tests need Chrome. Hosted Worker tests also need a Wrangler login:
 `task go:test:integration:transport-rtt` checks the first RTT read after more
 than a minute idle on real QUIC and WSS sessions.
 
+`mise exec -- task go:test:integration:connector-direct:nat` builds race-enabled
+Linux tests and creates disposable NAT routers, control, two relays, and
+PostgreSQL. It needs Docker Compose and a Linux Docker engine with nftables,
+conntrack, and network-administration capabilities; Docker Desktop can supply
+the Linux engine on macOS. The engine must also support the netem qdisc.
+Native runtimes run without capabilities.
+Use `SCENARIO=easy-easy COUNT=3` for a focused repeat. Bounded evidence is saved
+under `bench-results/connector-nat`; private credentials are removed with the lab.
+Use `SHARD=2/4` to run one of CI's four balanced groups, or omit it to run all
+36 cases. CI reuses the checked Linux daemon build through `BUILD_DIRECTORY`;
+local runs compile inside Docker by default. Phase times are printed and saved
+with each case's evidence.
+See the [fixture](tests/integration/fixtures/connector-nat/README.md) for profiles
+and scenarios. The existing loopback direct-UDP suite remains separate.
+
+`task go:test:integration:ingress-rtt` checks ingress measurement against a local
+TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
+builds the SDK and prepares the locked Python environment. No PostgreSQL,
+publisher enrollment, or deployed server is needed. Use
+`task go:test:integration:ingress-rtt:run` to reuse both.
+The demo's embedded browser probe is generated from `internal/publisher/demo/ingress.ts`
+by `task generate`; it shares the SDK implementation and loads no tunnel WASM.
+
 Check first-run setup against real Vite and Next.js development servers with
 `mise exec -- task go:test:integration:cli:init`.
 `task js:keepalive:test:browser` checks Keepalive's built page in Chrome with
 protocol fixtures; it does not need a deployed server.
 `task go:test:integration:post-quantum` checks hybrid Node TLS, Go/Node ML-DSA-65
 signatures, and Go/WASM signing with the pinned tools.
-`task go:test:integration:websocket` checks portable relay traffic and rejects
-platforms that cannot negotiate hybrid TLS.
-The `connector-wasm` and `publisher-wasm` integration tasks also probe workerd's
-outer TLS before using credentials. `supported: false` with `conformance: "not_run"`
-means rejection was verified, not that the runtime passed its workflow tests.
-Those workflow assertions remain enabled for runtimes that negotiate hybrid TLS.
+`task go:test:integration:websocket` checks Chrome's strict relay traffic,
+workerd's strict rejection, and workerd traffic with the public WSS exception.
+The `connector-wasm` and `publisher-wasm` integration tasks run all workerd
+workflows against disposable relays with `allow_classical_relay_tls` enabled.
+A separate credential-free probe records whether workerd can also use strict
+WSS; its rejection never skips the workflow tests. The contributor Compose stack
+enables the same public WSS exception for local workerd development.
 `task go:test:integration:keepalive` checks peer copy, readiness, certificate
 transfer, and donor drain through real browser publishers and a disposable server.
 `task js:keepalive:coordination` runs an opt-in virtual-time gossip simulation;
@@ -77,6 +120,9 @@ It includes the regional reader program's aggregate scheduling and cancellation;
 no AWS resources or production requests are needed.
 See [Keepalive checks](demos/keepalive/tests/readme.md) for workload settings and
 the separate production-load approval requirements.
+`task js:keepalive:publishers` owns a production publisher run inside the regional
+worker owner's command. Its configuration selects the publisher target, reader
+rate, run duration, and hold duration; the worker owner stops the EC2 runners.
 
 For example, to check PostgreSQL migrations:
 

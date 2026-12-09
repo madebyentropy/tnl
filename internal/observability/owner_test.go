@@ -86,7 +86,9 @@ func TestOTLPHTTPSExportsSameInstrumentsAndRuntimeCompatibility(t *testing.T) {
 		var response proto.Message
 		switch r.URL.Path {
 		case "/v1/metrics":
-			err = proto.Unmarshal(body, &metrics)
+			var batch collectormetrics.ExportMetricsServiceRequest
+			err = proto.Unmarshal(body, &batch)
+			metrics.ResourceMetrics = append(metrics.ResourceMetrics, batch.ResourceMetrics...)
 			response = &collectormetrics.ExportMetricsServiceResponse{}
 		case "/v1/traces":
 			err = proto.Unmarshal(body, &traces)
@@ -180,7 +182,7 @@ func TestOTLPHTTPSExportsSameInstrumentsAndRuntimeCompatibility(t *testing.T) {
 						}
 					}
 					seenDuration = true
-				case "go_goroutines":
+				case "go.goroutine.count":
 					seenRuntime = true
 				case "process_start_time_seconds":
 					seenProcess = true

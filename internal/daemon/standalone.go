@@ -33,34 +33,36 @@ var standaloneRelays = [...]struct {
 }
 
 type standaloneSettings struct {
-	control              controlSettings
-	publicListen         string
-	publicListener       net.Listener
-	relayUDPListen       string
-	relayUDPPacket       net.PacketConn
-	quic                 muxsession.QUICConfig
-	serverHostname       string
-	relayHostname        string
-	relayTransportTLS    *tls.Config
-	ingressLeaseDuration time.Duration
-	relayLeaseDuration   time.Duration
-	ingress              ingressSettings
-	relay                relaySettings
-	configureIngress     func(*ingress.Config)
+	control                controlSettings
+	publicListen           string
+	publicListener         net.Listener
+	relayUDPListen         string
+	relayUDPPacket         net.PacketConn
+	quic                   muxsession.QUICConfig
+	serverHostname         string
+	relayHostname          string
+	relayTransportTLS      *tls.Config
+	allowClassicalRelayTLS bool
+	ingressLeaseDuration   time.Duration
+	relayLeaseDuration     time.Duration
+	ingress                ingressSettings
+	relay                  relaySettings
+	configureIngress       func(*ingress.Config)
 }
 
 func standaloneSettingsFrom(cfg daemonconfig.Config) standaloneSettings {
 	return standaloneSettings{
-		control:              controlSettingsFrom(cfg),
-		publicListen:         cfg.IngressListen,
-		relayUDPListen:       cfg.RelayUDPListen,
-		quic:                 cfg.RelayQUICConfig(),
-		serverHostname:       cfg.ServerHostname(),
-		relayHostname:        cfg.StandaloneRelayHostname(),
-		ingressLeaseDuration: cfg.IngressLeaseDuration,
-		relayLeaseDuration:   cfg.RelayLeaseDuration,
-		ingress:              ingressSettingsFrom(cfg),
-		relay:                relaySettingsFrom(cfg),
+		control:                controlSettingsFrom(cfg),
+		publicListen:           cfg.IngressListen,
+		relayUDPListen:         cfg.RelayUDPListen,
+		quic:                   cfg.RelayQUICConfig(),
+		serverHostname:         cfg.ServerHostname(),
+		relayHostname:          cfg.StandaloneRelayHostname(),
+		allowClassicalRelayTLS: cfg.AllowClassicalRelayTLS,
+		ingressLeaseDuration:   cfg.IngressLeaseDuration,
+		relayLeaseDuration:     cfg.RelayLeaseDuration,
+		ingress:                ingressSettingsFrom(cfg),
+		relay:                  relaySettingsFrom(cfg),
 	}
 }
 
@@ -163,7 +165,7 @@ func (d *daemon) startStandalone(
 	d.relays[0].tcpListener = relayListener
 	d.start("serve WSS publisher connections", func() error {
 		return serveWebSocketSessions(ctx, relayListener, transportTLS,
-			muxsession.WebSocketConfig{MaxIncomingStreams: maxStreams}, publisher.AcceptSetup)
+			muxsession.WebSocketConfig{MaxIncomingStreams: maxStreams, AllowClassicalTLS: settings.allowClassicalRelayTLS}, publisher.AcceptSetup)
 	})
 
 	ingressClient, err := controlingress.NewDirectClient(controlingress.DirectConfig{

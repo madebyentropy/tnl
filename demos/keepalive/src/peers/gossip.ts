@@ -1,6 +1,13 @@
 import * as z from "zod/mini";
 import { hostNameSchema } from "./host-names.ts";
-import { INVITATION_ACK_MS, REPLACE_BEFORE_MS } from "../policy.ts";
+import {
+  ADMISSION_DEMAND_MS,
+  ADMISSION_WINDOW_MS,
+  INVITATION_ACK_MS,
+  REPLACE_BEFORE_MS,
+  admissionBudget,
+  admissionPriority,
+} from "../policy.ts";
 import { REMOTE_TAB_REPORT_MS } from "./presence.ts";
 import { certificateReport, newerCertificate } from "../hosting/certificate.ts";
 import { type Host, sameRun, hostIdentity } from "./host.ts";
@@ -178,6 +185,9 @@ export class Gossip {
   #self: Change;
   #startedAt: number;
   #nextStart = 0;
+  readonly #joinedAt: number;
+  #admissionWindow = -1;
+  #demandSince: number | undefined;
   #nextPrune = Infinity;
   #saturatedUntil = 0;
   #probing = false;
@@ -203,6 +213,7 @@ export class Gossip {
       startingUntil: 0,
     };
     this.#startedAt = startedAt;
+    this.#joinedAt = startedAt;
   }
 
   get startedAt() {
@@ -611,7 +622,45 @@ export class Gossip {
     if (this.#self.left || now < this.#nextStart || now < this.#self.startingUntil) return false;
     const peers = this.#countedPeers(now);
     const starting = peers.filter(({ change }) => change.startingUntil > now).length;
-    if (this.readyBeyondWindow(now) + starting >= target || !offer()) return false;
+    if (this.readyBeyondWindow(now) + starting >= target) {
+      this.#demandSince = undefined;
+      return false;
+    }
+    const replacing = (this.#self.endsAt ?? Infinity) <= now + REPLACE_BEFORE_MS;
+    if (target > 3 && !replacing) {
+      this.#demandSince ??= now;
+      if (now - this.#demandSince < ADMISSION_DEMAND_MS) return false;
+    }
+    // a new publisher serves for a full window before recruiting another.
+    // gossip can lag or partition; this is backpressure for this roster view,
+    // not an exact fleet-wide quota.
+    if (now < this.#joinedAt + ADMISSION_WINDOW_MS) return false;
+    const donors = [this.#self, ...peers.map(({ change }) => change)].filter(
+      (host) => !host.left && (host.endsAt ?? Infinity) > now,
+    );
+    const budget = admissionBudget(donors.length);
+    if (starting >= budget.starting) return false;
+    const window = Math.floor(now / ADMISSION_WINDOW_MS);
+    if (window <= this.#admissionWindow) return false;
+    donors.sort((left, right) => {
+      const replacement = (host: Change) =>
+        Number((host.endsAt ?? Infinity) <= now + REPLACE_BEFORE_MS);
+      return (
+        replacement(right) - replacement(left) ||
+        admissionPriority(left.publisherID, window) -
+          admissionPriority(right.publisherID, window) ||
+        (left.publisherID < right.publisherID ? -1 : left.publisherID > right.publisherID ? 1 : 0)
+      );
+    });
+    const rank = donors.findIndex((host) => host.publisherID === this.#self.publisherID);
+    if (
+      rank < 0 ||
+      rank >= budget.starts ||
+      now < window * ADMISSION_WINDOW_MS + (rank * ADMISSION_WINDOW_MS) / budget.starts ||
+      !offer()
+    )
+      return false;
+    this.#admissionWindow = window;
     this.#self = { ...this.#self, startingUntil: now + INVITATION_ACK_MS };
     this.#nextStart = now + COOLDOWN_MS + Math.floor(random() * 5_000);
     return true;
@@ -627,7 +676,7 @@ export class Gossip {
 
   cancelStart() {
     this.finishStart();
-    this.#nextStart = 0;
+    // a failed or abandoned copy still spent this window's admission attempt.
   }
 }
 

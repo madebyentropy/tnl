@@ -5,6 +5,8 @@ packages:
   - scripts/generate
 
 overrides:
+  # patch Windows command injection in transitive process-launching dependencies.
+  cross-spawn: "7.1.1"
   "@esbuild-kit/core-utils>esbuild": "0.25.12"
   # the hey api parser pins a version with known denial-of-service issues.
   "@hey-api/json-schema-ref-parser>js-yaml": "4.3.2"

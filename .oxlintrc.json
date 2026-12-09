@@ -1,6 +1,7 @@
 {
   "ignorePatterns": [
     "internal/publisher/toolbar/toolbar.js",
+    "internal/publisher/demo/ingress.js",
     "internal/publisher/browserapi/model.gen.ts",
     "packages/ts/src/internal/management/client/**",
     "packages/ts/src/internal/management/core/**"

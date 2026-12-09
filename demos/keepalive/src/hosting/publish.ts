@@ -1,4 +1,9 @@
-import { publish, publisher, type ServiceCertificateSource } from "@madebyentropy/tnl/browser";
+import {
+  publish,
+  publisher,
+  type ServiceCertificateSource,
+  type PublicationDiagnosticObserver,
+} from "@madebyentropy/tnl/browser";
 import type * as z from "zod/mini";
 import { parseHost } from "../peers/host.ts";
 import type { hostingConfig } from "../enrollment.ts";
@@ -9,6 +14,7 @@ export async function startPublisher(
   handler: (request: Request) => Promise<Response>,
   signal: AbortSignal,
   certificate?: ServiceCertificateSource,
+  onDiagnostic?: PublicationDiagnosticObserver,
 ) {
   const owner = await publisher({
     instance: "keepalive-prod",
@@ -20,6 +26,7 @@ export async function startPublisher(
     const publication = await publish(owner, "production", handler, {
       ...(certificate === undefined ? {} : { certificate }),
       signal,
+      ...(onDiagnostic === undefined ? {} : { onDiagnostic }),
     });
     const host = parseHost({
       origin: publication.publisherURL,

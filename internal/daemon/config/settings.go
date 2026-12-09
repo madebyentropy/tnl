@@ -19,10 +19,14 @@ func SettingApplies(name string, role Role) bool {
 		return role == RoleIngress || role == RoleRelay
 	case name == "process_enrollment_file":
 		return role == RoleControl
+	case name == "ingress_entrypoint" || name == "relay_entrypoint":
+		return role.RunsControl()
 	case name == "enrollment_credential":
 		return role == RoleIngress || role == RoleRelay
 	case name == "relay_connector_address":
 		return role == RoleRelay
+	case name == "allow_classical_relay_tls":
+		return role.RunsRelay()
 	case name == "forwarding_credential":
 		return role == RoleIngress || role == RoleRelay
 	case name == "forwarding_credential_previous":
@@ -53,6 +57,10 @@ func SettingApplies(name string, role Role) bool {
 // ResolveExplicit rejects ineffective settings, including file and environment
 // values explicitly equal to a default. defaults for unused roles are harmless.
 func ResolveExplicit(c Config, supplied map[string]bool) (Config, error) {
+	if _, present := os.LookupEnv("TNLD_REGIONAL_RELAYS"); present {
+		return Config{}, failure.Wrap("validate relay entrypoints", failure.ServerConfigInvalid,
+			fmt.Errorf("use TNLD_RELAY_ENTRYPOINTS instead of TNLD_REGIONAL_RELAYS"))
+	}
 	_, streamEnvironment := os.LookupEnv("TNLD_PUBLISHER_CONNECTION_STREAM_LIMIT")
 	if (supplied["publisher_connection_stream_limit"] || streamEnvironment) &&
 		c.PublisherConnectionStreamLimit != -1 && c.PublisherConnectionStreamLimit <= 0 {
@@ -86,7 +94,8 @@ func Inspect(c Config, sources map[string]string) map[string]SettingValue {
 		"storage_key", "storage_key_previous", "web_service_secret", "webhook_secret",
 		"oidc_client_secret", "oidc_admission_file", "initial_administrator",
 		"initial_team_owner", "default_team_member", "private_control_tls_private_key_file",
-		"relay_tls_private_key_file", "process_enrollment_file", "enrollment_credential", "forwarding_credential"}
+		"relay_tls_private_key_file", "ingress_tls_private_key_file",
+		"process_enrollment_file", "enrollment_credential", "forwarding_credential"}
 	for i := range typ.NumField() {
 		field := typ.Field(i)
 		name := strings.ReplaceAll(field.Tag.Get("name"), "-", "_")

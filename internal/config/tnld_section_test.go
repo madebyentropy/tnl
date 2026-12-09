@@ -22,6 +22,7 @@ func TestTNLDYAMLRejectsWrongScalarAndCollectionTypes(t *testing.T) {
 	for _, contents := range []string{
 		"  role: 1\n", "  metrics_listen: false\n", "  metrics_listen: 2026-10-21\n",
 		"  custom_domains_enabled: \"false\"\n", "  custom_domains_enabled: 0\n", "  custom_domains_enabled: yes\n",
+		"  allow_classical_relay_tls: \"true\"\n", "  allow_classical_relay_tls: 1\n",
 		"  relay_stream_capacity: \"0\"\n", "  relay_stream_capacity: 1.5\n", "  relay_stream_capacity: false\n",
 		"  quic_idle_timeout: 0\n", "  quic_idle_timeout: false\n", "  quic_idle_timeout: [1s]\n", "  quic_idle_timeout: bad\n",
 		"  service_port_ranges: 20000-20015\n", "  service_port_ranges: [20000]\n", "  service_port_ranges: [false]\n", "  service_port_ranges: {}\n",
@@ -33,6 +34,29 @@ func TestTNLDYAMLRejectsWrongScalarAndCollectionTypes(t *testing.T) {
 				t.Fatal("invalid YAML type accepted")
 			}
 		})
+	}
+}
+
+func TestTNLDYAMLClassicalRelayTLSIsAnExplicitException(t *testing.T) {
+	for _, value := range []bool{false, true} {
+		contents := "  allow_classical_relay_tls: false\n"
+		if value {
+			contents = "  allow_classical_relay_tls: true\n"
+		}
+		document, err := loadTNLDYAML(t, contents)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := daemonconfig.Config{AllowClassicalRelayTLS: !value}
+		document.TNLD.Apply(&base)
+		if base.AllowClassicalRelayTLS != value {
+			t.Fatal("file lost the explicit public WSS policy", value)
+		}
+		base.AllowClassicalRelayTLS = !value
+		document.TNLD.ApplyLowerPrecedence(&base, map[string]bool{"allow_classical_relay_tls": true})
+		if base.AllowClassicalRelayTLS != !value {
+			t.Fatal("file overrode an explicit command-line policy")
+		}
 	}
 }
 

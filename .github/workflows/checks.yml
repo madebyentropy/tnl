@@ -72,6 +72,9 @@ jobs:
       - name: Execute Go/WASM bridge tests
         run: task go:test:wasm:optimized PACKAGES='./packages/ts/wasm ./internal/publisher/service/testdata/portable' RUNTIME=node TAGS=tnlsdk
 
+      - name: Check portable WebSocket capabilities
+        run: task go:test:wasm PACKAGES=./internal/transport/muxsession RUN='TestWASMWebSocket|TestWebSocketFailureClassification'
+
       - name: Scan Go/WASM runtime dependencies
         run: task go:vulncheck:wasm
 
@@ -262,7 +265,8 @@ jobs:
 
   go-linux:
     name: Go (Linux)
-    if: always()
+    # report dependency failures, but release superseded runs on cancellation.
+    if: ${{ !cancelled() }}
     needs: [go-linux-checks, go-linux-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -334,7 +338,7 @@ jobs:
 
   go-race:
     name: Go race
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [go-race-tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5

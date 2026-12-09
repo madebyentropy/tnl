@@ -15,6 +15,7 @@ import (
 // Metrics owns one process's OTel instruments, providers, and scrape exporter.
 type Metrics struct {
 	processMetrics
+	host                        hostMetrics
 	clientOperations            *histogram
 	clientLifecycle             *counter
 	publisherData               publisherData
@@ -84,6 +85,7 @@ type Metrics struct {
 	cleanupLastSuccess          *gauge
 	portInventory               atomic.Pointer[portInventory]
 	serviceConnectivity         atomic.Pointer[ServiceConnectivitySnapshot]
+	hostedAdoption              atomic.Pointer[HostedAdoptionSnapshot]
 	connectivityRecovery        *histogram
 	connectivityEnded           *counter
 	connectorOperations         *histogram
@@ -102,6 +104,7 @@ type Metrics struct {
 
 func (metrics *Metrics) initInstruments(role Role) {
 	m := metrics.meter
+	metrics.initHostMetrics()
 	metrics.clientOperations = newHistogram(m, "tnl_client_operation_duration_seconds", "Finite native CLI and private IPC operations; excludes process lifetime and application work.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.clientLifecycle = newCounter(m, "tnl_client_lifecycle_events_total", "Native app registration and publication-ready transitions, emitted once by the lifecycle owner; reads do not emit transitions.", Event)
 	metrics.initPublisherReadiness()
@@ -176,6 +179,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 	metrics.cleanupLastSuccess = newGauge(m, "tnl_control_cleanup_last_success_timestamp_seconds", "Unix time of last successful cleanup by kind; zero before success.", CleanupKind)
 	metrics.registerPortInventory()
 	metrics.registerServiceConnectivity()
+	metrics.registerHostedAdoption()
 	metrics.guestTrialStats = newGauge(m, "tnl_control_guest_trials_last_24h", "Service-wide trial counts from committed state over the last 24 hours; use max rather than sum across control replicas.", Event)
 	metrics.placementDecisions = newCounter(m, "tnl_control_placement_decisions_total", "Service run placement decisions by action and bounded result.", Operation, OutcomeKey)
 	metrics.assignmentReplacements = newCounter(m, "tnl_control_connection_assignments_replaced_total", "Committed replacement of connection assignments by fixed reason.", Reason)
@@ -199,7 +203,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 		for _, outcome := range []Outcome{Success, Error, Denied, Rejected} {
 			metrics.visitorConnections.With(OutcomeKey.Dimension(outcome)).Add(0)
 		}
-		for _, class := range []string{"client_hello", "public", "denied", "control", "relay_tcp"} {
+		for _, class := range []string{"client_hello", "public", "denied", "control", "relay_tcp", "ingress_rtt"} {
 			metrics.ingressConnections.With(connectionClass.Dimension(class)).Set(0)
 		}
 	}
@@ -376,7 +380,7 @@ func (m *Metrics) ObserveServiceRunReadiness(outcome readiness.Outcome, duration
 }
 
 func (m *Metrics) ObserveCertificateIterationContext(ctx context.Context, kind, stage string, outcome CertificateWorkOutcome, duration time.Duration) {
-	if m == nil || kind != "relay" && kind != "service" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" {
 		return
 	}
 	switch stage {

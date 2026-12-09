@@ -19,6 +19,7 @@ import {
 } from "../peers/http.ts";
 import { startupDeadline } from "../policy.ts";
 import { NoReachableHost, request, requireStatus, retryDelay, retryOnce } from "../network.ts";
+import { HostingFailure, hostingFailure } from "../diagnostics.ts";
 
 export type HostState =
   | { type: "waiting" | "checking" | "starting" | "stopping" }
@@ -162,6 +163,8 @@ async function runHostTab(
   for (const name of ["volunteered", "invited", "copying", "copied", "published", "ended"])
     performance.clearMarks(`keepalive ${name}`);
   performance.clearMarks("keepalive certificate handoff failed");
+  performance.clearMarks("keepalive publisher diagnostic");
+  performance.clearMarks("keepalive diagnostic");
   for (const name of ["copy", "verify", "startup"]) performance.clearMeasures(`keepalive ${name}`);
   performance.mark("keepalive volunteered");
   const release = await loadRelease(signal);
@@ -217,7 +220,14 @@ async function serveTurn(
   // begin measuring before upload, so the local deadline cannot outlive the
   // donor's full startup window even if the upload reply has to be retried.
   const startupEndsAt = startupDeadline(Date.now(), selected?.host.endsAt);
-  if (!bootstrap) performance.mark("keepalive invited");
+  if (!bootstrap)
+    performance.mark("keepalive invited", {
+      detail: {
+        donorRunID: firstHostToContact?.runID,
+        donorEndsAt: firstHostToContact?.endsAt,
+        startupEndsAt,
+      },
+    });
   const preparation = new AbortController();
   const preparing = AbortSignal.any([
     signal,
@@ -288,7 +298,12 @@ function runWorker(
     let startupMeasured = false;
     let stopTimer: ReturnType<typeof setTimeout> | undefined;
     let startupExpired = false;
-    const startupError = new DOMException("This tab took too long to start.", "TimeoutError");
+    let terminalDiagnostic = false;
+    const startupError = hostingFailure(
+      "startup",
+      new DOMException("This tab took too long to start.", "TimeoutError"),
+      "startup_deadline",
+    );
     const startup = setTimeout(
       () => {
         startupExpired = true;
@@ -296,10 +311,22 @@ function runWorker(
       },
       Math.max(0, start.startupEndsAt - Date.now()),
     );
+    function recordDiagnostic(detail: HostUpdate) {
+      performance.mark("keepalive diagnostic", { detail });
+    }
+    function recordObservation(detail: HostUpdate) {
+      // the runner streams observations as they arrive. retain only the latest
+      // local snapshot so a long turn cannot grow the page's performance buffer.
+      performance.clearMarks("keepalive publisher diagnostic");
+      performance.mark("keepalive publisher diagnostic", { detail });
+      globalThis.dispatchEvent(new CustomEvent("keepalive diagnostic", { detail }));
+    }
     function finish(error?: Error, expired = false, requests = 0) {
       clearTimeout(startup);
       clearTimeout(stopTimer);
       signal.removeEventListener("abort", stop);
+      if (error instanceof HostingFailure && (!terminalDiagnostic || error === startupError))
+        recordDiagnostic({ type: "failed", diagnostic: error.diagnostic });
       if (error === undefined) resolve({ expired, requests });
       else reject(error);
     }
@@ -307,22 +334,42 @@ function runWorker(
       if (stopTimer !== undefined) return;
       update({ type: "stopping" });
       worker.postMessage({ type: "stop" });
-      stopTimer = setTimeout(() => finish(new Error("This tab did not stop in time.")), 15_000);
+      stopTimer = setTimeout(
+        () => finish(hostingFailure("stop", undefined, "stop_deadline")),
+        15_000,
+      );
     }
     signal.addEventListener("abort", stop, { once: true });
-    worker.onerror = () => finish(new Error("The hosting code could not run."));
+    worker.onerror = (event) => finish(hostingFailure("worker", event.error, "worker_crash"));
     worker.onmessage = ({ data }: MessageEvent<unknown>) => {
       const message = hostUpdate.safeParse(data);
       if (!message.success) return;
+      if (
+        message.data.type === "publisher_diagnostic" ||
+        message.data.type === "peer_diagnostic" ||
+        message.data.type === "retiring"
+      )
+        recordObservation(message.data);
       if (message.data.type === "published")
         performance.mark("keepalive published", { detail: message.data.host });
-      if (message.data.type === "failed") finish(new Error("This tab could not host the site."));
-      if (message.data.type === "stopped")
+      if (message.data.type === "failed") {
+        terminalDiagnostic = true;
+        recordDiagnostic(message.data);
+        finish(
+          message.data.diagnostic === undefined
+            ? new Error("This tab could not host the site.")
+            : new HostingFailure(message.data.diagnostic),
+        );
+      }
+      if (message.data.type === "stopped") {
+        terminalDiagnostic = true;
+        recordDiagnostic(message.data);
         finish(
           startupExpired ? startupError : undefined,
           message.data.expired,
           message.data.requests,
         );
+      }
       if (message.data.type === "activity" && !signal.aborted && !startupExpired)
         activity(message.data);
       if (message.data.type === "hosting" && !signal.aborted && !startupExpired) {

@@ -11,6 +11,15 @@ import (
 )
 
 func TestRelayWorkerAdvancesRelayCertificateOrder(t *testing.T) {
+	testInfrastructureCertificateOrder(t, "relay")
+}
+
+func TestIngressWorkerAdvancesIngressCertificateOrder(t *testing.T) {
+	testInfrastructureCertificateOrder(t, "ingress")
+}
+
+func testInfrastructureCertificateOrder(t *testing.T, kind string) {
+	t.Helper()
 	now := time.Now().UTC().Truncate(time.Second)
 	const hostname = "relay-a.example.test"
 	csrDER, certificatePEM := testCertificate(t, hostname, now)
@@ -32,13 +41,19 @@ func TestRelayWorkerAdvancesRelayCertificateOrder(t *testing.T) {
 		certificatePEM: certificatePEM,
 	}
 	dnsChallenges := &relayDNSChallengesStub{verified: true}
-	worker := &RelayWorker{config: RelayConfig{
+	worker := &InfrastructureWorker{config: InfrastructureConfig{
 		Profile: "tlsserver", PollInterval: time.Second, FailedRetryInterval: time.Hour,
 		DNSChallenges: dnsChallenges,
 	}}
 	work := controlstate.RelayCertificateOrderWork{
 		ID: "relay_certificate_order_1", TLSServerName: hostname, CSRDER: csrDER,
 		State: "pending", AvailableAt: now,
+	}
+	if kind == "ingress" {
+		worker.kind = "ingress"
+		work.IngressPoolID, work.IngressOrigin = "ingress-a", "https://"+hostname
+	} else {
+		work.RelayServiceID = "relay-a"
 	}
 
 	if err := worker.advance(t.Context(), api, &work, now); err != nil {
@@ -108,7 +123,7 @@ func TestRelayWorkerAdvancesRelayCertificateOrder(t *testing.T) {
 
 func TestRelayWorkerCleansTerminalChallengeFailure(t *testing.T) {
 	now := time.Now().UTC()
-	worker := &RelayWorker{config: RelayConfig{FailedRetryInterval: time.Hour, DNSChallenges: &relayDNSChallengesStub{}}}
+	worker := &InfrastructureWorker{config: InfrastructureConfig{FailedRetryInterval: time.Hour, DNSChallenges: &relayDNSChallengesStub{}}}
 	work := controlstate.RelayCertificateOrderWork{State: "validating", ChallengeURL: "https://acme.example.test/challenge/1"}
 	worker.applyFailure(&work, &acme.Error{
 		Status: 404, Type: "urn:ietf:params:acme:error:malformed", Detail: "Expired authorization",

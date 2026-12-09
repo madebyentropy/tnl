@@ -169,9 +169,9 @@ func TestRelayEnrollmentConfiguration(t *testing.T) {
 	}
 }
 
-func TestRegionalProbeConfiguration(t *testing.T) {
+func TestRelayEntrypointConfiguration(t *testing.T) {
 	c := validCertificateConfig(t, RoleControl)
-	c.RegionalRelays = map[string]string{"aws:us-east-1": "relay.example.test:443"}
+	c.RelayEntrypoints = map[string]string{"aws:us-east-1": "relay.example.test:443"}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -180,14 +180,42 @@ func TestRegionalProbeConfiguration(t *testing.T) {
 		{"aws:us-east-1": "https://relay.example.test"},
 		{"aws:us-east-1": "relay.example.test:0"},
 	} {
-		c.RegionalRelays = invalid
+		c.RelayEntrypoints = invalid
 		if err := c.Validate(); err == nil {
-			t.Fatal("invalid regional discovery accepted", invalid)
+			t.Fatal("invalid relay entrypoint accepted", invalid)
 		}
 	}
-	if SettingApplies("regional_relay", RoleIngress) || SettingApplies("regional_relay", RoleRelay) ||
-		!SettingApplies("regional_relay", RoleControl) || !SettingApplies("regional_relay", RoleStandalone) {
-		t.Fatal("regional probe discovery escaped its control owner")
+	if SettingApplies("relay_entrypoint", RoleIngress) || SettingApplies("relay_entrypoint", RoleRelay) ||
+		!SettingApplies("relay_entrypoint", RoleControl) || !SettingApplies("relay_entrypoint", RoleStandalone) {
+		t.Fatal("relay discovery escaped its control owner")
+	}
+}
+
+func TestRelayEntrypointNames(t *testing.T) {
+	base := []string{"--role=control", "--database-url=postgres://localhost/tnl"}
+	for _, source := range []string{"flag", "environment"} {
+		t.Run(source, func(t *testing.T) {
+			var args []string
+			if source == "flag" {
+				args = append(args, "--relay-entrypoint=aws:us-east-1=relay.example.test:8443")
+			} else {
+				t.Setenv("TNLD_RELAY_ENTRYPOINTS", "aws:us-east-1=relay.example.test:8443")
+			}
+			c := validCertificateConfig(t, RoleControl, args...)
+			if c.RelayEntrypoints["aws:us-east-1"] != "relay.example.test:8443" {
+				t.Fatal("relay entrypoint was not preserved", c.RelayEntrypoints)
+			}
+			if _, exists := Inspect(c, nil)["regional_relay"]; exists {
+				t.Fatal("old configuration name is still exposed")
+			}
+		})
+	}
+	if _, err := Parse(append(base, "--regional-relay=aws:us-east-1=relay.example.test:443")); err == nil {
+		t.Fatal("accepted removed flag")
+	}
+	t.Setenv("TNLD_REGIONAL_RELAYS", "aws:us-east-1=relay.example.test:443")
+	if _, err := Parse(base); err == nil || !strings.Contains(err.Error(), "TNLD_RELAY_ENTRYPOINTS") {
+		t.Fatal("removed environment setting needs a migration error", err)
 	}
 }
 

@@ -246,6 +246,58 @@
       "dimension_policy": "trace_log"
     },
     {
+      "key": "go.cpu.detailed_state",
+      "values": [
+        "gc/mark/assist",
+        "gc/mark/dedicated",
+        "gc/mark/idle",
+        "gc/pause",
+        "scavenge/assist",
+        "scavenge/background"
+      ],
+      "semantics": "upstream OTel Go CPU detail",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.cpu.state",
+      "values": [
+        "user",
+        "gc",
+        "scavenge",
+        "idle"
+      ],
+      "semantics": "upstream OTel Go CPU state",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.memory.detailed_type",
+      "values": [
+        "heap/stacks",
+        "heap/free",
+        "heap/objects",
+        "heap/unused",
+        "metadata/mcache/free",
+        "metadata/mcache/inuse",
+        "metadata/mspan/free",
+        "metadata/mspan/inuse",
+        "metadata/other",
+        "os-stacks",
+        "other",
+        "profiling/buckets"
+      ],
+      "semantics": "upstream OTel Go runtime memory class",
+      "dimension_policy": "bounded"
+    },
+    {
+      "key": "go.memory.type",
+      "values": [
+        "stack",
+        "other"
+      ],
+      "semantics": "upstream OTel Go memory class",
+      "dimension_policy": "bounded"
+    },
+    {
       "key": "http.request.method",
       "values": [
         "GET",
@@ -364,6 +416,8 @@
         "denied_connections",
         "control_connections",
         "relay_tcp_connections",
+        "ingress_rtt_connections",
+        "ingress_rtt_source_connections",
         "publisher_connections",
         "connector_sessions",
         "connector_run_sessions",
@@ -388,6 +442,7 @@
       "key": "tnl.certificate_kind",
       "values": [
         "relay",
+        "ingress",
         "service",
         "control",
         "service_queue"
@@ -497,7 +552,8 @@
         "service",
         "alias_wildcard",
         "service_challenge",
-        "relay_challenge"
+        "relay_challenge",
+        "ingress_challenge"
       ],
       "semantics": "DNS worker domain",
       "dimension_policy": "bounded"
@@ -877,33 +933,81 @@
   ],
   "instruments": [
     {
-      "name": "go_gc_duration_seconds",
-      "semantics": "garbage collection pause duration summary from the Go collector",
-      "kind": "summary",
+      "name": "go.config.gogc",
+      "semantics": "configured GC heap growth target percentage",
+      "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_goroutines",
+      "name": "go.cpu.time",
+      "semantics": "opt-in estimated Go runtime CPU seconds",
+      "kind": "counter",
+      "dimensions": [
+        "go.cpu.state",
+        "go.cpu.detailed_state"
+      ]
+    },
+    {
+      "name": "go.goroutine.count",
       "semantics": "current goroutine count",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_heap_alloc_bytes",
-      "semantics": "currently allocated heap bytes",
+      "name": "go.memory.allocated",
+      "semantics": "cumulative heap allocation bytes",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.allocations",
+      "semantics": "cumulative heap allocation count",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.gc.cycles",
+      "semantics": "opt-in completed GC cycle count",
+      "kind": "counter",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.gc.goal",
+      "semantics": "target heap bytes at the next GC cycle",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_heap_inuse_bytes",
-      "semantics": "heap spans in use in bytes",
+      "name": "go.memory.gc.pause.duration",
+      "semantics": "opt-in cumulative histogram of individual GC stop-the-world pause seconds; sum is estimated from bucket lower bounds",
+      "kind": "histogram",
+      "dimensions": []
+    },
+    {
+      "name": "go.memory.limit",
+      "semantics": "configured Go memory limit in bytes; absent when unlimited",
       "kind": "gauge",
       "dimensions": []
     },
     {
-      "name": "go_memstats_sys_bytes",
-      "semantics": "bytes obtained from the operating system",
+      "name": "go.memory.used",
+      "semantics": "Go runtime memory bytes by memory class; cumulative non-monotonic sum",
       "kind": "gauge",
+      "dimensions": [
+        "go.memory.type",
+        "go.memory.detailed_type"
+      ]
+    },
+    {
+      "name": "go.processor.limit",
+      "semantics": "maximum threads executing Go code simultaneously",
+      "kind": "gauge",
+      "dimensions": []
+    },
+    {
+      "name": "go.schedule.duration",
+      "semantics": "cumulative histogram of runnable goroutine scheduling delay seconds; sum is estimated from bucket lower bounds",
+      "kind": "histogram",
       "dimensions": []
     },
     {
@@ -1223,6 +1327,38 @@
       "dimensions": [
         "otel.metric.overflow",
         "tnl.event"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_accounts_1d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_accounts_30d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_accounts_7d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_adoption_observed_timestamp_seconds",
+      "semantics": "Source time of the last complete enabled hosted-account adoption sample. Absent before success; contains no identities or installation IDs.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
       ]
     },
     {
@@ -1790,6 +1926,134 @@
         "otel.metric.overflow",
         "tnl.event",
         "tnl.operation"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_count",
+      "semantics": "Linux conntrack entries, including recently closed connections; not process admission slots.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_dropped_packets_total",
+      "semantics": "Observed Linux conntrack drops since process startup; excludes unavailable/reset intervals and pre-start history.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_early_drops_total",
+      "semantics": "Observed per-CPU Linux conntrack early_drop evictions.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_insert_failures_total",
+      "semantics": "Observed per-CPU Linux conntrack insert_failed events; not all are packet drops or table exhaustion.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_limit",
+      "semantics": "Linux conntrack entry limit in this network namespace.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_utilization_percent",
+      "semantics": "Percentage of Linux conntrack entries used; can exceed 100 during limit changes.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_kernel_unreclaimable_bytes",
+      "semantics": "Host SUnreclaim, including but not limited to conntrack memory.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_available_bytes",
+      "semantics": "Host MemAvailable, not container memory headroom.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_full_seconds_total",
+      "semantics": "Observed host memory PSI full stall seconds; all non-idle tasks stalled. Excludes pre-start history and unknown/reset intervals.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_some_seconds_total",
+      "semantics": "Observed host memory PSI some stall seconds; at least one task stalled. Excludes pre-start history and unknown/reset intervals.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_total_bytes",
+      "semantics": "Host MemTotal, not the container memory limit.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_oom_kills_total",
+      "semantics": "Observed host vmstat oom_kill events since process startup; not limited to this container.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_in_pages_total",
+      "semantics": "Observed host vmstat pswpin pages since process startup; not bytes.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_out_pages_total",
+      "semantics": "Observed host vmstat pswpout pages since process startup; not bytes.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_total_bytes",
+      "semantics": "Host SwapTotal; zero means swap is not configured.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_used_bytes",
+      "semantics": "Host SwapTotal minus SwapFree; not cumulative swap activity.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
       ]
     },
     {

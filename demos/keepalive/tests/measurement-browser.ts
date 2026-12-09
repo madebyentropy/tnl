@@ -19,7 +19,7 @@ const assets = await Promise.all(
     return { path, size: bytes.length, sha256: await digest(bytes) };
   }),
 );
-let mode: "ok" | "corrupt" | "unavailable" = "ok";
+let mode: "ok" | "corrupt" | "unavailable" | "slow" = "ok";
 const server = createServer((req, res) => {
   const url = req.url?.replace(ARTIFACT_PREFIX, "");
   if (url === "/" || url === "/index.html" || url === "/app.js") {
@@ -30,7 +30,8 @@ const server = createServer((req, res) => {
       "Content-Type": url === "/app.js" ? "application/javascript" : "text/html",
       "Cache-Control": "no-store",
     });
-    res.end(gzipSync(data));
+    if (mode === "slow") setTimeout(() => res.end(gzipSync(data)), 3_500);
+    else res.end(gzipSync(data));
   } else {
     res.writeHead(404);
     res.end();
@@ -50,6 +51,10 @@ try {
     assert.equal((await visitor.sample()).reason, "integrity");
     mode = "unavailable";
     assert.equal((await visitor.sample()).status, 503);
+    mode = "slow";
+    const slow = await visitor.sample();
+    assert.equal(slow.reason, "deadline", "page and script did not share one six-second budget");
+    assert("stage" in slow && slow.stage === "script");
     await visitor.close();
     mode = "ok";
     const page = await browser.newPage();
@@ -94,7 +99,7 @@ try {
         row.encodedHttpBytesObserved < script.length,
     );
     console.log(
-      "loopback Chrome verified page and script, detected corruption and 503, and measured a compressed copy on an expired turn",
+      "loopback Chrome verified page and script, detected corruption and 503, enforced one six-second page budget, and measured a compressed copy on an expired turn",
     );
   } finally {
     await browser.close();

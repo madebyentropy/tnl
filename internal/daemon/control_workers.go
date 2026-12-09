@@ -60,10 +60,19 @@ func (d *daemon) startControlWorkers(
 	if err := configureIngressPool(ctx, database, cfg); err != nil {
 		return err
 	}
+	if err := database.ConfigureIngressCertificates(ctx, cfg.IngressEntrypoints, cfg.RelayCertificateAutomationEnabled()); err != nil {
+		return fmt.Errorf("configure ingress measurement certificates: %w", err)
+	}
 	database.Instrument(metrics)
 	metrics.RegisterDatabase(database.PrometheusMetrics)
 	d.start("observe service port capacity", func() error { return maintenance.RunPortPoolMetrics(lifetime, database, metrics) })
 	d.start("observe service connectivity", func() error { return maintenance.RunServiceConnectivityMetrics(lifetime, database, metrics) })
+	if cfg.HostedAdoptionEnabled {
+		d.start("observe hosted account adoption", func() error {
+			return maintenance.RunHostedAdoption(lifetime, database, metrics, cfg.OIDCIssuer,
+				cfg.HostedAdoptionExcludedSubjects, cfg.HostedAdoptionExcludedTeams, cfg.HostedAdoptionExcludedPublishers)
+		})
+	}
 	d.start("expire service runs", func() error {
 		return maintenance.RunServiceRunCleanup(lifetime, database, metrics)
 	})
@@ -94,7 +103,7 @@ func (d *daemon) startControlWorkers(
 		dns.ChallengeVerifier
 	}
 	var serviceDNSChallenges certificates.ServiceDNSChallenges
-	var relayDNSChallenges certificates.RelayDNSChallenges
+	var relayDNSChallenges certificates.InfrastructureDNSChallenges
 	dnsConfig := dns.Config{
 		ManagedDomain: cfg.ManagedDomain, ManagedZoneID: cfg.Route53ManagedZoneID,
 		IngressIPv4Addresses: cfg.IngressIPv4Addresses, IngressIPv6Addresses: cfg.IngressIPv6Addresses,
@@ -172,11 +181,32 @@ func (d *daemon) startControlWorkers(
 			})
 		}
 		if relayDNSChallenges != nil {
+			if len(cfg.IngressEntrypoints) != 0 {
+				manager, err := dns.NewIngressChallengeManager(database, dnsProvider, dnsVerifier, cfg.ServerDomain, cfg.Route53ServerZoneID)
+				if err != nil {
+					return err
+				}
+				workerID, err := opaqueid.New(opaqueid.IngressCertificateWorkerPrefix)
+				if err != nil {
+					return err
+				}
+				manager.SetObserver(metrics)
+				worker, err := certificates.NewIngressWorker(database, certificates.InfrastructureConfig{
+					WorkerID: workerID, AccountID: account.ID, Profile: cfg.ACMEProfile,
+					HTTPClient: acmeHTTPClient, DNSChallenges: manager, Observer: metrics,
+				})
+				if err != nil {
+					return err
+				}
+				d.start("run ingress certificate worker", func() error {
+					return runAfterACMEAccount(lifetime, accountReady, func() error { return worker.Run(lifetime) })
+				})
+			}
 			relayWorkerID, err := opaqueid.New(opaqueid.RelayCertificateWorkerPrefix)
 			if err != nil {
 				return fmt.Errorf("create relay certificate worker identity: %w", err)
 			}
-			relayWorker, err := certificates.NewRelayWorker(database, certificates.RelayConfig{
+			relayWorker, err := certificates.NewRelayWorker(database, certificates.InfrastructureConfig{
 				WorkerID: relayWorkerID, AccountID: account.ID, Profile: cfg.ACMEProfile,
 				HTTPClient: acmeHTTPClient, DNSChallenges: relayDNSChallenges, Observer: metrics,
 			})

@@ -1,4 +1,5 @@
 import "../validation.ts";
+import { tnl } from "@madebyentropy/tnl/cloudflare";
 import { Hono } from "hono";
 import { credentials, type CredentialBindings } from "./credentials.ts";
 import { deploymentCredential } from "./deployment-credential.ts";
@@ -20,7 +21,9 @@ type Bindings = CredentialBindings & {
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
-const proxy = createProxy(release, fetch);
+const proxy = createProxy(release, fetch, tnl.ingress, (sample) =>
+  console.log(JSON.stringify({ event: "keepalive_read", ...sample })),
+);
 
 app.use("*", async (c, next) => {
   const url = new URL(c.req.url);

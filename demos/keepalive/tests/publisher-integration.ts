@@ -18,7 +18,7 @@ import { parseMessage } from "../src/peers/gossip.ts";
 import { READY_HEADER } from "../src/enrollment.ts";
 import { chooseCertificate } from "../src/hosting/certificate.ts";
 import { digest, readAssetResponse } from "../src/release.ts";
-import { startupDeadline } from "../src/policy.ts";
+import { ADMISSION_WINDOW_MS, HOST_TURN_MS, startupDeadline } from "../src/policy.ts";
 import { HTTPFailure, TransportFailure } from "../src/network.ts";
 import { installPeerFixture } from "./peer-fixture.ts";
 import { PATH_CHECK, observePath, parsePathObservation } from "../src/path.ts";
@@ -128,10 +128,12 @@ export async function smoke(input: unknown) {
     check(donorHost !== undefined, "missing donor facts");
     const proof = await fixtureCall(fixture, "/observe", donor.publisherURL);
     check(proof.status === 200, "donor was not reachable by an independent visitor");
-    const donorEndsAt = Date.now() + 60_000;
+    const donorEndsAt = Date.now() + HOST_TURN_MS;
+    // this handoff fixture starts with an established donor. admission timing
+    // has separate virtual-time coverage; transport and drain use real time.
     await donorPeers.start(
       donorHost,
-      Date.now(),
+      Date.now() - ADMISSION_WINDOW_MS,
       undefined,
       undefined,
       () => {},

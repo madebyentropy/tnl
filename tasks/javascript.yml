@@ -1,5 +1,8 @@
 version: "3"
 
+env:
+  TNL_NO_TELEMETRY: "1"
+
 tasks:
   format:
     cmds:
@@ -168,8 +171,21 @@ tasks:
   keepalive:load:check:
     desc: Check the reader load task against a loopback compressed fixture
     cmds:
+      - pnpm exec vitest run demos/keepalive/tests/publisher-campaign.test.ts demos/keepalive/tests/bounded-network.test.ts
       - node demos/keepalive/tests/reader-load-check.ts
       - node demos/keepalive/tests/campaign-check.ts
+
+  keepalive:publishers:
+    desc: Keep regional browser publisher slots running until the target hold or run deadline
+    requires:
+      vars: [CONFIG, MANIFEST, REPORT, APPROVE_PRODUCTION_CAMPAIGN]
+    preconditions:
+      - sh: 'test "{{.APPROVE_PRODUCTION_CAMPAIGN}}" = 1'
+        msg: Set APPROVE_PRODUCTION_CAMPAIGN=1 for the production publisher run
+    env:
+      APPROVE_PRODUCTION_CAMPAIGN: "{{.APPROVE_PRODUCTION_CAMPAIGN}}"
+    cmds:
+      - node demos/keepalive/scripts/run-publishers.ts --config "{{.CONFIG}}" --manifest "{{.MANIFEST}}" --report "{{.REPORT}}"
 
   keepalive:load:campaign:
     desc: Run an explicitly approved aggregate regional reader campaign against production hosts

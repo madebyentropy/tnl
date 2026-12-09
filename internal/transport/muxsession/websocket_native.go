@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -93,7 +94,7 @@ func AcceptWebSocket(ctx context.Context, network net.Conn, config *tls.Config, 
 			_ = network.Close()
 		}
 	}()
-	trust, err := webSocketServerTLSConfig(config)
+	trust, err := webSocketServerTLSConfig(config, options.AllowClassicalTLS)
 	if err != nil {
 		return nil, err
 	}
@@ -185,9 +186,17 @@ func AcceptWebSocket(ctx context.Context, network net.Conn, config *tls.Config, 
 	return session, nil
 }
 
-// outer WSS protects credentials and metadata as well as application bytes.
-// platform clients without hybrid key agreement cannot reach the HTTP upgrade.
-func webSocketServerTLSConfig(config *tls.Config) (*tls.Config, error) {
+// outer WSS requires hybrid key agreement unless its operator explicitly permits
+// classical TLS. both modes protect credentials and metadata with fresh TLS 1.3.
+func webSocketServerTLSConfig(config *tls.Config, allowClassical bool) (*tls.Config, error) {
+	if allowClassical {
+		if config == nil {
+			return nil, errors.New("muxsession: TLS configuration is required")
+		}
+		result := tlspolicy.AllowClassicalTLS(config)
+		withTransportALPN(result, "http/1.1")
+		return result, nil
+	}
 	return transportTLSConfigForALPN(config, "", true, "http/1.1")
 }
 

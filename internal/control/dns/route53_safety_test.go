@@ -136,7 +136,7 @@ func TestRoute53ProviderChecksCustomZoneIdentityAndTags(t *testing.T) {
 				case "publish":
 					_, err = provider.PublishAddress(t.Context(), record)
 				case "challenge":
-					_, err = provider.ReconcileChallenge(t.Context(), ChallengeRecord{ZoneID: record.ZoneID, ZoneDomain: record.ZoneDomain, CustomZone: true, AuthorityReference: record.AuthorityReference, TeamID: record.TeamID, DomainID: record.DomainID, RecordName: "_acme-challenge." + record.CanonicalHostname, DesiredOwnedValues: []string{"owned"}})
+					_, err = provider.ReconcileChallenge(t.Context(), ChallengeRecord{ZoneID: record.ZoneID, ZoneDomain: record.ZoneDomain, CustomZone: true, AuthorityReference: record.AuthorityReference, TeamID: record.TeamID, DomainID: record.DomainID, RecordName: "_acme-challenge." + record.CanonicalHostname, DesiredOwnedValues: []string{"owned"}}, discardChallengeCacheBound)
 				case "release":
 					err = provider.ReleaseCustomZone(t.Context(), work)
 				}
@@ -190,7 +190,7 @@ func TestRoute53ProviderRejectsChallengeNameConflicts(t *testing.T) {
 			if conflict != "multiple_TXT" && conflict != "paginated_routing_policy" {
 				client.recordSets[dnsName(name)] = []types.ResourceRecordSet{*set}
 			}
-			_, err := provider.ReconcileChallenge(t.Context(), ChallengeRecord{ZoneID: "Z123", ZoneDomain: "tunnels.example.test", RecordName: name, DesiredOwnedValues: []string{"owned"}})
+			_, err := provider.ReconcileChallenge(t.Context(), ChallengeRecord{ZoneID: "Z123", ZoneDomain: "tunnels.example.test", RecordName: name, DesiredOwnedValues: []string{"owned"}}, discardChallengeCacheBound)
 			var terminal *terminalError
 			if !errors.As(err, &terminal) || len(client.changes) != 0 {
 				t.Fatalf("challenge conflict: error %v, changes %#v", err, client.changes)
@@ -349,10 +349,10 @@ func TestRoute53ProviderCleanupRetriesLostRecordResponse(t *testing.T) {
 				}
 				return &route53.ChangeResourceRecordSetsOutput{}, nil
 			}
-			if _, err := provider.ReconcileChallenge(t.Context(), record); !errors.Is(err, io.ErrUnexpectedEOF) {
+			if _, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound); !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatalf("lost cleanup response = %v", err)
 			}
-			if _, err := provider.ReconcileChallenge(t.Context(), record); err != nil {
+			if _, err := provider.ReconcileChallenge(t.Context(), record, discardChallengeCacheBound); err != nil {
 				t.Fatal(err)
 			}
 			sets := client.recordSets[dnsName(record.RecordName)]

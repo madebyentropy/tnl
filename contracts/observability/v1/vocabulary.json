@@ -1897,14 +1897,6 @@
       ]
     },
     {
-      "name": "tnl_host_collector_healthy",
-      "semantics": "One after consecutive complete reads with a stable drop baseline; zero on initialization, read failure, CPU-count change or counter reset.",
-      "kind": "gauge",
-      "dimensions": [
-        "otel.metric.overflow"
-      ]
-    },
-    {
       "name": "tnl_host_connection_count",
       "semantics": "Linux conntrack entries, including recently closed connections; not process admission slots.",
       "kind": "gauge",
@@ -1914,7 +1906,7 @@
     },
     {
       "name": "tnl_host_connection_dropped_packets_total",
-      "semantics": "New Linux conntrack packet drops after a stable per-CPU baseline; excludes historical drops and unknown intervals.",
+      "semantics": "Observed Linux conntrack drops since process startup; omits unavailable or reset intervals until a stable per-CPU baseline.",
       "kind": "counter",
       "dimensions": [
         "otel.metric.overflow"
@@ -1947,14 +1939,6 @@
     {
       "name": "tnl_host_memory_available_bytes",
       "semantics": "Host MemAvailable, not container memory headroom.",
-      "kind": "gauge",
-      "dimensions": [
-        "otel.metric.overflow"
-      ]
-    },
-    {
-      "name": "tnl_host_sample_timestamp_seconds",
-      "semantics": "Time of the last host sampling attempt; passive reads do not refresh it.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"

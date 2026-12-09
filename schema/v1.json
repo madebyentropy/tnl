@@ -3293,18 +3293,6 @@
           "description": "Private Prometheus listen address; empty disables metrics.",
           "default": "127.0.0.1:9090"
         },
-        "host_metrics": {
-          "type": "boolean",
-          "description": "Experimental: sample Linux host connection tracking and memory every 10 seconds."
-        },
-        "host_metrics_cloudwatch_cluster": {
-          "type": "string",
-          "description": "Experimental: CloudWatch EMF ClusterName; requires host metrics and a service name. Writes JSON to stdout."
-        },
-        "host_metrics_cloudwatch_service": {
-          "type": "string",
-          "description": "Experimental: CloudWatch EMF ServiceName; requires host metrics and a cluster name."
-        },
         "project_publisher_limit": {
           "additionalProperties": {
             "type": "integer"

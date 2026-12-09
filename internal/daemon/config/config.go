@@ -71,12 +71,9 @@ func (r Role) RunsRelay() bool   { return r == RoleStandalone || r == RoleRelay 
 type Config struct {
 	Role Role `name:"role" env:"TNLD_ROLE" default:"standalone" enum:"standalone,control,ingress,relay" help:"Process role: ${enum}."`
 
-	DatabaseURL                  string `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
-	DisablePreparedStatements    bool   `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
-	MetricsListen                string `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
-	HostMetrics                  bool   `name:"host-metrics" env:"TNLD_HOST_METRICS" help:"Experimental: sample Linux host connection tracking and memory every 10 seconds."`
-	HostMetricsCloudWatchCluster string `name:"host-metrics-cloudwatch-cluster" env:"TNLD_HOST_METRICS_CLOUDWATCH_CLUSTER" help:"Experimental: CloudWatch EMF ClusterName; requires host metrics and a service name. Writes JSON to stdout."`
-	HostMetricsCloudWatchService string `name:"host-metrics-cloudwatch-service" env:"TNLD_HOST_METRICS_CLOUDWATCH_SERVICE" help:"Experimental: CloudWatch EMF ServiceName; requires host metrics and a cluster name."`
+	DatabaseURL               string `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
+	DisablePreparedStatements bool   `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
+	MetricsListen             string `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
 
 	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."`
 
@@ -380,9 +377,6 @@ func (c Config) Validate() (retErr error) {
 		(c.Role.RunsIngress() || c.Role.RunsRelay()) && (c.LeaseRenewalInterval <= 0 || c.ControlRetryInterval <= 0) ||
 		c.DrainTimeout <= 0 || c.Role.RunsRelay() && c.QUICIdleTimeout <= 0 {
 		return errors.New("lease, transport, or drain timing is invalid")
-	}
-	if err := c.validateHostMetrics(); err != nil {
-		return err
 	}
 	return c.validateCredentials()
 }

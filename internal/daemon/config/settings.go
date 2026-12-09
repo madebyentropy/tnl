@@ -13,8 +13,7 @@ import (
 // SettingApplies describes ownership, independently of the source of a value.
 func SettingApplies(name string, role Role) bool {
 	switch {
-	case name == "role" || name == "metrics_listen" || name == "region" || name == "drain_timeout" ||
-		name == "host_metrics" || strings.HasPrefix(name, "host_metrics_cloudwatch_"):
+	case name == "role" || name == "metrics_listen" || name == "region" || name == "drain_timeout":
 		return true
 	case name == "control_hostname" || name == "private_control_address":
 		return role == RoleIngress || role == RoleRelay

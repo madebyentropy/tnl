@@ -39,6 +39,8 @@ type processMetrics struct {
 	spanQueue      *spanQueue
 	logProcessor   *sdklog.BatchProcessor
 	cancelExports  context.CancelFunc
+	hostCancel     context.CancelFunc
+	hostDone       chan struct{}
 	resource       *resource.Resource
 	registry       *prometheus.Registry
 }
@@ -70,6 +72,7 @@ func StartProcess(ctx context.Context, role string) (context.Context, *Metrics, 
 	if err != nil {
 		return ctx, nil, safeExportError("initialize observability exporters", err)
 	}
+	m.startHostSampling(role)
 	return WithMetrics(ctx, m), m, nil
 }
 
@@ -275,6 +278,9 @@ func (m *Metrics) Shutdown(ctx context.Context) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, ShutdownTimeout)
 	defer cancel()
+	if m.hostCancel != nil {
+		m.hostCancel()
+	}
 	if m.cancelExports != nil {
 		stop := context.AfterFunc(ctx, m.cancelExports)
 		defer stop()
@@ -306,6 +312,15 @@ func (m *Metrics) Shutdown(ctx context.Context) error {
 	}, func(ctx context.Context) error {
 		if m.meterProvider != nil {
 			return m.meterProvider.Shutdown(ctx)
+		}
+		return nil
+	}, func(ctx context.Context) error {
+		if m.hostDone != nil {
+			select {
+			case <-m.hostDone:
+			case <-ctx.Done():
+				return safeExportError("stop host metrics", ctx.Err())
+			}
 		}
 		return nil
 	})

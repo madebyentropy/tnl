@@ -90,7 +90,16 @@ const gates = [
     workflow: "integration.yml",
     id: "integration",
     name: "Go integration",
-    needs: ["sdk-build", "go-build", "postgres", "clients", "binary", "compose", "dns"],
+    needs: [
+      "sdk-build",
+      "go-build",
+      "postgres",
+      "clients",
+      "binary",
+      "compose",
+      "dns",
+      "connector-nat",
+    ],
   },
   {
     workflow: "load.yml",

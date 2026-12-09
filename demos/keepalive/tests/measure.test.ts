@@ -92,6 +92,10 @@ it("retains exact-run failure stages, status, and safe cause codes without retry
     const fetcher = vi.fn(get);
     const result = await probeHost(host, asset, new AbortController().signal, fetcher);
     expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.code).toBe("keepalive.host_probe_failed");
+      expect(result.failure.retryable).toBe(reason === "status" || reason === "transport");
+    }
     expect(result.observation).toMatchObject({
       ok: false,
       reason,
@@ -128,10 +132,12 @@ it("distinguishes caller cancellation from the fixed six-second probe deadline",
       expect(timeout).toHaveBeenCalledWith(6_000);
       expect(result.observation.reason).toBe(abort === "caller_stop" ? "canceled" : "deadline");
       expect(result.observation.abortSource).toBe(abort === "probe_deadline" ? "probe" : "caller");
-      if (!result.ok)
+      if (!result.ok) {
+        expect(result.failure.retryable).toBe(abort !== "caller_stop");
         expect(result.failure.cause).toBe(
           abort === "probe_deadline" ? deadline.signal.reason : caller.signal.reason,
         );
+      }
     } finally {
       timeout.mockRestore();
     }

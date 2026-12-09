@@ -19,7 +19,8 @@ const errorCode = z.literal(
     "sdk.publication_failed sdk.certificate_unavailable sdk.certificate_invalid sdk.publication_cleanup_failed sdk.cleanup_failed " +
     "sdk.owner_conflict sdk.authentication_required sdk.publisher_setup_required sdk.configuration_invalid sdk.service_unprepared " +
     "sdk.connection_unavailable sdk.wasm_unavailable sdk.wasm_invalid sdk.client_closed sdk.client_capacity sdk.unexpected " +
-    "smoke.deadline smoke.byte_limit smoke.response_limit smoke.issuance_blocked smoke.origin_blocked smoke.redirect_blocked smoke.operation_failed"
+    "smoke.deadline smoke.byte_limit smoke.response_limit smoke.issuance_blocked smoke.origin_blocked smoke.redirect_blocked smoke.operation_failed " +
+    "keepalive.hosting_failed keepalive.host_probe_failed keepalive.asset_integrity"
   ).split(" "),
 );
 // browsers report zero for an opaque redirect, not an http status.
@@ -122,10 +123,20 @@ export const turnEndReason = z.literal(["expired", "replacement", "surplus", "st
 export type TurnEndReason = z.infer<typeof turnEndReason>;
 
 export class HostingFailure extends Error {
+  readonly code = "keepalive.hosting_failed";
   readonly diagnostic: FailureDiagnostic;
   constructor(diagnostic: FailureDiagnostic, cause?: unknown) {
     super("This tab could not host the site.", { cause });
     this.diagnostic = diagnostic;
+  }
+  get retryable() {
+    const { reason, status } = this.diagnostic;
+    return (
+      reason === "deadline" ||
+      reason === "startup_deadline" ||
+      reason === "transport" ||
+      (reason === "http" && (status === 429 || (status !== undefined && status >= 500)))
+    );
   }
 }
 

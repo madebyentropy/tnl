@@ -71,7 +71,10 @@ export async function loadRelease(signal: AbortSignal) {
   });
 }
 
-export class AssetIntegrityFailure extends Error {}
+export class AssetIntegrityFailure extends Error {
+  readonly code = "keepalive.asset_integrity";
+  readonly retryable = false;
+}
 
 export async function readBytes(
   response: Response,

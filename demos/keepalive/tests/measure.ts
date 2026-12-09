@@ -90,10 +90,20 @@ export type ProbeObservation = {
 };
 
 export class HostProbeFailure extends Error {
+  readonly code = "keepalive.host_probe_failed";
   readonly observation: ProbeObservation;
   constructor(observation: ProbeObservation, cause?: unknown) {
     super("The exact publisher run did not serve the pinned asset.", { cause });
     this.observation = observation;
+  }
+  get retryable() {
+    const { reason, status } = this.observation;
+    return (
+      reason === "deadline" ||
+      reason === "transport" ||
+      reason === "body" ||
+      (reason === "status" && (status === 429 || (status !== null && status >= 500)))
+    );
   }
 }
 export type HostProbeResult =

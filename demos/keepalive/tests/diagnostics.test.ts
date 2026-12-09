@@ -6,6 +6,8 @@ import { hostUpdate } from "../src/hosting/messages.ts";
 test("diagnostics preserve causes locally but serialize only bounded approved facts", () => {
   const cause = Object.assign(new Error("secret token"), { code: "ECONNRESET", url: "secret URL" });
   const failure = hostingFailure("serving", new TypeError("secret", { cause }));
+  expect(failure.code).toBe("keepalive.hosting_failed");
+  expect(failure.retryable).toBe(true);
   expect(failure.cause).toBeInstanceOf(TypeError);
   expect(failure.diagnostic).toEqual({
     stage: "serving",
@@ -13,6 +15,10 @@ test("diagnostics preserve causes locally but serialize only bounded approved fa
     causes: [{ name: "TypeError" }, { name: "Error", code: "ECONNRESET" }],
   });
   expect(JSON.stringify(failure.diagnostic)).not.toContain("secret");
+  expect(hostingFailure("stop", cause, "canceled").retryable).toBe(false);
+  expect(hostingFailure("publisher_close", cause, "cleanup").retryable).toBe(false);
+  expect(hostingFailure("enrollment", new HTTPFailure(403)).retryable).toBe(false);
+  expect(hostingFailure("enrollment", new HTTPFailure(503)).retryable).toBe(true);
   expect(hostingFailure("enrollment", new HTTPFailure(429, "secret")).diagnostic).toMatchObject({
     stage: "enrollment",
     reason: "http",

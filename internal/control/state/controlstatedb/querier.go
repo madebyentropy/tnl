@@ -256,6 +256,9 @@ type Querier interface {
 	HasRetainedConnectorPeerPair(ctx context.Context, arg HasRetainedConnectorPeerPairParams) (bool, error)
 	HasTeamMembershipHistory(ctx context.Context, arg HasTeamMembershipHistoryParams) (bool, error)
 	HasVisitorPolicyRegisteredKeyCandidates(ctx context.Context, serviceID string) (bool, error)
+	// account ownership and ready-run timestamps are control facts, not anonymous
+	// client claims. exclude guests and the operator's exact internal scopes.
+	HostedAdoptionSnapshot(ctx context.Context, arg HostedAdoptionSnapshotParams) (HostedAdoptionSnapshotRow, error)
 	// a refused upsert retains the lease row lock. distinguish only its expired
 	// same-run drain from configuration conflicts and another live process.
 	IngressRegistrationDrainExpired(ctx context.Context, arg IngressRegistrationDrainExpiredParams) (bool, error)

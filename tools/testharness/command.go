@@ -194,6 +194,11 @@ func runTestProcess(ctx context.Context, command *exec.Cmd) (result error) {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
+	environment := command.Environ()
+	environment = slices.DeleteFunc(environment, func(entry string) bool {
+		return strings.HasPrefix(entry, "TNL_NO_TELEMETRY=")
+	})
+	command.Env = append(environment, "TNL_NO_TELEMETRY=1")
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// discovery captures output; a retained descriptor must not block Wait forever.
 	command.WaitDelay = time.Second

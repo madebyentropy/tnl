@@ -1330,6 +1330,38 @@
       ]
     },
     {
+      "name": "tnl_control_hosted_accounts_1d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_accounts_30d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_accounts_7d",
+      "semantics": "Distinct OIDC accounts owning a service with a ready service run active during the current partial UTC calendar-day window, after configured internal exclusions. Server-verified readiness is not visitor-byte success or a person count. Use only the newest fresh control sample; never sum replicas. Absent until explicitly enabled and after twelve minutes without a successful sample.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_control_hosted_adoption_observed_timestamp_seconds",
+      "semantics": "Source time of the last complete enabled hosted-account adoption sample. Absent before success; contains no identities or installation IDs.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_control_operation_duration_seconds",
       "semantics": "Completed control state operation duration by fixed operation and outcome.",
       "kind": "histogram",

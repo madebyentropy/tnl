@@ -11,6 +11,7 @@ x-runtime: &runtime
     - ${RUNTIME_DATABASE_TLS_DIR:-.}:/database-fixture:ro
     - ${RESULTS:?results directory required}:/results
   environment: &environment
+    TNL_NO_TELEMETRY: "1"
     PATH: /artifacts:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   command:
     - sh

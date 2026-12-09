@@ -3293,6 +3293,31 @@
           "description": "Private Prometheus listen address; empty disables metrics.",
           "default": "127.0.0.1:9090"
         },
+        "hosted_adoption_enabled": {
+          "type": "boolean",
+          "description": "Opt in to aggregate counts of OIDC accounts owning a service with a ready service run in the current 1, 7, and 30 UTC calendar days. Configure exact internal exclusions before enabling."
+        },
+        "hosted_adoption_excluded_subject": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Exact account subjects at the configured OIDC issuer excluded from hosted adoption. No account identifiers enter exported metrics."
+        },
+        "hosted_adoption_excluded_team": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Exact team IDs excluded from hosted adoption, including internal and monitoring teams."
+        },
+        "hosted_adoption_excluded_publisher": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Exact publisher identity IDs excluded from hosted adoption."
+        },
         "project_publisher_limit": {
           "additionalProperties": {
             "type": "integer"

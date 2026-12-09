@@ -1,5 +1,8 @@
 version: "3"
 
+env:
+  TNL_NO_TELEMETRY: "1"
+
 vars:
   HARNESS: 'go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}}'
 

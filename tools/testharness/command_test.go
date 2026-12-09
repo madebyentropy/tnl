@@ -38,6 +38,26 @@ func TestParseTestCommandSeparatesCompilationAndExecution(t *testing.T) {
 	}
 }
 
+func TestRunTestProcessDisablesTelemetryWithoutRelabelingCI(t *testing.T) {
+	command := exec.Command("/bin/sh", "-c", `test "$TNL_NO_TELEMETRY" = 1 && test "$CI" = false`)
+	command.Env = []string{"TNL_NO_TELEMETRY=0", "CI=false"}
+	if err := runTestProcess(t.Context(), command); err != nil {
+		t.Fatal(err)
+	}
+	var overrides int
+	for _, entry := range command.Env {
+		if strings.HasPrefix(entry, "TNL_NO_TELEMETRY=") {
+			overrides++
+			if entry != "TNL_NO_TELEMETRY=1" {
+				t.Fatalf("test inherited telemetry override %q", entry)
+			}
+		}
+	}
+	if overrides != 1 {
+		t.Fatalf("telemetry override count = %d", overrides)
+	}
+}
+
 func TestPreparedInvocationRunsWithoutGoAndRemovesArtifactsAfterFailure(t *testing.T) {
 	prepared, err := prepareTests(t.Context(), ".", []string{"go", "test", "./testdata/shards", "-run=^TestAlpha$", "-args", "-tnl-probe=missing"})
 	if err != nil {

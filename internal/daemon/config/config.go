@@ -71,9 +71,13 @@ func (r Role) RunsRelay() bool   { return r == RoleStandalone || r == RoleRelay 
 type Config struct {
 	Role Role `name:"role" env:"TNLD_ROLE" default:"standalone" enum:"standalone,control,ingress,relay" help:"Process role: ${enum}."`
 
-	DatabaseURL               string `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
-	DisablePreparedStatements bool   `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
-	MetricsListen             string `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
+	DatabaseURL                      string   `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
+	DisablePreparedStatements        bool     `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
+	MetricsListen                    string   `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
+	HostedAdoptionEnabled            bool     `name:"hosted-adoption-enabled" env:"TNLD_HOSTED_ADOPTION_ENABLED" help:"Opt in to aggregate counts of OIDC accounts owning a service with a ready service run in the current 1, 7, and 30 UTC calendar days. Configure exact internal exclusions before enabling."`
+	HostedAdoptionExcludedSubjects   []string `name:"hosted-adoption-excluded-subject" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_SUBJECTS" help:"Exact account subjects at the configured OIDC issuer excluded from hosted adoption. No account identifiers enter exported metrics."`
+	HostedAdoptionExcludedTeams      []string `name:"hosted-adoption-excluded-team" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_TEAMS" help:"Exact team IDs excluded from hosted adoption, including internal and monitoring teams."`
+	HostedAdoptionExcludedPublishers []string `name:"hosted-adoption-excluded-publisher" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_PUBLISHERS" help:"Exact publisher identity IDs excluded from hosted adoption."`
 
 	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."`
 
@@ -239,6 +243,9 @@ func (c Config) Validate() (retErr error) {
 	}
 	if c.Region != "" && !c.Region.Valid() {
 		return region.ErrPreference
+	}
+	if err := c.validateHostedAdoption(); err != nil {
+		return err
 	}
 	if c.Role.RunsControl() || c.Role.RunsIngress() {
 		if _, err := c.ServicePortInventory(); err != nil {

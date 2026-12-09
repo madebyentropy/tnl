@@ -1897,6 +1897,134 @@
       ]
     },
     {
+      "name": "tnl_host_connection_count",
+      "semantics": "Linux conntrack entries, including recently closed connections; not process admission slots.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_dropped_packets_total",
+      "semantics": "Observed Linux conntrack drops since process startup; excludes unavailable/reset intervals and pre-start history.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_early_drops_total",
+      "semantics": "Observed per-CPU Linux conntrack early_drop evictions.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_insert_failures_total",
+      "semantics": "Observed per-CPU Linux conntrack insert_failed events; not all are packet drops or table exhaustion.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_limit",
+      "semantics": "Linux conntrack entry limit in this network namespace.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_connection_utilization_percent",
+      "semantics": "Percentage of Linux conntrack entries used; can exceed 100 during limit changes.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_kernel_unreclaimable_bytes",
+      "semantics": "Host SUnreclaim, including but not limited to conntrack memory.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_available_bytes",
+      "semantics": "Host MemAvailable, not container memory headroom.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_full_seconds_total",
+      "semantics": "Observed host memory PSI full stall seconds; all non-idle tasks stalled. Excludes pre-start history and unknown/reset intervals.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_some_seconds_total",
+      "semantics": "Observed host memory PSI some stall seconds; at least one task stalled. Excludes pre-start history and unknown/reset intervals.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_total_bytes",
+      "semantics": "Host MemTotal, not the container memory limit.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_oom_kills_total",
+      "semantics": "Observed host vmstat oom_kill events since process startup; not limited to this container.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_in_pages_total",
+      "semantics": "Observed host vmstat pswpin pages since process startup; not bytes.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_out_pages_total",
+      "semantics": "Observed host vmstat pswpout pages since process startup; not bytes.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_total_bytes",
+      "semantics": "Host SwapTotal; zero means swap is not configured.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_swap_used_bytes",
+      "semantics": "Host SwapTotal minus SwapFree; not cumulative swap activity.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_ingress_backend_streams",
       "semantics": "Tracked backend streams including streams being opened, challenges, and denied connections.",
       "kind": "gauge",

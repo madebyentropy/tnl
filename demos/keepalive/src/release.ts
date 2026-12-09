@@ -72,7 +72,7 @@ export async function loadRelease(signal: AbortSignal) {
 }
 
 export class AssetIntegrityFailure extends Error {
-  readonly code = "keepalive.asset_integrity";
+  readonly code = "keepalive.integrity";
   readonly retryable = false;
 }
 

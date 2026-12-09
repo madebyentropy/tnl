@@ -22,7 +22,7 @@ const errorCode = z.literal(
     "smoke.deadline smoke.byte_limit smoke.response_limit smoke.issuance_blocked smoke.origin_blocked smoke.redirect_blocked smoke.operation_failed"
   ).split(" "),
 );
-// browsers report zero for an opaque redirect, not an HTTP status.
+// browsers report zero for an opaque redirect, not an http status.
 const httpStatus = z.int().check(z.minimum(0), z.maximum(599));
 export const safeCause = z.strictObject({
   name: errorName,
@@ -32,12 +32,12 @@ export const safeCause = z.strictObject({
 
 function joinedErrors(error: Error): readonly unknown[] | undefined {
   if (error instanceof AggregateError) return error.errors;
-  // the SDK's TnlCleanupError keeps its independent cleanup error here.
+  // the sdk's TnlCleanupError keeps its independent cleanup error here.
   if ("errors" in error && Array.isArray(error.errors)) return error.errors;
   return undefined;
 }
 
-// never serialize messages, stacks, URLs, keys, or arbitrary error properties.
+// never serialize messages, stacks, urls, keys, or arbitrary error properties.
 // include aggregate siblings so a cancellation cannot hide a cleanup failure.
 export function safeCauses(error: unknown): z.infer<typeof safeCause>[] {
   const causes: z.infer<typeof safeCause>[] = [];

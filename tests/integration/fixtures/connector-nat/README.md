@@ -1,0 +1,192 @@
+# connector NAT lab
+
+Run all 36 cases:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat
+```
+
+Run one case three times:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-easy COUNT=3
+```
+
+Run one of the four CI shards:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SHARD=2/4
+```
+
+CI runs all four shards. Each case appears once, and each still creates and
+removes its own network. The shard jobs reuse the race-enabled Linux daemon
+binary from the same checkout instead of compiling it four more times.
+An explicit `BUILD_DIRECTORY` must pass the normal source, toolchain, platform,
+instrumentation, and checksum checks; a mismatch fails rather than recompiling.
+
+You need Docker Compose and a Linux Docker engine that allows network setup
+and supports nftables, conntrack, and netem. Docker Desktop supplies the Linux
+engine on macOS. The task builds Linux tests with the Go race detector.
+
+## what runs
+
+The lab starts control, two relays, a native connector, a native publisher,
+and disposable PostgreSQL databases. Linux routers sit between the endpoints:
+
+```text
+connector -- router-a -- transit -- router-b -- publisher -- target
+                           |
+                      control + relays
+```
+
+The target echoes TCP messages, or serves PostgreSQL in `continuity-postgres`.
+Application bytes travel through sockets, not shared files.
+
+Setup commands configure the routers and firewalls. The native processes then
+run as an unprivileged user with no capabilities; the tests check `/proc` to
+confirm this.
+
+Nothing uses AWS, ingress, public DNS, or ACME. A lab-only CA supplies the
+certificates through the existing supplied-certificate API. Only lab processes
+receive `SSL_CERT_FILE`; your host trust store is unchanged.
+
+## what makes a case pass
+
+For a direct case such as `easy-easy`, the test:
+
+1. Blocks peer UDP and exchanges application messages through a relay.
+2. Allows peer UDP and waits for a direct connection.
+3. Blocks both relay data paths: QUIC and WSS.
+4. Exchanges more messages on the **same TCP connection**.
+
+Packets must cross both routers in both directions during step 4. The
+same-LAN case skips that router check because its packets stay on the LAN.
+The IPv6 cases require IPv6 counters to advance.
+
+For a relay case such as `hard-address--hard-address`, the test waits for
+failed direct attempts while messages continue on the original connection.
+Any direct connection fails the test.
+
+With `udp-blocked`, messages must use WSS. The test also checks that the
+router dropped UDP and carried TCP/TLS traffic to a relay. tnl still has
+direct UDP enabled; the network, not a client setting, blocks it.
+
+## check the network before testing tnl
+
+Before tnl starts, independent UDP probes check each router. One socket sends
+to two ports on one IP and to a second IP. A reflector reports the public
+source address and replies from ports and IPs the socket has not contacted.
+If the observed mapping or filtering is wrong, the case stops there.
+Probe state is cleared before tnl starts.
+
+| Profile         | Public port seen by peers                | Who can send UDP back                |
+| --------------- | ---------------------------------------- | ------------------------------------ |
+| `open`          | Same as the local port                   | Any peer                             |
+| `easy-strict`   | Same port for every destination          | Only the exact IP and port contacted |
+| `easy-address`  | Same as the local port                   | Any port on a contacted IP           |
+| `hard-address`  | Changes with the destination IP          | Only the exact IP and port contacted |
+| `hard-endpoint` | Changes with the destination IP and port | Only the exact IP and port contacted |
+| `relay-only`    | Same port for every destination          | Only lab infrastructure              |
+| `udp-blocked`   | No UDP gets through                      | Nobody, even on an existing flow     |
+
+These are controlled rules, not copies of particular routers. For example,
+`hard-endpoint` uses even versus odd destination ports to choose its mapping.
+Probes and tnl packets follow the same rules.
+
+## which pairs must work directly
+
+The first profile in a case name is the connector; the second is the publisher.
+For example:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-address--hard-address
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=hard-address--easy-address
+```
+
+Pairs with different profiles run in both directions. The two baseline case
+names are `open-open` and `easy-easy`; `easy-easy` uses `easy-strict` on both sides.
+
+| Profiles                                           | Required path |
+| -------------------------------------------------- | ------------- |
+| `open` + `open`                                    | Direct        |
+| `open` + `easy-strict`                             | Direct        |
+| `open` + `hard-address` or `hard-endpoint`         | Direct        |
+| `easy-strict` + `easy-strict`                      | Direct        |
+| `easy-address` + `hard-address` or `hard-endpoint` | Direct        |
+| `easy-strict` + `hard-address` or `hard-endpoint`  | Relay         |
+| Any two hard profiles, including the same profile  | Relay         |
+| `relay-only` + `easy-strict`                       | Relay         |
+| `udp-blocked` + `easy-strict`                      | WSS relay     |
+
+Hard NAT alone does not mean direct must fail. An `open` peer accepts the hard
+side's packets and learns its actual source port. An `easy-address` peer also
+accepts that port once it has contacted the IP. An `easy-strict` peer rejects
+packets from a different port.
+
+The relay rows are required results, not skips. A failed direct attempt alone
+does not pass: application messages must still get through.
+
+## change the network without reconnecting the application
+
+Each TCP case sends numbered messages over one connection and checks every
+reply. It never reconnects after a fault.
+
+| Case                    | Change                                                                | Required result                                           |
+| ----------------------- | --------------------------------------------------------------------- | --------------------------------------------------------- |
+| `continuity-block`      | Block peer UDP, then allow it again                                   | Relay carries messages during the block; direct returns   |
+| `continuity-mapping`    | Replace the connector's public UDP mapping                            | A fresh direct path carries messages                      |
+| `continuity-conntrack`  | Clear the connector router's connection-tracking state                | Messages continue; direct works afterward                 |
+| `continuity-idle`       | Send no application data for 35 seconds, with a 15-second UDP timeout | Consent traffic keeps direct ready; no new direct setup   |
+| `continuity-impairment` | Add delay, loss, reordering, and MTU 1280                             | Messages continue; direct still works with relays blocked |
+| `continuity-postgres`   | Block and restore peer UDP, then replace its mapping                  | The same database session and transaction survive         |
+
+The PostgreSQL case starts a transaction and creates a temporary table. After
+each change it inserts a row and checks the backend PID, transaction ID, row
+count, and session settings. It commits at the end and reads the temporary
+table again.
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=continuity-postgres
+```
+
+## other network layouts
+
+Each layout also gets an independent peer-to-peer UDP check before tnl starts.
+
+| Case             | Network                                                               | Required path       |
+| ---------------- | --------------------------------------------------------------------- | ------------------- |
+| `lan`            | Both endpoints on one LAN                                             | Direct over the LAN |
+| `nested`         | Connector behind two layers of easy NAT                               | Direct              |
+| `hairpin`        | Separate LANs share an outer NAT that loops packets back between them | Direct              |
+| `no-hairpin`     | Same layout, but the outer NAT does not loop packets back             | Relay               |
+| `ipv6`           | Routed IPv6 through stateful firewalls, without NAT                   | Direct over IPv6    |
+| `ipv6-blackhole` | IPv6 works; IPv4 peer packets are dropped                             | Direct over IPv6    |
+
+`no-hairpin` blocks private and IPv6 shortcuts. It must stay relayed, not find
+an unintended path around the router.
+
+## when a case fails
+
+The task prints the case name and the time spent starting the containers,
+configuring the network, probing it, starting tnl, exchanging application data,
+and cleaning up. Each results directory also contains those times in
+`timings.json`. Image-build time and total run time appear in the task output.
+`RESULTS` changes the parent directory; the default is `bench-results/connector-nat`.
+
+Results include the probe observations, capped process logs, addresses, routes,
+firewall counters, UDP connection-tracking entries, and traffic-shaping stats.
+They do not include credentials, certificates, or packet keys.
+
+Cleanup stops the connector, then the publisher, then control and relays.
+It waits for their workers and removes the containers, networks, database
+storage, and private files.
+
+## what this does not prove
+
+This tests tnl's existing STUN/ICE behavior on these Linux networks. It keeps
+the loopback tests and changes no production traversal code.
+
+It does not test router brands, Wi-Fi roaming, every multi-interface layout,
+or non-Linux host firewalls. It adds no router programming, port guessing,
+raw-packet/BPF workaround, or extra relay tier. These cases do not measure
+real-world direct-connection success rates.

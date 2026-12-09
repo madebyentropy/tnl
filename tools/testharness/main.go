@@ -50,13 +50,17 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 		parsed.Service, parsed.Command = "prepare", args
 		return nil
 	}})
-	for _, suite := range []string{"postgres", "postgres-pooler", "postgres-tls", "mysql", "mysql-tls", "redis", "deployment-database", "connector-wasm", "connections", "dns", "runtime", "publisher-install"} {
+	for _, suite := range []string{"postgres", "postgres-pooler", "postgres-tls", "mysql", "mysql-tls", "redis", "deployment-database", "connector-wasm", "connections", "dns", "runtime", "publisher-install", "connector-nat"} {
 		root.AddCommand(&cobra.Command{Use: suite, RunE: func(cmd *cobra.Command, args []string) error {
 			parsed.Service = suite
 			switch suite {
+			case "connector-nat":
+				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 {
+					return errors.New("connector-nat does not take a test command")
+				}
 			case "dns", "runtime", "publisher-install":
 				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 || parsed.TestShard != "" || parsed.BuildDirectory != "" {
-					return errors.New("dns, runtime, and publisher-install do not take a test command, shard, or prepared build")
+					return fmt.Errorf("%s does not take a test command, shard, or prepared build", suite)
 				}
 			default:
 				if cmd.ArgsLenAtDash() != 0 || len(args) == 0 {
@@ -106,6 +110,9 @@ func run() error {
 	}
 	if arguments.Service == "publisher-install" {
 		return runPublisherInstall(ctx, root)
+	}
+	if arguments.Service == "connector-nat" {
+		return runConnectorNAT(ctx, root, arguments)
 	}
 	return runTestCommand(ctx, root, arguments)
 }

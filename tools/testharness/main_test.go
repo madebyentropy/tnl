@@ -19,7 +19,7 @@ func TestHarnessArgumentsPreserveChildCommand(t *testing.T) {
 	if err != nil || sharded.TestShard != "2/4" || !reflect.DeepEqual(sharded.Command, arguments[2:]) {
 		t.Fatalf("parsed sharded command = %+v, %v", sharded, err)
 	}
-	for _, input := range [][]string{{"mysql", "--", "go", "test"}, {"mysql-tls", "--", "go", "test"}, {"postgres-tls", "--", "go", "test"}, {"postgres-pooler", "--", "go", "test"}, {"redis", "--", "go", "test"}, {"connections", "--", "go", "test"}, {"dns"}, {"runtime"}} {
+	for _, input := range [][]string{{"mysql", "--", "go", "test"}, {"mysql-tls", "--", "go", "test"}, {"postgres-tls", "--", "go", "test"}, {"postgres-pooler", "--", "go", "test"}, {"redis", "--", "go", "test"}, {"connections", "--", "go", "test"}, {"dns"}, {"runtime"}, {"connector-nat"}} {
 		if _, err := parseHarnessArguments(input); err != nil {
 			t.Fatalf("parse %v: %v", input, err)
 		}
@@ -48,5 +48,9 @@ func TestHarnessArgumentsPrepareAndReuseBuildsExplicitly(t *testing.T) {
 			!reflect.DeepEqual(parsed.Command, []string{"go", "test", "-race", "."}) {
 			t.Fatalf("prepared %s invocation = %+v, %v", service, parsed, err)
 		}
+	}
+	parsed, err := parseHarnessArguments([]string{"--tnl-test-build-directory=build", "--tnl-test-shard=2/4", "connector-nat"})
+	if err != nil || parsed.Service != "connector-nat" || parsed.BuildDirectory != "build" || parsed.TestShard != "2/4" {
+		t.Fatalf("prepared NAT invocation = %+v, %v", parsed, err)
 	}
 }

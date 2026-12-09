@@ -74,6 +74,22 @@ Browser tests need Chrome. Hosted Worker tests also need a Wrangler login:
 
 `task go:test:integration:transport-rtt` checks the first RTT read after more
 than a minute idle on real QUIC and WSS sessions.
+
+`mise exec -- task go:test:integration:connector-direct:nat` builds race-enabled
+Linux tests and creates disposable NAT routers, control, two relays, and
+PostgreSQL. It needs Docker Compose and a Linux Docker engine with nftables,
+conntrack, and network-administration capabilities; Docker Desktop can supply
+the Linux engine on macOS. The engine must also support the netem qdisc.
+Native runtimes run without capabilities.
+Use `SCENARIO=easy-easy COUNT=3` for a focused repeat. Bounded evidence is saved
+under `bench-results/connector-nat`; private credentials are removed with the lab.
+Use `SHARD=2/4` to run one of CI's four balanced groups, or omit it to run all
+36 cases. CI reuses the checked Linux daemon build through `BUILD_DIRECTORY`;
+local runs compile inside Docker by default. Phase times are printed and saved
+with each case's evidence.
+See the [fixture](tests/integration/fixtures/connector-nat/README.md) for profiles
+and scenarios. The existing loopback direct-UDP suite remains separate.
+
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
 builds the SDK and prepares the locked Python environment. No PostgreSQL,

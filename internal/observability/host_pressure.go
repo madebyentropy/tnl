@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// optional kernel fields are independent. missing PSI or oom_kill must not hide
+// optional kernel fields are independent. missing psi or oom_kill must not hide
 // swap activity, other pressure counters, or the existing connection readings.
 func readHostPressure(proc fs.FS, sample *hostSample) {
 	if text, err := readHostFile(proc, "vmstat"); err == nil {

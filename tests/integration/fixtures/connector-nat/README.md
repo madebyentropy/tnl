@@ -12,6 +12,18 @@ Run one case three times:
 mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-easy COUNT=3
 ```
 
+Run one of the four CI shards:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SHARD=2/4
+```
+
+CI runs all four shards. Each case appears once, and each still creates and
+removes its own network. The shard jobs reuse the race-enabled Linux daemon
+binary from the same checkout instead of compiling it four more times.
+An explicit `BUILD_DIRECTORY` must pass the normal source, toolchain, platform,
+instrumentation, and checksum checks; a mismatch fails rather than recompiling.
+
 You need Docker Compose and a Linux Docker engine that allows network setup
 and supports nftables, conntrack, and netem. Docker Desktop supplies the Linux
 engine on macOS. The task builds Linux tests with the Go race detector.
@@ -155,8 +167,11 @@ an unintended path around the router.
 
 ## when a case fails
 
-The task prints the case name and its results directory. `RESULTS` changes the
-parent directory; the default is `bench-results/connector-nat`.
+The task prints the case name and the time spent starting the containers,
+configuring the network, probing it, starting tnl, exchanging application data,
+and cleaning up. Each results directory also contains those times in
+`timings.json`. Image-build time and total run time appear in the task output.
+`RESULTS` changes the parent directory; the default is `bench-results/connector-nat`.
 
 Results include the probe observations, capped process logs, addresses, routes,
 firewall counters, UDP connection-tracking entries, and traffic-shaping stats.

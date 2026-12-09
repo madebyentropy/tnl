@@ -49,4 +49,8 @@ func TestHarnessArgumentsPrepareAndReuseBuildsExplicitly(t *testing.T) {
 			t.Fatalf("prepared %s invocation = %+v, %v", service, parsed, err)
 		}
 	}
+	parsed, err := parseHarnessArguments([]string{"--tnl-test-build-directory=build", "--tnl-test-shard=2/4", "connector-nat"})
+	if err != nil || parsed.Service != "connector-nat" || parsed.BuildDirectory != "build" || parsed.TestShard != "2/4" {
+		t.Fatalf("prepared NAT invocation = %+v, %v", parsed, err)
+	}
 }

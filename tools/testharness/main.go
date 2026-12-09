@@ -54,7 +54,11 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 		root.AddCommand(&cobra.Command{Use: suite, RunE: func(cmd *cobra.Command, args []string) error {
 			parsed.Service = suite
 			switch suite {
-			case "dns", "runtime", "publisher-install", "connector-nat":
+			case "connector-nat":
+				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 {
+					return errors.New("connector-nat does not take a test command")
+				}
+			case "dns", "runtime", "publisher-install":
 				if len(args) != 0 || cmd.ArgsLenAtDash() >= 0 || parsed.TestShard != "" || parsed.BuildDirectory != "" {
 					return fmt.Errorf("%s does not take a test command, shard, or prepared build", suite)
 				}
@@ -108,7 +112,7 @@ func run() error {
 		return runPublisherInstall(ctx, root)
 	}
 	if arguments.Service == "connector-nat" {
-		return runConnectorNAT(ctx, root)
+		return runConnectorNAT(ctx, root, arguments)
 	}
 	return runTestCommand(ctx, root, arguments)
 }

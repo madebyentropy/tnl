@@ -83,6 +83,10 @@ the Linux engine on macOS. The engine must also support the netem qdisc.
 Native runtimes run without capabilities.
 Use `SCENARIO=easy-easy COUNT=3` for a focused repeat. Bounded evidence is saved
 under `bench-results/connector-nat`; private credentials are removed with the lab.
+Use `SHARD=2/4` to run one of CI's four balanced groups, or omit it to run all
+36 cases. CI reuses the checked Linux daemon build through `BUILD_DIRECTORY`;
+local runs compile inside Docker by default. Phase times are printed and saved
+with each case's evidence.
 See the [fixture](tests/integration/fixtures/connector-nat/README.md) for profiles
 and scenarios. The existing loopback direct-UDP suite remains separate.
 

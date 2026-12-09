@@ -211,41 +211,40 @@ func (h *connectorNATLab) configure(ctx context.Context) error {
 	// sysctl writes. remove global addresses and default routes first:
 	// negative ipv4 profiles must have no alternative ipv6 candidate or gateway.
 	// retain link-local addresses for kernel neighbor discovery and mld.
+	hosts := fmt.Sprintf("\n%s.0.10 control.nat.integration.test relay-a.private.integration.test process.relay-a.private.integration.test\n%s.0.11 relay-b.private.integration.test process.relay-b.private.integration.test\n", p, p)
 	for _, service := range []string{"infra", "connector", "publisher", "router-a", "router-b", "outer"} {
-		if err := h.script(ctx, service, `for dev in $(ip -o link show | awk -F': ' '{split($2,a,"@"); print a[1]}'); do
+		script := `for dev in $(ip -o link show | awk -F': ' '{split($2,a,"@"); print a[1]}'); do
  if [ "$dev" != lo ]; then ip -6 address flush dev "$dev" scope global; fi
 done
-ip -6 route replace unreachable default`); err != nil {
-			return err
+ip -6 route replace unreachable default
+`
+		if service == "infra" || service == "connector" || service == "publisher" {
+			script += "printf '%s' '" + hosts + "' >> /etc/hosts\n"
 		}
-	}
-	hosts := fmt.Sprintf("\n%s.0.10 control.nat.integration.test relay-a.private.integration.test process.relay-a.private.integration.test\n%s.0.11 relay-b.private.integration.test process.relay-b.private.integration.test\n", p, p)
-	for _, service := range []string{"infra", "connector", "publisher"} {
-		if err := h.script(ctx, service, "printf '%s' '"+hosts+"' >> /etc/hosts"); err != nil {
-			return err
+		if service == "infra" {
+			script += fmt.Sprintf("dev=%s\nip address add %s.0.11/24 dev \"$dev\"\nip address add %s.0.12/24 dev \"$dev\"\n", connectorNATInterface(p+".0.10"), p, p)
 		}
-	}
-	if err := h.script(ctx, "infra", fmt.Sprintf("dev=%s\nip address add %s.0.11/24 dev \"$dev\"\nip address add %s.0.12/24 dev \"$dev\"", connectorNATInterface(p+".0.10"), p, p)); err != nil {
-		return err
-	}
-	for side, service := range []string{"connector", "publisher"} {
-		if _, err := h.exec(ctx, service, "ip", "route", "replace", "default", "via", fmt.Sprintf("%s.%d.2", p, side+1)); err != nil {
-			return err
+		side := 0
+		if service == "publisher" || service == "router-b" {
+			side = 1
 		}
 		// a private candidate must not be routed through docker's bridge gateway
 		// or the other router. the only permitted transit is the lab wan.
-		if _, err := h.exec(ctx, service, "ip", "route", "add", "unreachable", fmt.Sprintf("%s.%d.0/24", p, 2-side)); err != nil {
-			return err
+		if service == "connector" || service == "publisher" {
+			script += fmt.Sprintf("ip route replace default via %s.%d.2\nip route add unreachable %s.%d.0/24\n", p, side+1, p, 2-side)
 		}
-		profile := h.testCase.Connector
-		if side == 1 {
-			profile = h.testCase.Publisher
+		if service == "router-a" || service == "router-b" {
+			profile := h.testCase.Connector
+			if side == 1 {
+				profile = h.testCase.Publisher
+			}
+			rules, err := connectorNATRules(p, profile, side, 0)
+			if err != nil {
+				return err
+			}
+			script += "nft -f - <<'TNL_NAT_RULES'\n" + rules + "TNL_NAT_RULES\n"
 		}
-		rules, err := connectorNATRules(p, profile, side, 0)
-		if err != nil {
-			return err
-		}
-		if err := h.nft(ctx, []string{"router-a", "router-b"}[side], rules); err != nil {
+		if err := h.script(ctx, service, script); err != nil {
 			return err
 		}
 	}

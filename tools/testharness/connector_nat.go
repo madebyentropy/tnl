@@ -81,6 +81,8 @@ type connectorNATLab struct {
 	runCommand                                           func(context.Context, string, ...string) (string, error)
 	lanBlocked                                           bool
 	privateChowned                                       bool
+	containers                                           map[string]string
+	timings                                              []connectorNATTiming
 }
 
 type connectorNATProcess struct {
@@ -110,8 +112,11 @@ func (b *connectorNATBuffer) String() string {
 	return b.b.String()
 }
 
-func runConnectorNAT(ctx context.Context, root string) (result error) {
-	selected := os.Getenv("SCENARIO")
+func runConnectorNAT(ctx context.Context, root string, arguments harnessArguments) (result error) {
+	start := time.Now()
+	defer func() {
+		fmt.Printf("connector NAT total=%s passed=%t\n", time.Since(start).Round(time.Millisecond), result == nil)
+	}()
 	count := 1
 	if value := os.Getenv("COUNT"); value != "" {
 		var err error
@@ -120,25 +125,26 @@ func runConnectorNAT(ctx context.Context, root string) (result error) {
 			return errors.New("COUNT must be between 1 and 20")
 		}
 	}
-	var cases []connectorNATCase
-	for _, c := range connectorNATCases() {
-		if selected == "" || selected == "all" || selected == c.Name {
-			cases = append(cases, c)
-		}
+	cases, err := selectConnectorNATCases(os.Getenv("SCENARIO"), arguments.TestShard)
+	if err != nil {
+		return err
 	}
-	if len(cases) == 0 {
-		return fmt.Errorf("unknown connector NAT scenario %q", selected)
+	binary, err := connectorNATBuildInput(ctx, root, arguments.BuildDirectory)
+	if err != nil {
+		return err
 	}
 	var nonce [8]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return err
 	}
 	image := "tnl-connector-nat:" + hex.EncodeToString(nonce[:])
-	build := exec.CommandContext(ctx, "docker", "build", "--file", "tests/integration/fixtures/connector-nat/Dockerfile", "--tag", image, ".")
+	build := exec.CommandContext(ctx, "docker", connectorNATBuildArguments(root, image, binary)...)
 	build.Dir, build.Stdout, build.Stderr = root, os.Stdout, os.Stderr
+	buildStart := time.Now()
 	if err := build.Run(); err != nil {
 		return fmt.Errorf("build race-enabled Linux NAT fixture: %w", err)
 	}
+	fmt.Printf("connector NAT phase=image elapsed=%s prepared=%t\n", time.Since(buildStart).Round(time.Millisecond), binary != "")
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -218,17 +224,44 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 		return err
 	}
 	h.env = append(os.Environ(), "NAT_IMAGE="+image, "NAT_PRIVATE="+private, "NAT_PREFIX="+h.prefix, "NAT_V6="+strings.Split(h.prefix, ".")[1])
-	defer func() { result = errors.Join(result, h.close()) }()
+	defer func() { result = errors.Join(result, h.phase("cleanup", h.close)) }()
 	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix}
 	if err := h.write("scenario.json", manifest); err != nil {
 		return err
 	}
-	if _, err := h.compose(ctx, "up", "--detach", "--wait"); err != nil {
+	if err := h.phase("start", func() error {
+		if _, err := h.compose(ctx, "up", "--detach", "--wait"); err != nil {
+			return err
+		}
+		return h.loadContainers(ctx)
+	}); err != nil {
 		return err
 	}
-	if err := h.configure(ctx); err != nil {
+	if err := h.phase("configure", func() error { return h.configure(ctx) }); err != nil {
 		return err
 	}
+	if err := h.phase("preflight", func() error { return h.preflight(ctx) }); err != nil {
+		return err
+	}
+	if err := h.phase("native-start", func() error {
+		for _, side := range []string{"infra", "publisher", "connector"} {
+			if err := h.start(ctx, side, side, side); err != nil {
+				return err
+			}
+			if side != "connector" {
+				if err := h.await(ctx, side+".ready"); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	return h.phase("application", func() error { return h.drive(ctx) })
+}
+
+func (h *connectorNATLab) preflight(ctx context.Context) error {
 	if err := h.start(ctx, "probe", "infra", "probe"); err != nil {
 		return err
 	}
@@ -243,7 +276,7 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 			return err
 		}
 	}
-	for side, profile := range []string{c.Connector, c.Publisher} {
+	for side, profile := range []string{h.testCase.Connector, h.testCase.Publisher} {
 		rules, err := connectorNATRules(h.prefix, profile, side, 0)
 		if err != nil {
 			return err
@@ -252,11 +285,11 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 			return err
 		}
 		name := "preflight-" + []string{"connector", "publisher"}[side] + ".json"
-		data, err := os.ReadFile(filepath.Join(private, name))
+		data, err := os.ReadFile(filepath.Join(h.private, name))
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(results, name), data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(h.results, name), data, 0o600); err != nil {
 			return err
 		}
 	}
@@ -266,7 +299,7 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	if err := h.topology(ctx); err != nil {
 		return err
 	}
-	if c.Topology != "" {
+	if h.testCase.Topology != "" {
 		for _, side := range []string{"connector", "publisher"} {
 			name := "topology-preflight-" + side
 			if err := h.start(ctx, name, side, "preflight-"+side); err != nil {
@@ -286,7 +319,7 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 				return err
 			}
 		}
-		switch c.Topology {
+		switch h.testCase.Topology {
 		case "nested", "hairpin", "no-hairpin":
 			if err := h.nft(ctx, "outer", "flush set inet outer_fence endpoints\n"); err != nil {
 				return err
@@ -302,30 +335,20 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	if err := h.clearProbeState(ctx); err != nil {
 		return err
 	}
-	for _, side := range []string{"infra", "publisher", "connector"} {
-		if err := h.start(ctx, side, side, side); err != nil {
-			return err
-		}
-		if side != "connector" {
-			if err := h.await(ctx, side+".ready"); err != nil {
-				return err
-			}
-		}
-	}
-	return h.drive(ctx)
+	return nil
 }
 
 func (h *connectorNATLab) clearProbeState(ctx context.Context) error {
-	for _, router := range []string{"router-a", "router-b", "outer", "connector", "publisher", "infra"} {
-		if _, err := h.exec(ctx, router, "conntrack", "-F"); err != nil {
-			return err
+	for _, service := range []string{"router-a", "router-b", "outer", "connector", "publisher", "infra"} {
+		script := "conntrack -F\n"
+		profile := h.testCase.Connector
+		if service == "router-b" {
+			profile = h.testCase.Publisher
 		}
-	}
-	for side, profile := range []string{h.testCase.Connector, h.testCase.Publisher} {
-		if profile == "udp-blocked" {
-			continue
+		if (service == "router-a" || service == "router-b") && profile != "udp-blocked" {
+			script += "nft flush set inet fence contacted\nnft flush set inet fence endpoints\n"
 		}
-		if err := h.nft(ctx, []string{"router-a", "router-b"}[side], "flush set inet fence contacted\nflush set inet fence endpoints\n"); err != nil {
+		if err := h.script(ctx, service, script); err != nil {
 			return err
 		}
 	}
@@ -353,7 +376,38 @@ func (h *connectorNATLab) compose(ctx context.Context, args ...string) (string, 
 }
 
 func (h *connectorNATLab) exec(ctx context.Context, service string, args ...string) (string, error) {
-	return h.compose(ctx, append([]string{"exec", "--no-TTY", service}, args...)...)
+	return h.command(ctx, "", h.execArguments(service, args...)...)
+}
+
+func (h *connectorNATLab) execArguments(service string, args ...string) []string {
+	if id := h.containers[service]; id != "" {
+		return append([]string{"exec", id}, args...)
+	}
+	// partial compose startup may fail before ids can be read. diagnostics
+	// still try to reach surviving containers without changing cleanup order.
+	return append([]string{"compose", "--project-name", h.project, "--file", h.file, "exec", "--no-TTY", service}, args...)
+}
+
+func (h *connectorNATLab) loadContainers(ctx context.Context) error {
+	output, err := h.compose(ctx, "ps", "--format", "{{.Service}} {{.ID}}")
+	if err != nil {
+		return err
+	}
+	containers := make(map[string]string)
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || containers[fields[0]] != "" {
+			return errors.New("invalid connector NAT container inventory")
+		}
+		containers[fields[0]] = fields[1]
+	}
+	for _, service := range []string{"infra", "connector", "publisher", "router-a", "router-b", "outer"} {
+		if containers[service] == "" {
+			return fmt.Errorf("connector NAT container inventory is missing %s", service)
+		}
+	}
+	h.containers = containers
+	return nil
 }
 
 func (h *connectorNATLab) script(ctx context.Context, service, script string) error {
@@ -374,13 +428,12 @@ func (h *connectorNATLab) write(name string, value any) error {
 }
 
 func (h *connectorNATLab) start(ctx context.Context, name, service, component string) error {
-	args := []string{"compose", "--project-name", h.project, "--file", h.file, "exec", "--no-TTY", service,
-		"setpriv", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--reuid=10001", "--regid=10001", "--clear-groups",
+	args := []string{"setpriv", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--reuid=10001", "--regid=10001", "--clear-groups",
 		"env", "SSL_CERT_FILE=/lab/roots.pem",
 		"daemon.test", "-test.v", "-test.run=^TestIntegrationConnectorNATComponent$", "-test.timeout=4m", "-tnl-test-tier=integration", "-tnl-connector-nat-dir=/lab", "-tnl-connector-nat-component=" + component}
 	args = append(args, "-tnl-test-postgres-url=postgres://postgres:disposable-control-only@"+h.prefix+".4.20/postgres?sslmode=disable")
 	args = append(args, "-tnl-connector-nat-scenario="+h.testCase.Name)
-	command := exec.CommandContext(ctx, "docker", args...)
+	command := exec.CommandContext(ctx, "docker", h.execArguments(service, args...)...)
 	command.Dir, command.Env = h.root, h.env
 	log, err := os.Create(filepath.Join(h.results, name+".log"))
 	if err != nil {
@@ -530,15 +583,11 @@ func (h *connectorNATLab) close() error {
 		}
 	}
 	for _, service := range []string{"connector", "publisher", "router-a", "router-b", "outer"} {
-		var diagnostic strings.Builder
-		for _, command := range [][]string{{"ip", "-br", "address"}, {"ip", "route"}, {"ip", "-6", "route"}, {"ip", "-6", "neigh"}, {"nft", "list", "ruleset"}, {"conntrack", "-L", "-p", "udp"}, {"tc", "-s", "qdisc", "show"}} {
-			output, err := h.exec(ctx, service, command...)
-			fmt.Fprintf(&diagnostic, "$ %s\n%s\n", strings.Join(command, " "), output)
-			if err != nil {
-				fmt.Fprintf(&diagnostic, "%v\n", err)
-			}
+		output, err := h.exec(ctx, service, "sh", "-c", connectorNATDiagnosticScript())
+		if err != nil {
+			output += "\n" + err.Error() + "\n"
 		}
-		failures = append(failures, os.WriteFile(filepath.Join(h.results, service+"-network.log"), []byte(diagnostic.String()), 0o600))
+		failures = append(failures, os.WriteFile(filepath.Join(h.results, service+"-network.log"), []byte(output), 0o600))
 	}
 	for _, name := range []string{"scenario.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
 		data, err := os.ReadFile(filepath.Join(h.private, name))
@@ -570,4 +619,12 @@ func (h *connectorNATLab) close() error {
 	failures = append(failures, err)
 	fmt.Println("connector NAT evidence:", h.results)
 	return errors.Join(failures...)
+}
+
+func connectorNATDiagnosticScript() string {
+	var script strings.Builder
+	for _, command := range []string{"ip -br address", "ip route", "ip -6 route", "ip -6 neigh", "nft list ruleset", "conntrack -L -p udp", "tc -s qdisc show"} {
+		fmt.Fprintf(&script, "printf '%%s\\n' '$ %s'\n%s || printf 'exit=%%s\\n' \"$?\"\n", command, command)
+	}
+	return script.String()
 }

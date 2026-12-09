@@ -17,7 +17,15 @@ const workflow = z
         needs: z.array(z.string()).optional(),
         steps: z.array(stepSchema),
         strategy: z
-          .object({ matrix: z.object({ group: z.array(z.string()).optional() }).passthrough() })
+          .object({
+            "fail-fast": z.boolean().optional(),
+            matrix: z
+              .object({
+                group: z.array(z.string()).optional(),
+                shard: z.array(z.string()).optional(),
+              })
+              .passthrough(),
+          })
           .optional(),
       }),
     ),
@@ -54,6 +62,27 @@ test("compiles four native groups and one complete SDK, not one build per shard"
   expect(workflow.jobs["sdk-build"]?.steps.some((step) => step.run === "task ci:sdk:build")).toBe(
     true,
   );
+});
+
+test("NAT shards reuse the checked daemon build and retain separate evidence", () => {
+  const job = workflow.jobs["connector-nat"];
+  expect(job?.needs).toEqual(["go-build"]);
+  expect(job?.strategy?.matrix.shard).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+  expect(job?.strategy?.["fail-fast"]).toBe(false);
+  const download = job?.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
+  expect(download?.with?.name).toBe("integration-go-daemon-${{ github.sha }}");
+  expect(download?.with).not.toHaveProperty("run-id");
+  expect(download?.with).not.toHaveProperty("repository");
+  expect(job?.steps.some((step) => step.run === "task ci:tests:restore GROUP=daemon")).toBe(true);
+  expect(
+    job?.steps.some((step) =>
+      step.run?.includes('SHARD="$SHARD" BUILD_DIRECTORY="$PWD/dist/ci/go-daemon"'),
+    ),
+  ).toBe(true);
+  const upload = job?.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  expect(upload?.with?.name).toBe("connector-nat-${{ strategy.job-index }}-${{ github.sha }}");
+  expect(tasks["connector-direct:nat"]?.cmds.join("\n")).toContain("{{.HARNESS}}");
+  expect(tasks["connector-direct:nat"]?.cmds.join("\n")).toContain("--tnl-test-shard='{{.SHARD}}'");
 });
 
 test("downloads only exact-named same-run artifacts and fails if a producer fails", () => {

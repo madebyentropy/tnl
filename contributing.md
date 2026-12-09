@@ -37,6 +37,11 @@ mise exec -- task go:test:focused PACKAGES=./internal/publisher/target RUN=Test
 For a race-sensitive test, add `FLAGS='-race -shuffle=on' COUNT=10`.
 Keep tests beside the code they check.
 
+Test, integration, load, and package-check tasks disable client telemetry with
+`TNL_NO_TELEMETRY=1`. Disposable client state must not report to production.
+Telemetry tests explicitly enable reporting only with an injected local receiver.
+Do not set `CI` just to move local test traffic into a different reporting cohort.
+
 Integration targets build their SDK dependencies by default. Their `:run`
 variants reuse an existing SDK build and Python environment. For example:
 

@@ -31,6 +31,8 @@ type recordingTelemetry struct {
 }
 
 func recordTelemetry(t *testing.T) *recordingTelemetry {
+	// telemetry assertions explicitly enable only their injected local transport.
+	t.Setenv("TNL_NO_TELEMETRY", "false")
 	r := &recordingTelemetry{t: t}
 	t.Cleanup(func() { r.events() })
 	return r

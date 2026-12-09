@@ -67,6 +67,12 @@ func (d *daemon) startControlWorkers(
 	metrics.RegisterDatabase(database.PrometheusMetrics)
 	d.start("observe service port capacity", func() error { return maintenance.RunPortPoolMetrics(lifetime, database, metrics) })
 	d.start("observe service connectivity", func() error { return maintenance.RunServiceConnectivityMetrics(lifetime, database, metrics) })
+	if cfg.HostedAdoptionEnabled {
+		d.start("observe hosted account adoption", func() error {
+			return maintenance.RunHostedAdoption(lifetime, database, metrics, cfg.OIDCIssuer,
+				cfg.HostedAdoptionExcludedSubjects, cfg.HostedAdoptionExcludedTeams, cfg.HostedAdoptionExcludedPublishers)
+		})
+	}
 	d.start("expire service runs", func() error {
 		return maintenance.RunServiceRunCleanup(lifetime, database, metrics)
 	})

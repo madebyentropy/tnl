@@ -21,6 +21,7 @@ const lifetime = new AbortController();
 const { signal } = lifetime;
 const emit = (update: HostUpdate) => globalThis.postMessage(update);
 let started = false;
+let requestedStop: { reason: TurnEndReason; at: number } | undefined;
 const replacementJitter = Math.floor(Math.random() * 5_000);
 
 globalThis.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
@@ -32,8 +33,10 @@ globalThis.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
     });
     return;
   }
-  if (message.data.type === "stop") lifetime.abort();
-  else if (!started) {
+  if (message.data.type === "stop") {
+    requestedStop ??= { reason: "stopped", at: Date.now() };
+    lifetime.abort();
+  } else if (!started) {
     started = true;
     void host(message.data);
   }
@@ -63,8 +66,20 @@ async function host(command: HostStart) {
   function endTurn(why: TurnEndReason = "expired") {
     if (signal.aborted) return;
     reason = why;
+    requestedStop = { reason: why, at: Date.now() };
     lifetime.abort();
   }
+  signal.addEventListener(
+    "abort",
+    () =>
+      emit({
+        type: "retiring",
+        ...(running === undefined ? {} : { runID: running.host.runID }),
+        requestedAt: requestedStop?.at ?? Date.now(),
+        reason: requestedStop?.reason ?? "failure",
+      }),
+    { once: true },
+  );
   try {
     const release = await parseRelease(command.release);
     const wasm = command.files.get(WASM_PATH);
@@ -96,6 +111,12 @@ async function host(command: HostStart) {
         request.throwIfAborted();
         return running?.exportCertificate();
       },
+      (runID, cause) =>
+        emit({
+          type: "peer_diagnostic",
+          runID,
+          diagnostic: hostingFailure("confirmation", cause).diagnostic,
+        }),
     );
     const supplied = chooseCertificate(command.inherited, command.bootstrap, Date.now());
     stage = "publisher_start";
@@ -133,6 +154,12 @@ async function host(command: HostStart) {
             const report = await describeCertificate(installed);
             return ((await peers?.newerCertificate(report, operation)) ?? installed).certificate;
           },
+      (diagnostic) =>
+        emit({
+          type: "publisher_diagnostic",
+          diagnostic: JSON.stringify(diagnostic),
+          ...(requestedStop === undefined ? {} : { stopIntent: requestedStop }),
+        }),
     );
     const { host } = running;
     emit({ type: "published", host });
@@ -252,6 +279,7 @@ async function host(command: HostStart) {
             type: "failed",
             diagnostic: failure?.diagnostic ?? cleanup[0],
             cleanup,
+            ...(requestedStop === undefined ? {} : { stopIntent: requestedStop }),
             requests: activity.count,
             ...run,
           }
@@ -259,6 +287,7 @@ async function host(command: HostStart) {
             type: "stopped",
             expired: reason !== "stopped",
             reason,
+            ...(requestedStop === undefined ? {} : { stopIntent: requestedStop }),
             requests: activity.count,
             ...run,
           },

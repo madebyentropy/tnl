@@ -53,6 +53,7 @@ test.each(["ended", "failed", "canceled", "raced_cleanup"] as const)(
       if (mode === "raced_cleanup")
         expect(terminal).toMatchObject({
           cleanup: [{ stage: "publisher_close", reason: "cleanup" }],
+          stopIntent: { reason: "stopped", at: expect.any(Number) },
         });
     }
     expect(fixture.close).toHaveBeenCalledOnce();

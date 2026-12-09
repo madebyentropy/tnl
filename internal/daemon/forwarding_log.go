@@ -34,6 +34,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		}
 	}
 	addCause := func(prefix string, err error) {
+		if code := operatorlog.NativeCode(err); code != "" {
+			fields = append(fields, slog.String(prefix+"native_code", code))
+		}
 		var stream *quic.StreamError
 		if errors.As(err, &stream) {
 			fields = append(fields, slog.Uint64(prefix+"quic_stream_code", uint64(stream.ErrorCode)), slog.Bool(prefix+"quic_stream_remote", stream.Remote))
@@ -46,7 +49,7 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 	var service, run, visitor, phase string
 	var number uint64
 	var span trace.SpanContext
-	var operation, cleanup error
+	var operation, cleanup, copyResult error
 	var lastProgress, trigger string
 	var v *ingress.VisitorError
 	var r *relay.ForwardingError
@@ -55,6 +58,15 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		service, run, visitor, number = v.ForwardingScope()
 		phase, operation, cleanup, span = v.ForwardingPhase(), v.ForwardingOperation(), v.ForwardingCleanup(), v.SpanContext()
 		lastProgress, trigger = v.CloseProgress()
+		copyResult = v.ForwardingCopyResult()
+		fields = append(fields, slog.Bool("admitted", v.ForwardingAdmitted()),
+			slog.String("guard_result", operatorlog.CauseClass(v.ForwardingGuard())),
+			slog.Int64("elapsed_ms", v.ForwardingElapsed().Milliseconds()),
+			slog.Bool("copy_methods_observed", v.ForwardingCopyMethodsObserved()))
+		addCause("guard_", v.ForwardingGuard())
+		if kind, until := v.ForwardingDeadline(); kind != "" && !until.IsZero() {
+			fields = append(fields, slog.String("setup_deadline_kind", kind), slog.Int64("setup_deadline_unix_ms", until.UnixMilli()))
+		}
 		addID("ingress_run_id", v.IngressRunID(), opaqueid.IngressRunPrefix)
 		sent, returned := v.Forwarded()
 		fields = append(fields, slog.Int64("visitor_bytes_to_relay", sent), slog.Int64("bytes_to_visitor", returned))
@@ -80,6 +92,8 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		service, run, visitor, number = r.ForwardingScope()
 		phase, operation, cleanup, span = r.ForwardingPhase(), r.ForwardingOperation(), r.ForwardingCleanup(), r.SpanContext()
 		lastProgress, trigger = r.CloseProgress()
+		copyResult = r.ForwardingCopyResult()
+		fields = append(fields, slog.Bool("copy_methods_observed", r.ForwardingCopyMethodsObserved()))
 		name, relayRun, publisher := r.RelayScope()
 		addRelay("", name, relayRun, publisher)
 		addID("ingress_run_id", r.IngressRunID(), opaqueid.IngressRunPrefix)
@@ -97,17 +111,23 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		if errors.As(operation, &opening) {
 			fields = append(fields, slog.String("stream_step", opening.Step))
 		}
-		var copyStep interface {
-			ForwardingCopyOperation() (string, string, string)
-		}
-		if errors.As(r.ForwardingCopyResult(), &copyStep) {
-			op, end, dir := copyStep.ForwardingCopyOperation()
-			if validCopyOperationLabels(op, end, dir) {
-				fields = append(fields, slog.String("copy_op", op), slog.String("copy_endpoint", end), slog.String("copy_direction", dir))
-			}
-		}
 	default:
 		return ctx, nil
+	}
+	// retain separate returning calls before their joined cleanup. errors.As
+	// alone selects one marker and loses an independent opposite-direction cause.
+	markers, truncated := copyCauseMarkers(copyResult)
+	for i, marker := range markers {
+		prefix := "copy_"
+		if i > 0 {
+			prefix += strconv.Itoa(i+1) + "_"
+		}
+		fields = append(fields, slog.String(prefix+"op", marker.operation), slog.String(prefix+"endpoint", marker.endpoint),
+			slog.String(prefix+"direction", marker.direction), slog.String(prefix+"result", operatorlog.CauseClass(marker.cause)))
+		addCause(prefix, marker.cause)
+	}
+	if truncated {
+		fields = append(fields, slog.Bool("copy_causes_truncated", true))
 	}
 	if span.IsValid() {
 		ctx = trace.ContextWithSpanContext(ctx, span)
@@ -115,6 +135,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 	addID("service_id", service, opaqueid.ServicePrefix)
 	addID("service_run_id", run, opaqueid.ServiceRunPrefix)
 	addID("visitor_connection_id", visitor, opaqueid.VisitorConnectionPrefix)
+	if observability.ForwardingDiagnosticSample(visitor) {
+		fields = append(fields, slog.Bool("diagnostic_sample", true))
+	}
 	if number != 0 {
 		fields = append(fields, slog.Uint64("service_run_number", number))
 	}
@@ -123,6 +146,48 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		fields = append(fields, slog.String("last_progress", lastProgress), slog.String("close_trigger", trigger))
 	}
 	return ctx, fields
+}
+
+type copyCauseMarker struct {
+	operation, endpoint, direction string
+	cause                          error
+}
+
+func copyCauseMarkers(cause error) ([]copyCauseMarker, bool) {
+	var markers []copyCauseMarker
+	nodes, truncated := 0, false
+	var walk func(error, int)
+	walk = func(err error, depth int) {
+		if err == nil {
+			return
+		}
+		if depth >= 32 || nodes >= 128 || len(markers) >= 8 {
+			truncated = true
+			return
+		}
+		nodes++
+		if step, ok := err.(interface {
+			ForwardingCopyOperation() (string, string, string)
+		}); ok {
+			op, end, dir := step.ForwardingCopyOperation()
+			if validCopyOperationLabels(op, end, dir) {
+				markers = append(markers, copyCauseMarker{op, end, dir, err})
+				// the marker owns one returning call; unwrap only to classify
+				// its cause, not to count that same call a second time.
+				return
+			}
+		}
+		switch wrapper := err.(type) {
+		case interface{ Unwrap() []error }:
+			for _, child := range wrapper.Unwrap() {
+				walk(child, depth+1)
+			}
+		case interface{ Unwrap() error }:
+			walk(wrapper.Unwrap(), depth+1)
+		}
+	}
+	walk(cause, 0)
+	return markers, truncated
 }
 
 func logForwardingClose(ctx context.Context, kind observability.DiagnosticKind, budget *operatorlog.Budget, diagnostic error) {

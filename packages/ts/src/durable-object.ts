@@ -24,6 +24,10 @@ import {
 
 export { createDurableObjectPublisherStorage, createPublisherStorageHost };
 export type { PublisherSQLiteStorage, PublisherStorage, PublisherStorageHost };
+export type {
+  PublicationDiagnostic,
+  PublicationDiagnosticObserver,
+} from "./internal/publication_observer.js";
 export {
   PublisherStorageError,
   type PublisherStorageErrorCode,

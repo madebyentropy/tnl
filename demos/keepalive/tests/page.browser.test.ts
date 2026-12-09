@@ -546,6 +546,7 @@ test("a missed check retains the clock and can recover without reloading", async
     await f.advance(HEARTBEAT_MS + 1_000);
     await expect.poll(() => f.state.checkins).toBeGreaterThanOrEqual(2);
     await f.page.getByText("Checking for a host…", { exact: true }).waitFor();
+    expect(await f.page.getByRole("button", { name: "i'll keep it alive" }).isEnabled()).toBe(true);
     expect(await f.page.locator(".experiment-age strong").innerText()).not.toBe("00h 00m 00s");
     f.state.presenceFailure = false;
     await f.advance(13_000);

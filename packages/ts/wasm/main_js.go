@@ -130,6 +130,7 @@ func safeError(err error) js.Value {
 	}
 	value := js.Global().Get("Error").New(code)
 	value.Set("code", code)
+	setPublicationFailure(value, err)
 	if onlyOwnedCancellation(err) {
 		value.Set("name", "AbortError")
 	}

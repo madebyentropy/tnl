@@ -55,6 +55,7 @@ export interface WasmDeployment {
 }
 
 export interface WasmPublisherHost {
+  readonly diagnostic?: (wire: unknown) => void;
   readonly certificate?: (signal: AbortSignal) => Promise<ServiceCertificate>;
   readonly fetch: (request: Request) => Response | Promise<Response>;
   readonly controlFetch: TnlFetch;

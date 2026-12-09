@@ -7,6 +7,11 @@ import { hostingConfig, invitationSchema } from "../enrollment.ts";
 import { inheritedCertificate } from "./certificate.ts";
 import { failureDiagnostic, turnEndReason } from "../diagnostics.ts";
 
+export const stopIntent = z.strictObject({
+  reason: turnEndReason,
+  at: z.int(),
+});
+
 export const hostCommand = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("start"),
@@ -29,6 +34,24 @@ export const hostCommand = z.discriminatedUnion("type", [
 export type HostStart = Extract<z.infer<typeof hostCommand>, { type: "start" }>;
 
 export const hostUpdate = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("publisher_diagnostic"),
+    // the SDK validates the record; the page transports a bounded envelope.
+    // the campaign collector validates it again before writing private NDJSON.
+    diagnostic: z.string().check(z.maxLength(4096)),
+    stopIntent: z.optional(stopIntent),
+  }),
+  z.strictObject({
+    type: z.literal("peer_diagnostic"),
+    runID: runIDSchema,
+    diagnostic: failureDiagnostic,
+  }),
+  z.strictObject({
+    type: z.literal("retiring"),
+    runID: z.optional(runIDSchema),
+    requestedAt: z.int(),
+    reason: z.literal(["expired", "replacement", "surplus", "stopped", "failure"]),
+  }),
   z.strictObject({
     type: z.literal("published"),
     host: hostSchema.check(z.refine(({ origin }) => hostOrigin(origin))),
@@ -55,6 +78,7 @@ export const hostUpdate = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("failed"),
+    stopIntent: z.optional(stopIntent),
     diagnostic: z.optional(failureDiagnostic),
     cleanup: z.optional(z.array(failureDiagnostic).check(z.maxLength(2))),
     requests: z.optional(z.int().check(z.nonnegative())),
@@ -62,6 +86,7 @@ export const hostUpdate = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("stopped"),
+    stopIntent: z.optional(stopIntent),
     expired: z.boolean(),
     requests: z.int().check(z.nonnegative()),
     reason: z.optional(turnEndReason),

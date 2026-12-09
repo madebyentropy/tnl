@@ -16,6 +16,27 @@ const invocationSchema = z.looseObject({
 
 const id = `reg_${"a".repeat(32)}`;
 const publicURL = "https://temporary.member.example";
+
+test("native publishers reject the portable-only observer before starting a process", async () => {
+  let started = false;
+  await expect(
+    publishFetch(
+      () => new Response(),
+      { onDiagnostic() {} },
+      {
+        start: async () => {
+          started = true;
+          throw new Error("must not start");
+        },
+        request: async () => {
+          throw new Error("must not request");
+        },
+        pause: async () => {},
+      },
+    ),
+  ).rejects.toMatchObject({ code: "sdk.capability_unsupported" });
+  expect(started).toBe(false);
+});
 function snapshot(service: string, target: string, registration = id, routable = true, run = 2) {
   return {
     schema_version: 1,

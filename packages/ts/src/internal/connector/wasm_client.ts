@@ -558,6 +558,7 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
               storage,
               signal,
               certificate: parsed.certificate,
+              onDiagnostic: parsed.onDiagnostic,
               retain: (publication) => publications.add(publication),
               release: (publication) => publications.delete(publication),
             });

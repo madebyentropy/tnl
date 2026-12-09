@@ -132,6 +132,30 @@ afterEach(() => {
   mocks.browserStorage.mockReset();
 });
 
+test("the same joined Go failure is not reported again as independent cleanup damage", async () => {
+  const f = fixture();
+  const remote = deployment();
+  const published = await remote.publish("app", async () => new Response("ok"));
+  const source = Object.assign(new Error("secret joined Go failure"), {
+    code: "sdk.connection_unavailable",
+    failureID: "publication-42",
+    diagnostic: { result: "deadline", nativeCode: "deadline" },
+  });
+  const raw = f.publications[0];
+  if (raw === undefined) throw new Error("missing publication");
+  raw.raw.close.mockRejectedValue(source);
+  raw.closed.reject(source);
+  await expect(published.wait()).rejects.toMatchObject({
+    code: "sdk.publication_failed",
+    failureID: "publication-42",
+  });
+  await expect(published.close()).rejects.toMatchObject({
+    code: "sdk.publication_failed",
+    failureID: "publication-42",
+    diagnostic: { result: "deadline" },
+  });
+  await remote.close().catch(() => {});
+});
 test("individual path headers reach portable handlers and standard Request clones", async () => {
   const f = fixture();
   const remote = deployment();

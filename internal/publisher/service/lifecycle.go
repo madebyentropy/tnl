@@ -140,7 +140,9 @@ type RunConfig struct {
 	Resources        ResourceLimits
 	Healthy          func(context.Context) bool
 	ObserveReadiness func(RunStatus)
-	DemoReset        func()
+	// observations must return promptly and never receive private causes.
+	ObserveDiagnostic func(Diagnostic)
+	DemoReset         func()
 }
 
 // RunStatus separates current readiness from the one-time Ready notification.
@@ -167,6 +169,10 @@ func (c RunConfig) hasFetchTarget() bool {
 // Publish keeps the managed certificate lifecycle, two independently claimed
 // relay slots and current control heartbeat together. live bytes are never replayed.
 func Publish(ctx context.Context, config RunConfig) (result error) {
+	diagnostics := newDiagnosticSink(config.ObserveDiagnostic)
+	ctx = context.WithValue(ctx, diagnosticKey{}, diagnostics)
+	diagnostics.phase(ctx, "starting", time.Time{})
+	defer func() { diagnostics.finish(ctx, "completed", result) }()
 	if config.StreamCapacity < 0 || config.StreamCapacity > 1<<20 {
 		return ErrPrivateStream
 	}
@@ -376,11 +382,18 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		}
 	}
 	reservation := runPreparation{config: config, approved: approved, key: key, declaration: declaration}
-	defer func() { result = errors.Join(result, reservation.close(ctx)) }()
+	defer func() {
+		diagnostics.phase(ctx, "close_run", time.Time{})
+		err := reservation.close(ctx)
+		result = errors.Join(result, err)
+		diagnostics.finish(ctx, "close_run", err)
+	}()
 	preparation, err := reservation.prepare(ctx)
 	if err != nil {
 		return err
 	}
+	diagnostics.bind(preparation.ServiceRunId)
+	diagnostics.finish(ctx, "prepared", nil)
 	var prepared *Prepared
 	managedControl := config.Control
 	prepared, err = newManagedPrepared(preparation, approved, config)
@@ -466,9 +479,13 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	bound.audit = audit
 	defer func() {
 		bound.Invalidate()
-		flush, finish := config.cleanupContext(ctx, config.ShutdownDeadline())
+		until := config.ShutdownDeadline()
+		flush, finish := config.cleanupContext(ctx, until)
 		defer func() { result = errors.Join(result, finish()) }()
-		result = errors.Join(result, audit.Close(flush))
+		diagnostics.phase(ctx, "audit", until)
+		err := audit.Close(flush)
+		result = errors.Join(result, err)
+		diagnostics.finish(ctx, "audit", err)
 	}()
 	bound.streamCapacity = int(config.StreamCapacity)
 	bound.resources = config.Resources
@@ -499,7 +516,12 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		}()
 	}
 	status := RunStatus{ConfigurationCurrent: true}
+	diagnosticReady := false
 	report := func() {
+		if status.Ready && !diagnosticReady {
+			diagnosticReady = true
+			diagnostics.finish(ctx, "ready", nil)
+		}
 		observability.PublisherReadinessStatus(ctx, status.Ready, status.TargetHealthy, status.ConfigurationCurrent, status.LastCheck, status.LastSuccess)
 		if config.ObserveReadiness != nil {
 			config.ObserveReadiness(status)
@@ -610,6 +632,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		if publisherExpires.Before(until) {
 			until = publisherExpires
 		}
+		diagnostics.phase(ctx, "shutdown_requested", until)
 		finish, join := config.cleanupContext(ctx, until)
 		defer func() { result = errors.Join(result, join()) }()
 		interrupt := bound.fenceDrain(until)
@@ -643,12 +666,17 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			invalidate()
 		}
 		go func() {
+			diagnostics.phase(ctx, "visitors", until)
 			interruptionErr := interrupt()
 			visitorErr := bound.joinDrain()
+			diagnostics.finish(ctx, "visitors", errors.Join(interruptionErr, visitorErr))
 			close(visitorsJoined)
 			stopPeers()
 			<-peersJoined
-			drained <- errors.Join(interruptionErr, visitorErr, paths.StopAdmissions(finish))
+			diagnostics.phase(ctx, "relay_control", until)
+			pathErr := paths.StopAdmissions(finish)
+			diagnostics.finish(ctx, "relay_control", pathErr)
+			drained <- errors.Join(interruptionErr, visitorErr, pathErr)
 		}()
 		deadline := finish.Done()
 	drain:

@@ -6,6 +6,7 @@ import { STARTUP_MS } from "../src/policy.ts";
 import type { Asset, Release } from "../src/release.ts";
 import { copyTransfers, periodic, probeHost, type RecordSample } from "./measure.ts";
 import { hostUpdate } from "../src/hosting/messages.ts";
+import { campaignTurnEvidence } from "./campaign-diagnostics.ts";
 
 // these marks use the page's monotonic clock. convert milestones to epoch
 // milliseconds in the browser before comparing them to the harness timeline.
@@ -24,6 +25,8 @@ export function readTurn() {
   return {
     published,
     diagnostic: mark("diagnostic")?.detail as unknown,
+    publisherDiagnostic: mark("publisher diagnostic")?.detail as unknown,
+    invitation: mark("invited")?.detail as unknown,
     outcome:
       outcome === "failed" ||
       outcome === "expired" ||
@@ -137,12 +140,20 @@ export async function observeTurn(
     return host;
   } finally {
     const local = await page.evaluate(readTurn).catch(() => null);
-    const { published: _host, outcome: ended, diagnostic: rawDiagnostic, ...times } = local ?? {};
+    const {
+      published: _host,
+      outcome: ended,
+      diagnostic: rawDiagnostic,
+      invitation,
+      publisherDiagnostic,
+      ...times
+    } = local ?? {};
     const diagnostic = turnDiagnostic(rawDiagnostic);
     const invited = local?.invitedAt;
     emit("turn", {
       turn,
       ...times,
+      ...campaignTurnEvidence({ invitation, publisherDiagnostic }),
       verifiedAt,
       outcome: ended ?? outcome,
       ...(diagnostic === undefined ? {} : { diagnostic }),

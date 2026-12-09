@@ -1,6 +1,20 @@
 import { setTimeout as delay } from "node:timers/promises";
 import * as z from "zod/mini";
 import { hostSchema } from "../src/peers/host.ts";
+import type { Host } from "../src/peers/host.ts";
+
+export function retirePublisherSlot(
+  slot: { host?: Host; retiringRunID?: string; startupVerified: boolean },
+  runID: string | undefined,
+) {
+  if (runID === undefined) return false;
+  // retain a notice received before the page's publication snapshot is read.
+  slot.retiringRunID = runID;
+  if (slot.host?.runID !== runID) return false;
+  delete slot.host;
+  slot.startupVerified = false;
+  return true;
+}
 
 const positive = () => z.number().check(z.positive());
 export const publisherCampaignConfig = z.strictObject({

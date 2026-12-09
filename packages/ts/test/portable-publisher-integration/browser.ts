@@ -3,6 +3,7 @@ import * as z from "zod";
 import { check, fixtureCall, fixtureSchema, publisherFailures } from "./fixture.ts";
 import { publisherHandler } from "./handler.ts";
 import { installPublisherFixtureHost, runtimeStarts } from "./host.ts";
+import type { PublicationDiagnostic } from "@madebyentropy/tnl";
 
 export async function smoke(input: unknown) {
   check(
@@ -34,6 +35,7 @@ export async function smoke(input: unknown) {
   });
   const publisherRuntime = crypto.randomUUID();
   const handler = publisherHandler(publisherRuntime);
+  const diagnostics: PublicationDiagnostic[] = [];
   const restrictedHandler = publisherHandler(crypto.randomUUID());
   let phase = "publish";
   const step = (value: string) => {
@@ -42,7 +44,11 @@ export async function smoke(input: unknown) {
   };
   const operation = async () => {
     step("publish");
-    const publication = await publish(publisher, "web", handler.handle);
+    const publication = await publish(publisher, "web", handler.handle, {
+      onDiagnostic: (event) => {
+        diagnostics.push(event);
+      },
+    });
     check(publication.url === fixture.named_url, "public publication has the wrong URL");
     check(
       publication.run !== undefined && publication.publisherURL === undefined,
@@ -275,6 +281,21 @@ export async function smoke(input: unknown) {
     await restricted.wait();
     await publication.close();
     await publication.wait();
+    await Promise.resolve();
+    check(
+      diagnostics.some(
+        (event) => event.phase === "ready" && event.runID === publication.run?.serviceRunID,
+      ),
+      "actual Go/WASM publication did not forward its validated readiness diagnostic",
+    );
+    check(
+      diagnostics.at(-1)?.phase === "closed",
+      "publication result preceded joined Go/WASM cleanup",
+    );
+    check(
+      diagnostics.every((event, index) => event.sequence > (diagnostics[index - 1]?.sequence ?? 0)),
+      "actual Go/WASM diagnostic ordering regressed",
+    );
     let closedExport = false;
     try {
       await publication.exportCertificate();

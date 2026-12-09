@@ -99,6 +99,31 @@ func CauseClass(err error) string {
 	}
 }
 
+// NativeCode exposes only approved native results, never syscall error text.
+func NativeCode(err error) string {
+	for _, entry := range []struct {
+		cause error
+		code  string
+	}{
+		{context.DeadlineExceeded, "deadline"},
+		{syscall.ECONNRESET, "ECONNRESET"},
+		{syscall.ECONNABORTED, "ECONNABORTED"},
+		{syscall.EPIPE, "EPIPE"},
+		{syscall.ENOTCONN, "ENOTCONN"},
+		{syscall.ETIMEDOUT, "ETIMEDOUT"},
+		{context.Canceled, "canceled"},
+		{net.ErrClosed, "closed"},
+		{io.ErrClosedPipe, "closed_pipe"},
+		{io.ErrUnexpectedEOF, "unexpected_eof"},
+		{io.EOF, "eof"},
+	} {
+		if errors.Is(err, entry.cause) {
+			return entry.code
+		}
+	}
+	return ""
+}
+
 func safeCauseFields(cause error) string {
 	var postgres *pgconn.PgError
 	if errors.As(cause, &postgres) && validSQLState(postgres.Code) {

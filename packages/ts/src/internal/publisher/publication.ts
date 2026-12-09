@@ -24,6 +24,11 @@ import {
 } from "./registration.js";
 import type { TnlRatePeriod } from "../../config.gen.js";
 import type { PublicationRun } from "../publication_run.js";
+import type { PublicationDiagnosticObserver } from "../publication_observer.js";
+export type {
+  PublicationDiagnostic,
+  PublicationDiagnosticObserver,
+} from "../publication_observer.js";
 import {
   resolveServiceCertificate,
   serviceCertificateSourceSchema,
@@ -52,6 +57,8 @@ type InvocationOptions = InvocationSettings &
     | { readonly publisherCredentialFile?: never; readonly publisherIdentityID?: never }
   );
 interface InvocationSettings {
+  /** safe portable-publisher observations; native publishers retain process logs. */
+  readonly onDiagnostic?: PublicationDiagnosticObserver;
   readonly certificate?: ServiceCertificateSource;
   readonly telemetry?: boolean;
   readonly server?: string;
@@ -77,7 +84,7 @@ interface InvocationSettings {
 
 export type NamedPublicationOptions = Pick<
   InvocationSettings,
-  "targetHostname" | "signal" | "telemetry" | "certificate"
+  "targetHostname" | "signal" | "telemetry" | "certificate" | "onDiagnostic"
 >;
 export type TemporaryPublicationOptions = NamedPublicationOptions &
   Pick<InvocationSettings, "requirePostQuantum" | "access" | "limits" | "public">;
@@ -633,6 +640,9 @@ const invocationOptionsSchema = z
     stateDir: pathTextSchema.optional(),
     targetHostname: z.string().min(1).optional(),
     certificate: serviceCertificateSourceSchema.optional(),
+    onDiagnostic: z
+      .custom<PublicationDiagnosticObserver>((value) => typeof value === "function")
+      .optional(),
     requirePostQuantum: z.boolean().optional(),
     public: z.boolean().optional(),
     telemetry: z.boolean().optional(),
@@ -656,6 +666,7 @@ const invocationOptionsSchema = z
 
 function validateOptions(options: InvocationOptions): void {
   parseValue(invocationOptionsSchema, options, "sdk.configuration_invalid");
+  if (options.onDiagnostic !== undefined) throw new TnlError("sdk.capability_unsupported");
 }
 function validPublisherCredentialFile(value: unknown): value is string {
   return credentialFileSchema.safeParse(value).success;

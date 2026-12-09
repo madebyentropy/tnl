@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 import type { Page } from "playwright";
 import { hostUpdate } from "../src/hosting/messages.ts";
 import { runIDSchema } from "../src/peers/host.ts";
-import { publicationDiagnosticSchema } from "../../../packages/ts/src/internal/publication_diagnostic.ts";
+import { publicationDiagnosticSchema } from "../../../packages/ts/dist/internal/publication_diagnostic.js";
 
 const invitation = z.strictObject({
   donorRunID: runIDSchema,

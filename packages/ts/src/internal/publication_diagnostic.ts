@@ -1,9 +1,9 @@
 import * as z from "zod/mini";
-import { publicationFailureFields } from "./publication_failure.ts";
+import { publicationFailureFields } from "./publication_failure.js";
 export {
   publicationFailureDiagnosticSchema,
   type PublicationFailureDiagnostic,
-} from "./publication_failure.ts";
+} from "./publication_failure.js";
 
 const id = (prefix: string) => z.string().check(z.regex(new RegExp(`^${prefix}_[A-Za-z0-9]{22}$`)));
 const nonnegative = () => z.int().check(z.minimum(0), z.maximum(Number.MAX_SAFE_INTEGER));

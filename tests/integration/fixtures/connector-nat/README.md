@@ -1,141 +1,177 @@
 # connector NAT lab
 
+Run all 36 cases:
+
 ```sh
 mise exec -- task go:test:integration:connector-direct:nat
+```
+
+Run one case three times:
+
+```sh
 mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-easy COUNT=3
 ```
 
-The harness builds a race-enabled daemon test binary. It owns isolated Docker
-networks, router rules, faults, and cleanup. Daemon tests own real control,
-two relay runtimes, a native publisher, a native connector, and the application
-assertions. No ingress, public DNS, ACME, or cloud account is used.
-Service certificates use the existing supplied-certificate API and a lab-only
-CA. `SSL_CERT_FILE` applies only to fixture processes; host trust is unchanged.
+You need Docker Compose and a Linux Docker engine that allows network setup
+and supports nftables, conntrack, and netem. Docker Desktop supplies the Linux
+engine on macOS. The task builds Linux tests with the Go race detector.
+
+## what runs
+
+The lab starts control, two relays, a native connector, a native publisher,
+and disposable PostgreSQL databases. Linux routers sit between the endpoints:
 
 ```text
-connector -- router-a -- transit -- router-b -- publisher -- private target
+connector -- router-a -- transit -- router-b -- publisher -- target
                            |
                       control + relays
 ```
 
-The endpoint containers allow network setup, but each native process drops all
-capabilities and runs as an unprivileged user. A `/proc` assertion enforces this.
-The private directory holds protected fixture state, certificates, and small
-coordination records. Application data travels through real sockets, never
-through coordination files.
+The target echoes TCP messages, or serves PostgreSQL in `continuity-postgres`.
+Application bytes travel through sockets, not shared files.
 
-## verified profiles
+Setup commands configure the routers and firewalls. The native processes then
+run as an unprivileged user with no capabilities; the tests check `/proc` to
+confirm this.
 
-Each side probes from one UDP socket to two ports on one IP and a second IP.
-The reflector also sends from uncontacted source ports and IPs. Preflight fails
-before native startup if observed mapping or filtering differs from the profile.
-Probe state and contact sets are discarded before running tnl.
+Nothing uses AWS, ingress, public DNS, or ACME. A lab-only CA supplies the
+certificates through the existing supplied-certificate API. Only lab processes
+receive `SSL_CERT_FILE`; your host trust store is unchanged.
 
-| Profile         | Mapping                                             | Incoming UDP                   |
-| --------------- | --------------------------------------------------- | ------------------------------ |
-| `open`          | Port-preserving 1:1 translation                     | Any peer                       |
-| `easy-strict`   | Same translated port per socket across destinations | Exact contacted endpoint       |
-| `easy-address`  | Port-preserving across destinations                 | Contacted IP, any source port  |
-| `hard-address`  | Different ports by destination IP                   | Exact contacted endpoint       |
-| `hard-endpoint` | Different ports by destination IP and port          | Exact contacted endpoint       |
-| `relay-only`    | Same translated port per socket                     | Only infrastructure IPs        |
-| `udp-blocked`   | No usable UDP                                       | None, including existing flows |
+## what makes a case pass
 
-These rules model a finite topology, not a router brand. Explicit DNAT is needed
-for new source tuples in `open` and `easy-address`; relaxing a conntrack filter
-alone would not implement that behavior. A bijective port transform keeps the
-publisher's outer and peer sockets distinct. Destination-specific transforms
-deliberately exclude accidental port guesses from negative cases. Endpoint
-namespaces have disjoint ephemeral port ranges so a shared outer NAT can
-preserve those mappings without collisions.
-The finite `hard-endpoint` profile uses destination IP and destination-port
-parity for its transforms. Both the reflector probes and real peer checks use
-that same rule; no probe address or packet payload is given special behavior.
-Uncontacted sources are filtered before conntrack so rejected probes cannot
-reserve a tuple needed by a later outbound mapping.
+For a direct case such as `easy-easy`, the test:
 
-## scenarios
+1. Blocks peer UDP and exchanges application messages through a relay.
+2. Allows peer UDP and waits for a direct connection.
+3. Blocks both relay data paths: QUIC and WSS.
+4. Exchanges more messages on the **same TCP connection**.
 
-There are 36 scenarios. Names use `<connector>--<publisher>`, except the
-symmetric baseline names `open-open` and `easy-easy`. Asymmetric pairs run
-in both placements. Braces below describe groups, not a selector syntax;
-pass one exact name to `SCENARIO`.
+Packets must cross both routers in both directions during step 4. The
+same-LAN case skips that router check because its packets stay on the LAN.
+The IPv6 cases require IPv6 counters to advance.
 
-| Pair                                             | Required path                                        |
-| ------------------------------------------------ | ---------------------------------------------------- |
-| `open-open`                                      | Direct                                               |
-| `open` ↔ `easy-strict`                           | Direct                                               |
-| `open` ↔ `hard-{address,endpoint}`               | Direct; learn the hard side's actual source endpoint |
-| `easy-easy`                                      | Direct through coordinated hole punching             |
-| `easy-address` ↔ `hard-{address,endpoint}`       | Direct through peer-reflexive discovery              |
-| `easy-strict` ↔ `hard-{address,endpoint}`        | Relay                                                |
-| Every pair of `hard-address` and `hard-endpoint` | Relay                                                |
-| `relay-only` ↔ `easy-strict`                     | Relay despite working infrastructure UDP/STUN        |
-| `udp-blocked` ↔ `easy-strict`                    | WSS relay; direct UDP remains enabled in tnl         |
+For a relay case such as `hard-address--hard-address`, the test waits for
+failed direct attempts while messages continue on the original connection.
+Any direct connection fails the test.
 
-### expected direct failures
+With `udp-blocked`, messages must use WSS. The test also checks that the
+router dropped UDP and carried TCP/TLS traffic to a relay. tnl still has
+direct UDP enabled; the network, not a client setting, blocks it.
 
-The relay rows above are positive tests, not skipped tests or accepted errors.
-They require completed failed traversal attempts, no direct transition, and
-continued application traffic on the original connection. All-UDP blocking
-also requires observed UDP drops and TCP/TLS relay traffic.
+## check the network before testing tnl
 
-`no-hairpin` is another required relay result: both private LANs share an outer
-public address, but the router does not loop packets back into the other LAN.
-Private and alternative IPv6 paths must not bypass that condition.
+Before tnl starts, independent UDP probes check each router. One socket sends
+to two ports on one IP and to a second IP. A reflector reports the public
+source address and replies from ports and IPs the socket has not contacted.
+If the observed mapping or filtering is wrong, the case stops there.
+Probe state is cleared before tnl starts.
+
+| Profile         | Public port seen by peers                | Who can send UDP back                |
+| --------------- | ---------------------------------------- | ------------------------------------ |
+| `open`          | Same as the local port                   | Any peer                             |
+| `easy-strict`   | Same port for every destination          | Only the exact IP and port contacted |
+| `easy-address`  | Same as the local port                   | Any port on a contacted IP           |
+| `hard-address`  | Changes with the destination IP          | Only the exact IP and port contacted |
+| `hard-endpoint` | Changes with the destination IP and port | Only the exact IP and port contacted |
+| `relay-only`    | Same port for every destination          | Only lab infrastructure              |
+| `udp-blocked`   | No UDP gets through                      | Nobody, even on an existing flow     |
+
+These are controlled rules, not copies of particular routers. For example,
+`hard-endpoint` uses even versus odd destination ports to choose its mapping.
+Probes and tnl packets follow the same rules.
+
+## which pairs must work directly
+
+The first profile in a case name is the connector; the second is the publisher.
+For example:
 
 ```sh
-mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-strict--hard-address
-mise exec -- task go:test:integration:connector-direct:nat SCENARIO=hard-endpoint--hard-endpoint
-mise exec -- task go:test:integration:connector-direct:nat SCENARIO=udp-blocked--easy-strict
-mise exec -- task go:test:integration:connector-direct:nat SCENARIO=no-hairpin
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=easy-address--hard-address
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=hard-address--easy-address
 ```
 
-### changes to a live network
+Pairs with different profiles run in both directions. The two baseline case
+names are `open-open` and `easy-easy`; `easy-easy` uses `easy-strict` on both sides.
 
-`continuity-block`, `continuity-mapping`, `continuity-conntrack`,
-`continuity-idle`, and `continuity-impairment` retain one ordered TCP connection.
-`continuity-postgres` retains a transaction, backend PID, temporary table, and
-session settings through blocking, fallback, recovery, and mapping replacement.
-The idle interval exceeds two real conntrack timeouts without application data.
-The impairment profile uses bounded delay, loss/reordering, and MTU 1280.
+| Profiles                                           | Required path |
+| -------------------------------------------------- | ------------- |
+| `open` + `open`                                    | Direct        |
+| `open` + `easy-strict`                             | Direct        |
+| `open` + `hard-address` or `hard-endpoint`         | Direct        |
+| `easy-strict` + `easy-strict`                      | Direct        |
+| `easy-address` + `hard-address` or `hard-endpoint` | Direct        |
+| `easy-strict` + `hard-address` or `hard-endpoint`  | Relay         |
+| Any two hard profiles, including the same profile  | Relay         |
+| `relay-only` + `easy-strict`                       | Relay         |
+| `udp-blocked` + `easy-strict`                      | WSS relay     |
 
-### additional topologies
+Hard NAT alone does not mean direct must fail. An `open` peer accepts the hard
+side's packets and learns its actual source port. An `easy-address` peer also
+accepts that port once it has contacted the IP. An `easy-strict` peer rejects
+packets from a different port.
 
-| Scenario         | Required result                                      |
-| ---------------- | ---------------------------------------------------- |
-| `lan`            | Local direct traffic, without relying on hairpinning |
-| `nested`         | Direct through two layers of easy NAT                |
-| `hairpin`        | Direct between separate LANs sharing one outer NAT   |
-| `no-hairpin`     | Relay; no private or IPv6 shortcut                   |
-| `ipv6`           | Direct IPv6 through stateful firewalls, without NAT  |
-| `ipv6-blackhole` | Direct IPv6 while IPv4 peer traffic is blackholed    |
+The relay rows are required results, not skips. A failed direct attempt alone
+does not pass: application messages must still get through.
 
-Each runs an independent peer-to-peer UDP preflight before tnl starts.
+## change the network without reconnecting the application
 
-Every run first exchanges application data with peer UDP blocked at the kernel.
-Direct cases then require application exchanges with both QUIC and WSS relay
-data paths blocked. Router counters must advance in both directions, except for
-the deliberately local same-LAN case. Negative cases wait for completed failed
-attempts while the original application connection keeps progressing.
-IPv6 cases require IPv6 counters and keep the IPv4 blackhole separate from
-temporary faults. Routed loss is applied in router forwarding; same-LAN loss is
-applied at receiver ingress, never in a native process's local `OUTPUT` path.
+Each TCP case sends numbered messages over one connection and checks every
+reply. It never reconnects after a fault.
 
-## evidence and limits
+| Case                    | Change                                                                | Required result                                           |
+| ----------------------- | --------------------------------------------------------------------- | --------------------------------------------------------- |
+| `continuity-block`      | Block peer UDP, then allow it again                                   | Relay carries messages during the block; direct returns   |
+| `continuity-mapping`    | Replace the connector's public UDP mapping                            | A fresh direct path carries messages                      |
+| `continuity-conntrack`  | Clear the connector router's connection-tracking state                | Messages continue; direct works afterward                 |
+| `continuity-idle`       | Send no application data for 35 seconds, with a 15-second UDP timeout | Consent traffic keeps direct ready; no new direct setup   |
+| `continuity-impairment` | Add delay, loss, reordering, and MTU 1280                             | Messages continue; direct still works with relays blocked |
+| `continuity-postgres`   | Block and restore peer UDP, then replace its mapping                  | The same database session and transaction survive         |
 
-`RESULTS` defaults to `bench-results/connector-nat`. Each scenario retains
-preflight observations, bounded test logs, routes, addresses, nftables counters,
-UDP conntrack entries, and qdisc statistics. Private state, certificates, packet
-keys, and credentials are never copied into artifacts.
+The PostgreSQL case starts a transaction and creates a temporary table. After
+each change it inserts a row and checks the backend PID, transaction ID, row
+count, and session settings. It commits at the end and reads the temporary
+table again.
 
-Clients stop before publishers; publishers stop before control and relays.
-Go test cleanup joins owned workers before writing the completion marker.
-Containers, networks, database storage, and private files are disposable.
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=continuity-postgres
+```
 
-This tests the existing STUN/ICE engine. It does not add router programming,
-port searches, raw-packet/BPF workarounds, or another relay tier. It is not a
-claim of Tailscale feature parity or real-world router success rates.
-In particular, Tailscale may make some router-programmable home/hard-NAT pairs
-direct where tnl remains relayed. This lab does not test router brands, Wi-Fi
-roaming, every multi-interface combination, or non-Linux host firewalls.
+## other network layouts
+
+Each layout also gets an independent peer-to-peer UDP check before tnl starts.
+
+| Case             | Network                                                               | Required path       |
+| ---------------- | --------------------------------------------------------------------- | ------------------- |
+| `lan`            | Both endpoints on one LAN                                             | Direct over the LAN |
+| `nested`         | Connector behind two layers of easy NAT                               | Direct              |
+| `hairpin`        | Separate LANs share an outer NAT that loops packets back between them | Direct              |
+| `no-hairpin`     | Same layout, but the outer NAT does not loop packets back             | Relay               |
+| `ipv6`           | Routed IPv6 through stateful firewalls, without NAT                   | Direct over IPv6    |
+| `ipv6-blackhole` | IPv6 works; IPv4 peer packets are dropped                             | Direct over IPv6    |
+
+`no-hairpin` blocks private and IPv6 shortcuts. It must stay relayed, not find
+an unintended path around the router.
+
+## when a case fails
+
+The task prints the case name and its results directory. `RESULTS` changes the
+parent directory; the default is `bench-results/connector-nat`.
+
+Results include the probe observations, capped process logs, addresses, routes,
+firewall counters, UDP connection-tracking entries, and traffic-shaping stats.
+They do not include credentials, certificates, or packet keys.
+
+Cleanup stops the connector, then the publisher, then control and relays.
+It waits for their workers and removes the containers, networks, database
+storage, and private files.
+
+## what this does not prove
+
+This tests tnl's existing STUN/ICE behavior on these Linux networks. It keeps
+the loopback tests and changes no production traversal code.
+
+It does not test router brands, Wi-Fi roaming, every multi-interface layout,
+or non-Linux host firewalls. It adds no router programming, port guessing,
+raw-packet/BPF workaround, or extra relay tier. It does not establish
+Tailscale feature parity or a real-world direct-connection success rate.

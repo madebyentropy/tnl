@@ -9,6 +9,13 @@ import { peerServer, readPeers } from "../peers/http.ts";
 import { startPublisher } from "./publish.ts";
 import { chooseCertificate, describeCertificate } from "./certificate.ts";
 import { request, requireStatus } from "../network.ts";
+import {
+  canceledBy,
+  HostingFailure,
+  hostingFailure,
+  type FailureDiagnostic,
+  type TurnEndReason,
+} from "../diagnostics.ts";
 
 const lifetime = new AbortController();
 const { signal } = lifetime;
@@ -19,7 +26,10 @@ const replacementJitter = Math.floor(Math.random() * 5_000);
 globalThis.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
   const message = hostCommand.safeParse(data);
   if (!message.success) {
-    emit({ type: "failed" });
+    emit({
+      type: "failed",
+      diagnostic: hostingFailure("command", undefined, "invalid").diagnostic,
+    });
     return;
   }
   if (message.data.type === "stop") lifetime.abort();
@@ -32,8 +42,10 @@ globalThis.addEventListener("message", ({ data }: MessageEvent<unknown>) => {
 async function host(command: HostStart) {
   let running: Awaited<ReturnType<typeof startPublisher>> | undefined;
   let peers: ReturnType<typeof peerServer> | undefined;
-  let failed = false;
-  let expired = false;
+  let failure: HostingFailure | undefined;
+  const cleanup: FailureDiagnostic[] = [];
+  let reason: TurnEndReason = "stopped";
+  let stage: FailureDiagnostic["stage"] = "release";
   let endsAt = Infinity;
   let stopTimer: ReturnType<typeof setTimeout> | undefined;
   let activityTimer: ReturnType<typeof setInterval> | undefined;
@@ -48,8 +60,9 @@ async function host(command: HostStart) {
   }
   const requestID = command.requestID;
   const activity = new RequestActivity();
-  function endTurn() {
-    expired = true;
+  function endTurn(why: TurnEndReason = "expired") {
+    if (signal.aborted) return;
+    reason = why;
     lifetime.abort();
   }
   try {
@@ -85,21 +98,31 @@ async function host(command: HostStart) {
       },
     );
     const supplied = chooseCertificate(command.inherited, command.bootstrap, Date.now());
+    stage = "publisher_start";
     running = await startPublisher(
       command.config,
       async (signal) => {
-        const response = await request(new URL(CREDENTIALS_PATH, command.pageOrigin), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            releaseID: release.id,
-            requestID,
-            bootstrap: command.bootstrap,
-            inviter: command.firstHostToContact?.origin,
-          }),
-          signal,
-        });
-        return enrollmentKey.parse(await readJSON(await requireStatus(response), 1024, signal));
+        stage = "enrollment";
+        try {
+          const response = await request(new URL(CREDENTIALS_PATH, command.pageOrigin), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              releaseID: release.id,
+              requestID,
+              bootstrap: command.bootstrap,
+              inviter: command.firstHostToContact?.origin,
+            }),
+            signal,
+          });
+          const key = enrollmentKey.parse(
+            await readJSON(await requireStatus(response), 1024, signal),
+          );
+          stage = "publisher_start";
+          return key;
+        } catch (cause) {
+          throw hostingFailure("enrollment", cause);
+        }
       },
       peers.fetch,
       signal,
@@ -113,18 +136,25 @@ async function host(command: HostStart) {
     );
     const { host } = running;
     emit({ type: "published", host });
+    stage = "certificate";
     const certificate = await describeCertificate(await running.exportCertificate());
     const since = Date.now();
-    if (since >= command.startupEndsAt) throw new Error("The hosting invitation expired.");
+    if (since >= command.startupEndsAt)
+      throw hostingFailure(
+        "startup",
+        new DOMException("The hosting invitation expired.", "TimeoutError"),
+        "startup_deadline",
+      );
     const duration = turnLength(command.bootstrap);
     endsAt = since + duration;
-    stopTimer = setTimeout(endTurn, duration);
+    stopTimer = setTimeout(() => endTurn(), duration);
     const departing = () => Date.now() >= endsAt - REPLACE_BEFORE_MS + replacementJitter;
     const reportActivity = () => {
       if (!signal.aborted) emit({ type: "activity", ...activity.snapshot(Date.now()) });
     };
     const discoveryDelay = () => 27_000 + Math.random() * 6_000;
     let nextDiscovery = since + discoveryDelay();
+    stage = "confirmation";
     await peers.start(
       host,
       since,
@@ -165,7 +195,7 @@ async function host(command: HostStart) {
           !peers?.pendingHandoff &&
           (peers?.replacementReady || gossip.canRetire(now, hostTarget(tabs.total), hosts))
         ) {
-          endTurn();
+          endTurn(peers?.replacementReady ? "replacement" : "surplus");
           return;
         }
         emit({
@@ -193,10 +223,12 @@ async function host(command: HostStart) {
     );
     reportActivity();
     activityTimer = setInterval(reportActivity, 1_000);
+    stage = "serving";
     await running.wait();
-    failed = !signal.aborted;
-  } catch {
-    failed = !signal.aborted;
+    if (!signal.aborted) failure = hostingFailure(stage, undefined, "publisher_ended");
+  } catch (cause) {
+    if (!canceledBy(cause, signal))
+      failure = cause instanceof HostingFailure ? cause : hostingFailure(stage, cause);
   } finally {
     lifetime.abort();
     clearTimeout(stopTimer);
@@ -205,15 +237,32 @@ async function host(command: HostStart) {
     try {
       // closing the publisher ends HTTP streams even after abrupt tab closure.
       await peers?.stop();
-    } catch {
-      failed = true;
+    } catch (cause) {
+      cleanup.push(hostingFailure("peer_stop", cause, "cleanup").diagnostic);
     }
     try {
       await running?.close();
-    } catch {
-      failed = true;
+    } catch (cause) {
+      cleanup.push(hostingFailure("publisher_close", cause, "cleanup").diagnostic);
     }
-    emit(failed ? { type: "failed" } : { type: "stopped", expired, requests: activity.count });
+    const run = running === undefined ? {} : { runID: running.host.runID };
+    emit(
+      failure || cleanup.length
+        ? {
+            type: "failed",
+            diagnostic: failure?.diagnostic ?? cleanup[0],
+            cleanup,
+            requests: activity.count,
+            ...run,
+          }
+        : {
+            type: "stopped",
+            expired: reason !== "stopped",
+            reason,
+            requests: activity.count,
+            ...run,
+          },
+    );
   }
 }
 

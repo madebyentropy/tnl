@@ -18,6 +18,8 @@ import { probePresence } from "./presence-probe.ts";
 import { probeHost } from "./measure.ts";
 import { readerConnections, readerOpen } from "./reader-load.ts";
 import { networkFailure } from "./connection-diagnostics.ts";
+import { canceledBy } from "../src/diagnostics.ts";
+import { requireStatus } from "../src/network.ts";
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const lifetime = new AbortController();
@@ -145,24 +147,62 @@ const verification = (async () => {
     const checked = await Promise.all(
       snapshot.map(async (host) => {
         const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(6_000)]);
+        let stage = "asset";
+        let status: number | null = null;
         try {
-          if (!(await probeHost(host, html, signal))) return { host, ok: false };
+          const result = await probeHost(host, html, signal);
+          if (!result.ok) {
+            emit("verification_failed", { runID: host.runID, ...result.observation });
+            return { host, ok: false };
+          }
+          stage = "peer_response";
           const response = await fetch(`${host.origin}/__keepalive/peers`, { signal });
+          status = response.status;
+          await requireStatus(response);
+          stage = "peer_body";
           const message = parseMessage(
             await readJSON(response, MAX_MESSAGE_BYTES, signal),
             release.id,
             Date.now(),
             fleet.parent,
           );
-          return {
-            host,
-            ok:
-              !!message &&
-              sameRun(message.from, host) &&
-              message.from.certificate?.fingerprint === job.certificateFingerprint,
-          };
+          const reason =
+            response.status !== 200
+              ? "status"
+              : !message
+                ? "invalid_report"
+                : !sameRun(message.from, host)
+                  ? "wrong_run"
+                  : message.from.certificate?.fingerprint !== job.certificateFingerprint
+                    ? "certificate"
+                    : "verified";
+          if (reason !== "verified")
+            emit("verification_failed", {
+              runID: host.runID,
+              expectedRunID: host.runID,
+              expectedRunNumber: host.runNumber,
+              observedRunID: message?.from.runID ?? null,
+              stage: "peer_report",
+              status,
+              reason,
+            });
+          return { host, ok: reason === "verified" };
         } catch (cause) {
-          emit("verification_failed", { runID: host.runID, causes: networkFailure(cause) });
+          emit("verification_failed", {
+            runID: host.runID,
+            expectedRunID: host.runID,
+            expectedRunNumber: host.runNumber,
+            stage,
+            status,
+            reason: canceledBy(cause, signal)
+              ? lifetime.signal.aborted
+                ? "canceled"
+                : "deadline"
+              : status !== null && status !== 200
+                ? "status"
+                : "peer_failure",
+            causes: networkFailure(cause),
+          });
           return { host, ok: false };
         }
       }),

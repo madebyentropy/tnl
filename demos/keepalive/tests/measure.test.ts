@@ -27,11 +27,114 @@ it("counts only complete, pinned bytes from the exact live run", async () => {
     const get = vi.fn(
       async () => new Response(body, { status, headers: { "X-Keepalive-Run": run } }),
     );
-    expect(await probeHost(host, asset, new AbortController().signal, get)).toBe(ok);
+    expect((await probeHost(host, asset, new AbortController().signal, get)).ok).toBe(ok);
     expect(get).toHaveBeenCalledWith(
       new URL(asset.path, host.origin),
       expect.objectContaining({ redirect: "manual", credentials: "omit" }),
     );
+  }
+});
+
+it("retains exact-run failure stages, status, and safe cause codes without retrying", async () => {
+  const reset = Object.assign(new Error("secret endpoint"), { code: "ECONNRESET" });
+  const transport = new TypeError("secret URL", { cause: reset });
+  for (const [get, reason, stage, status] of [
+    [async () => new Response("no", { status: 503 }), "status", "response", 503],
+    [
+      async () => new Response("pinned", { headers: { "X-Keepalive-Run": "secret" } }),
+      "wrong_run",
+      "run",
+      200,
+    ],
+    [
+      async () => new Response("short", { headers: { "X-Keepalive-Run": host.runID } }),
+      "integrity",
+      "body",
+      200,
+    ],
+    [
+      async () => new Response("pinned!", { headers: { "X-Keepalive-Run": host.runID } }),
+      "integrity",
+      "body",
+      200,
+    ],
+    [
+      async () => new Response("edited", { headers: { "X-Keepalive-Run": host.runID } }),
+      "integrity",
+      "integrity",
+      200,
+    ],
+    [
+      async () => {
+        throw transport;
+      },
+      "transport",
+      "response",
+      null,
+    ],
+    [
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(c) {
+              c.error(transport);
+            },
+          }),
+          {
+            headers: { "X-Keepalive-Run": host.runID },
+          },
+        ),
+      "transport",
+      "body",
+      200,
+    ],
+  ] as const) {
+    const fetcher = vi.fn(get);
+    const result = await probeHost(host, asset, new AbortController().signal, fetcher);
+    expect(result.ok).toBe(false);
+    expect(result.observation).toMatchObject({
+      ok: false,
+      reason,
+      stage,
+      status,
+      expectedRunID: host.runID,
+      expectedRunNumber: host.runNumber,
+    });
+    expect(JSON.stringify(result.observation)).not.toContain("secret");
+    expect(fetcher).toHaveBeenCalledOnce();
+    if (!result.ok && reason === "transport") {
+      expect(result.observation.causes).toContainEqual({ name: "Error", code: "ECONNRESET" });
+      expect(result.failure.cause).toBeDefined();
+    }
+  }
+});
+
+it("distinguishes caller cancellation from the fixed six-second probe deadline", async () => {
+  for (const abort of ["caller_stop", "caller_deadline", "probe_deadline"]) {
+    const caller = new AbortController();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const get = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      if (abort === "caller_stop") caller.abort();
+      else
+        (abort === "caller_deadline" ? caller : deadline).abort(
+          new DOMException("deadline", "TimeoutError"),
+        );
+      init?.signal?.throwIfAborted();
+      return new Response();
+    });
+    try {
+      const result = await probeHost(host, asset, caller.signal, get);
+      expect(timeout).toHaveBeenCalledWith(6_000);
+      expect(result.observation.reason).toBe(abort === "caller_stop" ? "canceled" : "deadline");
+      expect(result.observation.abortSource).toBe(abort === "probe_deadline" ? "probe" : "caller");
+      if (!result.ok)
+        expect(result.failure.cause).toBe(
+          abort === "probe_deadline" ? deadline.signal.reason : caller.signal.reason,
+        );
+    } finally {
+      timeout.mockRestore();
+    }
   }
 });
 

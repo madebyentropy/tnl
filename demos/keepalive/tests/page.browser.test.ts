@@ -93,6 +93,7 @@ async function fixture(
       failTree: false,
       failTurn: false,
       failCertificate: false,
+      failWorkerStop: false,
       corrupt: "",
       holdTurn: false,
       turnRequested: false,
@@ -213,7 +214,9 @@ async function fixture(
       } else if (url.pathname === "/__keepalive/config") {
         await json({
           controlURL: "https://control.example.test",
-          siteOrigin: "https://keepalive.example.test",
+          siteOrigin: state.failWorkerStop
+            ? "https://fail-stop.example.test"
+            : "https://keepalive.example.test",
           startHost: "start.example.test",
         });
       } else if (url.pathname === "/__keepalive/certificate") {
@@ -300,6 +303,38 @@ async function fixture(
     ]);
   }
 }
+
+test("a serving failure racing a requested stop retains its diagnostic and failed outcome", async () => {
+  const f = await fixture({ clock: false });
+  try {
+    f.state.failWorkerStop = true;
+    await f.open();
+    await f.page.getByRole("button", { name: "i'll keep it alive", exact: true }).click();
+    await f.page.locator(".host-activity").waitFor();
+    await f.page.getByRole("button", { name: "stop", exact: true }).click();
+    await f.page
+      .getByText("This tab couldn't host the site. Try again.", { exact: true })
+      .waitFor();
+    const evidence = await f.page.evaluate(() => ({
+      outcome: (performance.getEntriesByName("keepalive ended").at(-1) as PerformanceMark).detail,
+      diagnostic: (performance.getEntriesByName("keepalive diagnostic").at(-1) as PerformanceMark)
+        .detail,
+    }));
+    expect(evidence).toEqual({
+      outcome: "failed",
+      diagnostic: {
+        type: "failed",
+        diagnostic: {
+          stage: "serving",
+          reason: "transport",
+          causes: [{ name: "Error", code: "ECONNRESET" }],
+        },
+      },
+    });
+  } finally {
+    await f.close();
+  }
+});
 
 test("the production page checks in, expands hosts, volunteers and stops under CSP", async () => {
   const f = await fixture();

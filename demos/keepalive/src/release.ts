@@ -71,6 +71,8 @@ export async function loadRelease(signal: AbortSignal) {
   });
 }
 
+export class AssetIntegrityFailure extends Error {}
+
 export async function readBytes(
   response: Response,
   limit: number,
@@ -99,13 +101,15 @@ export async function readBytes(
       });
       signal?.throwIfAborted();
       if (done) break;
-      if (value.byteLength > bytes.byteLength - offset) throw new Error("Response exceeds limit.");
+      if (value.byteLength > bytes.byteLength - offset)
+        throw new AssetIntegrityFailure("Response exceeds limit.");
       bytes.set(value, offset);
       offset += value.byteLength;
       onProgress?.(offset);
     }
     complete = true;
-    if (exact !== undefined && offset !== exact) throw new Error("Response size does not match.");
+    if (exact !== undefined && offset !== exact)
+      throw new AssetIntegrityFailure("Response size does not match.");
     return bytes.subarray(0, offset);
   } finally {
     signal?.removeEventListener("abort", cancel);
@@ -120,7 +124,7 @@ export async function verifyAsset(
   bytes: Uint8Array<ArrayBuffer>,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (asset.size !== bytes.byteLength || asset.sha256 !== (await digest(bytes))) {
-    throw new Error("Response does not match the release.");
+    throw new AssetIntegrityFailure("Response does not match the release.");
   }
   return bytes;
 }

@@ -80,6 +80,7 @@ type connectorNATLab struct {
 	testCase                                             connectorNATCase
 	runCommand                                           func(context.Context, string, ...string) (string, error)
 	lanBlocked                                           bool
+	privateChowned                                       bool
 }
 
 type connectorNATProcess struct {
@@ -553,6 +554,14 @@ func (h *connectorNATLab) close() error {
 	// the unprivileged fixture uid; host-owned coordination is removed outside.
 	if len(h.processes) != 0 {
 		_, err := h.exec(ctx, "infra", "setpriv", "--bounding-set=-all", "--reuid=10001", "--regid=10001", "--clear-groups", "find", "/lab", "-mindepth", "1", "-uid", "10001", "-delete")
+		failures = append(failures, err)
+	}
+	if h.privateChowned {
+		// a linux runner cannot unlink a root-owned entry in sticky /tmp.
+		// restore the caller's ownership only after native owners have joined.
+		restore, stopRestore := context.WithTimeout(context.Background(), 15*time.Second)
+		_, err := h.exec(restore, "infra", "chown", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "/lab")
+		stopRestore()
 		failures = append(failures, err)
 	}
 	removal, stopRemoval := context.WithTimeout(context.Background(), 30*time.Second)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -250,5 +251,26 @@ func TestConnectorNATEvidenceSnapshotsAreAtomic(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestConnectorNATCleanupRestoresPrivateOwnerBeforeRemoval(t *testing.T) {
+	h := &connectorNATLab{private: t.TempDir(), results: t.TempDir(), privateChowned: true, processes: make(map[string]*connectorNATProcess)}
+	restored := false
+	h.runCommand = func(_ context.Context, _ string, args ...string) (string, error) {
+		command := strings.Join(args, " ")
+		if strings.Contains(command, " chown ") {
+			if !strings.Contains(command, fmt.Sprintf("chown %d:%d /lab", os.Getuid(), os.Getgid())) {
+				t.Fatal("cleanup did not restore the calling user's directory ownership")
+			}
+			restored = true
+		}
+		if strings.Contains(command, " down ") && !restored {
+			t.Fatal("removed the setup container before restoring its root-owned bind mount")
+		}
+		return "", nil
+	}
+	if err := h.close(); err != nil || !restored {
+		t.Fatal("root-owned private directory could be left beneath sticky /tmp", err)
 	}
 }

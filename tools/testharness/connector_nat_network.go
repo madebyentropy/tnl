@@ -206,6 +206,7 @@ func (h *connectorNATLab) configure(ctx context.Context) error {
 	if _, err := h.exec(ctx, "infra", "chown", "0:0", "/lab"); err != nil {
 		return err
 	}
+	h.privateChowned = true
 	// ipv6 is enabled on docker's bridges so the ipv6 scenarios need no host
 	// sysctl writes. remove global addresses and default routes first:
 	// negative ipv4 profiles must have no alternative ipv6 candidate or gateway.

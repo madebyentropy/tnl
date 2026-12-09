@@ -62,6 +62,7 @@ type InfrastructureCertificateOrderWork struct {
 	WorkerID               string
 	WorkEpoch              uint64
 	WorkExpiresAt          time.Time
+	Authorizations         []ACMEAuthorizationWork
 }
 
 type RelayCertificateOrderWork = InfrastructureCertificateOrderWork
@@ -185,6 +186,9 @@ func (d *Database) ClaimRelayCertificateOrderWork(
 	if err != nil {
 		return RelayCertificateOrderWork{}, false, err
 	}
+	if err := adoptInfrastructureCertificateOrder(ctx, queries, &work); err != nil {
+		return RelayCertificateOrderWork{}, false, err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return RelayCertificateOrderWork{}, false, fmt.Errorf("controlstate: claim relay certificate work: commit: %w", err)
 	}
@@ -223,7 +227,7 @@ func (d *Database) SaveRelayCertificateOrderWork(
 		ChallengeDigest:       nullableBytes(work.ChallengeDigest[:], work.AuthorizationURL != ""),
 		PresentationReference: nullableText(work.PresentationReference), CertificatePem: nullableBytes(work.CertificatePEM, len(work.CertificatePEM) != 0),
 		NotBefore: nullableTime(work.NotBefore), NotAfter: nullableTime(work.NotAfter), RenewAt: nullableTime(work.RenewAt),
-		AvailableAt: timestamptz(work.AvailableAt), LastError: nullableText(work.LastError), CompletedAt: timestamptz(now),
+		LastError: nullableText(work.LastError), CompletedAt: timestamptz(now),
 		OrderID: work.ID, WorkOwner: text(work.WorkerID), WorkEpoch: positive(work.WorkEpoch),
 		ExpectedOrderRevision: positive(work.OrderRevision),
 	})
@@ -232,6 +236,9 @@ func (d *Database) SaveRelayCertificateOrderWork(
 	}
 	if err != nil {
 		return RelayCertificateOrderWork{}, fmt.Errorf("controlstate: save relay certificate work: %w", err)
+	}
+	if err := saveInfrastructureCertificateProgress(ctx, queries, work); err != nil {
+		return RelayCertificateOrderWork{}, err
 	}
 	if work.State == "complete" {
 		if err := validateRelayCertificateMaterial(work, now); err != nil {
@@ -264,6 +271,9 @@ func (d *Database) SaveRelayCertificateOrderWork(
 	}
 	result, err = d.relayCertificateOrderWork(ctx, queries, row, account, false)
 	if err != nil {
+		return RelayCertificateOrderWork{}, err
+	}
+	if err := loadInfrastructureCertificateProgress(ctx, queries, &result); err != nil {
 		return RelayCertificateOrderWork{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -309,6 +319,9 @@ func (d *Database) GetRelayDNSChallengeContext(ctx context.Context, orderID stri
 		result.Presentations[index].Active = presentation.State == "authorizing" || presentation.State == "presenting" ||
 			presentation.State == "presented" || presentation.State == "validating" ||
 			presentation.State == "ready_to_finalize" || presentation.State == "finalizing"
+	}
+	if err := appendInfrastructureCertificatePresentations(ctx, queries, &result); err != nil {
+		return RelayDNSChallengeContext{}, err
 	}
 	return result, nil
 }

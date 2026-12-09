@@ -79,6 +79,10 @@ func (f *privateFixtureDNS) ReconcileChallenge(_ context.Context, r controldns.C
 func (f *privateFixtureDNS) RefreshChallenge(ctx context.Context, r controldns.ChallengeRecord) (controldns.Zone, error) {
 	return f.ReconcileChallenge(ctx, r)
 }
+
+func (f *privateFixtureDNS) ChallengeCacheLifetime(context.Context, controldns.ChallengeRecord) (time.Duration, error) {
+	return 0, nil
+}
 func (f *privateFixtureDNS) ChangeReady(context.Context, string) (bool, error) { return true, nil }
 func (f *privateFixtureDNS) VerifyChallenge(ctx context.Context, name, expected string, _ []string) (bool, error) {
 	m := new(dns.Msg)

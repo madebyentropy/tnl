@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const confirmDNSChallengeCache = `-- name: ConfirmDNSChallengeCache :one
+UPDATE control.dns_challenge_cache SET
+    ready_at=CASE WHEN change_id=$1 THEN ready_at
+        ELSE $2::timestamptz + cache_seconds * interval '1 second' END,
+    change_id=$1
+WHERE zone_id=$3 AND record_name=$4 AND desired_digest=$5
+RETURNING ready_at
+`
+
+type ConfirmDNSChallengeCacheParams struct {
+	ChangeID      pgtype.Text
+	ConfirmedAt   pgtype.Timestamptz
+	ZoneID        string
+	RecordName    string
+	DesiredDigest []byte
+}
+
+func (q *Queries) ConfirmDNSChallengeCache(ctx context.Context, arg ConfirmDNSChallengeCacheParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, confirmDNSChallengeCache,
+		arg.ChangeID,
+		arg.ConfirmedAt,
+		arg.ZoneID,
+		arg.RecordName,
+		arg.DesiredDigest,
+	)
+	var ready_at pgtype.Timestamptz
+	err := row.Scan(&ready_at)
+	return ready_at, err
+}
+
 const getDNSChallengeChange = `-- name: GetDNSChallengeChange :one
 SELECT desired_digest, change_id
 FROM control.dns_challenge_changes
@@ -95,6 +125,45 @@ func (q *Queries) ListDNSChallengePresentations(ctx context.Context, baseIdentif
 		return nil, err
 	}
 	return items, nil
+}
+
+const prepareDNSChallengeCache = `-- name: PrepareDNSChallengeCache :one
+INSERT INTO control.dns_challenge_cache(zone_id,record_name,desired_digest,cache_seconds)
+VALUES($1,$2,$3,$4)
+ON CONFLICT(zone_id,record_name) DO UPDATE SET
+    cache_seconds=GREATEST(control.dns_challenge_cache.cache_seconds,excluded.cache_seconds),
+    desired_digest=excluded.desired_digest,
+    change_id=CASE WHEN control.dns_challenge_cache.desired_digest=excluded.desired_digest
+        AND control.dns_challenge_cache.cache_seconds>=excluded.cache_seconds THEN control.dns_challenge_cache.change_id END,
+    ready_at=CASE WHEN control.dns_challenge_cache.desired_digest=excluded.desired_digest
+        AND control.dns_challenge_cache.cache_seconds>=excluded.cache_seconds THEN control.dns_challenge_cache.ready_at END
+RETURNING zone_id, record_name, desired_digest, cache_seconds, change_id, ready_at
+`
+
+type PrepareDNSChallengeCacheParams struct {
+	ZoneID        string
+	RecordName    string
+	DesiredDigest []byte
+	CacheSeconds  int64
+}
+
+func (q *Queries) PrepareDNSChallengeCache(ctx context.Context, arg PrepareDNSChallengeCacheParams) (ControlDnsChallengeCache, error) {
+	row := q.db.QueryRow(ctx, prepareDNSChallengeCache,
+		arg.ZoneID,
+		arg.RecordName,
+		arg.DesiredDigest,
+		arg.CacheSeconds,
+	)
+	var i ControlDnsChallengeCache
+	err := row.Scan(
+		&i.ZoneID,
+		&i.RecordName,
+		&i.DesiredDigest,
+		&i.CacheSeconds,
+		&i.ChangeID,
+		&i.ReadyAt,
+	)
+	return i, err
 }
 
 const upsertDNSChallengeChange = `-- name: UpsertDNSChallengeChange :exec

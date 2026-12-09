@@ -40,7 +40,7 @@ func TestRelayChallengeManagerReconcilesDurablePresentationSet(t *testing.T) {
 	}
 	store.challenge.State = "presented"
 	verified, err := manager.Verify(t.Context(), store.challenge.OrderID)
-	if err != nil || !verified || verifier.expected != base64.RawURLEncoding.EncodeToString(current[:]) {
+	if err != nil || !verified || !slices.Contains(verifier.expectedValues, base64.RawURLEncoding.EncodeToString(current[:])) || verifier.calls != 2 {
 		t.Fatalf("verified = %v, expected %q, error %v", verified, verifier.expected, err)
 	}
 	store.challenge.State = "cleaning"

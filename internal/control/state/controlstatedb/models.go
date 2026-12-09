@@ -462,6 +462,15 @@ type ControlDnsAuthority struct {
 	UpdatedAt             pgtype.Timestamptz
 }
 
+type ControlDnsChallengeCache struct {
+	ZoneID        string
+	RecordName    string
+	DesiredDigest []byte
+	CacheSeconds  int64
+	ChangeID      pgtype.Text
+	ReadyAt       pgtype.Timestamptz
+}
+
 type ControlDnsChallengeChange struct {
 	ID            int64
 	ZoneID        string
@@ -559,6 +568,15 @@ type ControlIdentityConnection struct {
 	CreatedByIdentityID string
 	CreatedAt           pgtype.Timestamptz
 	UpdatedAt           pgtype.Timestamptz
+}
+
+type ControlInfrastructureCertificateProgress struct {
+	OrderID        string
+	Protocol       int16
+	RelayOrderID   pgtype.Text
+	IngressOrderID pgtype.Text
+	AvailableAt    pgtype.Timestamptz
+	Authorizations []byte
 }
 
 type ControlIngressCertificate struct {

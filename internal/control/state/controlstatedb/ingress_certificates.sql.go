@@ -47,9 +47,12 @@ func (q *Queries) ClaimIngressCertificate(ctx context.Context, arg ClaimIngressC
 
 const claimIngressCertificateOrder = `-- name: ClaimIngressCertificateOrder :one
 WITH candidate AS (
-  SELECT id FROM control.ingress_certificate_orders WHERE state NOT IN ('complete','failed')
-    AND available_at<=$3 AND (work_owner IS NULL OR work_expires_at<=$3)
-  ORDER BY available_at,id FOR UPDATE SKIP LOCKED LIMIT 1
+  SELECT orders.id FROM control.ingress_certificate_orders orders
+  LEFT JOIN control.infrastructure_certificate_progress progress ON progress.ingress_order_id=orders.id
+  WHERE orders.state NOT IN ('complete','failed')
+    AND (progress.protocol IS NULL OR progress.protocol=2)
+    AND coalesce(progress.available_at,orders.available_at)<=$3 AND (work_owner IS NULL OR work_expires_at<=$3)
+  ORDER BY coalesce(progress.available_at,orders.available_at),orders.id FOR UPDATE OF orders SKIP LOCKED LIMIT 1
 )
 UPDATE control.ingress_certificate_orders o SET work_owner=$1,
     work_epoch=o.work_epoch+1,work_expires_at=$2,
@@ -422,13 +425,13 @@ SET state=$1,order_revision=order_revision+1,
     challenge_digest=$9,presentation_reference=$10,
     certificate_pem=$11,not_before=$12,
     not_after=$13,renew_at=$14,
-    available_at=$15,last_error=$16,
-    updated_at=$17,work_owner=NULL,work_expires_at=NULL
-WHERE id=$18 AND work_owner=$19 AND work_epoch=$20
-    AND work_expires_at>GREATEST($17,clock_timestamp())
-    AND order_revision=$21
-    AND origin=$22 AND tls_server_name=$23
-    AND csr_digest=$24
+    available_at='infinity',last_error=$15,
+    updated_at=$16,work_owner=NULL,work_expires_at=NULL
+WHERE id=$17 AND work_owner=$18 AND work_epoch=$19
+    AND work_expires_at>GREATEST($16,clock_timestamp())
+    AND order_revision=$20
+    AND origin=$21 AND tls_server_name=$22
+    AND csr_digest=$23
 RETURNING id, origin, account_id, tls_server_name, private_key_ciphertext, private_key_storage_key_id, csr_der, csr_digest, state, order_revision, order_url, finalize_url, certificate_url, authorization_url, authorization_expires_at, challenge_url, challenge_token, challenge_digest, presentation_reference, certificate_pem, not_before, not_after, renew_at, work_owner, work_epoch, work_expires_at, attempts, available_at, last_error, created_at, updated_at
 `
 
@@ -447,7 +450,6 @@ type SaveIngressCertificateOrderParams struct {
 	NotBefore              pgtype.Timestamptz
 	NotAfter               pgtype.Timestamptz
 	RenewAt                pgtype.Timestamptz
-	AvailableAt            pgtype.Timestamptz
 	LastError              pgtype.Text
 	Now                    pgtype.Timestamptz
 	ID                     string
@@ -475,7 +477,6 @@ func (q *Queries) SaveIngressCertificateOrder(ctx context.Context, arg SaveIngre
 		arg.NotBefore,
 		arg.NotAfter,
 		arg.RenewAt,
-		arg.AvailableAt,
 		arg.LastError,
 		arg.Now,
 		arg.ID,

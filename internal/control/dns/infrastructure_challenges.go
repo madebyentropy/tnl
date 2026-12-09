@@ -23,6 +23,7 @@ type InfrastructureChallengeManager struct {
 	serverDomain string
 	zoneID       string
 	observer     DNSObserver
+	now          func() time.Time
 }
 
 func (m *InfrastructureChallengeManager) SetObserver(observer DNSObserver) { m.observer = observer }
@@ -40,7 +41,7 @@ func newInfrastructureChallengeManager(
 	}
 	return &InfrastructureChallengeManager{
 		kind: kind, load: load,
-		store: store, provider: provider, verifier: verifier, serverDomain: serverDomain, zoneID: zoneID,
+		store: store, provider: provider, verifier: verifier, serverDomain: serverDomain, zoneID: zoneID, now: time.Now,
 	}, nil
 }
 
@@ -82,7 +83,7 @@ func (m *InfrastructureChallengeManager) reconcile(ctx context.Context, orderID 
 		if challenge.State != state && !cleanup || record.RecordName != recordName {
 			return terminalf("cannot reconcile infrastructure DNS challenge in state %q for %q", challenge.State, record.RecordName)
 		}
-		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state))
+		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state), m.now)
 		return err
 	})
 	return verified, err

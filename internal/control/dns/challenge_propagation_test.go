@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/route53"
@@ -36,8 +37,12 @@ func TestRoute53ChallengeWaitsForINSYNCAfterRecordBecomesReadable(t *testing.T) 
 	}
 	client.changeStatus = types.ChangeStatusInsync
 	ready, err := manager.VerifySubject(t.Context(), serviceDNSSubject(store.challenge.ServiceID), store.challenge.AuthorizationID)
-	if err != nil || !ready || verifier.calls != 1 || len(client.changes) != 1 {
+	if err != nil || ready || verifier.calls != 1 || len(client.changes) != 1 {
 		t.Fatalf("synced change: ready=%t checks=%d writes=%d error=%v", ready, verifier.calls, len(client.changes), err)
+	}
+	manager.now = func() time.Time { return store.cacheReadyAt }
+	if ready, err := manager.VerifySubject(t.Context(), serviceDNSSubject(store.challenge.ServiceID), store.challenge.AuthorizationID); err != nil || !ready || len(client.changes) != 1 {
+		t.Fatal("confirmed change did not become cache-safe", ready, err)
 	}
 }
 
@@ -76,8 +81,12 @@ func TestRoute53ChallengeRecoversWriteBeforeReceiptWasSaved(t *testing.T) {
 	}
 	client.changeStatus = types.ChangeStatusInsync
 	ready, err = restarted.VerifySubject(t.Context(), serviceDNSSubject(store.challenge.ServiceID), store.challenge.AuthorizationID)
-	if err != nil || !ready || verifier.calls != 1 {
+	if err != nil || ready || verifier.calls != 1 {
 		t.Fatalf("recovered synchronized change: ready=%t checks=%d error=%v", ready, verifier.calls, err)
+	}
+	restarted.now = func() time.Time { return store.cacheReadyAt }
+	if ready, err := restarted.VerifySubject(t.Context(), serviceDNSSubject(store.challenge.ServiceID), store.challenge.AuthorizationID); err != nil || !ready || writes != 2 {
+		t.Fatal("recovered receipt did not become cache-safe", ready, err)
 	}
 }
 

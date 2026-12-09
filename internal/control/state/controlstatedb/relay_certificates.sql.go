@@ -13,13 +13,15 @@ import (
 
 const claimRelayCertificateOrderWork = `-- name: ClaimRelayCertificateOrderWork :one
 WITH candidate AS (
-    SELECT id
-    FROM control.relay_certificate_orders
-    WHERE state NOT IN ('complete', 'failed')
-      AND available_at <= $3
+    SELECT orders.id
+    FROM control.relay_certificate_orders orders
+    LEFT JOIN control.infrastructure_certificate_progress progress ON progress.relay_order_id=orders.id
+    WHERE orders.state NOT IN ('complete', 'failed')
+      AND (progress.protocol IS NULL OR progress.protocol=2)
+      AND coalesce(progress.available_at,orders.available_at) <= $3
       AND (work_owner IS NULL OR work_expires_at <= $3)
-    ORDER BY available_at, id
-    FOR UPDATE SKIP LOCKED
+    ORDER BY coalesce(progress.available_at,orders.available_at), orders.id
+    FOR UPDATE OF orders SKIP LOCKED
     LIMIT 1
 )
 UPDATE control.relay_certificate_orders AS orders
@@ -385,16 +387,16 @@ SET state = $1,
     not_before = $12,
     not_after = $13,
     renew_at = $14,
-    available_at = $15,
-    last_error = $16,
+    available_at = 'infinity',
+    last_error = $15,
     work_owner = NULL,
     work_expires_at = NULL,
-    updated_at = $17
-WHERE id = $18
-  AND work_owner = $19
-  AND work_epoch = $20
-  AND work_expires_at > $17
-  AND order_revision = $21
+    updated_at = $16
+WHERE id = $17
+  AND work_owner = $18
+  AND work_epoch = $19
+  AND work_expires_at > GREATEST($16,clock_timestamp())
+  AND order_revision = $20
 RETURNING id, account_id, relay_service_id, tls_server_name, private_key_ciphertext, private_key_storage_key_id, csr_der, csr_digest, state, order_revision, order_url, finalize_url, certificate_url, authorization_url, challenge_url, challenge_token, challenge_digest, presentation_reference, certificate_pem, not_before, not_after, renew_at, work_owner, work_epoch, work_expires_at, attempts, available_at, last_error, created_at, updated_at, authorization_expires_at
 `
 
@@ -413,7 +415,6 @@ type SaveRelayCertificateOrderWorkParams struct {
 	NotBefore              pgtype.Timestamptz
 	NotAfter               pgtype.Timestamptz
 	RenewAt                pgtype.Timestamptz
-	AvailableAt            pgtype.Timestamptz
 	LastError              pgtype.Text
 	CompletedAt            pgtype.Timestamptz
 	OrderID                string
@@ -438,7 +439,6 @@ func (q *Queries) SaveRelayCertificateOrderWork(ctx context.Context, arg SaveRel
 		arg.NotBefore,
 		arg.NotAfter,
 		arg.RenewAt,
-		arg.AvailableAt,
 		arg.LastError,
 		arg.CompletedAt,
 		arg.OrderID,

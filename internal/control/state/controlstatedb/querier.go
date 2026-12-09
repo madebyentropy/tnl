@@ -25,6 +25,7 @@ type Querier interface {
 	AddPreviewService(ctx context.Context, arg AddPreviewServiceParams) (string, error)
 	AddServiceRunPreviewService(ctx context.Context, arg AddServiceRunPreviewServiceParams) error
 	AddShareService(ctx context.Context, arg AddShareServiceParams) (string, error)
+	AdoptInfrastructureCertificateOrder(ctx context.Context, arg AdoptInfrastructureCertificateOrderParams) error
 	AdvanceGuestDemoNumber(ctx context.Context, arg AdvanceGuestDemoNumberParams) (int64, error)
 	AdvanceServiceRunNumber(ctx context.Context, arg AdvanceServiceRunNumberParams) (int64, error)
 	AdvanceTeamPolicyRevision(ctx context.Context, arg AdvanceTeamPolicyRevisionParams) (int64, error)
@@ -85,6 +86,7 @@ type Querier interface {
 	// retains a newer report, capped by the currently checked delivery authority.
 	ConfirmConnectorPeerPairPrepared(ctx context.Context, arg ConfirmConnectorPeerPairPreparedParams) (int64, error)
 	ConfirmConnectorPeerPendingPrepared(ctx context.Context, arg ConfirmConnectorPeerPendingPreparedParams) (int64, error)
+	ConfirmDNSChallengeCache(ctx context.Context, arg ConfirmDNSChallengeCacheParams) (pgtype.Timestamptz, error)
 	ConsumeAuthenticationSeed(ctx context.Context, arg ConsumeAuthenticationSeedParams) (int64, error)
 	ConsumeCompanyLoginIntent(ctx context.Context, arg ConsumeCompanyLoginIntentParams) (int64, error)
 	ConsumeOIDCAssertion(ctx context.Context, arg ConsumeOIDCAssertionParams) (int64, error)
@@ -197,6 +199,7 @@ type Querier interface {
 	GetIdentityContextIdentity(ctx context.Context, identityID string) (GetIdentityContextIdentityRow, error)
 	GetIdentityTeam(ctx context.Context, arg GetIdentityTeamParams) (GetIdentityTeamRow, error)
 	GetIdentityTeamDomainRelease(ctx context.Context, arg GetIdentityTeamDomainReleaseParams) (GetIdentityTeamDomainReleaseRow, error)
+	GetInfrastructureCertificateProgress(ctx context.Context, orderID string) (GetInfrastructureCertificateProgressRow, error)
 	GetIngressCertificate(ctx context.Context, arg GetIngressCertificateParams) (ControlIngressCertificate, error)
 	GetIngressCertificateScope(ctx context.Context, origin string) (string, error)
 	GetIngressLease(ctx context.Context, arg GetIngressLeaseParams) (ControlIngressLease, error)
@@ -331,6 +334,7 @@ type Querier interface {
 	ListIdentityMembershipContexts(ctx context.Context, identityID string) ([]ListIdentityMembershipContextsRow, error)
 	ListIdentityTeamDomains(ctx context.Context, arg ListIdentityTeamDomainsParams) ([]ListIdentityTeamDomainsRow, error)
 	ListIdentityTeams(ctx context.Context, identityID string) ([]ListIdentityTeamsRow, error)
+	ListInfrastructureCertificatePresentations(ctx context.Context, hostname string) ([]ListInfrastructureCertificatePresentationsRow, error)
 	ListIngressCertificateChallenges(ctx context.Context, origin string) ([]ListIngressCertificateChallengesRow, error)
 	ListIngressServiceRelays(ctx context.Context, arg ListIngressServiceRelaysParams) ([]ListIngressServiceRelaysRow, error)
 	// only recompute permission and DNS for runs with changed inputs. membership
@@ -491,7 +495,10 @@ type Querier interface {
 	OpenServiceRecoveryEpisode(ctx context.Context, arg OpenServiceRecoveryEpisodeParams) error
 	OtherPreviewForTeamAccess(ctx context.Context, arg OtherPreviewForTeamAccessParams) (string, error)
 	OtherTeamAccessForService(ctx context.Context, arg OtherTeamAccessForServiceParams) (string, error)
+	ParkIngressCertificateOrder(ctx context.Context, arg ParkIngressCertificateOrderParams) (string, error)
+	ParkRelayCertificateOrder(ctx context.Context, arg ParkRelayCertificateOrderParams) (string, error)
 	PrepareConnectorPeerRebind(ctx context.Context, arg PrepareConnectorPeerRebindParams) (int64, error)
+	PrepareDNSChallengeCache(ctx context.Context, arg PrepareDNSChallengeCacheParams) (ControlDnsChallengeCache, error)
 	// caller holds owner, preparation and service authority, checks the live grant
 	// and enrolled key, and reserves the run number under preparation's guard.
 	// advance the saved counter at final publication in the same transaction.
@@ -608,6 +615,7 @@ type Querier interface {
 	SaveConnectorPeerPendingPublisherProof(ctx context.Context, arg SaveConnectorPeerPendingPublisherProofParams) (int64, error)
 	SaveConnectorPeerPublisherProof(ctx context.Context, arg SaveConnectorPeerPublisherProofParams) (int64, error)
 	SaveDNSAuthorityWork(ctx context.Context, arg SaveDNSAuthorityWorkParams) (ControlDnsAuthority, error)
+	SaveInfrastructureCertificateProgress(ctx context.Context, arg SaveInfrastructureCertificateProgressParams) (string, error)
 	SaveIngressCertificateOrder(ctx context.Context, arg SaveIngressCertificateOrderParams) (ControlIngressCertificateOrder, error)
 	SaveProjectServiceDeclaration(ctx context.Context, arg SaveProjectServiceDeclarationParams) error
 	SaveRelayCertificateOrderWork(ctx context.Context, arg SaveRelayCertificateOrderWorkParams) (ControlRelayCertificateOrder, error)

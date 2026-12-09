@@ -78,13 +78,15 @@ ON CONFLICT (relay_service_id) DO UPDATE SET certificate_serial=EXCLUDED.certifi
 
 -- name: ClaimRelayCertificateOrderWork :one
 WITH candidate AS (
-    SELECT id
-    FROM control.relay_certificate_orders
-    WHERE state NOT IN ('complete', 'failed')
-      AND available_at <= sqlc.arg(claimed_at)
+    SELECT orders.id
+    FROM control.relay_certificate_orders orders
+    LEFT JOIN control.infrastructure_certificate_progress progress ON progress.relay_order_id=orders.id
+    WHERE orders.state NOT IN ('complete', 'failed')
+      AND (progress.protocol IS NULL OR progress.protocol=2)
+      AND coalesce(progress.available_at,orders.available_at) <= sqlc.arg(claimed_at)
       AND (work_owner IS NULL OR work_expires_at <= sqlc.arg(claimed_at))
-    ORDER BY available_at, id
-    FOR UPDATE SKIP LOCKED
+    ORDER BY coalesce(progress.available_at,orders.available_at), orders.id
+    FOR UPDATE OF orders SKIP LOCKED
     LIMIT 1
 )
 UPDATE control.relay_certificate_orders AS orders
@@ -114,7 +116,7 @@ SET state = sqlc.arg(state),
     not_before = sqlc.narg(not_before),
     not_after = sqlc.narg(not_after),
     renew_at = sqlc.narg(renew_at),
-    available_at = sqlc.arg(available_at),
+    available_at = 'infinity',
     last_error = sqlc.narg(last_error),
     work_owner = NULL,
     work_expires_at = NULL,
@@ -122,7 +124,7 @@ SET state = sqlc.arg(state),
 WHERE id = sqlc.arg(order_id)
   AND work_owner = sqlc.arg(work_owner)
   AND work_epoch = sqlc.arg(work_epoch)
-  AND work_expires_at > sqlc.arg(completed_at)
+  AND work_expires_at > GREATEST(sqlc.arg(completed_at),clock_timestamp())
   AND order_revision = sqlc.arg(expected_order_revision)
 RETURNING *;
 

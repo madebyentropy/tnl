@@ -41,11 +41,14 @@ type ChallengeProvider interface {
 	ReconcileChallenge(context.Context, ChallengeRecord) (Zone, error)
 	RefreshChallenge(context.Context, ChallengeRecord) (Zone, error)
 	ChangeReady(context.Context, string) (bool, error)
+	ChallengeCacheLifetime(context.Context, ChallengeRecord) (time.Duration, error)
 }
 
 type ChallengeChangeStore interface {
 	GetDNSChallengeChange(context.Context, string, string) (controlstate.DNSChallengeChange, bool, error)
 	SaveDNSChallengeChange(context.Context, string, string, [32]byte, string, time.Time) error
+	PrepareDNSChallengeCache(context.Context, string, string, [32]byte, time.Duration) error
+	ConfirmDNSChallengeCache(context.Context, string, string, [32]byte, string, time.Time) (time.Time, error)
 }
 
 // ErrChallengePropagationPending means a durable provider change is not ready
@@ -69,6 +72,7 @@ type ChallengeManager struct {
 	provider ChallengeProvider
 	verifier ChallengeVerifier
 	config   Config
+	now      func() time.Time
 }
 
 func NewChallengeManager(
@@ -80,7 +84,7 @@ func NewChallengeManager(
 	if store == nil || provider == nil || verifier == nil || config.ManagedDomain == "" || config.ManagedZoneID == "" {
 		return nil, errors.New("dnscontroller: invalid DNS challenge configuration")
 	}
-	return &ChallengeManager{store: store, provider: provider, verifier: verifier, config: config}, nil
+	return &ChallengeManager{store: store, provider: provider, verifier: verifier, config: config, now: time.Now}, nil
 }
 
 func (m *ChallengeManager) PresentSubject(ctx context.Context, subject controlstate.CertificateSubject, authorizationID string) error {
@@ -138,7 +142,7 @@ func (m *ChallengeManager) reconcileContext(ctx context.Context, load func() (co
 		if challenge.State != state || record.RecordName != recordName {
 			return terminalf("cannot reconcile DNS challenge in state %q for %q", challenge.State, record.RecordName)
 		}
-		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state))
+		verified, err = reconcileChallengeChange(ctx, m.store, m.provider, m.verifier, record, expected, string(state), m.now)
 		return err
 	})
 	return verified, err
@@ -148,7 +152,7 @@ func (m *ChallengeManager) reconcileContext(ctx context.Context, load func() (co
 // including wildcard and exact-name authorizations across control processes.
 func reconcileChallengeChange(
 	ctx context.Context, store ChallengeChangeStore, provider ChallengeProvider, verifier ChallengeVerifier,
-	record ChallengeRecord, expected, state string,
+	record ChallengeRecord, expected, state string, now func() time.Time,
 ) (bool, error) {
 	values := slices.Clone(record.DesiredOwnedValues)
 	slices.Sort(values)
@@ -163,11 +167,6 @@ func reconcileChallengeChange(
 	// DNS replicas have it; wait for the durable change receipt to complete.
 	checkedReady := false
 	if found {
-		if change.DesiredDigest == digest && state == "presenting" {
-			// this presentation already has a receipt. verification waits for
-			// propagation and checks DNS before the CA validates the challenge.
-			return false, nil
-		}
 		checkedReady, err = provider.ChangeReady(ctx, change.ChangeID)
 		if err != nil {
 			return false, err
@@ -178,6 +177,18 @@ func reconcileChallengeChange(
 			}
 			return false, nil
 		}
+	}
+	// record bounds before writes, not after their replies: a crash can lose
+	// both the reply and the previous RRset's (possibly longer) positive TTL.
+	lifetime, err := provider.ChallengeCacheLifetime(ctx, record)
+	if err != nil {
+		return false, err
+	}
+	if err := store.PrepareDNSChallengeCache(ctx, zoneID, record.RecordName, digest, lifetime); err != nil {
+		return false, err
+	}
+	if found && change.DesiredDigest == digest && state == "presenting" {
+		return false, nil
 	}
 	zone, err := provider.ReconcileChallenge(ctx, record)
 	if err != nil {
@@ -192,7 +203,7 @@ func reconcileChallengeChange(
 		}
 	}
 	if zone.ChangeID != "" {
-		if err := store.SaveDNSChallengeChange(ctx, zoneID, record.RecordName, digest, zone.ChangeID, time.Now()); err != nil {
+		if err := store.SaveDNSChallengeChange(ctx, zoneID, record.RecordName, digest, zone.ChangeID, now()); err != nil {
 			return false, err
 		}
 		change, found = controlstate.DNSChallengeChange{DesiredDigest: digest, ChangeID: zone.ChangeID}, true
@@ -225,7 +236,18 @@ func reconcileChallengeChange(
 		return false, nil
 	}
 	if state == "presented" {
-		return verifier.VerifyChallenge(ctx, record.RecordName, expected, zone.Nameservers)
+		if !slices.Contains(values, expected) {
+			return false, &challengeCacheInvalid{condition: "DNS challenge is not in the current presentation set"}
+		}
+		for _, value := range values {
+			ready, err := verifier.VerifyChallenge(ctx, record.RecordName, value, zone.Nameservers)
+			if err != nil || !ready {
+				return false, err
+			}
+		}
+		confirmedAt := now()
+		readyAt, err := store.ConfirmDNSChallengeCache(ctx, zoneID, record.RecordName, digest, change.ChangeID, confirmedAt)
+		return err == nil && !confirmedAt.Before(readyAt), err
 	}
 	return false, nil
 }

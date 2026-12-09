@@ -149,6 +149,68 @@ Managed certificate issuance and requests outside the selected fleet/control
 origins are blocked. The restart smoke keeps its separate small-workload budget;
 the publisher runner does not use that network wrapper.
 
+### failure evidence and the continuous-host target
+
+Exact-run probes report `ok`, `reason`, `stage`, HTTP `status` when received,
+`expectedRunID`, `expectedRunNumber`, a validated `observedRunID`, and bounded
+cause names/codes. Response, run-header, body, and hash failures stay separate.
+`abortSource` distinguishes the caller's signal from the probe's six-second
+deadline; a caller's `TimeoutError` remains a deadline, not a requested stop. A failed probe is
+not retried inside that observation, including a reused-socket reset.
+
+Browser terminal messages keep their existing fields. Optional diagnostics name
+the startup or serving stage, reason, status, and safe causes; independent cleanup
+failures are retained separately. `keepalive diagnostic` records that terminal
+message without changing the existing `keepalive ended` string. The publisher
+runner includes these facts and the available milestone times in `turn_failed`
+and `turn_ended`. Normal ends distinguish expiry, confirmed replacement, surplus
+retirement, and a requested stop. The old `expired` field still includes voluntary
+retirement for compatibility. Publication is a milestone, not proof that peer
+confirmation or an independent visitor has succeeded.
+
+The worker cannot voluntarily retire before its replacement window, about eleven
+minutes into a normal fifteen-minute turn. A pending handoff blocks early
+retirement. A replacement must be the exact confirmed successor run; otherwise
+retirement requires a fresh surplus beyond the audience target. Accepted requests
+retain their own deadlines while the publication drains. These guards do not
+explain a published turn ending in under fifteen seconds; a startup, publication,
+or cleanup failure needs its own evidence.
+
+The fixed 200-slot campaign has no spare volunteer after every slot is hosting.
+The seed stops after three participants verify and is not a hold-time spare.
+Each slot closes its old turn before navigating to volunteer again. Thus a
+replacement cannot become ready before its slot's old publication ends:
+
+```text
+slot              old publication        new publication
+ |                       |                       |
+ |---- stop ------------>|                       |
+ |<--- joined drain -----|                       |
+ |---- navigate, volunteer, copy, publish ------->|
+ |<---------------- independent verification ----|
+        <--- a real gap in the 200-host count --->
+```
+
+At three seconds between starts, 200 successful attempts span 597 seconds before
+startup and verification delays. Adding the five-minute hold gives 897 seconds
+from the first attempt. Normal turns become replacement-eligible 660 seconds
+after publication and expire at 900 seconds. Even the ideal schedule has almost
+no expiry margin; failures, startup variation, and verification rounds can put
+the hold across turnover. This is not proof that every ideal five-minute hold
+must cross expiry, but once it does, the fixed slots cannot maintain 200 during
+replacement. A strict continuous-200 claim across turnover needs an explicitly
+approved spare/overlap model, not hidden extra publishers, longer turns, weaker
+verification, or ignored gaps. Twenty-second rounds sample availability rather
+than proving continuous coverage. The current campaign must count observed gaps
+as failures.
+
+Audience loss is separate: leases on an absent run are not live demand. A
+confirmed closed run permits reassignment at the next fixed heartbeat slot;
+without that proof the UUID stays fenced until its possible old lease expires
+(up to six minutes plus the request budget). This avoids double-counting after
+a lost reply, but it can reduce acknowledged demand and the gossip target during
+turnover. Do not raise the offered audience or move leases early to conceal it.
+
 ### measure a handoff
 
 To check just the instruments, run `mise exec -- task js:keepalive:measurement-check`.

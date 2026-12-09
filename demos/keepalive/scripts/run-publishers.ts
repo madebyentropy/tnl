@@ -20,7 +20,7 @@ import { noReachableHost } from "../src/network.ts";
 import { parseRelease, readJSON } from "../src/release.ts";
 import { loadWorkerSchema, readerSSH, type LoadWorker } from "../tests/campaign.ts";
 import { networkFailure } from "../tests/connection-diagnostics.ts";
-import { stopTurn } from "../tests/browser-samples.ts";
+import { readTurn, stopTurn, turnDiagnostic } from "../tests/browser-samples.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
 import {
   publisherCampaignConfig,
@@ -307,14 +307,9 @@ async function turn(slot: Slot, bootstrap = false) {
       undefined,
       { timeout: 0 },
     );
-    const result = await page.evaluate(() => ({
-      published: (
-        performance.getEntriesByName("keepalive published").at(-1) as PerformanceMark | undefined
-      )?.detail as unknown,
-      ended: performance.getEntriesByName("keepalive ended").length > 0,
-    }));
+    const result = await page.evaluate(readTurn);
     const host = parseHost(result.published, fleet.parent);
-    assert(host && !result.ended, "browser turn ended before publication");
+    assert(host && result.endedAt === null, "browser turn ended before publication");
     assert.equal(host.publisherID === config.seedPublisherID, bootstrap);
     slot.host = host;
     stage = "hosting";
@@ -326,10 +321,28 @@ async function turn(slot: Slot, bootstrap = false) {
       undefined,
       { timeout: 0 },
     );
-    emit("turn_ended", { slot: slot.id, runID: host.runID });
+    const { published: _published, diagnostic, ...times } = await page.evaluate(readTurn);
+    emit("turn_ended", {
+      slot: slot.id,
+      runID: host.runID,
+      ...times,
+      diagnostic: turnDiagnostic(diagnostic),
+    });
   } catch (cause) {
-    if (!lifetime.signal.aborted)
-      emit("turn_failed", { slot: slot.id, stage, causes: networkFailure(cause) });
+    if (!lifetime.signal.aborted) {
+      const local = await slot.page?.evaluate(readTurn).catch(() => undefined);
+      const { published: _published, diagnostic, ...times } = local ?? {};
+      const expected = parseHost(_published, fleet.parent);
+      emit("turn_failed", {
+        slot: slot.id,
+        stage,
+        causes: networkFailure(cause),
+        expectedRunID: expected?.runID,
+        expectedRunNumber: expected?.runNumber,
+        ...times,
+        diagnostic: turnDiagnostic(diagnostic),
+      });
+    }
     if (bootstrap) throw cause;
   } finally {
     if (!bootstrap) {
@@ -533,7 +546,12 @@ try {
   assert(message && sameRun(message.from, seed.host));
   assert.equal(message.from.certificate?.fingerprint, config.certificateFingerprint);
   const html = release.assets.find((asset) => asset.path === "/index.html");
-  assert(html && (await probeHost(seed.host, html, lifetime.signal)));
+  assert(html);
+  const seedProbe = await probeHost(seed.host, html, lifetime.signal);
+  if (!seedProbe.ok) {
+    emit("seed_probe_failed", seedProbe.observation);
+    throw seedProbe.failure;
+  }
   for (const worker of workers) {
     lifetime.signal.throwIfAborted();
     assert(worker.endpoint);

@@ -93,11 +93,13 @@ export async function verifyRestart(options: {
       get,
     );
     async function prove(h: Host) {
-      for (const asset of assets)
-        assert(
-          await probeHost(h, asset, AbortSignal.timeout(6_000), get, parent),
-          "exact run did not serve pinned bytes",
-        );
+      for (const asset of assets) {
+        const result = await probeHost(h, asset, AbortSignal.timeout(6_000), get, parent);
+        if (!result.ok) {
+          emit("restart_probe_failed", { turn, ...result.observation });
+          throw result.failure;
+        }
+      }
       const signal = AbortSignal.timeout(6_000);
       const response = await get(new URL(PEERS_PATH, h.origin), {
         signal,

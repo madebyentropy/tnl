@@ -12,6 +12,7 @@ import { CertificateHandoffError } from "../hosting/certificate.ts";
 import type { HostUpdate } from "../hosting/messages.ts";
 import { Show } from "solid-js";
 import { PULSE_SECONDS, requestPulse } from "../hosting/activity.ts";
+import { canceledBy, HostingFailure } from "../diagnostics.ts";
 
 function countdown(endsAt: number, now: number) {
   const seconds = Math.max(0, Math.ceil((endsAt - now) / 1_000));
@@ -107,19 +108,22 @@ export async function takeTurn(
     performance.mark("keepalive ended", { detail: result.expired ? "completed" : "stopped" });
     return { type: "finished", hosted, ...result } as const;
   } catch (error) {
+    const canceled = canceledBy(error, signal);
     if (error instanceof CertificateHandoffError)
       performance.mark("keepalive certificate handoff failed", { detail: { code: error.code } });
     performance.mark("keepalive ended", {
-      detail: signal.aborted
+      detail: canceled
         ? "stopped"
-        : error instanceof DOMException && error.name === "TimeoutError"
+        : (error instanceof DOMException && error.name === "TimeoutError") ||
+            (error instanceof HostingFailure && error.diagnostic.reason === "startup_deadline")
           ? "expired"
           : "failed",
     });
     if (error instanceof AlreadyHosting) return { type: "already-hosting" } as const;
-    if (signal.reason instanceof NoReachableHost) return { type: "observation-owned" } as const;
+    if (canceled && signal.reason instanceof NoReachableHost)
+      return { type: "observation-owned" } as const;
     if (error instanceof NoReachableHost) return { type: "no-host" } as const;
-    const message = signal.aborted
+    const message = canceled
       ? "This tab stopped."
       : error instanceof HostingInAnotherTab
         ? "Another tab in this browser profile is hosting or waiting to host."

@@ -5,6 +5,7 @@ import { releaseSchema } from "../release.ts";
 import { PULSE_SECONDS } from "./activity.ts";
 import { hostingConfig, invitationSchema } from "../enrollment.ts";
 import { inheritedCertificate } from "./certificate.ts";
+import { failureDiagnostic, turnEndReason } from "../diagnostics.ts";
 
 export const hostCommand = z.discriminatedUnion("type", [
   z.strictObject({
@@ -52,11 +53,19 @@ export const hostUpdate = z.discriminatedUnion("type", [
     pulse: z.string().check(z.length(PULSE_SECONDS), z.regex(/^[_|]+$/)),
     requests: z.int().check(z.nonnegative()),
   }),
-  z.strictObject({ type: z.literal("failed") }),
+  z.strictObject({
+    type: z.literal("failed"),
+    diagnostic: z.optional(failureDiagnostic),
+    cleanup: z.optional(z.array(failureDiagnostic).check(z.maxLength(2))),
+    requests: z.optional(z.int().check(z.nonnegative())),
+    runID: z.optional(runIDSchema),
+  }),
   z.strictObject({
     type: z.literal("stopped"),
     expired: z.boolean(),
     requests: z.int().check(z.nonnegative()),
+    reason: z.optional(turnEndReason),
+    runID: z.optional(runIDSchema),
   }),
 ]);
 export type HostUpdate = z.infer<typeof hostUpdate>;

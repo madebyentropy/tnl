@@ -5,12 +5,25 @@ import { STARTUP_MS } from "../src/policy.ts";
 import { PULSE_SECONDS } from "../src/hosting/activity.ts";
 import { pageHost } from "./page-host.ts";
 
+let failStop = false;
 self.onmessage = ({ data }: MessageEvent<unknown>) => {
   const command = hostCommand.parse(data);
   if (command.type === "stop") {
-    self.postMessage({ type: "stopped", expired: false, requests: 7 });
+    self.postMessage(
+      failStop
+        ? {
+            type: "failed",
+            diagnostic: {
+              stage: "serving",
+              reason: "transport",
+              causes: [{ name: "Error", code: "ECONNRESET" }],
+            },
+          }
+        : { type: "stopped", expired: false, reason: "stopped", requests: 7 },
+    );
     return;
   }
+  failStop = command.config.siteOrigin === "https://fail-stop.example.test";
   const host = command.firstHostToContact ?? (command.bootstrap ? pageHost : undefined);
   if (host === undefined || command.name !== "quiet-pine")
     throw new Error("The page lost its invitation or saved host name.");

@@ -5,10 +5,11 @@ import { HOST_PARENT, parseHost, type Host } from "../src/peers/host.ts";
 import { STARTUP_MS } from "../src/policy.ts";
 import type { Asset, Release } from "../src/release.ts";
 import { copyTransfers, periodic, probeHost, type RecordSample } from "./measure.ts";
+import { hostUpdate } from "../src/hosting/messages.ts";
 
 // these marks use the page's monotonic clock. convert milestones to epoch
 // milliseconds in the browser before comparing them to the harness timeline.
-function readTurn() {
+export function readTurn() {
   function mark(name: string) {
     return performance.getEntriesByName(`keepalive ${name}`, "mark").at(-1) as
       | PerformanceMark
@@ -22,6 +23,7 @@ function readTurn() {
   const published: unknown = mark("published")?.detail;
   return {
     published,
+    diagnostic: mark("diagnostic")?.detail as unknown,
     outcome:
       outcome === "failed" ||
       outcome === "expired" ||
@@ -38,6 +40,13 @@ function readTurn() {
     verificationMs:
       performance.getEntriesByName("keepalive verify", "measure").at(-1)?.duration ?? null,
   };
+}
+
+export function turnDiagnostic(value: unknown) {
+  const parsed = hostUpdate.safeParse(value);
+  return parsed.success && (parsed.data.type === "failed" || parsed.data.type === "stopped")
+    ? parsed.data
+    : undefined;
 }
 
 export async function stopTurn(page: Page) {
@@ -110,11 +119,15 @@ export async function observeTurn(
         ),
       ),
     );
-    while (!(await probeHost(host, asset, deadline, get, parent))) {
-      emit("startup_probe_miss", { turn });
+    for (;;) {
+      const result = await probeHost(host, asset, deadline, get, parent);
+      if (result.ok) break;
+      emit("startup_probe_miss", { turn, ...result.observation });
       if (deadline.aborted) {
         outcome = "probe_failed";
-        throw new Error("publisher did not serve the pinned asset before the startup deadline");
+        throw new Error("publisher did not serve the pinned asset before the startup deadline", {
+          cause: result.failure,
+        });
       }
       await delay(250);
     }
@@ -124,13 +137,15 @@ export async function observeTurn(
     return host;
   } finally {
     const local = await page.evaluate(readTurn).catch(() => null);
-    const { published: _host, outcome: ended, ...times } = local ?? {};
+    const { published: _host, outcome: ended, diagnostic: rawDiagnostic, ...times } = local ?? {};
+    const diagnostic = turnDiagnostic(rawDiagnostic);
     const invited = local?.invitedAt;
     emit("turn", {
       turn,
       ...times,
       verifiedAt,
       outcome: ended ?? outcome,
+      ...(diagnostic === undefined ? {} : { diagnostic }),
       invitationToVerifiedMs: verifiedAt !== null && invited != null ? verifiedAt - invited : null,
       ...transfers.snapshot(),
     });
@@ -159,19 +174,23 @@ export async function visitorProbe(browser: Browser, site: URL, files: readonly 
     async sample() {
       return page.evaluate(async (assets) => {
         const start = performance.now();
+        // one budget for the complete page-plus-script observation.
+        const deadline = AbortSignal.timeout(6_000);
         let status: number | null = null;
         for (const asset of assets) {
+          const stage = asset.path === "/index.html" ? "page" : "script";
+          status = null;
           try {
             const response = await fetch(asset.path === "/index.html" ? "/" : asset.path, {
               cache: "no-store",
               credentials: "omit",
               redirect: "error",
-              signal: AbortSignal.timeout(6_000),
+              signal: deadline,
             });
             status = response.status;
             if (status !== 200 || !response.body) {
               await response.body?.cancel();
-              return { ok: false, status, reason: "status", ms: performance.now() - start };
+              return { ok: false, status, stage, reason: "status", ms: performance.now() - start };
             }
             const bytes = new Uint8Array(asset.size);
             const reader = response.body.getReader();
@@ -181,7 +200,13 @@ export async function visitorProbe(browser: Browser, site: URL, files: readonly 
               if (chunk.done) break;
               if (chunk.value.length > bytes.length - offset) {
                 await reader.cancel();
-                return { ok: false, status, reason: "integrity", ms: performance.now() - start };
+                return {
+                  ok: false,
+                  status,
+                  stage,
+                  reason: "integrity",
+                  ms: performance.now() - start,
+                };
               }
               bytes.set(chunk.value, offset);
               offset += chunk.value.length;
@@ -192,9 +217,27 @@ export async function visitorProbe(browser: Browser, site: URL, files: readonly 
                 b.toString(16).padStart(2, "0"),
               ).join("") !== asset.sha256
             )
-              return { ok: false, status, reason: "integrity", ms: performance.now() - start };
-          } catch {
-            return { ok: false, status: null, reason: "network", ms: performance.now() - start };
+              return {
+                ok: false,
+                status,
+                stage,
+                reason: "integrity",
+                ms: performance.now() - start,
+              };
+            deadline.throwIfAborted();
+          } catch (error) {
+            return {
+              ok: false,
+              status,
+              stage,
+              reason: deadline.aborted ? "deadline" : "network",
+              errorName:
+                error instanceof Error &&
+                ["TypeError", "AbortError", "TimeoutError"].includes(error.name)
+                  ? error.name
+                  : "unknown",
+              ms: performance.now() - start,
+            };
           }
         }
         return { ok: true, status, reason: "verified", ms: performance.now() - start };
@@ -221,10 +264,10 @@ export function observeHosts(
       const check = async () => {
         for (let entry = pending.pop(); entry && !signal.aborted; entry = pending.pop()) {
           const [turn, host] = entry;
-          const ok = await probeHost(host, asset, signal, fetch, parent);
+          const result = await probeHost(host, asset, signal, fetch, parent);
           if (!signal.aborted) {
-            if (ok) verified.add(host.publisherID);
-            emit("host_probe", { turn, ok });
+            if (result.ok) verified.add(host.publisherID);
+            emit("host_probe", { turn, ...result.observation });
           }
         }
       };

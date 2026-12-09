@@ -285,6 +285,8 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	certificateExport := new(publisherservice.CertificateExport)
 	prepared.Config.CertificateExport = certificateExport
 	prepared.Config.WebSocketOnly = true
+	observeDiagnostic := publisherDiagnosticObserver(host)
+	prepared.Config.ObserveDiagnostic = observeDiagnostic
 	// the host owns relay TLS; native TLS options cannot cross this boundary.
 	prepared.Config.RelayWebSocket = muxsession.WebSocketConnector{Config: muxsession.WebSocketConfig{MaxIncomingStreams: relayStreams}}
 	prepared.Config.Ready = func() error { ready.finish(nil); return nil }
@@ -343,10 +345,15 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 		}
 		// service.Publish owns and joins its run, including visitor handlers.
 		// the host adapter independently fences any late handler invocation.
+		publisherHostDiagnostic(observeDiagnostic, "handler_cleanup", true, nil)
 		handlerErr := handler.Close()
+		publisherHostDiagnostic(observeDiagnostic, "handler_cleanup", false, handlerErr)
+		publisherHostDiagnostic(observeDiagnostic, "allocation_cleanup", true, nil)
 		allocationErr := publisherCleanup(ctx, prepared, owner.deadline())
+		publisherHostDiagnostic(observeDiagnostic, "allocation_cleanup", false, allocationErr)
 		reportFixturePublisherExit(prepared.Service.Endpoint.Public, ctx.Err() != nil, err, handlerErr, allocationErr)
-		err = errors.Join(err, handlerErr, allocationErr)
+		err = retainPublicationFailure(errors.Join(err, handlerErr, allocationErr))
+		publisherHostDiagnostic(observeDiagnostic, "closed", false, err)
 		unwatch()
 		stopHandler()
 		owner.stop()

@@ -173,7 +173,7 @@ func TestRuntimeOTLPAndScrapeUseNativeOTelInstrumentation(t *testing.T) {
 func assertPartialMetricRejection(t *testing.T, err error) {
 	t.Helper()
 	var failure *ExportFailure
-	if !errors.As(err, &failure) || failure.HTTPStatus != 200 || failure.Classification != "response" || failure.Retryable ||
+	if !errors.As(err, &failure) || failure.HTTPStatus != 200 || failure.Classification != "partial_rejection" || failure.Retryable ||
 		strings.Contains(err.Error(), "secret") {
 		t.Fatal("partial rejection lost its safe classification", err)
 	}

@@ -1,5 +1,7 @@
 import * as z from "zod/mini";
 import { HTTPFailure, TransportFailure } from "./network.ts";
+import { ConfirmationFailure } from "./peers/confirmation.ts";
+import { publicationFailureDiagnosticSchema } from "../../../packages/ts/src/internal/publication_failure.ts";
 
 const errorName = z.literal([
   "Error",
@@ -28,6 +30,21 @@ export const safeCause = z.strictObject({
   name: errorName,
   code: z.optional(errorCode),
   status: z.optional(httpStatus),
+  confirmationStage: z.optional(
+    z.literal([
+      "transport",
+      "status",
+      "decode",
+      "validate",
+      "wrong_run",
+      "donor_left",
+      "invitation",
+      "reverse_proof",
+      "promotion_expired",
+    ]),
+  ),
+  publication: z.optional(publicationFailureDiagnosticSchema),
+  failureID: z.optional(z.string().check(z.regex(/^publication-[1-9][0-9]{0,19}$/))),
 });
 
 function joinedErrors(error: Error): readonly unknown[] | undefined {
@@ -55,12 +72,27 @@ export function safeCauses(error: unknown): z.infer<typeof safeCause>[] {
       name: name.success ? name.data : "unknown",
       ...(code.success ? { code: code.data } : {}),
       ...(current instanceof HTTPFailure ? { status: current.status } : {}),
+      ...(current instanceof ConfirmationFailure ? { confirmationStage: current.stage } : {}),
+      ...publicationCause(current),
     });
     if (current instanceof Error) {
       pending.push(...(joinedErrors(current)?.slice(0, 4) ?? []), current.cause);
     }
   }
   return causes;
+}
+
+function publicationCause(value: unknown) {
+  if (
+    !(value instanceof Error) ||
+    !("diagnostic" in value) ||
+    !("failureID" in value) ||
+    typeof value.failureID !== "string" ||
+    !/^publication-[1-9][0-9]{0,19}$/.test(value.failureID)
+  )
+    return {};
+  const parsed = publicationFailureDiagnosticSchema.safeParse(value.diagnostic);
+  return parsed.success ? { publication: parsed.data, failureID: value.failureID } : {};
 }
 
 export function canceledBy(error: unknown, signal: AbortSignal): boolean {

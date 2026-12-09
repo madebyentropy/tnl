@@ -5,6 +5,8 @@ export type { ConnectorResources, PublisherResources } from "./internal/runtime_
 export type {
   Publication,
   PublicationRun,
+  PublicationDiagnostic,
+  PublicationDiagnosticObserver,
   NamedPublicationOptions,
   TemporaryPublicationOptions,
   ExportedCertificate,

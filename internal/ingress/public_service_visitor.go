@@ -39,8 +39,12 @@ func (p *Server) AcceptPublic(ctx context.Context, connection net.Conn, source, 
 	}
 	defer p.active.Done()
 	diagnostic := &visitorDiagnostic{VisitorError: VisitorError{phase: "inspection"}}
+	started := time.Now()
 	ctx = context.WithValue(ctx, visitorDiagnosticKey{}, diagnostic)
-	defer func() { retErr = diagnostic.finish(retErr, p.release(connection)) }()
+	defer func() {
+		diagnostic.elapsed = time.Since(started)
+		retErr = diagnostic.finish(retErr, p.release(connection))
+	}()
 	finishInspection := sync.OnceFunc(p.finishInspection)
 	defer finishInspection()
 	ctx, cancel := context.WithCancel(ctx)
@@ -105,6 +109,15 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		diagnostic.ingressRun = lease.IngressRunId
 	}
 	setupDeadline := privateMinTime(time.Now().Add(p.config.OpenTimeout), privateMinTime(admission.deadline, lease.ServingUntil))
+	if diagnostic := visitorDiagnosticFrom(ctx); diagnostic != nil {
+		diagnostic.setupDeadline, diagnostic.deadlineKind = setupDeadline, "open_timeout"
+		if setupDeadline.Equal(admission.deadline) {
+			diagnostic.deadlineKind = "pending"
+		}
+		if setupDeadline.Equal(lease.ServingUntil) {
+			diagnostic.deadlineKind = "ingress_lease"
+		}
+	}
 	admission.deadline = setupDeadline
 	setup, finish := context.WithDeadline(ctx, setupDeadline)
 	defer finish()
@@ -150,6 +163,9 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		return err
 	}
 	setupDeadline = privateMinTime(setupDeadline, selected.expiresAt)
+	if diagnostic != nil && setupDeadline.Before(diagnostic.setupDeadline) {
+		diagnostic.setupDeadline, diagnostic.deadlineKind = setupDeadline, "routing_authority"
+	}
 	admission.deadline = setupDeadline
 	setup, finishSelected := context.WithDeadline(setup, setupDeadline)
 	defer finishSelected()
@@ -433,7 +449,8 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			diagnostic.phase = "copy"
 		}
 		var leftDoneFirst bool
-		copied, err := streamcopy.CopyWithProgress(public, upstream, nil, observePublisherWrite, func(left bool) { leftDoneFirst = left })
+		copyPublic, copyUpstream, observed := copyDiagnosticArguments(public, upstream)
+		copied, err := streamcopy.CopyWithProgress(copyPublic, copyUpstream, nil, observePublisherWrite, func(left bool) { leftDoneFirst = left })
 		finishForward(err)
 		cancel()
 		<-done
@@ -444,6 +461,10 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		if p.config.Metrics != nil {
 			p.config.Metrics.AddForwardedBytes("visitor_to_publisher", copied.LeftToRight)
 			p.config.Metrics.AddForwardedBytes("publisher_to_visitor", copied.RightToLeft)
+		}
+		if diagnostic != nil {
+			diagnostic.guard = guardErr
+			diagnostic.copyMethodsObserved = observed
 		}
 		if failure.Only(guardErr, context.Canceled) {
 			guardErr = nil
@@ -473,7 +494,8 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			}
 			// A clean transport close may still leave a visitor with no TLS
 			// response. observe it without changing forwarding or its result.
-			if result == nil && ctx.Err() == nil && selected.access == httpRequestAccess && diagnostic.sent > 0 && diagnostic.returned == 0 && p.config.ObserveVisitorClose != nil {
+			if result == nil && ctx.Err() == nil && selected.access == httpRequestAccess && diagnostic.sent > 0 &&
+				(diagnostic.returned == 0 || observability.ForwardingDiagnosticSample(selected.visitorID)) && p.config.ObserveVisitorClose != nil {
 				p.config.ObserveVisitorClose(&diagnostic.VisitorError)
 			}
 		}

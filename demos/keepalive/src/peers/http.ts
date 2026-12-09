@@ -21,6 +21,7 @@ import {
 } from "./host.ts";
 import { MAX_MESSAGE_BYTES } from "./report.ts";
 import { InvitationUnavailable } from "./invitation.ts";
+import { ConfirmationFailure, type ConfirmationStage } from "./confirmation.ts";
 import {
   heartbeatSchema,
   PRESENCE_PATH,
@@ -32,7 +33,14 @@ import { TREE_PATH, treeSample } from "./view.ts";
 import { MAX_FALLBACK_HOSTS } from "./audience.ts";
 import { readBytes, readJSON } from "../release.ts";
 import { INVITATION_PATH, READY_HEADER, invitationSchema } from "../enrollment.ts";
-import { hostTarget, INVITATION_ACK_MS, STARTUP_MS, UPLOAD_BYTES, UPLOAD_MS } from "../policy.ts";
+import {
+  canInvite,
+  hostTarget,
+  INVITATION_ACK_MS,
+  STARTUP_MS,
+  UPLOAD_BYTES,
+  UPLOAD_MS,
+} from "../policy.ts";
 import type { ExportedCertificate } from "@madebyentropy/tnl";
 import { PATH_CHECK, validPathChallenge, observePath } from "../path.ts";
 import {
@@ -173,6 +181,7 @@ export function peerServer(
   serve: (request: Request) => Promise<Response>,
   signal: AbortSignal,
   exportCertificate?: (signal: AbortSignal) => Promise<ExportedCertificate | undefined>,
+  observeConfirmation?: (runID: string, cause: unknown) => void,
 ) {
   const app = new Hono();
   const allowed = (origin: string) => (allowedOrigins.includes(origin) ? origin : undefined);
@@ -248,7 +257,9 @@ export function peerServer(
       invitation === undefined
         ? lifetime
         : AbortSignal.any([lifetime, AbortSignal.timeout(CONFIRMATION_MS)]);
+    let stage: ConfirmationStage = "transport";
     async function attempt() {
+      stage = "transport";
       const request = options(
         operation,
         invitation !== undefined ? 6_000 : via === undefined ? 1800 : 2400,
@@ -262,21 +273,32 @@ export function peerServer(
         },
         body,
       });
-      const reply = parseMessage(
-        await readJSON(
-          await requireStatus(response),
-          MAX_MESSAGE_BYTES,
-          request.signal ?? undefined,
-        ),
-        releaseID,
-        Date.now(),
-      );
+      stage = "status";
+      const reported = response.headers.get("X-Keepalive-Confirmation-Stage");
+      if (
+        reported === "invitation" ||
+        reported === "reverse_proof" ||
+        reported === "promotion_expired"
+      )
+        stage = reported;
+      await requireStatus(response);
+      stage = "decode";
+      const decoded = await readJSON(response, MAX_MESSAGE_BYTES, request.signal ?? undefined);
+      stage = "validate";
+      const reply = parseMessage(decoded, releaseID, Date.now());
       if (reply !== undefined && sameRun(reply.from, target)) return reply;
+      if (invitation !== undefined)
+        throw new ConfirmationFailure(reply === undefined ? "validate" : "wrong_run");
       return undefined;
     }
     // only invitation confirmation has a replay receipt. routine gossip already
     // retries via another peer on its own schedule.
-    return invitation === undefined ? attempt() : retryOnce(operation, attempt);
+    try {
+      return await (invitation === undefined ? attempt() : retryOnce(operation, attempt));
+    } catch (cause) {
+      if (invitation === undefined || cause instanceof ConfirmationFailure) throw cause;
+      throw new ConfirmationFailure(stage, cause);
+    }
   }
 
   app.use(
@@ -285,6 +307,7 @@ export function peerServer(
       origin: allowed,
       allowMethods: ["GET", "POST", "OPTIONS"],
       allowHeaders: ["Content-Type", READY_HEADER, "X-Keepalive-Release"],
+      exposeHeaders: ["X-Keepalive-Confirmation-Stage"],
     }),
   );
   app.use("*", async (c, next) => {
@@ -499,11 +522,21 @@ export function peerServer(
         pending.invitation !== invitation ||
         message.from.left ||
         pending.reading
-      )
+      ) {
+        c.header("X-Keepalive-Confirmation-Stage", "invitation");
         return c.body(null, 403);
+      }
       pending.reading = true;
       const reply = await readPeers(message.from.origin, releaseID, signal, invitation).catch(
-        () => undefined,
+        (cause: unknown) => {
+          try {
+            observeConfirmation?.(
+              message.from.runID,
+              new ConfirmationFailure("reverse_proof", cause),
+            );
+          } catch {}
+          return undefined;
+        },
       );
       pending.reading = false;
       if (
@@ -513,8 +546,13 @@ export function peerServer(
         reply.from.left ||
         !sameRun(reply.from, message.from) ||
         signal.aborted
-      )
+      ) {
+        c.header(
+          "X-Keepalive-Confirmation-Stage",
+          reply === undefined ? "reverse_proof" : "promotion_expired",
+        );
         return c.body(null, 409);
+      }
       promotion = undefined;
       gossip.finishStart();
       const acceptedAt = Date.now();
@@ -580,7 +618,11 @@ export function peerServer(
     let selected: string | null = null;
     expirePromotion(now);
     expireConfirmations(now);
-    if (now < endsAt && promotion === undefined && confirmations.size < MAX_CONFIRMATIONS) {
+    if (
+      canInvite(now, endsAt) &&
+      promotion === undefined &&
+      confirmations.size < MAX_CONFIRMATIONS
+    ) {
       const until = Math.min(now + INVITATION_ACK_MS, endsAt);
       if (
         gossip.maybeStart(now, hostTarget(gossip.tabs(now)), () => {
@@ -689,10 +731,13 @@ export function peerServer(
           undefined,
           signal,
           invitation,
-        ).catch(() => undefined);
+        ).catch((cause: unknown) => {
+          if (invitation !== undefined) throw cause;
+          return undefined;
+        });
         if (reply !== undefined && !reply.from.left) peers.receive(reply, Date.now());
         else if (invitation !== undefined)
-          throw new Error("The inviting host did not confirm this turn.");
+          throw new ConfirmationFailure(reply?.from.left ? "donor_left" : "validate");
       }
       signal.throwIfAborted();
       const tick = () => {

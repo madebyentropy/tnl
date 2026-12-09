@@ -15,6 +15,12 @@ import { httpsOriginSchema } from "../values.js";
 import { publicationRunSchema, publisherURLSchema } from "../publication_run.js";
 import type { publisherResourceSelection } from "../runtime_resources.js";
 import {
+  PublicationError,
+  publicationDiagnosticReceiver,
+  publicationFailureDiagnosticSchema,
+  type PublicationDiagnosticObserver,
+} from "../publication_observer.js";
+import {
   exportedCertificateSchema,
   resolveServiceCertificate,
   serviceCertificateSourceSchema,
@@ -26,6 +32,9 @@ const optionsSchema = z.strictObject({
   telemetry: z.boolean().exactOptional(),
   signal: z.instanceof(AbortSignal).exactOptional(),
   certificate: serviceCertificateSourceSchema.exactOptional(),
+  onDiagnostic: z
+    .custom<PublicationDiagnosticObserver>((value) => typeof value === "function")
+    .exactOptional(),
   requirePostQuantum: z.boolean().exactOptional(),
   public: z.boolean().exactOptional(),
   access: z
@@ -64,7 +73,8 @@ export function portablePublicationOptions(
     !parsed.success ||
     (named &&
       Object.keys(options).some(
-        (key) => !["targetHostname", "telemetry", "signal", "certificate"].includes(key),
+        (key) =>
+          !["targetHostname", "telemetry", "signal", "certificate", "onDiagnostic"].includes(key),
       ))
   )
     throw new TnlError("sdk.configuration_invalid");
@@ -75,6 +85,7 @@ export function portablePublicationOptions(
   return {
     signal,
     certificate: parsed.data.certificate,
+    onDiagnostic: parsed.data.onDiagnostic,
     temporary: {
       ...(parsed.data.public === undefined ? {} : { public: parsed.data.public }),
       ...(requirePostQuantum === undefined ? {} : { require_post_quantum: requirePostQuantum }),
@@ -123,6 +134,20 @@ export function publicationError(
   cause: unknown,
   fallback: TnlErrorCode = "sdk.publication_failed",
 ): Error {
+  const mapped = (code: TnlErrorCode): Error => {
+    if (
+      typeof cause === "object" &&
+      cause !== null &&
+      "failureID" in cause &&
+      typeof cause.failureID === "string" &&
+      /^publication-[1-9][0-9]{0,19}$/.test(cause.failureID) &&
+      "diagnostic" in cause
+    ) {
+      const diagnostic = publicationFailureDiagnosticSchema.safeParse(cause.diagnostic);
+      if (diagnostic.success) return new PublicationError(code, cause.failureID, diagnostic.data);
+    }
+    return new TnlError(code);
+  };
   if (cause instanceof Error && cause.name === "AbortError")
     return new DOMException("publication canceled", "AbortError");
   if (typeof cause === "object" && cause !== null && "code" in cause) {
@@ -136,20 +161,38 @@ export function publicationError(
       case "sdk.certificate_invalid":
       case "sdk.certificate_unavailable":
       case "sdk.publication_cleanup_failed":
-        return new TnlError(cause.code);
+        return mapped(cause.code);
       case "sdk.cleanup_failed":
-        return new TnlError("sdk.publication_cleanup_failed");
+        return mapped("sdk.publication_cleanup_failed");
     }
   }
-  return new TnlError(fallback);
+  return mapped(fallback);
 }
 
 function failures(results: readonly PromiseSettledResult<unknown>[]): unknown[] {
-  return [
+  const errors = [
     ...new Set(
       results.flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : [])),
     ),
   ];
+  const retained = new Map<string, PublicationError>();
+  for (const error of errors) {
+    if (!(error instanceof PublicationError)) continue;
+    const previous = retained.get(error.failureID);
+    if (
+      previous === undefined ||
+      (previous.code === "sdk.publication_cleanup_failed" &&
+        error.code !== "sdk.publication_cleanup_failed")
+    )
+      retained.set(error.failureID, error);
+  }
+  const seen = new Set<string>();
+  return errors.flatMap((error) => {
+    if (!(error instanceof PublicationError)) return [error];
+    if (seen.has(error.failureID)) return [];
+    seen.add(error.failureID);
+    return [retained.get(error.failureID) ?? error];
+  });
 }
 function throwFailures(errors: readonly unknown[]): void {
   if (errors.length === 1) throw errors[0];
@@ -178,6 +221,7 @@ export async function publishPortable(options: {
   readonly storage: PublisherStorageHost;
   readonly signal: AbortSignal;
   readonly certificate?: ServiceCertificateSource | undefined;
+  readonly onDiagnostic?: PublicationDiagnosticObserver | undefined;
   readonly retain: (publication: PortablePublication) => void;
   readonly release: (publication: PortablePublication) => void;
 }): Promise<PortablePublication> {
@@ -193,6 +237,7 @@ export async function publishPortable(options: {
       storage: options.storage,
       controlFetch: globalThis.fetch.bind(globalThis),
       signal,
+      diagnostic: publicationDiagnosticReceiver(options.onDiagnostic),
       ...(certificateSource === undefined
         ? {}
         : {

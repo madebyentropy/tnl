@@ -122,7 +122,9 @@ function App(props: { bootstrap: boolean }) {
   });
   const observed = () => (visitor.isSuccess && !visitor.isPaused ? visitor.data : undefined);
   const unavailable = () => hosting() === undefined && observed() === null;
-  const canVolunteer = () => observed() != null;
+  // volunteering owns its own discovery. background audience readiness must not
+  // hide the action while its first observation is still pending or has failed.
+  const canVolunteer = () => observed() !== null;
   // retain the clock on a failed refetch, but clear it on verified final-host loss.
   const startedAt = createMemo(
     () =>
@@ -272,13 +274,12 @@ function App(props: { bootstrap: boolean }) {
     const current = host();
     if (unavailable() && (current === undefined || current.type === "waiting"))
       return "No host is serving the site right now.";
-    if (!canVolunteer() && current?.type === "waiting") return "Checking for a host…";
     if (current !== undefined)
       return current.type === "copying" && current.bootstrap
         ? "Copying the site to this tab…"
         : labels[current.type];
     if (lifetime()) return "Loading hosting code…";
-    if (!props.bootstrap && !canVolunteer()) return "Checking for a host…";
+    if (!props.bootstrap && observed() === undefined) return "Checking for a host…";
     return message();
   };
 
@@ -297,7 +298,7 @@ function App(props: { bootstrap: boolean }) {
           !retry()
         }
       >
-        <p>Click below to volunteer, then keep this tab open. You can stop anytime.</p>
+        <p>Keep this tab open after volunteering. Stop anytime.</p>
       </Show>
       <section aria-label="keepalive">
         <Show when={alreadyHosting() || status()}>
@@ -353,7 +354,7 @@ function App(props: { bootstrap: boolean }) {
           )}
         </Show>
       </section>
-      <div class="actions">
+      <div class="actions" data-status={visitor.status}>
         <Show when={!alreadyHosting()}>
           <Show
             when={lifetime()}

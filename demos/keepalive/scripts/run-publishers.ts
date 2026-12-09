@@ -21,9 +21,15 @@ import { parseRelease, readJSON } from "../src/release.ts";
 import { loadWorkerSchema, readerSSH, type LoadWorker } from "../tests/campaign.ts";
 import { networkFailure } from "../tests/connection-diagnostics.ts";
 import { readTurn, stopTurn, turnDiagnostic } from "../tests/browser-samples.ts";
+import {
+  captureCampaignDiagnostics,
+  campaignTurnEvidence,
+  volunteerReadiness,
+} from "../tests/campaign-diagnostics.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
 import {
   publisherCampaignConfig,
+  retirePublisherSlot,
   publisherRoundRobin,
   publisherStartPacer,
   publisherWorkerRound,
@@ -130,6 +136,7 @@ type Slot = {
   page?: Page;
   host?: Host;
   startupVerified: boolean;
+  retiringRunID?: string;
   runs: Set<string>;
   closing?: Promise<void>;
 };
@@ -283,10 +290,21 @@ async function closeRun(id: string, signal: AbortSignal) {
 }
 async function turn(slot: Slot, bootstrap = false) {
   assert(slot.context);
+  delete slot.retiringRunID;
   let stage = "navigation";
   try {
     slot.page = await slot.context.newPage();
     const page = slot.page;
+    await captureCampaignDiagnostics(page, (message) => {
+      try {
+        emit(message.type, { slot: slot.id, region: slot.worker?.region ?? "seed", ...message });
+      } catch (cause) {
+        failures.push(cause);
+        stop("diagnostic_capture_failed");
+        return;
+      }
+      if (message.type === "retiring" && retirePublisherSlot(slot, message.runID)) announce();
+    });
     const response = await page.goto(`https://${bootstrap ? fleet.start : fleet.site}`, {
       timeout: 20_000,
     });
@@ -310,6 +328,7 @@ async function turn(slot: Slot, bootstrap = false) {
     const result = await page.evaluate(readTurn);
     const host = parseHost(result.published, fleet.parent);
     assert(host && result.endedAt === null, "browser turn ended before publication");
+    assert(host.runID !== slot.retiringRunID, "browser run retired before probe selection");
     assert.equal(host.publisherID === config.seedPublisherID, bootstrap);
     slot.host = host;
     stage = "hosting";
@@ -321,17 +340,30 @@ async function turn(slot: Slot, bootstrap = false) {
       undefined,
       { timeout: 0 },
     );
-    const { published: _published, diagnostic, ...times } = await page.evaluate(readTurn);
+    const {
+      published: _published,
+      diagnostic,
+      invitation,
+      publisherDiagnostic,
+      ...times
+    } = await page.evaluate(readTurn);
     emit("turn_ended", {
       slot: slot.id,
       runID: host.runID,
       ...times,
+      ...campaignTurnEvidence({ invitation, publisherDiagnostic }),
       diagnostic: turnDiagnostic(diagnostic),
     });
   } catch (cause) {
     if (!lifetime.signal.aborted) {
       const local = await slot.page?.evaluate(readTurn).catch(() => undefined);
-      const { published: _published, diagnostic, ...times } = local ?? {};
+      const {
+        published: _published,
+        diagnostic,
+        invitation,
+        publisherDiagnostic,
+        ...times
+      } = local ?? {};
       const expected = parseHost(_published, fleet.parent);
       emit("turn_failed", {
         slot: slot.id,
@@ -340,6 +372,14 @@ async function turn(slot: Slot, bootstrap = false) {
         expectedRunID: expected?.runID,
         expectedRunNumber: expected?.runNumber,
         ...times,
+        ...campaignTurnEvidence({ invitation, publisherDiagnostic }),
+        ...(stage !== "volunteer"
+          ? {}
+          : {
+              readiness: await slot.page
+                ?.evaluate(volunteerReadiness)
+                .catch(() => ({ unavailable: true })),
+            }),
         diagnostic: turnDiagnostic(diagnostic),
       });
     }
@@ -505,6 +545,9 @@ const work: Promise<void>[] = [];
 emit("start", {
   publishers: config.publishers,
   readerRate: config.readerRate,
+  readerDeadlineSeconds: 6,
+  minutes: config.minutes,
+  holdMinutes: config.holdMinutes,
   startIntervalSeconds,
   audienceRampSeconds: config.audienceRampSeconds ?? 600,
   endsAt,

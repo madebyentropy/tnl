@@ -388,7 +388,7 @@ func (e *metricExporter) Export(ctx context.Context, data *metricdata.ResourceMe
 	}
 	if err := e.Exporter.Export(ctx, data); err != nil {
 		e.state.metricsFailures.Add(1)
-		return metricExportFailure(err, int(observation.status.Load()))
+		return observedMetricExportFailure(err, observation)
 	}
 	return nil
 }

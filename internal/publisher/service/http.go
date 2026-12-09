@@ -214,6 +214,9 @@ func (f HTTP) Forward(ctx context.Context, client *tls.Conn, target servicestrea
 	}
 	wrap := func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if d, _ := r.Context().Value(publicVisitorDiagnosticKey{}).(*publicVisitorDiagnostic); d != nil {
+				d.httpReceived.Store(true)
+			}
 			w, r, finishInspection := inspection.BeginHTTP(w, r, f.InspectionMode, f.ObserveSummary)
 			defer finishInspection()
 			outcome, reason := "denied", "invalid_request"

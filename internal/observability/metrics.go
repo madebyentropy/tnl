@@ -85,6 +85,7 @@ type Metrics struct {
 	cleanupLastSuccess          *gauge
 	portInventory               atomic.Pointer[portInventory]
 	serviceConnectivity         atomic.Pointer[ServiceConnectivitySnapshot]
+	hostedAdoption              atomic.Pointer[HostedAdoptionSnapshot]
 	connectivityRecovery        *histogram
 	connectivityEnded           *counter
 	connectorOperations         *histogram
@@ -178,6 +179,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 	metrics.cleanupLastSuccess = newGauge(m, "tnl_control_cleanup_last_success_timestamp_seconds", "Unix time of last successful cleanup by kind; zero before success.", CleanupKind)
 	metrics.registerPortInventory()
 	metrics.registerServiceConnectivity()
+	metrics.registerHostedAdoption()
 	metrics.guestTrialStats = newGauge(m, "tnl_control_guest_trials_last_24h", "Service-wide trial counts from committed state over the last 24 hours; use max rather than sum across control replicas.", Event)
 	metrics.placementDecisions = newCounter(m, "tnl_control_placement_decisions_total", "Service run placement decisions by action and bounded result.", Operation, OutcomeKey)
 	metrics.assignmentReplacements = newCounter(m, "tnl_control_connection_assignments_replaced_total", "Committed replacement of connection assignments by fixed reason.", Reason)

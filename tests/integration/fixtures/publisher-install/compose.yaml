@@ -4,6 +4,7 @@ services:
     user: "0:0"
     command: [publish, --enrolled, --foreground, --inspection-mode=none, --output=ndjson]
     environment:
+      TNL_NO_TELEMETRY: "1"
       TNL_SERVER: ${TNL_SERVER:?set the fixture control URL}
       TNL_TARGET: ${TNL_TARGET:?set the fixture target}
       TNL_ENROLL_KEY: ${TNL_ENROLL_KEY:-}

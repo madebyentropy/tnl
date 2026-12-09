@@ -42,6 +42,7 @@ export default defineConfig(({ mode }) => ({
       }
     : {}),
   test: {
+    env: { TNL_NO_TELEMETRY: "1" },
     provide: { integration: mode === "integration" },
     clearMocks: true,
     coverage: {

@@ -442,26 +442,15 @@ func sampleSeparatedGauges(t *testing.T, phase string) func() {
 				if (phase == "relay-restart" || phase == "relay-kill" || phase == "control-restart") && slices.Contains(separatedPlan(t)["fault-targets"], role) {
 					continue
 				}
-				response, err := integrationGET(ctx, client, "http://"+role+":9090/metrics")
+				families, err := separatedGaugeSample(ctx, client, "http://"+role+":9090/metrics")
 				if err != nil {
 					if ctx.Err() == nil {
 						t.Errorf("gauge sample %s: %v", role, err)
 					}
 					return
 				}
-				families, err := observability.ParseMetrics(response.Body)
-				_ = response.Body.Close()
-				if err != nil || response.StatusCode != http.StatusOK {
-					if ctx.Err() == nil {
-						t.Errorf("gauge sample %s: status=%d error=%v", role, response.StatusCode, err)
-					}
-					return
-				}
 				for _, family := range families {
 					name := family.GetName()
-					if !strings.HasPrefix(name, "tnl_ingress_routing_") && name != "tnl_ingress_backend_streams" && name != "tnl_relay_visitor_stream_slots_occupied" && name != "tnl_relay_publisher_connections_ready" && name != "tnl_ingress_connections" && name != "tnl_database_pool_acquired_connections" {
-						continue
-					}
 					for _, metric := range family.Metric {
 						if metric.Gauge != nil {
 							t.Logf("separated_gauge phase=%s role=%s metric=%s labels=%v value=%g", phase, role, name, metric.Label, metric.Gauge.GetValue())

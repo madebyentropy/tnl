@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as z from "zod/mini";
 import { hostSchema } from "../src/peers/host.ts";
 import type { Host } from "../src/peers/host.ts";
+import { browserBuildExpectation } from "./browser-build.ts";
 
 export function retirePublisherSlot(
   slot: { host?: Host; retiringRunID?: string; startupVerified: boolean },
@@ -18,6 +19,7 @@ export function retirePublisherSlot(
 
 const positive = () => z.number().check(z.positive());
 export const publisherCampaignConfig = z.strictObject({
+  browserBuild: browserBuildExpectation,
   publishers: z.int().check(z.positive()),
   readerRate: positive(),
   minutes: positive(),

@@ -1,4 +1,8 @@
 {
+  "browserBuild": {
+    "releaseID": "REPLACE_WITH_APPROVED_BROWSER_MANIFEST_SHA256",
+    "publisherRevision": "REPLACE_WITH_APPROVED_PUBLISHER_WASM_COMMIT"
+  },
   "publishers": 200,
   "readerRate": 5,
   "minutes": 45,

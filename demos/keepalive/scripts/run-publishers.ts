@@ -27,6 +27,7 @@ import {
   volunteerReadiness,
 } from "../tests/campaign-diagnostics.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
+import { browserBuildFailure, verifyBrowserBuild } from "../tests/browser-build.ts";
 import {
   captureCampaignPath,
   campaignPathSchema,
@@ -58,6 +59,17 @@ assert.equal(process.env.APPROVE_PRODUCTION_CAMPAIGN, "1");
 assert(process.env.KEEPALIVE_LOAD_WORKERS, "run inside the regional worker owner");
 const config = publisherCampaignConfig.parse(JSON.parse(readFileSync(values.config, "utf8")));
 const release = await parseRelease(JSON.parse(readFileSync(values.manifest, "utf8")));
+try {
+  await verifyBrowserBuild(
+    release,
+    config.browserBuild,
+    `https://${fleet.start}`,
+    AbortSignal.timeout(30_000),
+  );
+} catch (cause) {
+  process.stderr.write(JSON.stringify(browserBuildFailure(cause)) + "\n");
+  process.exit(1);
+}
 const workers = z
   .array(loadWorkerSchema)
   .parse(JSON.parse(readFileSync(process.env.KEEPALIVE_LOAD_WORKERS, "utf8")));

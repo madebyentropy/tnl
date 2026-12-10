@@ -94,6 +94,19 @@ that owner verifies revocation; it never removes the production seed profile.
 seed profile, certificate fingerprint, and native CLI path. Pass the pinned
 release manifest separately.
 
+Set `browserBuild.releaseID` to that approved manifest's ID and
+`browserBuild.publisherRevision` to the clean source commit embedded in its
+publisher WASM. Before starting a browser, the controller checks the deployed
+manifest, worker/WASM bytes, and the WASM's actual Go build identity. A matching
+serving image or CLI version is not proof of a matching browser build.
+The outer worker owner should run the same check before starting EC2:
+
+```sh
+mise exec -- node demos/keepalive/scripts/check-browser-build.ts \
+  --manifest /private/release.json --release "$BROWSER_RELEASE" \
+  --publisher-revision "$PUBLISHER_COMMIT"
+```
+
 Inside `scripts/browser-workers.ts run --fleet ... -- <command>` from `tnl.dev`:
 
 ```sh
@@ -170,6 +183,14 @@ cause names/codes. Response, run-header, body, and hash failures stay separate.
 `abortSource` distinguishes the caller's signal from the probe's six-second
 deadline; a caller's `TimeoutError` remains a deadline, not a requested stop. A failed probe is
 not retried inside that observation, including a reused-socket reset.
+
+Direct presence and verification fetches also retain a `request_trace` with
+the exact run and request IDs, connection-setup/request/header timing, observed
+socket reuse and TLS resumption, and safe failure codes. Timing covers the
+original Node fetch connection setup; it does not separately measure DNS and
+TCP. A connection ID groups requests that actually used the same observed socket.
+Missing diagnostics remain unobserved, not successful or west-routed.
+The observer does not replace fetch, retry requests, or change TLS or deadlines.
 
 Browser terminal messages keep their existing fields. Optional diagnostics name
 the startup or serving stage, reason, status, and safe causes; independent cleanup

@@ -217,6 +217,7 @@ test("arrival owner failures retain their cause and stop further work", async ()
 
 test("publisher config accepts an exact HTTPS control origin and rejects URL credentials", () => {
   const config = {
+    browserBuild: { releaseID: "a".repeat(64), publisherRevision: "b".repeat(40) },
     publishers: 200,
     readerRate: 5,
     minutes: 45,
@@ -232,6 +233,7 @@ test("publisher config accepts an exact HTTPS control origin and rejects URL cre
     certificateFingerprint: "a".repeat(64),
   };
   expect(publisherCampaignConfig.parse(config)).toEqual(config);
+  expect(() => publisherCampaignConfig.parse({ ...config, browserBuild: undefined })).toThrow();
   for (const controlURL of [
     "http://control.fixture.test",
     "https://user:secret@control.fixture.test",

@@ -20,7 +20,7 @@ import { readerConnections, readerOpen } from "./reader-load.ts";
 import { networkFailure } from "./connection-diagnostics.ts";
 import { canceledBy } from "../src/diagnostics.ts";
 import { requireStatus } from "../src/network.ts";
-import { campaignPath, unknownCampaignPath } from "./campaign-path.ts";
+import { campaignFetch } from "./campaign-fetch.ts";
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const lifetime = new AbortController();
@@ -48,25 +48,7 @@ const emit = (event: string, fields: object = {}) =>
     JSON.stringify({ at: Date.now(), id: job.id, region: job.region, event, ...fields }) + "\n",
   );
 process.stdout.on("error", stop);
-function observedFetch(workload: "presence" | "verification"): typeof fetch {
-  return async (input, init) => {
-    let response: Response;
-    try {
-      response = await fetch(input, init);
-    } catch (cause) {
-      emit("traffic_path", { workload, status: null, path: unknownCampaignPath() });
-      throw cause;
-    }
-    emit("traffic_path", {
-      workload,
-      status: response.status,
-      path: campaignPath(response.headers),
-    });
-    return response;
-  };
-}
-const presenceFetch = observedFetch("presence");
-const verificationFetch = observedFetch("verification");
+const requests = campaignFetch(emit);
 const updates = (async () => {
   for (let line = await lines.next(); !line.done; line = await lines.next()) {
     const update = publisherWorkerUpdate.parse(JSON.parse(line.value));
@@ -141,7 +123,7 @@ const leases = publisherArrivals(
       release.id,
       `https://${fleet.site}`,
       AbortSignal.any([lifetime.signal, AbortSignal.timeout(6_000)]),
-      presenceFetch,
+      requests.fetch("presence", lease.host),
     );
     presence[result.ok ? "successful" : "failed"]++;
     if (result.ok) audience.accepted(lease, Date.now());
@@ -169,6 +151,7 @@ const verification = (async () => {
         const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(6_000)]);
         let stage = "asset";
         let status: number | null = null;
+        const verificationFetch = requests.fetch("verification", host);
         try {
           const result = await probeHost(host, html, signal, verificationFetch);
           if (!result.ok) {
@@ -247,6 +230,7 @@ try {
   stop();
   await Promise.allSettled(work);
   connections.close();
+  emit("request_trace_end", requests.close());
   clearTimeout(deadline);
   emit("end", { totals, presence });
   input.close();

@@ -208,6 +208,7 @@
         "server.connection_failed",
         "server.control_connection_failed",
         "server.database_diagnostics_unavailable",
+        "server.database_tls_rejected",
         "server.database_unavailable",
         "server.database_url_invalid",
         "server.diagnostics_busy",

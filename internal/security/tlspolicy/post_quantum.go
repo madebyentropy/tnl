@@ -37,6 +37,12 @@ func ConfigurePostQuantum(config *tls.Config) {
 	configureKeyAgreement(config, false)
 }
 
+// ConfigureAllowClassicalTLS applies the explicit compatibility policy to an
+// unused, exclusively owned configuration without replacing its identity.
+func ConfigureAllowClassicalTLS(config *tls.Config) {
+	configureKeyAgreement(config, true)
+}
+
 func configureKeyAgreement(config *tls.Config, allowClassical bool) {
 	config.MinVersion = tls.VersionTLS13
 	config.MaxVersion = tls.VersionTLS13

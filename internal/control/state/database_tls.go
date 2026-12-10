@@ -14,16 +14,21 @@ import (
 )
 
 // DatabaseTransportError rejects connection settings or an established socket
-// before PostgreSQL sends identity, password, or query messages.
-type DatabaseTransportError struct{ Code string }
+// before postgresql sends identity, password, or query messages.
+type DatabaseTransportError struct {
+	Code string
+	Err  error
+}
 
 func (e *DatabaseTransportError) Error() string {
-	return "PostgreSQL requires verified hybrid TLS; plaintext is limited to loopback or Unix sockets (" + e.Code + ")"
+	return "database connection requires verified TLS 1.3 with the configured key agreement; plaintext is limited to loopback or Unix sockets"
 }
+
+func (e *DatabaseTransportError) Unwrap() error { return e.Err }
 
 func databaseConnectionURL(rawURL string) (string, error) {
 	if err := validateDatabaseURL(rawURL); err != nil {
-		return "", err
+		return "", &DatabaseTransportError{Code: "invalid_connection_settings", Err: err}
 	}
 	address, _ := url.Parse(rawURL)
 	parameters := address.Query()
@@ -59,7 +64,7 @@ func localDatabaseHost(host string) bool {
 	return err == nil && address.Zone() == "" && address.Unmap().IsLoopback()
 }
 
-func configureDatabaseTLS(config *pgconn.Config) error {
+func configureDatabaseTLS(config *pgconn.Config, allowClassical bool) error {
 	apply := func(host string, trust *tls.Config) error {
 		if trust == nil {
 			if !localDatabaseHost(host) {
@@ -72,7 +77,11 @@ func configureDatabaseTLS(config *pgconn.Config) error {
 		}
 		// pgx keys rotating client-certificate loaders by this pointer. replacing
 		// it with a clone would silently disconnect those loaders.
-		tlspolicy.ConfigurePostQuantum(trust)
+		if allowClassical {
+			tlspolicy.ConfigureAllowClassicalTLS(trust)
+		} else {
+			tlspolicy.ConfigurePostQuantum(trust)
+		}
 		return nil
 	}
 	if err := apply(config.Host, config.TLSConfig); err != nil {
@@ -89,12 +98,14 @@ func configureDatabaseTLS(config *pgconn.Config) error {
 			// pgx constructs TLS lazily; complete and verify it before the
 			// PostgreSQL startup message reveals even the database user.
 			if err := secured.HandshakeContext(ctx); err != nil {
-				return connection, err
+				return connection, &DatabaseTransportError{Code: "tls_handshake_failed", Err: err}
 			}
 			state := secured.ConnectionState()
-			if state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768 ||
-				state.DidResume || len(state.VerifiedChains) == 0 {
-				return connection, &DatabaseTransportError{Code: "verified_hybrid_tls_required"}
+			if state.Version != tls.VersionTLS13 || len(state.VerifiedChains) == 0 {
+				return connection, &DatabaseTransportError{Code: "tls_verification_required"}
+			}
+			if !databaseKeyAgreementAllowed(state.CurveID, allowClassical) {
+				return connection, &DatabaseTransportError{Code: "key_agreement_required"}
 			}
 		} else if attempt.TLSConfig == nil {
 			// validate the connected peer too: a hostname must not turn the
@@ -117,4 +128,11 @@ func configureDatabaseTLS(config *pgconn.Config) error {
 		return connection, nil
 	}
 	return nil
+}
+
+func databaseKeyAgreementAllowed(group tls.CurveID, allowClassical bool) bool {
+	if group == tls.X25519MLKEM768 {
+		return true
+	}
+	return allowClassical && (group == tls.X25519 || group == tls.CurveP256 || group == tls.CurveP384)
 }

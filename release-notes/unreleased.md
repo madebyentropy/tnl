@@ -31,16 +31,24 @@ in this step.
 
 ## PostgreSQL hybrid TLS
 
-Control and standalone pools and `tnld migrate` now require verified TLS 1.3
+Control and standalone pools and `tnld migrate` now default to verified TLS 1.3
 with `X25519MLKEM768` on remote database connections, including alternate hosts
 and reconnects. `sslmode=require` is strengthened to full certificate and
 hostname verification. `allow`, `prefer`, and `verify-ca` are rejected.
 Plaintext is limited to loopback and Unix sockets; private network addresses
 are not an exception.
 
-This owner-approved compatibility break requires a PQ-capable PostgreSQL or
-pooler endpoint and a trusted certificate. Configure the endpoint and trust
-before upgrading; do not disable verification or reset the database. Local
-container networks also need verified hybrid TLS unless PostgreSQL shares the
-process's loopback network. Database schema, runtime grants, storage keys, and
-saved data are unchanged.
+This is an owner-approved default change. For a classical-only provider,
+explicitly set `--allow-classical-database-tls` or
+`TNLD_ALLOW_CLASSICAL_DATABASE_TLS=true` on both serving and migration commands.
+Serving configuration also accepts `tnld.allow_classical_database_tls: true`;
+`tnld migrate` does not load serving configuration. The exception still prefers
+hybrid and requires TLS 1.3, a trusted certificate, and hostname verification.
+It does not permit remote plaintext or change application databases published
+through tnl.
+
+Qualify both actual provider endpoints before upgrading. Normal TLS 1.3 session
+resumption remains available with the configured key agreement. Keep the
+database and storage key if a connection fails; do not reset state or disable
+verification. Database schema, runtime grants, storage keys, and saved data are
+unchanged.

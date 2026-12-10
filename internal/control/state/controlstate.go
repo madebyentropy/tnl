@@ -86,8 +86,20 @@ type Database struct {
 // a session guard serializes current migrators. the published row guard protects
 // their transactional prefix against older migrators, which know only that
 // prefix. a newer compatible schema and its history are left unchanged.
-func Migrate(ctx context.Context, directURL string) (retErr error) {
-	config, err := parseDirectConfig(directURL)
+func Migrate(ctx context.Context, directURL string) error {
+	return (MigrationConfig{URL: directURL}).Migrate(ctx)
+}
+
+// MigrationConfig selects the direct control-state connection. the compatibility
+// exception does not permit plaintext or disable certificate verification.
+type MigrationConfig struct {
+	URL               string
+	AllowClassicalTLS bool
+}
+
+// Migrate applies control-state migrations with the selected transport policy.
+func (m MigrationConfig) Migrate(ctx context.Context) (retErr error) {
+	config, err := m.pgxConfig()
 	if err != nil {
 		return fmt.Errorf("controlstate: migrate: %w", err)
 	}
@@ -226,6 +238,7 @@ func Migrate(ctx context.Context, directURL string) (retErr error) {
 
 type PoolConfig struct {
 	URL                       string
+	AllowClassicalTLS         bool
 	DisablePreparedStatements bool
 	PublicationAdmission      PublicationAdmissionConfig
 }
@@ -350,15 +363,19 @@ func readSchemaVersion(ctx context.Context, database schemaVersionQuerier) (int6
 }
 
 func parseDirectConfig(rawURL string) (*pgx.ConnConfig, error) {
-	rawURL, err := databaseConnectionURL(rawURL)
+	return (MigrationConfig{URL: rawURL}).pgxConfig()
+}
+
+func (m MigrationConfig) pgxConfig() (*pgx.ConnConfig, error) {
+	rawURL, err := databaseConnectionURL(m.URL)
 	if err != nil {
 		return nil, err
 	}
 	config, err := pgx.ParseConfig(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("configure PostgreSQL URL: %w", err)
+		return nil, &DatabaseTransportError{Code: "invalid_connection_settings", Err: err}
 	}
-	if err := configureDatabaseTLS(&config.Config); err != nil {
+	if err := configureDatabaseTLS(&config.Config, m.AllowClassicalTLS); err != nil {
 		return nil, err
 	}
 	config.DefaultQueryExecMode = pgx.QueryExecModeExec
@@ -378,9 +395,9 @@ func (p PoolConfig) pgxConfig() (*pgxpool.Config, error) {
 	}
 	config, err := pgxpool.ParseConfig(parsed.String())
 	if err != nil {
-		return nil, fmt.Errorf("configure PostgreSQL URL: %w", err)
+		return nil, &DatabaseTransportError{Code: "invalid_connection_settings", Err: err}
 	}
-	if err := configureDatabaseTLS(&config.ConnConfig.Config); err != nil {
+	if err := configureDatabaseTLS(&config.ConnConfig.Config, p.AllowClassicalTLS); err != nil {
 		return nil, err
 	}
 	if p.DisablePreparedStatements {

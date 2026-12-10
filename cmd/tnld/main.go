@@ -88,6 +88,9 @@ type tnldCLI struct {
 	Check struct {
 		ConfigPath string `name:"config" env:"TNLD_CONFIG" type:"path" help:"Validate YAML or JSON process configuration."`
 	}
+	Migrate struct {
+		AllowClassicalDatabaseTLS bool `name:"allow-classical-database-tls" env:"TNLD_ALLOW_CLASSICAL_DATABASE_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement for this direct control-state migration. Hybrid remains preferred; certificate and hostname verification remain required."`
+	}
 }
 
 func newServerCommand(flags *tnldCLI, stdout io.Writer) *cobra.Command {
@@ -100,6 +103,7 @@ func newServerCommand(flags *tnldCLI, stdout io.Writer) *cobra.Command {
 		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 			err := run(cmd)
 			if err != nil {
+				err = classifyDatabaseTransport(failure.Operation(strings.TrimPrefix(cmd.CommandPath(), "tnld ")), err)
 				if _, typed := failure.Of(err); !typed {
 					return failure.Wrap(failure.Operation(strings.TrimPrefix(cmd.CommandPath(), "tnld ")), reason, err)
 				}
@@ -118,13 +122,15 @@ func newServerCommand(flags *tnldCLI, stdout io.Writer) *cobra.Command {
 	add(root, "ready", "Check whether the local server is ready to serve traffic.", &flags.Ready, failure.ServerNotReady, func(cmd *cobra.Command) error {
 		return checkReady(cmd.Context(), flags.Ready.Port)
 	})
-	add(root, "migrate", "Apply control-state database migrations.", nil, failure.ServerMigrationFailed, func(cmd *cobra.Command) error {
+	add(root, "migrate", "Apply control-state database migrations.", &flags.Migrate, failure.ServerMigrationFailed, func(cmd *cobra.Command) error {
 		directURL := os.Getenv("TNLD_DATABASE_DIRECT_URL")
 		if directURL == "" {
 			return failure.WrapSetting(failure.Operation("migrate"), failure.DirectDatabaseURLMissing, failure.SettingDatabaseDirectURL,
 				errors.New("TNLD_DATABASE_DIRECT_URL is required"))
 		}
-		return controlstate.Migrate(cmd.Context(), directURL)
+		return (controlstate.MigrationConfig{
+			URL: directURL, AllowClassicalTLS: flags.Migrate.AllowClassicalDatabaseTLS,
+		}).Migrate(cmd.Context())
 	})
 	serve := add(root, "serve", "Run the configured tnld process.", &flags.Serve, failure.ServerStartupFailed, func(cmd *cobra.Command) error {
 		cfg, err := resolveServeCommand(flags.Serve.ConfigPath, daemonconfig.Config(flags.Serve.Values), cmd)

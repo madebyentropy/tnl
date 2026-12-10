@@ -11,13 +11,17 @@ import (
 )
 
 func TestIntegrationPostQuantumPublicURLVisitorPolicy(t *testing.T) {
-	for _, require := range []bool{false, true} {
-		name := "default"
-		if require {
-			name = "strict"
-		}
-		t.Run(name, func(t *testing.T) {
-			fixture := newStandalonePublishFixture(t, "pq-"+name)
+	for _, policy := range []struct {
+		name      string
+		require   *bool
+		classical bool
+	}{
+		{"default", nil, false},
+		{"strict", new(true), false},
+		{"exception", new(false), true},
+	} {
+		t.Run(policy.name, func(t *testing.T) {
+			fixture := newStandalonePublishFixture(t, "pq-"+policy.name)
 			var requests atomic.Int32
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				requests.Add(1)
@@ -26,7 +30,7 @@ func TestIntegrationPostQuantumPublicURLVisitorPolicy(t *testing.T) {
 			cleanupIntegrationHTTPServer(t, target, fixture.owner)
 			quic, tcp := fixture.connectors()
 			_, cfg := fixture.identity.prepareService(t, target.URL, quic, tcp, controlv1.ProjectServiceConfiguration{
-				RequirePostQuantum: &require,
+				RequirePostQuantum: policy.require,
 			})
 			handle := startOwnedIntegrationPublisher(t, fixture.owner, cfg, fixture.diagnostics)
 			ready := fixture.waitReady(t, handle)
@@ -37,7 +41,7 @@ func TestIntegrationPostQuantumPublicURLVisitorPolicy(t *testing.T) {
 				accepted bool
 			}{
 				{"hybrid", tls.X25519MLKEM768, tls.VersionTLS13, true},
-				{"classical", tls.X25519, tls.VersionTLS13, !require},
+				{"classical", tls.X25519, tls.VersionTLS13, policy.classical},
 				{"tls12", tls.X25519, tls.VersionTLS12, false},
 			} {
 				t.Run(test.name, func(t *testing.T) {

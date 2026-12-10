@@ -1969,7 +1969,9 @@ type AdminServerStatusRole string
 
 // AllocateGuestDemoServiceRequest The bound listener for the built-in demo. Control supplies its HTTP settings, visitor policy, hostname, shared port 443, and trial expiry. The server observes the source address.
 type AllocateGuestDemoServiceRequest struct {
-	// RequirePostQuantum Whether the service requires post-quantum protection for visitor connections.
+	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS. Omission uses true; set false explicitly to accept visitors that support only classical TLS.
+	//
+	// Examples: true, false
 	RequirePostQuantum *bool `json:"require_post_quantum,omitempty"`
 
 	// Target Actual bound HTTP loopback listener origin with an explicit port. No credentials, path other than /, query, fragment, or remote host.
@@ -4465,7 +4467,11 @@ type ProjectServiceConfiguration struct {
 	// PublisherAliasParent The approved DNS parent for stable per-publisher HTTP hostnames. An empty value disables aliases without changing target trust or stopping connector sessions.
 	PublisherAliasParent *string `json:"publisher_alias_parent,omitempty"`
 
-	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
+	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS. Omission uses true; visitors that support only classical TLS cannot connect. Set false explicitly to allow those visitors.
+	//
+	// Removing an explicit false from a full project declaration restores true when that declaration is applied. This setting is independent of publisher-to-target TLS.
+	//
+	// Examples: true, false
 	RequirePostQuantum *bool `json:"require_post_quantum,omitempty"`
 
 	// Target The publisher's target, usually `host:port`, with TLS configured separately.

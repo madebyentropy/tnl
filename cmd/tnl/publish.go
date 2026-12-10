@@ -59,6 +59,9 @@ type publishCommand struct {
 }
 
 func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Writer) (result error) {
+	if err := flags.resolveVisitorTLSFlags(); err != nil {
+		return err
+	}
 	var err error
 	mode, err := clientproject.ResolvePathSelection(pathselection.Mode(flags.PathSelection), flags.project.Config)
 	if err != nil {
@@ -221,10 +224,30 @@ func (a *commandApp) newPublishCommand() *cobra.Command {
 	a.leaf(cPublish, &f.Publish, func(call commandCall) error {
 		return a.publish(call)
 	})
+	parse := cPublish.Args
+	cPublish.Args = func(cmd *cobra.Command, args []string) error {
+		if err := parse(cmd, args); err != nil {
+			return err
+		}
+		return f.Publish.resolveVisitorTLSFlags()
+	}
+	cPublish.Flags().Lookup("require-post-quantum").Deprecated = "deprecated since unreleased; hybrid visitor TLS is the default. Use --allow-classical-visitor-tls instead of --require-post-quantum=false"
 	registerBackgroundFlag(cPublish)
 	limits := applicationlimits.Limits{}
 	cPublish.Flags().Lookup("concurrency").Usage += fmt.Sprintf(" Defaults to %d for HTTP and %d for TCP.", limits.Defaults(false).Concurrency, limits.Defaults(true).Concurrency)
 	return cPublish
+}
+
+func (flags *tunnelFlags) resolveVisitorTLSFlags() error {
+	if flags.AllowClassicalVisitorTLS == nil {
+		return nil
+	}
+	required := !*flags.AllowClassicalVisitorTLS
+	if flags.RequirePostQuantum != nil && *flags.RequirePostQuantum != required {
+		return publisherCLIError("--allow-classical-visitor-tls conflicts with --require-post-quantum")
+	}
+	flags.RequirePostQuantum = new(required)
+	return nil
 }
 
 func (a *commandApp) publish(call commandCall) error {

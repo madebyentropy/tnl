@@ -31,6 +31,7 @@ func TestServiceVisitorTLSNegotiatesTheCapturedPostQuantumPolicy(t *testing.T) {
 		{"strict classical", new(true), tls.X25519, tls.VersionTLS13, false},
 		{"strict tls12", new(true), tls.X25519, tls.VersionTLS12, false},
 		{"exception hybrid", new(false), tls.X25519MLKEM768, tls.VersionTLS13, true},
+		{"exception hybrid preferred", new(false), tls.X25519MLKEM768, tls.VersionTLS13, true},
 		{"exception classical", new(false), tls.X25519, tls.VersionTLS13, true},
 		{"exception tls12", new(false), tls.X25519, tls.VersionTLS12, false},
 	} {
@@ -85,6 +86,9 @@ func TestServiceVisitorTLSNegotiatesTheCapturedPostQuantumPolicy(t *testing.T) {
 			verification.Certificates = []tls.Certificate{certificate}
 			verification.MinVersion, verification.MaxVersion = test.version, test.version
 			verification.CurvePreferences = []tls.CurveID{test.group}
+			if test.name == "exception hybrid preferred" {
+				verification.CurvePreferences = []tls.CurveID{tls.X25519, tls.X25519MLKEM768}
+			}
 			client := tls.Client(visitor, verification)
 			err = client.HandshakeContext(ctx)
 			if !test.accepted {

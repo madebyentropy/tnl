@@ -120,6 +120,8 @@ func newManagedPrepared(preparation controlv1.ServiceRunPreparation, approved co
 	prepared.visitorTLS = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return prepared.currentCertificate() }}
 	if preparation.RequirePostQuantum {
 		prepared.visitorTLS = tlspolicy.RequirePostQuantum(prepared.visitorTLS)
+	} else {
+		prepared.visitorTLS = tlspolicy.AllowClassicalTLS(prepared.visitorTLS)
 	}
 	prepared.inspectionMode, prepared.observeSummary = cfg.InspectionMode, cfg.ObserveSummary
 	prepared.admitRequest = cfg.AdmitRequest

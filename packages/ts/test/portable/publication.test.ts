@@ -355,28 +355,31 @@ test("portable run aliases retain immutable exact metadata without number roundi
   await remote.close();
 });
 
-test("temporary publication forwards visitor policy and limits without another authority model", async () => {
-  const f = fixture();
-  const remote = deployment();
-  const published = await remote.publish(() => new Response("temporary"), {
-    requirePostQuantum: true,
-    access: { mode: "anonymous", ip: ["192.0.2.0/24"] },
-    limits: { requests: 50, concurrency: 3, rate: { requests: 7, per: "1m" } },
-  });
-  expect(JSON.parse(f.publications[0]?.encoded ?? "")).toEqual({
-    project: "acme/shop",
-    deployment: "production",
-    credential: "private-credential",
-    temporary: {
-      require_post_quantum: true,
-      access_mode: "anonymous",
-      ip: ["192.0.2.0/24"],
-      limits: { total: 50, concurrency: 3, rate: { count: 7, per: "1m" } },
-    },
-  });
-  await published[Symbol.asyncDispose]();
-  await remote.close();
-});
+test.each([undefined, true, false])(
+  "temporary publication forwards visitor policy %s and limits without another authority model",
+  async (requirePostQuantum) => {
+    const f = fixture();
+    const remote = deployment();
+    const published = await remote.publish(() => new Response("temporary"), {
+      ...(requirePostQuantum === undefined ? {} : { requirePostQuantum }),
+      access: { mode: "anonymous", ip: ["192.0.2.0/24"] },
+      limits: { requests: 50, concurrency: 3, rate: { requests: 7, per: "1m" } },
+    });
+    expect(JSON.parse(f.publications[0]?.encoded ?? "")).toEqual({
+      project: "acme/shop",
+      deployment: "production",
+      credential: "private-credential",
+      temporary: {
+        ...(requirePostQuantum === undefined ? {} : { require_post_quantum: requirePostQuantum }),
+        access_mode: "anonymous",
+        ip: ["192.0.2.0/24"],
+        limits: { total: 50, concurrency: 3, rate: { count: 7, per: "1m" } },
+      },
+    });
+    await published[Symbol.asyncDispose]();
+    await remote.close();
+  },
+);
 
 test("private temporary publication forwards exposure and omits a URL", async () => {
   const f = fixture();

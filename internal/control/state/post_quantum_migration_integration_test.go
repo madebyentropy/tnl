@@ -12,7 +12,7 @@ import (
 )
 
 func TestIntegrationPostQuantumDefaultMigrationPreservesPoliciesAndRuntimeOverlap(t *testing.T) {
-	for _, prior := range []int64{1, 15} {
+	for _, prior := range []int64{1, 15, 18} {
 		t.Run(fmt.Sprintf("from-v%d", prior), func(t *testing.T) {
 			_, direct, runtime, previous := publisherHistoryMigrationFixture(t, prior)
 			ctx := t.Context()
@@ -94,6 +94,13 @@ func TestIntegrationPostQuantumDefaultMigrationPreservesPoliciesAndRuntimeOverla
 			defer d.Close()
 			if err := d.Readiness(ctx); err != nil {
 				t.Fatal(err)
+			}
+			reopenedID := mustOpaqueID(t, opaqueid.ServicePrefix)
+			if err := d.pool.QueryRow(ctx, insert, reopenedID, "reopened", now).Scan(&required); err != nil || !required {
+				t.Fatal("reopened runtime writer lost the strict default", required, err)
+			}
+			if _, err := d.pool.Exec(ctx, `UPDATE control.services SET require_post_quantum=false WHERE id=$1`, reopenedID); err != nil {
+				t.Fatal("reopened runtime writer lost explicit classical exceptions", err)
 			}
 			var excess bool
 			if err := d.pool.QueryRow(ctx, `SELECT has_schema_privilege(current_user,'control','CREATE')`).Scan(&excess); err != nil || excess {

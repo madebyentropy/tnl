@@ -363,7 +363,7 @@ func flagGroup(cmd *cobra.Command, f *pflag.Flag) string {
 			return "Run mode"
 		case "enroll-key", "enrolled", "identity-file", "identity-dir", "binding-file", "publisher-credential-file", "publisher-identity":
 			return "Publisher credentials"
-		case "anonymous", "ip", "require-post-quantum":
+		case "anonymous", "ip", "allow-classical-visitor-tls", "require-post-quantum":
 			return "Visitor access"
 		case "requests", "rate-requests", "rate-burst", "rate-per", "concurrency":
 			return "Traffic limits"

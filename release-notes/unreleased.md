@@ -33,6 +33,31 @@ not weaken HTTPS proxies, private process enrollment, human OIDC, invitation
 delivery, telemetry, or relay, visitor, target, and database TLS. Classical
 control traffic does not have hybrid protection against future decryption.
 
+## Linux capacity telemetry
+
+Linux server processes now export host CPU and busiest-core use, I/O wait,
+steal, memory pressure averages, swap and zram state, and passive capacity
+evidence through the existing OpenTelemetry exporter. Available cgroup v1/v2
+memory limits, CPU quotas and throttling, OOM kills, TCP listen drops and
+retransmissions are reported separately from whole-host measurements.
+Unavailable sources remain absent; they do not become zero or gate readiness.
+
+Capacity evidence retains brief pressure events and breaks idle continuity
+after a busy sample or sampling gap. Deployment identity comes from explicit
+OpenTelemetry resource configuration, not cloud metadata lookups. No AWS scaling
+policy or classic custom-metric publication is added to `tnld`.
+
+## portable telemetry and deployment labels
+
+Root traces now use OpenTelemetry's default W3C trace IDs rather than an
+X-Ray-specific timestamp prefix. Incoming trace IDs and parent-child
+relationships are unchanged.
+
+Publisher deployment reports accept self-reported provider labels such as `aws`,
+`fly`, `hetzner`, and `local`: 1-32 lowercase letters, digits, and hyphens, starting
+with a letter and ending with a letter or digit. Reports remain signed metadata,
+not proof of cloud identity or permission.
+
 ## strict relay and private control TLS
 
 Relay WSS and private control HTTPS now require TLS 1.3 with

@@ -74,9 +74,11 @@ schemas:
         description: The stable ID of the deployment.
       provider:
         type: string
-        enum:
-          - aws
-        description: The reported cloud provider; currently AWS.
+        x-go-type: PublisherDeploymentReportProvider
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        minLength: 1
+        maxLength: 32
+        description: A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
       replica_key:
         type: string
         pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"

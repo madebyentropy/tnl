@@ -335,9 +335,9 @@ export type PublisherDeploymentReport = {
    */
   deployment_id: string;
   /**
-   * The reported cloud provider; currently AWS.
+   * A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
    */
-  provider: "aws";
+  provider: string;
   /**
    * The publisher-reported stable key for this deployment replica.
    */

@@ -98,7 +98,11 @@ export const publisherDeploymentReportSchema = z.strictObject({
     .string()
     .max(48)
     .regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
-  provider: z.enum(["aws"]),
+  provider: z
+    .string()
+    .min(1)
+    .max(32)
+    .regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
   replica_key: z
     .string()
     .max(32)

@@ -228,7 +228,7 @@ func newOwner(role string, config Config) (_ *Metrics, err error) {
 	}))
 	// raw zero drops all link attributes rather than restoring the SDK default.
 	// links carry bounded causal IDs, never scheduling or tenant payloads.
-	traceOptions := []sdktrace.TracerProviderOption{sdktrace.WithoutPanicRecording(), sdktrace.WithResource(res), sdktrace.WithIDGenerator(xrayIDGenerator{}), sdktrace.WithSampler(sdktrace.NeverSample()), sdktrace.WithRawSpanLimits(sdktrace.SpanLimits{AttributeValueLengthLimit: 256, AttributeCountLimit: 32, EventCountLimit: 8, LinkCountLimit: 8, AttributePerEventCountLimit: 8, AttributePerLinkCountLimit: 0})}
+	traceOptions := []sdktrace.TracerProviderOption{sdktrace.WithoutPanicRecording(), sdktrace.WithResource(res), sdktrace.WithSampler(sdktrace.NeverSample()), sdktrace.WithRawSpanLimits(sdktrace.SpanLimits{AttributeValueLengthLimit: 256, AttributeCountLimit: 32, EventCountLimit: 8, LinkCountLimit: 8, AttributePerEventCountLimit: 8, AttributePerLinkCountLimit: 0})}
 	if config.Traces.Endpoint != "" {
 		s := config.Traces
 		compression := otlptracehttp.NoCompression

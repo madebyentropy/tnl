@@ -903,21 +903,6 @@ func (e PublisherDeploymentObservationEvidence) Valid() bool {
 	}
 }
 
-// Defines values for PublisherDeploymentReportProvider.
-const (
-	Aws PublisherDeploymentReportProvider = "aws"
-)
-
-// Valid indicates whether the value is a known member of the PublisherDeploymentReportProvider enum.
-func (e PublisherDeploymentReportProvider) Valid() bool {
-	switch e {
-	case Aws:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for PublisherEnrollmentKind.
 const (
 	PublisherEnrollmentKindNamespace PublisherEnrollmentKind = "namespace"
@@ -4806,7 +4791,7 @@ type PublisherDeploymentReport struct {
 	// Instance The cloud instance identifier reported by the publisher.
 	Instance string `json:"instance"`
 
-	// Provider The reported cloud provider; currently AWS.
+	// Provider A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
 	Provider PublisherDeploymentReportProvider `json:"provider"`
 
 	// ReplicaKey The publisher-reported stable key for this deployment replica.
@@ -4821,9 +4806,6 @@ type PublisherDeploymentReport struct {
 	// TemplateVersion The deployment template version reported by the publisher.
 	TemplateVersion string `json:"template_version"`
 }
-
-// PublisherDeploymentReportProvider The reported cloud provider; currently AWS.
-type PublisherDeploymentReportProvider string
 
 // PublisherEnrollment A one-use secret for enrolling a publisher within the selected service or namespace.
 type PublisherEnrollment struct {

@@ -2,6 +2,7 @@ package observability
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
@@ -44,6 +45,31 @@ func TestProcessPoolResource(t *testing.T) {
 			return ""
 		})
 		assertExporterSettingError(t, err, "OTEL_RESOURCE_ATTRIBUTES")
+	}
+}
+
+func TestExplicitProcessInstanceResourceIsPreserved(t *testing.T) {
+	const instance = "deployment-replica.process-run"
+	config, err := ConfigFromEnv(func(key string) string {
+		if key == "OTEL_RESOURCE_ATTRIBUTES" {
+			return "service.instance.id=" + instance
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := newOwner("relay", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = owner.Shutdown(context.Background()) })
+	got, ok := owner.resource.Set().Value(attribute.Key("service.instance.id"))
+	if !ok || got.AsString() != instance {
+		t.Fatal("explicit process identity was replaced", got)
+	}
+	if _, ok := owner.resource.Set().Value(attribute.Key("aws.ecs.task.id")); ok {
+		t.Fatal("process owner added provider-specific identity")
 	}
 }
 

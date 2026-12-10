@@ -12,6 +12,38 @@ from pydantic import ValidationError
 
 import tnl
 from tnl import _control, _management_client, models
+from tnl._management.pydantic_gen import PublisherDeploymentReport
+
+
+def deployment_report(provider: str) -> dict[str, object]:
+    return {
+        "deployment_id": "private-deployment",
+        "provider": provider,
+        "replica_key": "replica-1",
+        "instance": "process-1",
+        "image": "registry.example/publisher@sha256:" + "a" * 64,
+        "software_version": "v1.2.3",
+        "template_version": "1",
+        "template_sha256": "b" * 64,
+    }
+
+
+@pytest.mark.parametrize(
+    "provider", ["aws", "fly", "hetzner", "local", "private-cloud-2", "a", "a" * 32]
+)
+def test_deployment_provider_is_a_bounded_label(provider: str) -> None:
+    report = PublisherDeploymentReport.model_validate(deployment_report(provider))
+    assert report.model_dump(mode="json") == deployment_report(provider)
+
+
+@pytest.mark.parametrize(
+    "provider",
+    ["", "AWS", "-aws", "aws-", "2cloud", "private cloud", "cloud/name", "cloud\nname", "a" * 33],
+)
+def test_deployment_provider_rejects_invalid_labels(provider: str) -> None:
+    with pytest.raises(ValidationError) as raised:
+        PublisherDeploymentReport.model_validate(deployment_report(provider))
+    assert [error["loc"] for error in raised.value.errors()] == [("provider",)]
 
 
 def http_control(

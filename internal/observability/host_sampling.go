@@ -36,7 +36,9 @@ func (m *Metrics) runHostSampling(ctx context.Context, proc fs.FS) {
 	defer ticker.Stop()
 	var sampler hostSampler
 	for ctx.Err() == nil {
-		sample := sampler.sample(readHostSample(proc), time.Now())
+		raw := readHostSample(proc)
+		readCapacity(proc, os.DirFS("/sys"), &raw)
+		sample := sampler.sample(raw, time.Now())
 		m.host.sample.Store(&sample)
 		select {
 		case <-ctx.Done():
@@ -49,9 +51,11 @@ func (m *Metrics) runHostSampling(ctx context.Context, proc fs.FS) {
 type hostSampler struct {
 	previous [hostCounterCount][]uint64
 	total    [hostCounterCount]uint64
+	capacity capacitySampler
 }
 
 func (s *hostSampler) sample(next hostSample, now time.Time) hostSample {
+	raw := next
 	next.at = now
 	for counter, reading := range next.counters {
 		stable := len(reading.raw) > 0 && len(reading.raw) == len(s.previous[counter])
@@ -79,5 +83,6 @@ func (s *hostSampler) sample(next hostSample, now time.Time) hostSample {
 			value: float64(s.total[counter]) / hostCounters[counter].divisor, valid: stable,
 		}}
 	}
+	s.capacity.assess(&next, raw, now)
 	return next
 }

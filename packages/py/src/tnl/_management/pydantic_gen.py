@@ -153,12 +153,6 @@ class DeploymentTargetStatus(BaseModel):
     discovery: ProjectTargetDiscovery | None = None
 
 
-class PublisherDeploymentReportProvider(StrEnum):
-    """The reported cloud provider; currently AWS."""
-
-    AWS = "aws"
-
-
 class PublisherDeploymentReport(BaseModel):
     """Publisher Deployment Report
 
@@ -171,8 +165,11 @@ class PublisherDeploymentReport(BaseModel):
     deployment_id: Annotated[str, Field(max_length=48, pattern=r"^[a-z0-9][a-z0-9-]{0,47}$")] = (
         Field(..., description="The stable ID of the deployment.")
     )
-    provider: PublisherDeploymentReportProvider = Field(
-        ..., description="The reported cloud provider; currently AWS."
+    provider: Annotated[
+        str, Field(min_length=1, max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")
+    ] = Field(
+        ...,
+        description="A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.",
     )
     replica_key: Annotated[
         str, Field(max_length=32, pattern=r"^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$")

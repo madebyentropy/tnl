@@ -66,6 +66,9 @@ jobs:
       - name: Check bounded reader controllers on loopback
         run: task js:keepalive:load:check
 
+      - name: Check passive TCP evidence on isolated Linux loopback
+        run: task js:keepalive:tcp-capture:check
+
       - name: Check first-run framework setup
         run: task go:test:integration:cli:init:run
 

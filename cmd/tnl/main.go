@@ -77,12 +77,14 @@ type openOptions struct {
 }
 
 type tunnelFlags struct {
+	AllowClassicalVisitorTLS *bool `name:"allow-classical-visitor-tls" help:"Allow classical visitor TLS 1.3; hybrid remains preferred. Defaults to false."`
+
 	teamSelectionFlags `embed:""`
 	Domain             string                `name:"domain" env:"TNL_DOMAIN" help:"Ready team domain for the public URL. Defaults to the team's default domain."`
 	Name               string                `name:"name" env:"TNL_NAME" help:"One label beneath the selected domain or member namespace. Defaults to a service-and-worktree name."`
 	PublicURL          string                `name:"hostname" env:"TNL_HOSTNAME" help:"Exact public hostname to publish. Also accepts an HTTPS origin."`
 	Anonymous          bool                  `name:"anonymous" help:"Do not require a tnl visitor credential; the local service still owns its own authentication."`
-	RequirePostQuantum *bool                 `name:"require-post-quantum" help:"Require hybrid post-quantum key agreement from public HTTPS visitors."`
+	RequirePostQuantum *bool                 `name:"require-post-quantum" help:"Deprecated since unreleased; hybrid visitor TLS is the default. Use --allow-classical-visitor-tls for an exception."`
 	IP                 []string              `name:"ip" help:"Restrict visitor source addresses; repeat for each address, CIDR or 'current'."`
 	Ephemeral          bool                  `name:"ephemeral" env:"TNL_EPHEMERAL" help:"Remove the public URL when this tunnel stops."`
 	Requests           *int                  `name:"requests" env:"TNL_REQUESTS" help:"Total application requests admitted before the tunnel drains."`

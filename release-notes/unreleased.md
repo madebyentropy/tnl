@@ -3,6 +3,37 @@
 Release preparation, compatibility changes, and upgrade steps are recorded in
 [0.2.0-rc.10](v0.2.0-rc.10.md).
 
+## visitor TLS defaults
+
+New services, guest demos, and temporary SDK publications require hybrid visitor
+TLS by default. This is part of the owner-approved post-quantum compatibility
+change. Visitors without hybrid support cannot connect unless the owner selects
+an explicit exception:
+
+```sh
+tnl publish 3000 --allow-classical-visitor-tls
+```
+
+The exception still prefers hybrid and requires TLS 1.3. It does not permit
+plaintext or change control, relay, connector, target, or database TLS.
+TLS 1.3 resumption remains available; 0-RTT stays disabled.
+
+`--require-post-quantum` is deprecated since unreleased, not removed.
+`--require-post-quantum=false` still permits classical visitors; use
+`--allow-classical-visitor-tls` instead. Contradictory explicit flags are rejected.
+Existing configuration/API fields remain supported: use `requirePostQuantum: false`
+in TypeScript, `require_post_quantum: false` in YAML/JSON, or
+`require_post_quantum=False` in Python. Go adds `AllowClassicalVisitorTLS`;
+`RequirePostQuantum` is deprecated since unreleased because strict TLS is now
+the default.
+
+Migration 19 changes only the new-service database default. Existing services,
+run snapshots, encrypted declarations, and credentials are not rewritten.
+Metadata-only edits and exact creation retries preserve the saved policy.
+Applying a full declaration without an explicit false restores strict visitor
+TLS and ends an older run whose policy differs; restart publication afterward.
+No database or client-state reset is needed.
+
 ## native API HTTP clients
 
 Native control, authority, and process-enrollment HTTPS clients now default to

@@ -16,6 +16,7 @@ import (
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	targetsyntax "github.com/madebyentropy/tnl/internal/policy/target"
@@ -119,7 +120,7 @@ func prepareGuestDemoService(ctx context.Context, state *clientstate.Database, s
 	if err != nil {
 		return nil, controlv1.Service{}, nil, err
 	}
-	pq := flags.RequirePostQuantum != nil && *flags.RequirePostQuantum
+	pq := config.VisitorPostQuantumRequired(flags.RequirePostQuantum)
 	body := controlv1.AllocateGuestDemoServiceRequest{Target: target, RequirePostQuantum: &pq}
 	allocation := &guestServiceAllocation{control: bootstrap, guest: clientstate.GuestSession{GuestID: guest.GuestID, ExpiresAt: guest.ExpiresAt}, request: body, key: key}
 	cleanup := func() error {
@@ -221,7 +222,7 @@ func (a *guestServiceAllocation) cleanup(ctx context.Context) error {
 }
 
 func validateGuestService(saved controlv1.Service, guest clientstate.GuestSession, body controlv1.AllocateGuestDemoServiceRequest) error {
-	pq := body.RequirePostQuantum != nil && *body.RequirePostQuantum
+	pq := config.VisitorPostQuantumRequired(body.RequirePostQuantum)
 	if !opaqueid.Valid(saved.Id, opaqueid.ServicePrefix) || saved.GuestId != guest.GuestID || saved.TeamId != "" ||
 		!saved.Enabled || !saved.Ephemeral || saved.PublisherPool || saved.Protocol != controlv1.ServiceProtocolHTTP ||
 		saved.Endpoint == nil || !saved.Endpoint.Public || saved.Endpoint.Port != 443 ||

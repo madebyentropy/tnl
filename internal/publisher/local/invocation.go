@@ -274,10 +274,8 @@ func invocationOptions(request publisherprotocol.Invocation) (publisheradhoc.Opt
 	if err != nil {
 		return publisheradhoc.Options{}, err
 	}
-	options := publisheradhoc.Options{InvocationID: request.InvocationId, Target: request.Target, Limits: limits, Public: request.Public}
-	if request.RequirePostQuantum != nil {
-		options.RequirePostQuantum = *request.RequirePostQuantum
-	}
+	options := publisheradhoc.Options{InvocationID: request.InvocationId, Target: request.Target, Limits: limits, Public: request.Public,
+		RequirePostQuantum: config.VisitorPostQuantumRequired(request.RequirePostQuantum)}
 	if request.AccessMode != nil {
 		options.AccessMode = controlv1.VisitorAccessMode(*request.AccessMode)
 	}

@@ -405,7 +405,9 @@ type Invocation struct {
 	// PublisherIdentityId The enrolled publisher identity ID.
 	PublisherIdentityId string `json:"publisher_identity_id,omitempty"`
 
-	// RequirePostQuantum Whether the service requires post-quantum protection for visitor connections.
+	// RequirePostQuantum Require hybrid post-quantum key agreement for visitor TLS on a temporary publication. Omission uses true; set false explicitly to accept classical TLS visitors. Omit when publishing a saved named binding, which uses its saved policy.
+	//
+	// Example: false
 	RequirePostQuantum *bool `json:"require_post_quantum,omitempty"`
 
 	// ServerUrl The control server URL selected for this publication.

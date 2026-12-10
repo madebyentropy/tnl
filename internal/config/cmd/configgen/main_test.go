@@ -162,6 +162,9 @@ func TestServiceSchemaKeepsDeclarationsSeparateFromBindings(t *testing.T) {
 		if public, found := binding.Properties.Get("public"); !found || public.Type != "boolean" || len(binding.AllOf) != 0 {
 			t.Fatal("binding lost independent explicit exposure")
 		}
+		if policy, found := binding.Properties.Get("require_post_quantum"); !found || policy.Type != "boolean" || policy.Default != config.VisitorPostQuantumRequired(nil) {
+			t.Fatal("binding schema lost the strict visitor TLS default")
+		}
 		for _, field := range []string{"hostname", "publisher_alias_parent", "certificate_scope", "domain", "ephemeral", "require_post_quantum", "traffic"} {
 			if _, found := binding.Properties.Get(field); !found {
 				t.Fatalf("binding lost direct field %s", field)

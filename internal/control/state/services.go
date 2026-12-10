@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -250,7 +251,7 @@ func requireStoredServiceManagement(ctx context.Context, tx pgx.Tx, service cont
 
 func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, key string, placement ServicePlacement, now time.Time, metadata ServiceMetadata, configuration *ProjectServiceConfiguration) (result ServiceRecord, retErr error) {
 	clock := newAuthorizationClock(now)
-	public, ephemeral, postQuantum := false, false, false
+	public, ephemeral, postQuantum := false, false, config.VisitorPostQuantumRequired(nil)
 	if configuration != nil {
 		// normalize a private copy of the canonical declaration. metadata and
 		// placement may select the same facts, never replace declaration policy.
@@ -277,7 +278,7 @@ func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, k
 			placement.DomainID = normalized.DomainID
 		}
 		public, ephemeral = projectServicePublic(*normalized), normalized.Ephemeral
-		postQuantum = normalized.RequirePostQuantum != nil && *normalized.RequirePostQuantum
+		postQuantum = config.VisitorPostQuantumRequired(normalized.RequirePostQuantum)
 		configuration = normalized
 	}
 	if err := placement.Validate(); err != nil {
@@ -460,10 +461,14 @@ func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, k
 		if err != nil {
 			return result, err
 		}
+		// an exact retry retains the default captured by its original creation,
+		// including before the strict-default upgrade. explicit choices still match.
+		explicitPostQuantumChanged := configuration != nil && configuration.RequirePostQuantum != nil &&
+			row.RequirePostQuantum != *configuration.RequirePostQuantum
 		if row.DeletedAt.Valid || !row.Enabled || row.TeamID.String != teamID || row.CreatedByIdentityID.String != actorID ||
 			row.Name != name || row.NameScope != "member/"+actorID+"/"+placement.WorktreeKey && row.NameScope != "shared" ||
 			!bytes.Equal(row.RequestDigest, digest[:]) || !serviceMetadataMatches(saved, metadata) ||
-			row.PublisherPool != metadata.PublisherPool || row.Public != public || row.Ephemeral != ephemeral || row.RequirePostQuantum != postQuantum {
+			row.PublisherPool != metadata.PublisherPool || row.Public != public || row.Ephemeral != ephemeral || explicitPostQuantumChanged {
 			return result, ErrServiceConflict
 		}
 		stored, err := controlstatedb.New(tx).GetServiceConfiguration(ctx, row.ID)

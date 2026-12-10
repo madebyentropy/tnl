@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	servicestream "github.com/madebyentropy/tnl/internal/publisher/service/stream"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -18,17 +19,21 @@ import (
 func TestServiceVisitorTLSNegotiatesTheCapturedPostQuantumPolicy(t *testing.T) {
 	for _, test := range []struct {
 		name     string
-		required bool
+		required *bool
 		group    tls.CurveID
 		version  uint16
 		accepted bool
 	}{
-		{"default hybrid", false, tls.X25519MLKEM768, tls.VersionTLS13, true},
-		{"default classical", false, tls.X25519, tls.VersionTLS13, true},
-		{"default tls12", false, tls.X25519, tls.VersionTLS12, false},
-		{"strict hybrid", true, tls.X25519MLKEM768, tls.VersionTLS13, true},
-		{"strict classical", true, tls.X25519, tls.VersionTLS13, false},
-		{"strict tls12", true, tls.X25519, tls.VersionTLS12, false},
+		{"default hybrid", nil, tls.X25519MLKEM768, tls.VersionTLS13, true},
+		{"default classical", nil, tls.X25519, tls.VersionTLS13, false},
+		{"default tls12", nil, tls.X25519, tls.VersionTLS12, false},
+		{"strict hybrid", new(true), tls.X25519MLKEM768, tls.VersionTLS13, true},
+		{"strict classical", new(true), tls.X25519, tls.VersionTLS13, false},
+		{"strict tls12", new(true), tls.X25519, tls.VersionTLS12, false},
+		{"exception hybrid", new(false), tls.X25519MLKEM768, tls.VersionTLS13, true},
+		{"exception hybrid preferred", new(false), tls.X25519MLKEM768, tls.VersionTLS13, true},
+		{"exception classical", new(false), tls.X25519, tls.VersionTLS13, true},
+		{"exception tls12", new(false), tls.X25519, tls.VersionTLS12, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cfg, control := lifecycleFixture(t)
@@ -37,9 +42,9 @@ func TestServiceVisitorTLSNegotiatesTheCapturedPostQuantumPolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			approved.Protocol, approved.Endpoint.Port = controlv1.ServiceProtocolHTTP, 443
-			approved.RequirePostQuantum = test.required
+			approved.RequirePostQuantum = config.VisitorPostQuantumRequired(test.required)
 			preparation := control.prep
-			preparation.RequirePostQuantum = test.required
+			preparation.RequirePostQuantum = approved.RequirePostQuantum
 			var requests atomic.Int32
 			cfg.Target = ""
 			cfg.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -81,6 +86,9 @@ func TestServiceVisitorTLSNegotiatesTheCapturedPostQuantumPolicy(t *testing.T) {
 			verification.Certificates = []tls.Certificate{certificate}
 			verification.MinVersion, verification.MaxVersion = test.version, test.version
 			verification.CurvePreferences = []tls.CurveID{test.group}
+			if test.name == "exception hybrid preferred" {
+				verification.CurvePreferences = []tls.CurveID{tls.X25519, tls.X25519MLKEM768}
+			}
 			client := tls.Client(visitor, verification)
 			err = client.HandshakeContext(ctx)
 			if !test.accepted {

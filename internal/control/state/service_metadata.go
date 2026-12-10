@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
@@ -207,11 +208,11 @@ func (d *Database) ConfigureService(ctx context.Context, serviceID, actorID stri
 			return result, err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE control.services SET ephemeral=$2,require_post_quantum=$3 WHERE id=$1`,
-			serviceID, declaration.Ephemeral, declaration.RequirePostQuantum != nil && *declaration.RequirePostQuantum); err != nil {
+			serviceID, declaration.Ephemeral, config.VisitorPostQuantumRequired(declaration.RequirePostQuantum)); err != nil {
 			return result, err
 		}
 	}
-	visitorTLSChanged := configuration != nil && row.RequirePostQuantum != (declaration.RequirePostQuantum != nil && *declaration.RequirePostQuantum)
+	visitorTLSChanged := configuration != nil && row.RequirePostQuantum != config.VisitorPostQuantumRequired(declaration.RequirePostQuantum)
 	if changed || visitorTLSChanged {
 		if err = closeServiceRuns(ctx, tx, serviceID, now); err != nil {
 			return result, err

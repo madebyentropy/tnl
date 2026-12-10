@@ -254,7 +254,7 @@ class Publication:
         access_mode: str | None,
         ip: list[str] | None,
         limits: Limits | None,
-        require_post_quantum: bool = False,
+        require_post_quantum: bool | None = None,
         telemetry: bool = True,
         deployment: dict[str, str] | None = None,
         service: str | None = None,
@@ -308,8 +308,8 @@ class Publication:
         self._initial_registration: asyncio.Task[None] | None = None
         if access_mode is not None:
             self._payload["access_mode"] = access_mode
-        if require_post_quantum:
-            self._payload["require_post_quantum"] = True
+        if require_post_quantum is not None:
+            self._payload["require_post_quantum"] = require_post_quantum
         if public is not None:
             self._payload["public"] = public
         self._public = public
@@ -682,7 +682,7 @@ async def start_publication(
     state_dir: str | Path | None = None,
     access: Literal["restricted", "anonymous"] | AccessPolicy | None = None,
     limits: Limits | None = None,
-    require_post_quantum: bool = False,
+    require_post_quantum: bool | None = None,
     public: bool | None = None,
     telemetry: bool = True,
     deployment: dict[str, str] | None = None,
@@ -728,13 +728,18 @@ async def start_publication(
         or enrolled_service is not None
         or deployment is not None
         and "service" in deployment
-    ) and (access is not None or limits is not None or require_post_quantum or public is not None):
+    ) and (
+        access is not None
+        or limits is not None
+        or require_post_quantum is not None
+        or public is not None
+    ):
         raise TnlError(
             "sdk.configuration_invalid", "named publication uses saved visitor policy and limits"
         )
     if not callable(app):
         raise TnlError("sdk.configuration_invalid", "pass an ASGI app")
-    if not isinstance(require_post_quantum, bool):
+    if require_post_quantum is not None and type(require_post_quantum) is not bool:
         raise TnlError("sdk.configuration_invalid", "require_post_quantum must be a boolean")
     if public is not None and type(public) is not bool:
         raise TnlError("sdk.configuration_invalid", "public must be a boolean")

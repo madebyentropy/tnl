@@ -127,7 +127,7 @@ func TestIntegrationCreatePlainServiceRemainsDeclarationFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if created.Endpoint == nil || created.Endpoint.Public || created.Endpoint.Port != 0 || created.Ephemeral || created.RequirePostQuantum || created.Source != nil {
+	if created.Endpoint == nil || created.Endpoint.Public || created.Endpoint.Port != 0 || created.Ephemeral || !created.RequirePostQuantum || created.Source != nil {
 		t.Fatal("plain metadata-only creation changed", created)
 	}
 	q := controlstatedb.New(d.pool)

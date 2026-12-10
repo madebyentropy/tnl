@@ -21,6 +21,10 @@ func TestIntegrationPostQuantumAppliedServicePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	initial, err := database.GetService(ctx, realized.ServiceID, request.ActingIdentityID)
+	if err != nil || !initial.RequirePostQuantum {
+		t.Fatal("new local service did not require hybrid visitor TLS by default", err)
+	}
 	siblingRequest := local
 	siblingRequest.Service = "other"
 	sibling, err := database.RealizeLocalProjectService(ctx, siblingRequest)

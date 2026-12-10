@@ -201,10 +201,8 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 				return err
 			}
 			options := publisheradhoc.Options{State: profile, Publisher: native, ControlURL: server,
-				InvocationID: invocation, Target: address, TargetTLS: targetTLS, AccessMode: policy.access, IP: policy.prefixes, Limits: flags.Limits}
-			if flags.RequirePostQuantum != nil {
-				options.RequirePostQuantum = *flags.RequirePostQuantum
-			}
+				InvocationID: invocation, Target: address, TargetTLS: targetTLS, AccessMode: policy.access, IP: policy.prefixes, Limits: flags.Limits,
+				RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum)}
 			prepared, err := publisheradhoc.Prepare(ctx, options)
 			if prepared != nil {
 				cleanup = func() error {

@@ -38,7 +38,7 @@ func TestIntegrationAppliedServiceServingChangesStillRetirePublication(t *testin
 			case "team access":
 				binding.Access = nil
 			case "visitor tls":
-				binding.RequirePostQuantum = new(true)
+				binding.RequirePostQuantum = new(!f.service.RequirePostQuantum)
 			case "native protocol":
 				binding.Protocol = "postgres"
 				r.ServiceDeclarations = map[string]string{"api": "postgres", "sibling": "tcp"}

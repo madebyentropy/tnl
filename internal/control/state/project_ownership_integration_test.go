@@ -183,9 +183,12 @@ func TestIntegrationAppliedProjectLocalPublicationRequirements(t *testing.T) {
 		want      bool
 		ephemeral bool
 	}{
+		{nil, true, false},
 		{new(true), true, true},
 		{nil, true, true},
 		{new(false), false, false},
+		{new(false), false, true},
+		{nil, true, false},
 	} {
 		local.Configuration = ProjectServiceConfiguration{Target: "app", Ephemeral: step.ephemeral, RequirePostQuantum: step.require}
 		realized, err := d.RealizeLocalProjectService(t.Context(), local)

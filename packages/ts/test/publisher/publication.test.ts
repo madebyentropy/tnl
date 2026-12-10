@@ -289,96 +289,108 @@ test.each(["terminal", "forgotten"])(
   },
 );
 
-test("real Node port-0 wildcard listener waits for exact native status and joins target-fenced cleanup", async () => {
-  const app = createServer((_request, response) => response.end("app"));
-  await new Promise<void>((resolve) => app.listen(0, "0.0.0.0", resolve));
-  const calls: { path: string | undefined; body: unknown }[] = [];
-  let service = "";
-  let owner = "";
-  let target = "";
-  let statuses = 0;
-  const api = createServer((request, response) => {
-    expect(request.headers.authorization).toBe(`Bearer ${"b".repeat(64)}`);
-    expect(request.headers.origin).toBeUndefined();
-    const chunks: Buffer[] = [];
-    request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
-      const body: unknown =
-        chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString());
-      calls.push({ path: request.url, body });
-      response.setHeader("Content-Type", "application/json");
-      if (request.url === "/v1/publications/register") {
-        const payload = invocationSchema.parse(body);
-        service = payload.invocation_id;
-        owner = payload.owner;
-        target = payload.target;
-        expect(payload.publisher_identity_id).toBe(`pub_${"A".repeat(22)}`);
-        expect(payload.require_post_quantum).toBe(true);
-        expect(payload.telemetry_disabled).toBe(true);
-        expect(payload.limits).toEqual({ total: 7, concurrency: 2, rate: { count: 3, per: "1s" } });
-        expect(payload.credential).toBeUndefined();
-        response.end(JSON.stringify({ version: 1, registration_id: id, owner, target }));
-      } else if (request.url === "/v1/status") {
-        expect(request.method).toBe("GET");
-        statuses++;
-        response.end(
-          JSON.stringify(
-            snapshot(service, target, statuses === 1 ? `reg_${"c".repeat(32)}` : id, statuses > 2),
-          ),
-        );
-      } else {
-        const deadline = z
-          .strictObject({
-            version: z.literal(1),
-            registration_id: z.literal(id),
-            owner: z.literal(owner),
-            target: z.literal(target),
-            shutdown_deadline: z.iso.datetime(),
-          })
-          .parse(body);
-        expect(Date.parse(deadline.shutdown_deadline)).toBeGreaterThan(Date.now());
-        expect(Date.parse(deadline.shutdown_deadline)).toBeLessThanOrEqual(Date.now() + 10_000);
-        response.writeHead(204).end();
-      }
+test.each([undefined, true, false])(
+  "real Node port-0 wildcard listener retains visitor policy %s and joins target-fenced cleanup",
+  async (requirePostQuantum) => {
+    const app = createServer((_request, response) => response.end("app"));
+    await new Promise<void>((resolve) => app.listen(0, "0.0.0.0", resolve));
+    const calls: { path: string | undefined; body: unknown }[] = [];
+    let service = "";
+    let owner = "";
+    let target = "";
+    let statuses = 0;
+    const api = createServer((request, response) => {
+      expect(request.headers.authorization).toBe(`Bearer ${"b".repeat(64)}`);
+      expect(request.headers.origin).toBeUndefined();
+      const chunks: Buffer[] = [];
+      request.on("data", (chunk: Buffer) => chunks.push(chunk));
+      request.on("end", () => {
+        const body: unknown =
+          chunks.length === 0 ? undefined : JSON.parse(Buffer.concat(chunks).toString());
+        calls.push({ path: request.url, body });
+        response.setHeader("Content-Type", "application/json");
+        if (request.url === "/v1/publications/register") {
+          const payload = invocationSchema.parse(body);
+          service = payload.invocation_id;
+          owner = payload.owner;
+          target = payload.target;
+          expect(payload.publisher_identity_id).toBe(`pub_${"A".repeat(22)}`);
+          expect(payload.require_post_quantum).toBe(requirePostQuantum);
+          expect(payload.telemetry_disabled).toBe(true);
+          expect(payload.limits).toEqual({
+            total: 7,
+            concurrency: 2,
+            rate: { count: 3, per: "1s" },
+          });
+          expect(payload.credential).toBeUndefined();
+          response.end(JSON.stringify({ version: 1, registration_id: id, owner, target }));
+        } else if (request.url === "/v1/status") {
+          expect(request.method).toBe("GET");
+          statuses++;
+          response.end(
+            JSON.stringify(
+              snapshot(
+                service,
+                target,
+                statuses === 1 ? `reg_${"c".repeat(32)}` : id,
+                statuses > 2,
+              ),
+            ),
+          );
+        } else {
+          const deadline = z
+            .strictObject({
+              version: z.literal(1),
+              registration_id: z.literal(id),
+              owner: z.literal(owner),
+              target: z.literal(target),
+              shutdown_deadline: z.iso.datetime(),
+            })
+            .parse(body);
+          expect(Date.parse(deadline.shutdown_deadline)).toBeGreaterThan(Date.now());
+          expect(Date.parse(deadline.shutdown_deadline)).toBeLessThanOrEqual(Date.now() + 10_000);
+          response.writeHead(204).end();
+        }
+      });
     });
-  });
-  await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
-  const address = api.address();
-  if (address === null || typeof address === "string") throw new Error("missing listener");
-  try {
-    const handle = await publishServer(
-      app,
-      {
-        publisherIdentityID: `pub_${"A".repeat(22)}`,
-        requirePostQuantum: true,
-        telemetry: false,
-        limits: { requests: 7, concurrency: 2, rate: { requests: 3, per: "1s" } },
-      },
-      {
-        start: async (_directory, _binary, selection) => ({
-          version: 1,
-          url: `http://127.0.0.1:${address.port}`,
-          capability: "b".repeat(64),
-          owner_id: "a".repeat(32),
-          scope: "invocation",
-          invocation_id: invocationIDSchema.parse(selection?.invocationID),
-        }),
-        request: runtimeRequest,
-        pause: async () => new Promise((resolve) => setTimeout(resolve, 1)),
-      },
-    );
-    expect(handle.url).toBe(publicURL);
-    expect(statuses).toBeGreaterThanOrEqual(3);
-    await handle.close();
-    await handle.wait();
-    expect(app.listening).toBe(true);
-    expect(calls.at(-1)?.path).toBe("/v1/unregister");
-  } finally {
-    await Promise.all(
-      [app, api].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
-    );
-  }
-});
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    const address = api.address();
+    if (address === null || typeof address === "string") throw new Error("missing listener");
+    try {
+      const handle = await publishServer(
+        app,
+        {
+          publisherIdentityID: `pub_${"A".repeat(22)}`,
+          ...(requirePostQuantum === undefined ? {} : { requirePostQuantum }),
+          telemetry: false,
+          limits: { requests: 7, concurrency: 2, rate: { requests: 3, per: "1s" } },
+        },
+        {
+          start: async (_directory, _binary, selection) => ({
+            version: 1,
+            url: `http://127.0.0.1:${address.port}`,
+            capability: "b".repeat(64),
+            owner_id: "a".repeat(32),
+            scope: "invocation",
+            invocation_id: invocationIDSchema.parse(selection?.invocationID),
+          }),
+          request: runtimeRequest,
+          pause: async () => new Promise((resolve) => setTimeout(resolve, 1)),
+        },
+      );
+      expect(handle.url).toBe(publicURL);
+      expect(statuses).toBeGreaterThanOrEqual(3);
+      await handle.close();
+      await handle.wait();
+      expect(app.listening).toBe(true);
+      expect(calls.at(-1)?.path).toBe("/v1/unregister");
+    } finally {
+      await Promise.all(
+        [app, api].map((server) => new Promise<void>((resolve) => server.close(() => resolve()))),
+      );
+    }
+  },
+);
 
 test("default invocation rediscovery retains automatic publisher selection after owner replacement", async () => {
   let starts = 0;

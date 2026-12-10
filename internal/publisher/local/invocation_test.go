@@ -152,8 +152,9 @@ func TestInvocationWorkerPublicationAndLimits(t *testing.T) {
 	if !slices.Equal(cfg.PreferredRegions, a.project.Config.PreferredRegions) {
 		t.Fatal("SDK invocation lost project relay preferences", cfg.PreferredRegions)
 	}
-	if allocation := <-allocations; allocation.Configuration.Http.Limits != nil || allocation.Configuration.Traffic != nil {
-		t.Fatalf("default allocation introduced limits or traffic: %+v", allocation)
+	if allocation := <-allocations; allocation.Configuration.Http.Limits != nil || allocation.Configuration.Traffic != nil ||
+		allocation.Configuration.RequirePostQuantum == nil || !*allocation.Configuration.RequirePostQuantum {
+		t.Fatalf("default allocation changed strict visitor TLS, limits, or traffic: %+v", allocation)
 	}
 	if cfg.ServiceID == "" || cfg.PublisherIdentityID != body["publisher_identity_id"] || cfg.PublisherGrantID == "" || cfg.PublisherKeyID == "" {
 		t.Fatalf("invocation lost its actual service or publisher identity: %+v", cfg)
@@ -262,6 +263,26 @@ func TestInvocationOptionsKeepHTTPBudgetAndTargetSelection(t *testing.T) {
 			}
 			if options.Limits != (applicationlimits.Limits{Requests: 7, Concurrency: 2, RateRequests: 3, RatePer: 4 * time.Second, RateBurst: 5}) {
 				t.Fatal("invocation lost a supported HTTP budget", options.Limits)
+			}
+		})
+	}
+}
+
+func TestInvocationOptionsVisitorTLSDefaultAndException(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		require *bool
+		want    bool
+	}{
+		{"omitted", nil, true},
+		{"required", new(true), true},
+		{"explicit exception", new(false), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := publisherprotocol.Invocation{InvocationId: "ivk_0123456789ABCDEFGHIJKL", Target: "http://127.0.0.1:3000", RequirePostQuantum: test.require}
+			options, err := invocationOptions(request)
+			if err != nil || options.RequirePostQuantum != test.want || options.Target != request.Target || options.TargetTLS != nil {
+				t.Fatal("invocation changed visitor policy or local target trust", options, err)
 			}
 		})
 	}

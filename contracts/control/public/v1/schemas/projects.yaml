@@ -613,7 +613,14 @@ schemas:
         description: The dedicated custom-domain subtree approved for this public HTTP deployment's wildcard certificate. Must match `publisher_alias_parent` and directly contain `hostname`. Kept until the deployment is retired.
       require_post_quantum:
         type: boolean
-        description: Require hybrid post-quantum key agreement for visitor TLS, independently of target TLS.
+        default: true
+        description: |-
+          Require hybrid post-quantum key agreement for visitor TLS. Omission uses true; visitors that support only classical TLS cannot connect. Set false explicitly to allow those visitors.
+
+          Removing an explicit false from a full project declaration restores true when that declaration is applied. This setting is independent of publisher-to-target TLS.
+        examples:
+          - true
+          - false
       traffic:
         $ref: "../openapi.yaml#/components/schemas/TrafficSelection"
       target_tls:

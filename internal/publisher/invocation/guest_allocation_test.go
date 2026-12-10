@@ -131,3 +131,29 @@ func guestAllocationFixture(t *testing.T) (*guestServiceAllocation, *guestAlloca
 	request := controlv1.AllocateGuestDemoServiceRequest{Target: "http://127.0.0.1:43127", RequirePostQuantum: new(true)}
 	return &guestServiceAllocation{control: control, guest: guest, request: request, key: newID(opaqueid.IdempotencyPrefix)}, control
 }
+
+func TestGuestAllocationChecksDefaultAndExplicitException(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		require *bool
+		want    bool
+	}{
+		{"omitted", nil, true},
+		{"required", new(true), true},
+		{"explicit exception", new(false), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			allocation, control := guestAllocationFixture(t)
+			allocation.request.RequirePostQuantum = test.require
+			control.saved.RequirePostQuantum = test.want
+			saved, err := allocation.allocate(t.Context())
+			if err != nil || saved.RequirePostQuantum != test.want {
+				t.Fatal("allocation lost visitor TLS selection", err)
+			}
+			control.saved.RequirePostQuantum = !test.want
+			if err := validateGuestService(control.saved, allocation.guest, allocation.request); !errors.Is(err, publisheridentity.ErrScope) {
+				t.Fatal("allocation accepted a different visitor TLS requirement", err)
+			}
+		})
+	}
+}

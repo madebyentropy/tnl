@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 )
@@ -23,7 +24,7 @@ func TestIntegrationConnectorDirectRetainsPostgresTransaction(t *testing.T) {
 	observations := connectorDirectObservations(t)
 	sockets, packets := connectorDirectSockets(t, f, nil)
 	packets[0].blockDirect.Store(true)
-	prepared := startConnectorDirectRuntime(t, f, target, sockets, connectorDirectOptions(observations))
+	prepared := startConnectorDirectRuntime(t, f, target, sockets, connectorDirectOptions(observations), pathselection.PreferDirect)
 	defer prepared.stop()
 	host, port, err := net.SplitHostPort(prepared.listener.Addr().String())
 	if err != nil {

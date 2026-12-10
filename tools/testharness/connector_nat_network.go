@@ -356,11 +356,18 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 				// replace through a different handle to discard old filters.
 				script += fmt.Sprintf("tc qdisc replace dev \"$dev\" root handle 99: pfifo\ntc qdisc replace dev \"$dev\" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\ntc qdisc replace dev \"$dev\" parent 1:3 handle 30: netem %s\n", shape)
 				destinations := []string{peer}
+				priority := 1
+				if action == "quality-loss" {
+					// isolate packet quality from consent expiration. the fixed
+					// ipv4 header puts STUN's magic cookie at byte 32.
+					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff match ip dst %s match u32 0x2112a442 0xffffffff at 32 flowid 1:1\n", peer)
+					priority = 2
+				}
 				if action == "quality-recover" {
 					destinations = []string{h.prefix + ".0.10/32", h.prefix + ".0.11/32"}
 				}
 				for index, destination := range destinations {
-					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio %d u32 match ip protocol 17 0xff match ip dst %s flowid 1:3\n", index+1, destination)
+					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio %d u32 match ip protocol 17 0xff match ip dst %s flowid 1:3\n", index+priority, destination)
 				}
 			}
 			if err := h.script(ctx, router, script); err != nil {

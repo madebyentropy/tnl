@@ -110,6 +110,9 @@ func TestConnectorNATQualityFaultsShapeOnlySelectedUDPPaths(t *testing.T) {
 			if !strings.Contains(command, "match ip protocol 17 0xff") || !strings.Contains(command, "root handle 99: pfifo") {
 				t.Fatal("quality fault shaped TCP or retained stale filters", command)
 			}
+			if action == "quality-loss" && (!strings.Contains(command, "match u32 0x2112a442 0xffffffff at 32 flowid 1:1") || !strings.Contains(command, "parent 1: prio 2")) {
+				t.Fatal("quality loss can expire STUN consent instead of comparing packet delivery", command)
+			}
 		}
 	}
 }

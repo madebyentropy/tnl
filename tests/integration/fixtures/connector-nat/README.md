@@ -157,12 +157,17 @@ Automatic selection must move traffic to a relay while the original TCP
 connection or PostgreSQL transaction keeps working.
 
 Each also runs with a `-prefer-direct` suffix. That mode must stay direct
-during the same impairment. Both modes must use the existing direct carrier
-when relays are withheld, without another connectivity attempt.
+during the delay impairment. Under loss, it must resume healthy direct delivery
+while the impairment is still present. The delay cases require both modes to
+use the existing direct carrier when relays are withheld, without another
+connectivity attempt.
 
 Finally, the lab removes peer impairment and delays relay UDP instead.
 Automatic selection must return to direct on the same application session.
 These are small request/reply checks, not bandwidth measurements.
+The loss case leaves STUN consent checks unshaped so it tests a degraded
+packet path, not a consent timeout. The separate loss and consent suites keep
+their failure-recovery assertions.
 
 ```sh
 mise exec -- task go:test:integration:connector-direct:nat SCENARIO=quality-postgres-auto

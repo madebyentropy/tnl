@@ -47,11 +47,13 @@ func connectorNATQuality(t *testing.T, ctx context.Context, scenario connectorNA
 		defer ticker.Stop()
 	observe:
 		for {
-			for _, side := range []string{"connector", "publisher"} {
-				var observed connectorNATObservation
-				connectorNATAwait(t, ctx, side+".connectivity", &observed)
-				if len(observed.States) == 0 || observed.States[len(observed.States)-1] != peer.ConnectivityDirect {
-					t.Fatal("prefer-direct moved away from a reachable direct path", side)
+			if scenario.Quality != "loss" {
+				for _, side := range []string{"connector", "publisher"} {
+					var observed connectorNATObservation
+					connectorNATAwait(t, ctx, side+".connectivity", &observed)
+					if len(observed.States) == 0 || observed.States[len(observed.States)-1] != peer.ConnectivityDirect {
+						t.Fatal("prefer-direct moved away from a reachable direct path", side)
+					}
 				}
 			}
 			exchange()
@@ -63,12 +65,16 @@ func connectorNATQuality(t *testing.T, ctx context.Context, scenario connectorNA
 			case <-ticker.C:
 			}
 		}
+		// loss can temporarily fail packet health even with current consent.
+		// prefer-direct must resume direct while the impairment is still present,
+		// without requiring relay withdrawal to force the preference.
+		connectorNATWaitPath(t, ctx, true, exchange)
 	}
-	// withholding relays must reuse the still-installed direct carrier, without
-	// a new connectivity attempt, even after auto selected a better relay.
+	// with delay alone, withholding relays must reuse the still-installed direct
+	// carrier. loss may require health recovery, but never another app connection.
 	connectorNATDirectOnly(t, ctx, scenario, network, exchange)
 	connectorNATWaitPath(t, ctx, true, exchange)
-	if got := attempts(); got != original {
+	if got := attempts(); scenario.Quality != "loss" && got != original {
 		t.Fatalf("quality selection replaced healthy direct connectivity: before=%v after=%v", original, got)
 	}
 	if scenario.PathSelection != pathselection.PreferDirect {
@@ -77,9 +83,9 @@ func connectorNATQuality(t *testing.T, ctx context.Context, scenario connectorNA
 	network.apply(t, ctx, "quality-recover")
 	connectorNATWaitPath(t, ctx, true, exchange)
 	exchange()
-	if got := attempts(); got != original {
+	if got := attempts(); scenario.Quality != "loss" && got != original {
 		t.Fatalf("quality recovery required new direct connectivity: before=%v after=%v", original, got)
 	}
 	network.apply(t, ctx, "quality-clear")
-	t.Log("quality selection and recovery retained the original application session and direct carrier")
+	t.Logf("quality selection and recovery retained the original application session; direct attempts before=%v after=%v", original, attempts())
 }

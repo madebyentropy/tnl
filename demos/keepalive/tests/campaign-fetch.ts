@@ -2,10 +2,12 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import { TLSSocket } from "node:tls";
+import { Socket } from "node:net";
 import type { Host } from "../src/peers/host.ts";
 import { canceledBy } from "../src/diagnostics.ts";
 import { networkFailure } from "./connection-diagnostics.ts";
 import { campaignPath, unknownCampaignPath } from "./campaign-path.ts";
+import { observeCampaignConnection, type CampaignConnection } from "./campaign-connection.ts";
 
 type Workload = "presence" | "verification";
 type Trace = {
@@ -22,10 +24,13 @@ type Trace = {
   requestSentMs?: number;
   responseHeadersMs?: number;
   connectionID?: string;
+  connectAttemptID?: string;
   connectionReused?: boolean;
   tlsSessionReused?: boolean;
   alpn?: "http/1.1" | "h2" | null;
   visitorID?: string;
+  abortMs?: number;
+  abortCauses?: ReturnType<typeof networkFailure>;
   finished: boolean;
 };
 type Connection = { id: string; uses: number; began?: number; ready: number };
@@ -36,7 +41,10 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
   const scope = new AsyncLocalStorage<Trace>();
   const requests = new WeakMap<object, Trace>();
   const connections = new WeakMap<TLSSocket, Connection>();
+  const observedConnections = new WeakMap<Socket, CampaignConnection>();
+  const openConnections = new Set<CampaignConnection>();
   const active = new Set<Trace>();
+  const abortListeners = new WeakMap<Trace, () => void>();
   const subscriptions: (() => void)[] = [];
   let observationFailures = 0;
   const elapsed = (trace: Trace) => performance.now() - trace.began;
@@ -44,6 +52,8 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
     if (trace.finished) return;
     trace.finished = true;
     active.delete(trace);
+    abortListeners.get(trace)?.();
+    abortListeners.delete(trace);
     const { began: _began, signal, finished: _finished, ...fields } = trace;
     record("request_trace", {
       ...fields,
@@ -77,6 +87,24 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
     message.request && typeof message.request === "object"
       ? requests.get(message.request)
       : undefined;
+  subscribe("net.client.socket", (message) => {
+    const trace = scope.getStore();
+    const socket = message.socket;
+    if (!trace || trace.finished || !(socket instanceof Socket)) return;
+    if (observedConnections.has(socket)) return;
+    const observed = observeCampaignConnection(
+      socket,
+      trace,
+      record,
+      () => observationFailures++,
+      () => openConnections.delete(observed),
+    );
+    observedConnections.set(socket, observed);
+    openConnections.add(observed);
+    // this names the request that initiated setup, not proof that a queued
+    // request eventually used this socket. sendHeaders records actual use.
+    trace.connectAttemptID = observed.id;
+  });
   subscribe("undici:request:create", (message) => {
     const trace = scope.getStore();
     if (trace && message.request && typeof message.request === "object")
@@ -93,7 +121,7 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
     const trace = scope.getStore();
     if (trace && !trace.finished) trace.stage = "transport_ready";
     connections.set(message.socket, {
-      id: randomUUID(),
+      id: observedConnections.get(message.socket)?.id ?? randomUUID(),
       uses: 0,
       ...(trace?.connectStartedMs === undefined
         ? {}
@@ -170,6 +198,15 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
           finished: false,
         };
         active.add(trace);
+        const aborted = () => {
+          trace.abortMs = elapsed(trace);
+          trace.abortCauses = networkFailure(trace.signal?.reason);
+        };
+        if (trace.signal?.aborted) aborted();
+        else if (trace.signal) {
+          trace.signal.addEventListener("abort", aborted, { once: true });
+          abortListeners.set(trace, () => trace.signal?.removeEventListener("abort", aborted));
+        }
         return scope.run(trace, async () => {
           let response: Response;
           try {
@@ -201,6 +238,7 @@ export function campaignFetch(record: (event: string, fields: object) => void, g
     close() {
       for (const unsubscribe of subscriptions) unsubscribe();
       for (const trace of active) finish(trace, undefined, true);
+      for (const connection of openConnections) connection.close();
       scope.disable();
       return { observationFailures };
     },

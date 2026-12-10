@@ -8,6 +8,7 @@ import { hostWordsEsbuild } from "./host-words.ts";
 import { siteRelease } from "./release.ts";
 import { startPage } from "./page.ts";
 import { fleet } from "../src/fleet.ts";
+import { buildEdge } from "./edge-build.ts";
 
 const demo = path.resolve(import.meta.dirname, "..");
 parseArgs({ options: {} });
@@ -48,18 +49,4 @@ await Promise.all([
 
 const release = await siteRelease(output);
 await writeFile(path.join(dist, "release.json"), JSON.stringify(release) + "\n");
-const edge = await build({
-  ...options,
-  entryPoints: ["src/edge/worker.ts"],
-  outfile: path.join(dist, "worker.mjs"),
-  // keep edge exception maps beside the worker, outside public site assets.
-  sourcemap: "linked",
-  loader: { ".wasm": "file" },
-  external: ["cloudflare:workers"],
-  metafile: true,
-  define: {
-    KEEPALIVE_RELEASE: JSON.stringify(release),
-  },
-});
-if (Object.keys(edge.metafile.outputs).some((file) => file.endsWith(".wasm")))
-  throw new Error("the edge ingress probe must not include tunnel WASM");
+await buildEdge(release, path.join(dist, "worker.mjs"));

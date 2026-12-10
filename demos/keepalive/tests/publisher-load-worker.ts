@@ -49,6 +49,11 @@ const emit = (event: string, fields: object = {}) =>
   );
 process.stdout.on("error", stop);
 const requests = campaignFetch(emit);
+emit("request_trace_start", {
+  node: process.versions.node,
+  openssl: process.versions.openssl,
+  undici: process.versions.undici,
+});
 const updates = (async () => {
   for (let line = await lines.next(); !line.done; line = await lines.next()) {
     const update = publisherWorkerUpdate.parse(JSON.parse(line.value));

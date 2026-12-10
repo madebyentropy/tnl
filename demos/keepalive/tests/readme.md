@@ -193,11 +193,29 @@ not retried inside that observation, including a reused-socket reset.
 
 Direct presence and verification fetches also retain a `request_trace` with
 the exact run and request IDs, connection-setup/request/header timing, observed
-socket reuse and TLS resumption, and safe failure codes. Timing covers the
-original Node fetch connection setup; it does not separately measure DNS and
-TCP. A connection ID groups requests that actually used the same observed socket.
-Missing diagnostics remain unobserved, not successful or west-routed.
-The observer does not replace fetch, retry requests, or change TLS or deadlines.
+socket reuse and TLS resumption, caller-abort timing, and safe failure codes.
+`connection_trace` separates DNS completion, TCP address attempts, TCP connection,
+TLS readiness, remote end, errors and close. Times are elapsed from socket setup,
+not durations of individual phases. Events are bounded; suppressed events are
+counted. `observer_closed` is the end of observation, not a claim that the socket
+closed. The observer never closes the measured socket.
+
+A connection ID groups requests that actually used the same observed socket.
+`connectAttemptID` instead names setup initiated in that request's context;
+another queued request may eventually use it. Do not treat the initiating request
+as proof of actual socket use. The start record retains Node, OpenSSL and bundled
+Undici versions.
+
+For TLS connections, an in-memory `keylog` listener reads only the public client
+random and immediately hashes it into ingress's existing `client_hello_id`
+format. It does not read or retain the traffic-secret field, write a keylog file,
+add an ALPN tag, or change TLS settings. A handshake that has not produced a
+keylog event has no observed correlation ID. Missing diagnostics remain unknown,
+not successful or west-routed. Client HTTP send is not proof that the publisher
+received the request. Remote-end, error, close and abort ordering are evidence,
+not proof of which component caused a network reset.
+
+The observer does not replace fetch, retry requests, or change deadlines.
 
 Browser terminal messages keep their existing fields. Optional diagnostics name
 the startup or serving stage, reason, status, and safe causes; independent cleanup

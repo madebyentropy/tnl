@@ -120,6 +120,9 @@ It includes the regional reader program's aggregate scheduling and cancellation;
 no AWS resources or production requests are needed.
 See [Keepalive checks](demos/keepalive/tests/readme.md) for workload settings and
 the separate production-load approval requirements.
+For edge-only diagnostic changes against an already qualified browser release,
+use the pinned-asset build in [Keepalive operations](demos/keepalive/operations.md#load-tests);
+the normal Keepalive build also rebuilds browser assets and publisher WASM.
 `task js:keepalive:publishers` owns a production publisher run inside the regional
 worker owner's command. Its configuration selects the publisher target, reader
 rate, run duration, and hold duration; the worker owner stops the EC2 runners.

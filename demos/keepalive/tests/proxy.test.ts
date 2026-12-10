@@ -142,9 +142,105 @@ it("returns healthy HTML while waitUntil retains optional measurement cancellati
   expect(joined).toBe(true);
 });
 
+it("uses peers learned during a cold stalled script read before the reader's remaining deadline", async () => {
+  const samples: ProxyRead[] = [];
+  const { proxy, fetchHost, report } = await setup(undefined, (sample) => samples.push(sample));
+  vi.useFakeTimers();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const lifetime = new AbortController();
+    setTimeout(() => lifetime.abort(new DOMException("deadline", "TimeoutError")), ms);
+    return lifetime.signal;
+  });
+  const retained: Promise<void>[] = [];
+  let firstSignal: AbortSignal | null | undefined;
+  try {
+    fetchHost.mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.pathname === PEERS_PATH) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 100));
+        return report();
+      }
+      if (url.origin !== SHARED_HOST) return new Response(script);
+      firstSignal = init?.signal;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+          once: true,
+        });
+      });
+    });
+    // the observed failed reader had already spent 266ms fetching HTML.
+    const lifetime = AbortSignal.timeout(5_735);
+    const began = performance.now();
+    const result = proxy.file(request("/app.js", { signal: lifetime }), SHARED_HOST, (work) =>
+      retained.push(work),
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(
+      fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_900);
+    expect(
+      fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
+    ).toHaveLength(2);
+    const response = await result;
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(script);
+    expect(lifetime.aborted).toBe(false);
+    expect(performance.now() - began).toBeLessThan(5_735);
+    expect(firstSignal?.aborted).toBe(true);
+    expect(samples[0]?.attempts.map((attempt) => attempt.result).sort()).toEqual([
+      "canceled",
+      "verified",
+    ]);
+    expect(
+      fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
+    ).toHaveLength(2);
+  } finally {
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.allSettled(retained);
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 function assertSignal(signal: AbortSignal | undefined): asserts signal is AbortSignal {
   if (!signal) throw new Error("fixture needs a measurement signal");
 }
+
+it("keeps a cold sole publisher's read budget when discovery finds no alternative", async () => {
+  const { proxy, fetchHost } = await setup();
+  vi.useFakeTimers();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const lifetime = new AbortController();
+    setTimeout(() => lifetime.abort(new DOMException("deadline", "TimeoutError")), ms);
+    return lifetime.signal;
+  });
+  const retained: Promise<void>[] = [];
+  try {
+    fetchHost.mockImplementation(async (input, init) => {
+      if (new URL(String(input)).pathname === PEERS_PATH)
+        return new Response(null, { status: 503 });
+      await new Promise<void>((resolve) => setTimeout(resolve, 4500));
+      init?.signal?.throwIfAborted();
+      return new Response(script);
+    });
+    const result = proxy.file(request("/app.js"), SHARED_HOST, (work) => retained.push(work));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(
+      fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(await (await result).text()).toBe(script);
+    expect(
+      fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
+    ).toHaveLength(1);
+  } finally {
+    await vi.advanceTimersByTimeAsync(20_000);
+    await Promise.allSettled(retained);
+    timeout.mockRestore();
+    vi.useRealTimers();
+  }
+});
 
 it("records bounded attempt results and correlates failures without logging remote error text", async () => {
   const samples: ProxyRead[] = [];

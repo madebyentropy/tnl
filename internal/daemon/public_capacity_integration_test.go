@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,7 @@ func TestIntegrationPublicRunCapacity(t *testing.T) {
 					second.IngressID = "capacity-second-ingress"
 					second.IngressListen, second.MetricsListen = listeners.ingress.Addr().String(), listeners.metrics.Addr().String()
 					process := startIntegrationProcessWithOptions(t, second, integrationProcessOptions{serviceHTTPClient: f.serviceHTTP,
+						publisherTLS:   &tls.Config{RootCAs: f.pebble.roots},
 						relayClientTLS: f.roots, owner: owner, listeners: listeners})
 					waitForProcessReady(t, process)
 					public := serviceRuntimeListener(t, owner)

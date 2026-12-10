@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"net/http"
@@ -60,7 +61,7 @@ func TestIntegrationExpiredIngressRestartsAndRecoversVisitors(t *testing.T) {
 	if _, _, err := fixture.visitor.requestURL(http.MethodGet, serviceHTTPAddress(ready), nil); err == nil {
 		t.Fatal("stopped ingress still served visitors")
 	}
-	fixture.ingress = startIntegrationProcessWithOptions(t, fixture.ingressConfig, integrationProcessOptions{acmeHTTPClient: fixture.pebble.httpClient, serviceHTTPClient: fixture.serviceHTTP, relayClientTLS: fixture.roots, owner: fixture.owner})
+	fixture.ingress = startIntegrationProcessWithOptions(t, fixture.ingressConfig, integrationProcessOptions{acmeHTTPClient: fixture.pebble.httpClient, serviceHTTPClient: fixture.serviceHTTP, publisherTLS: &tls.Config{RootCAs: fixture.pebble.roots}, relayClientTLS: fixture.roots, owner: fixture.owner})
 	waitForProcessReady(t, fixture.ingress)
 	waitForIngressRoutingCurrent(t, fixture.inspect, 1)
 	after := readSplitIngressLease(t, fixture.inspect, fixture.ingressConfig.IngressID)

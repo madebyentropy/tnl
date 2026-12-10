@@ -3,6 +3,7 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,6 +85,7 @@ func TestSeparatedRuntimeComponent(t *testing.T) {
 			separatedWrite(t, component+".admission-limits", separatedAdmissionFrom(cfg))
 		}
 		options := integrationProcessOptions{acmeHTTPClient: client,
+			publisherTLS:      &tls.Config{RootCAs: separatedRoots(t, "route-roots.pem"), MinVersion: tls.VersionTLS13},
 			serviceHTTPClient: splitTestServiceHTTPClient(t, separatedRoots(t, "roots.pem"), "control:9443", owner),
 			relayClientTLS:    separatedRelayTLS(t), owner: owner}
 		// stop each control incarnation's accepting front door with its backend.

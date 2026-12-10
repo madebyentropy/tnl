@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -51,6 +52,7 @@ func TestIntegrationPublicConnectionCapacityRestoration(t *testing.T) {
 					second.IngressID = "connection-capacity-second-ingress"
 					second.IngressListen, second.MetricsListen = listeners.ingress.Addr().String(), listeners.metrics.Addr().String()
 					process := startIntegrationProcessWithOptions(t, second, integrationProcessOptions{
+						publisherTLS:      &tls.Config{RootCAs: f.pebble.roots},
 						serviceHTTPClient: f.serviceHTTP, relayClientTLS: f.roots, owner: owner, listeners: listeners,
 					})
 					waitForProcessReady(t, process)

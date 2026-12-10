@@ -30,6 +30,8 @@ type ingressRTTRuntime struct {
 	static                 bool
 	mu                     sync.RWMutex
 	certificate            *tls.Certificate
+	connections            map[net.Conn]struct{}
+	closed                 bool
 }
 
 func readMountedCertificate(cert, key string) ([2]string, error) {
@@ -118,7 +120,7 @@ func (d *daemon) newIngressRTT(ctx context.Context, settings ingressSettings, co
 	}
 	r.listener = newConnectionListener(config.listener.Addr())
 	r.server = &http.Server{Handler: r.handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096,
-		TLSConfig: tlsConfig, BaseContext: func(net.Listener) context.Context { return ctx }}
+		TLSConfig: tlsConfig, BaseContext: func(net.Listener) context.Context { return ctx }, ConnState: r.observeConnection}
 	target.RTTHostname, target.HandleRTT, target.MaxRTTConnections = r.host, r.listener.Enqueue, settings.rttConnections
 	return r, nil
 }
@@ -166,6 +168,35 @@ func (r *ingressRTTRuntime) start(d *daemon, ctx context.Context, client ingress
 	}
 }
 
+func (r *ingressRTTRuntime) observeConnection(connection net.Conn, state http.ConnState) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch state {
+	case http.StateNew:
+		if r.closed {
+			_ = closeHTTPConnection(connection)
+			return
+		}
+		if r.connections == nil {
+			r.connections = make(map[net.Conn]struct{})
+		}
+		r.connections[connection] = struct{}{}
+	case http.StateClosed, http.StateHijacked:
+		delete(r.connections, connection)
+	}
+}
+
 func (r *ingressRTTRuntime) Close() error {
-	return errors.Join(r.listener.Close(), r.server.Close(), r.handler.Close())
+	r.mu.Lock()
+	r.closed = true
+	var result error
+	// measurement HTTP has no requests to drain. abort raw sockets before
+	// net/http can wait for a stalled peer to read TLS close notifications.
+	// hijacked measurement sockets are closed and joined by the handler.
+	for connection := range r.connections {
+		result = errors.Join(result, closeHTTPConnection(connection))
+		delete(r.connections, connection)
+	}
+	r.mu.Unlock()
+	return errors.Join(result, r.listener.Close(), r.server.Close(), r.handler.Close())
 }

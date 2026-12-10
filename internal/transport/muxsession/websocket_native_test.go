@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +17,42 @@ import (
 	"github.com/coder/websocket"
 	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 )
+
+type webSocketDeadlineRecorder struct {
+	net.Conn
+	read, write time.Time
+	err         error
+}
+
+func (c *webSocketDeadlineRecorder) SetReadDeadline(deadline time.Time) error {
+	c.read = deadline
+	return c.err
+}
+
+func (c *webSocketDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	c.write = deadline
+	return c.err
+}
+
+func TestWebSocketNetworkWriteDeadlineUsesResettableSocket(t *testing.T) {
+	adapter, socket := &webSocketDeadlineRecorder{}, &webSocketDeadlineRecorder{}
+	network := &webSocketNetwork{Conn: adapter, peer: socket}
+	for _, deadline := range []time.Time{time.Now().Add(-time.Second), time.Now().Add(time.Second), {}} {
+		if err := network.SetWriteDeadline(deadline); err != nil {
+			t.Fatal(err)
+		}
+		if socket.write != deadline || !adapter.write.IsZero() {
+			t.Fatal("yamux armed the websocket adapter's permanent write-context timer")
+		}
+		if err := network.SetDeadline(deadline); err != nil || adapter.read != deadline || socket.write != deadline || !adapter.write.IsZero() {
+			t.Fatal("combined deadline lost the independent read and socket-write limits", err)
+		}
+	}
+	socket.err = errors.New("socket deadline failed")
+	if err := network.SetWriteDeadline(time.Now()); !errors.Is(err, socket.err) {
+		t.Fatal("socket deadline failure was hidden", err)
+	}
+}
 
 func TestWebSocketNativeTrustIsRequired(t *testing.T) {
 	for _, trust := range []*tls.Config{nil, {InsecureSkipVerify: true}} {

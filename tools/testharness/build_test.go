@@ -20,7 +20,7 @@ func buildRepository(t *testing.T) string {
 	t.Setenv("GIT_COMMITTER_NAME", "fixture")
 	t.Setenv("GIT_COMMITTER_EMAIL", "fixture@example.test")
 	for path, value := range map[string]string{
-		"go.mod": "module fixture\n\ngo 1.27.4\n",
+		"go.mod": "module fixture\n\ngo 1.27.5\n",
 		"fixture_test.go": `package fixture
 import ("flag"; "testing")
 var probe = flag.String("tnl-probe", "", "")

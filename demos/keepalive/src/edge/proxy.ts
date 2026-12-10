@@ -315,7 +315,7 @@ export function createProxy(
       return response;
     };
     const readAvailable = async (origin: string, alternate: boolean) => {
-      if (discover !== undefined || !alternate) return attempt(origin, deadline, alternate);
+      if (discover !== undefined) return attempt(origin, deadline, alternate);
       const pending = new Map<
         string,
         {
@@ -349,6 +349,8 @@ export function createProxy(
           winner = result.response;
           if (winner !== undefined) winnerOrigin = result.origin;
         } else {
+          // a cold read can learn alternatives from its background discovery.
+          // recheck here even if no peer was known when this read started.
           const origins = candidates(Date.now()).filter((value) => !attempted.has(value));
           const backup = origins[cursor % origins.length];
           if (backup !== undefined && attempted.size < ATTEMPTS && !deadline.aborted) {

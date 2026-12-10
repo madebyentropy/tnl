@@ -91,9 +91,9 @@ go runtime and standard library
 
 --------------------------------------------------------------------------------
 Package: Go runtime and standard library
-Version: go1.27.4
+Version: go1.27.5
 License: BSD-3-Clause
-Source: https://github.com/golang/go/blob/go1.27.4/LICENSE
+Source: https://github.com/golang/go/blob/go1.27.5/LICENSE
 
 LICENSE
 
@@ -2099,9 +2099,9 @@ limitations under the License.
 
 --------------------------------------------------------------------------------
 Package: golang.org/x/crypto
-Version: v0.58.1-0.20261009181718-2f1f834330b2
+Version: v0.60.0
 License: BSD-3-Clause
-Source: https://pkg.go.dev/golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2?tab=licenses
+Source: https://pkg.go.dev/golang.org/x/crypto@v0.60.0?tab=licenses
 
 LICENSE
 
@@ -2124,9 +2124,9 @@ License text: [BSD-3-Clause-1]
 
 --------------------------------------------------------------------------------
 Package: golang.org/x/net
-Version: v0.63.0
+Version: v0.64.0
 License: BSD-3-Clause
-Source: https://pkg.go.dev/golang.org/x/net@v0.63.0?tab=licenses
+Source: https://pkg.go.dev/golang.org/x/net@v0.64.0?tab=licenses
 
 LICENSE
 

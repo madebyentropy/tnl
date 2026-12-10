@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
@@ -512,33 +513,7 @@ func renewRuntimeWorkload(t *testing.T, job *workload.Client, expires *time.Time
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		for {
-			s, err := job.Session()
-			if err != nil {
-				done <- err
-				return
-			}
-			timer := time.NewTimer(max(time.Millisecond, time.Until(s.RenewAfter)))
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				done <- nil
-				return
-			case <-timer.C:
-			}
-			next, err := job.Renew(ctx)
-			if err != nil {
-				if ctx.Err() != nil && failure.Only(err, ctx.Err()) || ctx.Err() == nil && expires != nil && !time.Now().Before(*expires) {
-					err = nil
-				}
-				done <- err
-				return
-			}
-			if (next.ExpiresAt == nil) != (expires == nil) || expires != nil && !next.ExpiresAt.Equal(*expires) {
-				done <- errors.New("renewal changed fixed expiry")
-				return
-			}
-		}
+		done <- maintainRuntimeWorkload(ctx, job, expires)
 	}()
 	finish := sync.OnceFunc(func() {
 		stop()
@@ -548,6 +523,77 @@ func renewRuntimeWorkload(t *testing.T, job *workload.Client, expires *time.Time
 	})
 	t.Cleanup(finish)
 	return finish
+}
+
+type runtimeWorkloadRenewer interface {
+	Session() (authorityv1.WorkloadSession, error)
+	Renew(context.Context) (authorityv1.WorkloadSession, error)
+}
+
+func maintainRuntimeWorkload(ctx context.Context, job runtimeWorkloadRenewer, expires *time.Time) error {
+	var retryAt time.Time
+	for {
+		if ctx.Err() != nil {
+			return nil
+		}
+		s, err := job.Session()
+		if err != nil {
+			return err
+		}
+		until := s.LeaseExpiresAt
+		if expires != nil && expires.Before(until) {
+			until = *expires
+		}
+		if !time.Now().Before(until) {
+			if expires != nil && !time.Now().Before(*expires) {
+				return nil
+			}
+			return errors.New("workload renewal authority expired")
+		}
+		due := s.RenewAfter
+		if retryAt.After(due) {
+			due = retryAt
+		}
+		if until.Before(due) {
+			due = until
+		}
+		timer := time.NewTimer(max(time.Millisecond, time.Until(due)))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+		if !time.Now().Before(until) {
+			continue
+		}
+		call, cancel := context.WithDeadline(ctx, until)
+		next, err := job.Renew(call)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				if failure.Only(err, ctx.Err()) {
+					return nil
+				}
+				return err
+			}
+			if expires != nil && !time.Now().Before(*expires) && failure.Only(err, context.DeadlineExceeded) {
+				return nil
+			}
+			// the fixture owns renewal, just as a native workload caller does.
+			// retry only transient authority failures within the saved lease;
+			// never extend authority or replace the client's renewal sequence.
+			if errors.Is(err, clientauthority.ErrUnavailable) && time.Now().Before(until) {
+				retryAt = time.Now().Add(2 * time.Second)
+				continue
+			}
+			return err
+		}
+		if (next.ExpiresAt == nil) != (expires == nil) || expires != nil && !next.ExpiresAt.Equal(*expires) {
+			return errors.New("renewal changed fixed expiry")
+		}
+		retryAt = time.Time{}
+	}
 }
 
 func waitRuntimeTime(t *testing.T, at time.Time) {

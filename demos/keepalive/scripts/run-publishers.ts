@@ -27,6 +27,7 @@ import {
   volunteerReadiness,
 } from "../tests/campaign-diagnostics.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
+import { browserBuildFailure, verifyBrowserBuild } from "../tests/browser-build.ts";
 import {
   captureCampaignPath,
   campaignPathSchema,
@@ -58,6 +59,17 @@ assert.equal(process.env.APPROVE_PRODUCTION_CAMPAIGN, "1");
 assert(process.env.KEEPALIVE_LOAD_WORKERS, "run inside the regional worker owner");
 const config = publisherCampaignConfig.parse(JSON.parse(readFileSync(values.config, "utf8")));
 const release = await parseRelease(JSON.parse(readFileSync(values.manifest, "utf8")));
+try {
+  await verifyBrowserBuild(
+    release,
+    config.browserBuild,
+    `https://${fleet.start}`,
+    AbortSignal.timeout(30_000),
+  );
+} catch (cause) {
+  process.stderr.write(JSON.stringify(browserBuildFailure(cause)) + "\n");
+  process.exit(1);
+}
 const workers = z
   .array(loadWorkerSchema)
   .parse(JSON.parse(readFileSync(process.env.KEEPALIVE_LOAD_WORKERS, "utf8")));
@@ -65,7 +77,7 @@ assert(workers.length && workers.every((worker) => worker.role === "browser" && 
 assert.equal(new Set(workers.map((worker) => worker.id)).size, workers.length);
 let workerPlan: ReturnType<typeof publisherWorkerPlan>;
 try {
-  workerPlan = publisherWorkerPlan(config.publishers, workers);
+  workerPlan = publisherWorkerPlan(config.publishers, workers, config.audience);
 } catch (cause) {
   process.stderr.write(JSON.stringify(publisherWorkerPlanFailure(cause)) + "\n");
   process.exit(1);
@@ -559,7 +571,7 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
       region: worker.region,
       release,
       readerRate: config.readerRate * allocation.readerShare,
-      audience: slots.filter((slot) => slot.worker?.id === worker.id).length * 50,
+      audience: allocation.audience,
       audienceRampSeconds: config.audienceRampSeconds ?? 600,
       startAt: startAt + (index * 1_000) / config.readerRate,
       endsAt,
@@ -579,6 +591,13 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
 const work: Promise<void>[] = [];
 emit("start", {
   publishers: config.publishers,
+  audience: workerPlan.allocations.reduce((total, allocation) => total + allocation.audience, 0),
+  workerAllocations: workers.map((worker, index) => ({
+    id: worker.id,
+    region: worker.region,
+    declaredCapacity: worker.capacity,
+    ...workerPlan.allocations[index],
+  })),
   readerRate: config.readerRate,
   readerDeadlineSeconds: 6,
   minutes: config.minutes,

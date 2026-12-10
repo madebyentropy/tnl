@@ -1,4 +1,9 @@
-import { deployment, publish, type Publication } from "@madebyentropy/tnl/browser";
+import {
+  deployment,
+  publish,
+  type Publication,
+  type PublicationDiagnostic,
+} from "@madebyentropy/tnl/browser";
 import {
   check,
   fixtureCall,
@@ -68,6 +73,7 @@ export async function smoke(input: unknown) {
   });
   let donor: Publication | undefined;
   let successor: Publication | undefined;
+  const donorDiagnostics: PublicationDiagnostic[] = [];
   const splitResponse = (first: Uint8Array, last: Uint8Array, release: Promise<void>) => {
     let canceled = false;
     return new Response(
@@ -117,7 +123,12 @@ export async function smoke(input: unknown) {
   let stopping: Promise<void> | undefined;
   const operation = async () => {
     console.info("publisher fixture phase: keepalive-donor");
-    donor = await publish(donorOwner, "exact", donorPeers.fetch, { signal: donorLife.signal });
+    donor = await publish(donorOwner, "exact", donorPeers.fetch, {
+      signal: donorLife.signal,
+      onDiagnostic: (diagnostic) => {
+        donorDiagnostics.push(diagnostic);
+      },
+    });
     check(donor.publisherURL !== undefined, "donor omitted its exact address");
     const donorHost = parseHost({
       origin: donor.publisherURL,
@@ -306,6 +317,18 @@ export async function smoke(input: unknown) {
     );
     reader.releaseLock();
     await stopping;
+    const shutdown = donorDiagnostics.find((entry) => entry.phase === "shutdown_requested");
+    const visitors = donorDiagnostics.find(
+      (entry) => entry.phase === "visitors" && entry.result === "ok",
+    );
+    check(
+      shutdown !== undefined &&
+        visitors !== undefined &&
+        shutdown.sequence < visitors.sequence &&
+        shutdown.shutdownDeadlineMS !== undefined &&
+        visitors.atUnixMS <= shutdown.shutdownDeadlineMS,
+      "donor omitted its bounded, successful visitor-drain evidence",
+    );
     await donorPeers.stop();
     check(
       (await fixtureCall(fixture, "/observe", successorHost.origin)).status === 200,
@@ -323,6 +346,7 @@ export async function smoke(input: unknown) {
       certificateCopied: true,
       donorDrain: true,
       independentVisitors: true,
+      donorDiagnostics,
     };
   };
   const [result] = await Promise.allSettled([operation()]);

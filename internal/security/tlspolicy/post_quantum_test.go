@@ -24,16 +24,15 @@ func TestAllowClassicalTLSClonesDynamicConfigurations(t *testing.T) {
 
 func testKeyAgreementClonesDynamicConfigurations(t *testing.T, allowClassical bool) {
 	t.Helper()
+	ticketErr := errors.New("caller-owned session hook")
 	selected := &tls.Config{
 		MinVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.X25519},
 		ClientSessionCache: tls.NewLRUClientSessionCache(1),
 		WrapSession: func(tls.ConnectionState, *tls.SessionState) ([]byte, error) {
-			t.Fatal("strict policy used an inherited ticket issuer")
-			return nil, nil
+			return nil, ticketErr
 		},
 		UnwrapSession: func([]byte, tls.ConnectionState) (*tls.SessionState, error) {
-			t.Fatal("strict policy accepted an inherited ticket")
-			return nil, nil
+			return nil, ticketErr
 		},
 	}
 	base := selected.Clone()
@@ -55,10 +54,16 @@ func testKeyAgreementClonesDynamicConfigurations(t *testing.T, allowClassical bo
 	}
 	for _, config := range []*tls.Config{strict, dynamic} {
 		if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
-			!config.SessionTicketsDisabled || config.ClientSessionCache != nil ||
-			config.WrapSession != nil || config.UnwrapSession != nil ||
+			config.SessionTicketsDisabled || config.ClientSessionCache != selected.ClientSessionCache ||
+			config.WrapSession == nil || config.UnwrapSession == nil ||
 			!slices.Equal(config.CurvePreferences, wantCurves) {
-			t.Fatal("dynamic configuration lost key agreement or fresh TLS policy")
+			t.Fatal("dynamic configuration lost key agreement or caller session settings")
+		}
+		if _, err := config.WrapSession(tls.ConnectionState{}, nil); !errors.Is(err, ticketErr) {
+			t.Fatal("ticket issuer was replaced", err)
+		}
+		if _, err := config.UnwrapSession(nil, tls.ConnectionState{}); !errors.Is(err, ticketErr) {
+			t.Fatal("ticket verifier was replaced", err)
 		}
 	}
 	dynamic.CurvePreferences[0] = tls.X25519
@@ -83,9 +88,9 @@ func TestRequirePostQuantumDynamicSelectionResults(t *testing.T) {
 	}
 }
 
-func TestRequirePostQuantumRejectsPreCutoverTickets(t *testing.T) {
-	// seed the cache with a classical session and reuse its ticket key on the
-	// strict server. neither side may reuse that session after the cutover.
+func TestRequirePostQuantumResumptionStillRequiresHybrid(t *testing.T) {
+	// a classical session ticket must not bypass the new handshake's group policy.
+	// resumption is allowed, but its fresh key exchange must be hybrid.
 	var ticketKey [32]byte
 	ticketKey[0] = 1
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,41 +111,60 @@ func TestRequirePostQuantumRejectsPreCutoverTickets(t *testing.T) {
 		RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13,
 		ClientSessionCache: tls.NewLRUClientSessionCache(1), CurvePreferences: []tls.CurveID{tls.X25519},
 	}
-	get := func(server *httptest.Server, config *tls.Config) tls.ConnectionState {
+	get := func(server *httptest.Server, config *tls.Config) (tls.ConnectionState, error) {
 		t.Helper()
 		transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
 		defer transport.CloseIdleConnections()
 		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 		response, err := client.Get(server.URL)
 		if err != nil {
-			t.Fatal(err)
+			return tls.ConnectionState{}, err
 		}
 		defer response.Body.Close()
 		if _, err := io.Copy(io.Discard, response.Body); err != nil {
 			t.Fatal(err)
 		}
-		return *response.TLS
+		return *response.TLS, nil
 	}
-	get(legacy, trust)
-	if !get(legacy, trust).DidResume {
+	state, err := get(legacy, trust)
+	if err != nil || state.DidResume {
+		t.Fatal("initial classical handshake failed", state, err)
+	}
+	state, err = get(legacy, trust)
+	if err != nil || !state.DidResume || state.CurveID != tls.X25519 {
 		t.Fatal("fixture did not establish a resumable classical session")
 	}
-	trust.CurvePreferences = nil
 	server := httptest.NewUnstartedServer(handler)
 	server.TLS = RequirePostQuantum(legacy.TLS)
 	server.StartTLS()
 	defer server.Close()
+	classicalOnly := trust.Clone()
+	classicalOnly.ClientSessionCache = tls.NewLRUClientSessionCache(1)
+	ticket, ok := trust.ClientSessionCache.Get(trust.ServerName)
+	if !ok {
+		t.Fatal("fixture did not retain its classical ticket")
+	}
+	classicalOnly.ClientSessionCache.Put(trust.ServerName, ticket)
+	if _, err := get(server, classicalOnly); err == nil {
+		t.Fatal("a cached classical session bypassed the strict server's key exchange")
+	}
+	trust.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519}
 	for range 2 {
-		state := get(server, trust)
-		if state.DidResume || state.CurveID != tls.X25519MLKEM768 {
-			t.Fatalf("strict server resumed pre-cutover keys: %+v", state)
+		state, err := get(server, trust)
+		if err != nil || !state.DidResume || state.CurveID != tls.X25519MLKEM768 {
+			t.Fatalf("strict server lost hybrid resumption: state=%+v err=%v", state, err)
 		}
 	}
 	for range 2 {
-		state := get(legacy, RequirePostQuantum(trust))
-		if state.DidResume || state.CurveID != tls.X25519MLKEM768 {
-			t.Fatal("strict client resumed pre-cutover keys")
+		state, err := get(legacy, RequirePostQuantum(trust))
+		if err != nil || !state.DidResume || state.CurveID != tls.X25519MLKEM768 {
+			t.Fatal("strict client lost hybrid resumption", state, err)
 		}
+	}
+	// a caller may still disable resumption. the policy must not turn it on.
+	disabled := RequirePostQuantum(&tls.Config{SessionTicketsDisabled: true})
+	if !disabled.SessionTicketsDisabled || disabled.ClientSessionCache != nil {
+		t.Fatal("policy changed the caller's explicit session settings")
 	}
 }
 

@@ -8,8 +8,8 @@ import "crypto/tls"
 // RequirePostQuantum returns an independent TLS 1.3 configuration that accepts
 // only hybrid X25519 + ML-KEM-768 key agreement. dynamic server configurations
 // receive the same requirement; neither caller settings nor Go debug defaults
-// can silently enable a classical-only fallback. resumption is disabled so every
-// connection establishes fresh hybrid keys, including after a policy cutover.
+// can silently enable a classical-only fallback. TLS 1.3 resumption still uses
+// the required hybrid key exchange; caller-owned session settings are preserved.
 func RequirePostQuantum(config *tls.Config) *tls.Config {
 	return withKeyAgreement(config, false)
 }
@@ -32,10 +32,6 @@ func withKeyAgreement(config *tls.Config, allowClassical bool) *tls.Config {
 	if allowClassical {
 		result.CurvePreferences = append(result.CurvePreferences, tls.X25519, tls.CurveP256, tls.CurveP384)
 	}
-	result.SessionTicketsDisabled = true
-	result.ClientSessionCache = nil
-	result.WrapSession = nil
-	result.UnwrapSession = nil
 	if selectConfig := config.GetConfigForClient; selectConfig != nil {
 		result.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			selected, err := selectConfig(hello)

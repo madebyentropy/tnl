@@ -24,7 +24,7 @@ func TestPrivateControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 	var requests atomic.Int32
 	server := privateControlHTTPServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
-		if r.TLS.Version != tls.VersionTLS13 || r.TLS.CurveID != tls.X25519MLKEM768 || r.TLS.DidResume {
+		if r.TLS.Version != tls.VersionTLS13 || r.TLS.CurveID != tls.X25519MLKEM768 {
 			t.Error("control accepted a connection without fresh hybrid keys")
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -46,6 +46,7 @@ func TestPrivateControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 			trust := &tls.Config{
 				RootCAs: visitorfixture.Roots(t, certificate), ServerName: hostname,
 				MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
+				ClientSessionCache: tls.NewLRUClientSessionCache(1),
 			}
 			switch variant {
 			case "classical":
@@ -58,20 +59,29 @@ func TestPrivateControlHTTPServerRequiresPostQuantumTLS(t *testing.T) {
 				trust.RootCAs = x509.NewCertPool()
 			}
 			before := requests.Load()
-			transport := &http.Transport{TLSClientConfig: trust}
+			transport := &http.Transport{TLSClientConfig: trust, DisableKeepAlives: true}
 			defer transport.CloseIdleConnections()
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+listener.Addr().String(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			request.Header.Set("Authorization", "Bearer fixture-only")
-			response, err := (&http.Client{Transport: transport, Timeout: 5 * time.Second}).Do(request)
+			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+			response, err := client.Do(request)
 			if response != nil {
 				defer response.Body.Close()
 			}
 			if variant == "hybrid" {
 				if err != nil || requests.Load() != before+1 {
 					t.Fatalf("hybrid request failed: %v", err)
+				}
+				resumed, err := client.Do(request.Clone(t.Context()))
+				if resumed != nil {
+					defer resumed.Body.Close()
+				}
+				if err != nil || requests.Load() != before+2 || resumed.TLS == nil ||
+					!resumed.TLS.DidResume || resumed.TLS.CurveID != tls.X25519MLKEM768 {
+					t.Fatal("private control did not retain verified hybrid resumption", err)
 				}
 				return
 			}

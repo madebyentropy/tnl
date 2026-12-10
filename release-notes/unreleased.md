@@ -7,8 +7,9 @@ Release preparation, compatibility changes, and upgrade steps are recorded in
 
 Relay WSS and private control HTTPS now require TLS 1.3 with
 `X25519MLKEM768`. QUIC, internal forwarding, and inner connector sessions retain
-the same hybrid requirement. Strict connections no longer resume TLS sessions;
-each connection establishes fresh hybrid keys.
+the same hybrid requirement. TLS 1.3 session resumption remains available and
+still requires fresh hybrid key agreement. Caller-owned session settings are
+preserved; QUIC 0-RTT remains disabled.
 
 This is an owner-approved default change to protect recorded credentials and
 traffic against future quantum decryption. Operators can explicitly permit

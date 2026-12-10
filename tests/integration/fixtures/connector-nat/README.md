@@ -42,6 +42,10 @@ connector -- router-a -- transit -- router-b -- publisher -- target
 The target echoes TCP messages, or serves PostgreSQL in `continuity-postgres`.
 Application bytes travel through sockets, not shared files.
 
+Control-state PostgreSQL uses a Unix socket mounted only into the infrastructure
+container; its TCP listener is disabled. The separate application PostgreSQL target
+still uses the publisher's TCP connection and the tested visitor path.
+
 Setup commands configure the routers and firewalls. The native processes then
 run as an unprivileged user with no capabilities; the tests check `/proc` to
 confirm this.

@@ -35,7 +35,7 @@ func sessionTLS(trust *tls.Config) (*tls.Config, error) {
 // Dial authenticates the publisher and adopts the connection's shared stream and
 // RTT implementation. raw QUIC is returned only for the connectivity exchange.
 func (t *SessionTransport) Dial(ctx context.Context, trust *tls.Config, config *quic.Config) (muxsession.Session, *quic.Conn, error) {
-	if t.packets == nil || config == nil {
+	if t.packets == nil || config == nil || trust == nil || trust.ServerName == "" || trust.InsecureSkipVerify {
 		return nil, nil, ErrConfiguration
 	}
 	trust, err := sessionTLS(trust)

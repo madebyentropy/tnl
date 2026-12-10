@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 type sessionTestPair struct {
@@ -191,27 +192,46 @@ func TestPeerSessionSetupRequiresTrustAndExplicitConfig(t *testing.T) {
 			t.Fatal("accepted incomplete peer listener", err)
 		}
 	}
-}
-
-func TestPeerSessionRejectsUntrustedPublisher(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	p := newSessionPacketPair(t, ctx)
-	serverTLS, trust := peerTLS(t)
-	trust.RootCAs = x509.NewCertPool()
 	config, err := (muxsession.QUICResources{Streams: 1, ReceiveBytes: 1 << 20}).QUICConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
-	listener, err := p.transports[1].Listen(serverTLS, config)
-	if err != nil {
-		t.Fatal(err)
+	_, trust := peerTLS(t)
+	trust.InsecureSkipVerify = true
+	for _, invalid := range []*tls.Config{{}, trust} {
+		if _, _, err := p.transports[0].Dial(ctx, invalid, config); !errors.Is(err, ErrConfiguration) {
+			t.Fatal("peer setup omitted hostname verification", err)
+		}
 	}
-	defer listener.Close()
-	session, connection, err := p.transports[0].Dial(ctx, trust, config)
-	var verification *tls.CertificateVerificationError
-	if session != nil || connection != nil || !errors.As(err, &verification) {
-		t.Fatal("untrusted publisher established a peer session", session, connection, err)
+}
+
+func TestPeerSessionRejectsUntrustedPublisher(t *testing.T) {
+	for _, failure := range []string{"root", "hostname"} {
+		t.Run(failure, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			p := newSessionPacketPair(t, ctx)
+			serverTLS, trust := peerTLS(t)
+			if failure == "root" {
+				trust.RootCAs = x509.NewCertPool()
+			} else {
+				trust.ServerName = "another.publisher.test"
+			}
+			config, err := (muxsession.QUICResources{Streams: 1, ReceiveBytes: 1 << 20}).QUICConfig()
+			if err != nil {
+				t.Fatal(err)
+			}
+			listener, err := p.transports[1].Listen(serverTLS, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			session, connection, err := p.transports[0].Dial(ctx, trust, config)
+			var verification *tls.CertificateVerificationError
+			if session != nil || connection != nil || !errors.As(err, &verification) {
+				t.Fatal("untrusted publisher established a peer session", session, connection, err)
+			}
+		})
 	}
 }
 
@@ -263,7 +283,7 @@ func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
 	source.InitialPacketSize = 1400
 	selected := sessionQUICConfig(source)
 	if selected == source || !source.Allow0RTT || source.DisablePathMTUDiscovery || source.InitialPacketSize != 1400 ||
-		selected.Allow0RTT || !selected.DisablePathMTUDiscovery || selected.InitialPacketSize > source.InitialPacketSize ||
+		selected.Allow0RTT || !selected.DisablePathMTUDiscovery || selected.InitialPacketSize != tunnelv1.MaxPeerPacketBytes ||
 		selected.MaxIncomingStreams != source.MaxIncomingStreams || selected.MaxIncomingUniStreams != source.MaxIncomingUniStreams ||
 		selected.MaxConnectionReceiveWindow != source.MaxConnectionReceiveWindow || selected.MaxStreamReceiveWindow != source.MaxStreamReceiveWindow {
 		t.Fatal("peer setup changed caller limits or enabled early data", selected)

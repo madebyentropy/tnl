@@ -445,11 +445,7 @@ func (h *connectorNATLab) write(name string, value any) error {
 }
 
 func (h *connectorNATLab) start(ctx context.Context, name, service, component string) error {
-	args := []string{"setpriv", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--reuid=10001", "--regid=10001", "--clear-groups",
-		"env", "SSL_CERT_FILE=/lab/roots.pem",
-		"daemon.test", "-test.v", "-test.run=^TestIntegrationConnectorNATComponent$", "-test.timeout=4m", "-tnl-test-tier=integration", "-tnl-connector-nat-dir=/lab", "-tnl-connector-nat-component=" + component}
-	args = append(args, "-tnl-test-postgres-url=postgres://postgres:disposable-control-only@"+h.prefix+".4.20/postgres?sslmode=disable")
-	args = append(args, "-tnl-connector-nat-scenario="+h.testCase.Name)
+	args := connectorNATComponentArguments(component, h.testCase.Name)
 	command := exec.CommandContext(ctx, "docker", h.execArguments(service, args...)...)
 	command.Dir, command.Env = h.root, h.env
 	log, err := os.Create(filepath.Join(h.results, name+".log"))
@@ -472,6 +468,16 @@ func (h *connectorNATLab) start(ctx context.Context, name, service, component st
 		p.err = errors.Join(p.err, writeErr, log.Close())
 	}()
 	return nil
+}
+
+func connectorNATComponentArguments(component, scenario string) []string {
+	args := []string{"setpriv", "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--reuid=10001", "--regid=10001", "--clear-groups",
+		"env", "SSL_CERT_FILE=/lab/roots.pem",
+		"daemon.test", "-test.v", "-test.run=^TestIntegrationConnectorNATComponent$", "-test.timeout=4m", "-tnl-test-tier=integration", "-tnl-connector-nat-dir=/lab", "-tnl-connector-nat-component=" + component}
+	if component == "infra" {
+		args = append(args, "-tnl-test-postgres-url=postgres://postgres:disposable-control-only@localhost/postgres?host=/var/run/postgresql&sslmode=disable")
+	}
+	return append(args, "-tnl-connector-nat-scenario="+scenario)
 }
 
 func (h *connectorNATLab) join(ctx context.Context, name string) error {

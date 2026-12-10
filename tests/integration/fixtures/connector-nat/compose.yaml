@@ -24,6 +24,9 @@ x-router: &router
 services:
   infra:
     <<: *node
+    volumes:
+      - ${NAT_PRIVATE}:/lab
+      - postgres-socket:/var/run/postgresql:ro
     networks:
       transit:
         ipv4_address: ${NAT_PREFIX}.0.10
@@ -81,12 +84,15 @@ services:
         ipv6_address: fd42:${NAT_V6}:3::4
   postgres:
     image: docker.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193
+    command: [postgres, -c, "listen_addresses="]
     environment:
       POSTGRES_PASSWORD: disposable-control-only
     networks:
       database:
         ipv4_address: ${NAT_PREFIX}.4.20
     tmpfs: [/var/lib/postgresql/data]
+    volumes:
+      - postgres-socket:/var/run/postgresql
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres"]
       interval: 1s
@@ -140,3 +146,6 @@ networks:
     internal: true
     ipam:
       config: [{ subnet: "${NAT_PREFIX}.4.0/24" }]
+
+volumes:
+  postgres-socket:

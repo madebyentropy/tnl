@@ -315,6 +315,14 @@ mise exec -- task local:tnl -- team current
 State lives in `.local/`. `local:down` stops the stack and keeps its data;
 `local:reset` removes the data, containers, volumes, and local trust.
 
+The containers share a PostgreSQL Unix socket; the host's optional database
+connection stays on loopback port 25432. Check the socket and migration path
+without changing local state or keychain trust:
+
+```sh
+mise exec -- task go:test:integration:local-compose-database
+```
+
 ## build packages
 
 ```sh

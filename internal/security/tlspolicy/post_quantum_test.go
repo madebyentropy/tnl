@@ -22,6 +22,42 @@ func TestAllowClassicalTLSClonesDynamicConfigurations(t *testing.T) {
 	testKeyAgreementClonesDynamicConfigurations(t, true)
 }
 
+func TestDatabaseKeyAgreementPreservesOwnedConfigAndSessionSettings(t *testing.T) {
+	for name, configure := range map[string]func(*tls.Config){
+		"strict": ConfigurePostQuantum, "classical": ConfigureAllowClassicalTLS,
+	} {
+		t.Run(name, func(t *testing.T) {
+			cache := tls.NewLRUClientSessionCache(1)
+			sentinel := errors.New("caller session hook")
+			for _, disabled := range []bool{false, true} {
+				config := &tls.Config{
+					SessionTicketsDisabled: disabled, ClientSessionCache: cache,
+					WrapSession:   func(tls.ConnectionState, *tls.SessionState) ([]byte, error) { return nil, sentinel },
+					UnwrapSession: func([]byte, tls.ConnectionState) (*tls.SessionState, error) { return nil, sentinel },
+				}
+				configure(config)
+				if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
+					config.SessionTicketsDisabled != disabled || config.ClientSessionCache != cache {
+					t.Fatal("in-place policy lost caller-owned session settings")
+				}
+				if _, err := config.WrapSession(tls.ConnectionState{}, nil); err != sentinel {
+					t.Fatal("in-place policy replaced the ticket issuer")
+				}
+				if _, err := config.UnwrapSession(nil, tls.ConnectionState{}); err != sentinel {
+					t.Fatal("in-place policy replaced the ticket verifier")
+				}
+				want := []tls.CurveID{tls.X25519MLKEM768}
+				if name == "classical" {
+					want = append(want, tls.X25519, tls.CurveP256, tls.CurveP384)
+				}
+				if !slices.Equal(config.CurvePreferences, want) {
+					t.Fatal("in-place policy changed the required groups")
+				}
+			}
+		})
+	}
+}
+
 func testKeyAgreementClonesDynamicConfigurations(t *testing.T, allowClassical bool) {
 	t.Helper()
 	ticketErr := errors.New("caller-owned session hook")

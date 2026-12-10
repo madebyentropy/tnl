@@ -66,12 +66,13 @@ func (r Role) RunsControl() bool { return r == RoleStandalone || r == RoleContro
 func (r Role) RunsIngress() bool { return r == RoleStandalone || r == RoleIngress }
 func (r Role) RunsRelay() bool   { return r == RoleStandalone || r == RoleRelay }
 
-// Config configures one tnld process. migration configuration is intentionally
-// absent: tnld migrate reads only TNLD_DATABASE_DIRECT_URL.
+// Config configures one tnld serving process. migration URLs are intentionally
+// absent: tnld migrate reads TNLD_DATABASE_DIRECT_URL separately.
 type Config struct {
 	Role Role `name:"role" env:"TNLD_ROLE" default:"standalone" enum:"standalone,control,ingress,relay" help:"Process role: ${enum}."`
 
 	DatabaseURL                      string   `name:"database-url" env:"TNLD_DATABASE_URL" help:"Pooled PostgreSQL URL used by control and standalone."`
+	AllowClassicalDatabaseTLS        bool     `name:"allow-classical-database-tls" env:"TNLD_ALLOW_CLASSICAL_DATABASE_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement for control-state PostgreSQL. Hybrid remains preferred; certificate and hostname verification remain required."`
 	DisablePreparedStatements        bool     `name:"disable-prepared-statements" env:"TNLD_DISABLE_PREPARED_STATEMENTS" help:"Use ordinary SQL execution on the control database pool. Set for transaction poolers without prepared-statement support."`
 	MetricsListen                    string   `name:"metrics-listen" env:"TNLD_METRICS_LISTEN" default:"127.0.0.1:9090" help:"Private Prometheus listen address; empty disables metrics."`
 	HostedAdoptionEnabled            bool     `name:"hosted-adoption-enabled" env:"TNLD_HOSTED_ADOPTION_ENABLED" help:"Opt in to aggregate counts of OIDC accounts owning a service with a ready service run in the current 1, 7, and 30 UTC calendar days. Configure exact internal exclusions before enabling."`

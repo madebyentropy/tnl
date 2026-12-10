@@ -155,6 +155,7 @@ const (
 	ServerConfigInvalid                   Reason = "server.config_invalid"
 	ServerListenAddressInvalid            Reason = "server.listen_address_invalid"
 	ServerDatabaseURLInvalid              Reason = "server.database_url_invalid"
+	ServerDatabaseTLSRejected             Reason = "server.database_tls_rejected"
 	ServerStorageKeyInvalid               Reason = "server.storage_key_invalid"
 	ServerACMEInvalid                     Reason = "server.acme_invalid"
 	ServerOIDCInvalid                     Reason = "server.oidc_invalid"
@@ -733,6 +734,11 @@ var definitions = map[Reason]Definition{
 	ServerDatabaseURLInvalid: {
 		Class: Invalid, Message: "database URL must be a pooled PostgreSQL URL",
 		Action: "set the pooled runtime URL and reserve TNLD_DATABASE_DIRECT_URL for tnld migrate", Retry: RetryAfterChange,
+	},
+	ServerDatabaseTLSRejected: {
+		Class: Invalid, Message: "database connection does not meet the verified TLS policy",
+		Action: "use verified hybrid TLS 1.3, or explicitly permit classical database TLS 1.3 for a provider that needs it; remote plaintext is not supported",
+		Retry:  RetryAfterChange,
 	},
 	ServerStorageKeyInvalid: {
 		Class: Invalid, Message: "storage key is missing or invalid",

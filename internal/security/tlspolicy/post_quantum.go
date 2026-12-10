@@ -26,14 +26,32 @@ func withKeyAgreement(config *tls.Config, allowClassical bool) *tls.Config {
 		config = &tls.Config{}
 	}
 	result := config.Clone()
-	result.MinVersion = tls.VersionTLS13
-	result.MaxVersion = tls.VersionTLS13
-	result.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
+	configureKeyAgreement(result, allowClassical)
+	return result
+}
+
+// ConfigurePostQuantum applies the policy to an unused, exclusively owned
+// configuration. drivers that associate certificate loaders with a TLS config's
+// pointer use this form; shared configurations must use RequirePostQuantum.
+func ConfigurePostQuantum(config *tls.Config) {
+	configureKeyAgreement(config, false)
+}
+
+// ConfigureAllowClassicalTLS applies the explicit compatibility policy to an
+// unused, exclusively owned configuration without replacing its identity.
+func ConfigureAllowClassicalTLS(config *tls.Config) {
+	configureKeyAgreement(config, true)
+}
+
+func configureKeyAgreement(config *tls.Config, allowClassical bool) {
+	config.MinVersion = tls.VersionTLS13
+	config.MaxVersion = tls.VersionTLS13
+	config.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768}
 	if allowClassical {
-		result.CurvePreferences = append(result.CurvePreferences, tls.X25519, tls.CurveP256, tls.CurveP384)
+		config.CurvePreferences = append(config.CurvePreferences, tls.X25519, tls.CurveP256, tls.CurveP384)
 	}
 	if selectConfig := config.GetConfigForClient; selectConfig != nil {
-		result.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		config.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			selected, err := selectConfig(hello)
 			if selected == nil || err != nil {
 				return nil, err
@@ -41,5 +59,4 @@ func withKeyAgreement(config *tls.Config, allowClassical bool) *tls.Config {
 			return withKeyAgreement(selected, allowClassical), nil
 		}
 	}
-	return result
 }

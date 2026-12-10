@@ -5,12 +5,37 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestConnectorNATControlDatabaseUsesInfrastructureSocket(t *testing.T) {
+	for _, component := range []string{"infra", "connector", "publisher", "probe", "preflight"} {
+		found := false
+		for _, argument := range connectorNATComponentArguments(component, "open-open") {
+			value, ok := strings.CutPrefix(argument, "-tnl-test-postgres-url=")
+			if !ok {
+				continue
+			}
+			if found {
+				t.Fatal("component received multiple control-state database settings")
+			}
+			found = true
+			address, err := url.Parse(value)
+			if err != nil || address.Hostname() != "localhost" || address.Path != "/postgres" ||
+				address.Query().Get("host") != "/var/run/postgresql" || address.Query().Get("sslmode") != "disable" {
+				t.Fatal("control-state database did not use the shared Unix socket")
+			}
+		}
+		if found != (component == "infra") {
+			t.Fatal("control-state database settings escaped their infrastructure owner", component)
+		}
+	}
+}
 
 func TestConnectorNATProfiles(t *testing.T) {
 	for _, profile := range []string{"open", "easy-strict", "easy-address", "hard-address", "hard-endpoint", "relay-only", "udp-blocked"} {

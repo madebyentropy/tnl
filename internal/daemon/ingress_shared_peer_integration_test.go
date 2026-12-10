@@ -71,33 +71,32 @@ func TestIntegrationIngressPeerShares96WSSVisitorsAcrossRelayRepair(t *testing.T
 	results := make(chan error, count)
 	var workers sync.WaitGroup
 	dial := workloadPublicEndpointDialer(t, runtime.server, 443)
+	open := func(index int) error {
+		raw, err := dial(ctx, "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
+		if err != nil {
+			return err
+		}
+		connection := tls.Client(raw, &tls.Config{RootCAs: f.visitorRoots.RootCAs, ServerName: service.Endpoint.Hostname, MinVersion: tls.VersionTLS13})
+		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
+		_, err = fmt.Fprintf(connection, "GET /%d HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", index, service.Endpoint.Hostname)
+		reader := bufio.NewReader(connection)
+		if err == nil {
+			var response *http.Response
+			response, err = http.ReadResponse(reader, nil)
+			if err == nil && response.StatusCode != http.StatusSwitchingProtocols {
+				body, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
+				err = fmt.Errorf("visitor %d: status %d code=%s body=%q", index, response.StatusCode, response.Header.Get("Tnl-Error-Code"), body)
+			}
+		}
+		if err != nil {
+			_ = connection.Close()
+			return err
+		}
+		visitors[index] = visitor{connection, reader}
+		return nil
+	}
 	for index := range count {
-		workers.Go(func() {
-			raw, err := dial(ctx, "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
-			if err != nil {
-				results <- err
-				return
-			}
-			connection := tls.Client(raw, &tls.Config{RootCAs: f.visitorRoots.RootCAs, ServerName: service.Endpoint.Hostname, MinVersion: tls.VersionTLS13})
-			_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
-			_, err = fmt.Fprintf(connection, "GET /%d HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", index, service.Endpoint.Hostname)
-			reader := bufio.NewReader(connection)
-			if err == nil {
-				var response *http.Response
-				response, err = http.ReadResponse(reader, nil)
-				if err == nil && response.StatusCode != http.StatusSwitchingProtocols {
-					body, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
-					err = fmt.Errorf("visitor %d: status %d code=%s body=%q", index, response.StatusCode, response.Header.Get("Tnl-Error-Code"), body)
-				}
-			}
-			if err != nil {
-				_ = connection.Close()
-				results <- err
-				return
-			}
-			visitors[index] = visitor{connection, reader}
-			results <- nil
-		})
+		workers.Go(func() { results <- open(index) })
 	}
 	workers.Wait()
 	for range count {
@@ -109,9 +108,13 @@ func TestIntegrationIngressPeerShares96WSSVisitorsAcrossRelayRepair(t *testing.T
 		snapshot := runtime.forwarder.PeerSnapshot()
 		return snapshot.Peers == 1 && snapshot.Visitors == count && snapshot.HealthyCarriers == 2, nil
 	})
+	active, expectedRequests := count, int32(count)
 	check := func(phase string) {
 		t.Helper()
 		for index, v := range visitors {
+			if v.connection == nil {
+				continue
+			}
 			_ = v.connection.SetDeadline(time.Now().Add(10 * time.Second))
 			message := fmt.Sprintf("%s visitor %d\n", phase, index)
 			if _, err := io.WriteString(v.connection, message); err != nil {
@@ -122,22 +125,37 @@ func TestIntegrationIngressPeerShares96WSSVisitorsAcrossRelayRepair(t *testing.T
 				t.Fatal("retained visitor response", index, err)
 			}
 		}
-		if got := requests.Load(); got != count {
+		if got := requests.Load(); got != expectedRequests {
 			t.Fatal("carrier repair reopened application requests", got)
 		}
 		snapshot := runtime.forwarder.PeerSnapshot()
-		if snapshot.Peers != 1 || snapshot.Visitors != count {
+		if snapshot.Peers != 1 || snapshot.Visitors != int64(active) {
 			t.Fatal("carrier repair replaced the shared peer", snapshot)
 		}
 	}
-	check("before relay A loss")
-	// restart A, then wait for its replacement carrier before losing B. every
-	// exchange uses its original visitor and target connection.
-	restartRebindingRelay(t, f, "private-relay-0")
-	check("after relay A loss")
-	privateWait(t, 20*time.Second, func(context.Context) (bool, error) {
-		return runtime.forwarder.PeerSnapshot().HealthyCarriers == 2, nil
-	})
-	restartRebindingRelay(t, f, "private-relay-1")
-	check("after relay B loss")
+	check("before visitor retirement")
+	// the first visitor does not own the peer. keep all its siblings, then
+	// admit a new visitor while each failed relay is still being repaired.
+	for cycle := range 2 {
+		for slot := range 2 {
+			_ = visitors[0].connection.Close()
+			visitors[0] = visitor{}
+			active--
+			privateWait(t, 10*time.Second, func(context.Context) (bool, error) {
+				return runtime.forwarder.PeerSnapshot().Visitors == int64(active), nil
+			})
+			resume := stopRebindingRelay(t, f, fmt.Sprintf("private-relay-%d", slot))
+			check(fmt.Sprintf("cycle %d relay %d lost", cycle, slot))
+			if err := open(0); err != nil {
+				t.Fatal("new visitor during carrier repair", err)
+			}
+			active++
+			expectedRequests++
+			resume()
+			privateWait(t, 20*time.Second, func(context.Context) (bool, error) {
+				return runtime.forwarder.PeerSnapshot().HealthyCarriers == 2, nil
+			})
+			check(fmt.Sprintf("cycle %d relay %d repaired", cycle, slot))
+		}
+	}
 }

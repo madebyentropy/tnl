@@ -436,6 +436,11 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		<-p.gate
 		return nil, errors.Join(ErrServiceAdmission, context.Cause(ctx), context.Cause(p.ctx))
 	}
+	selected := p.carriers[h.ConnectionSlot]
+	if selected == nil || tunnel.ServiceForwardingRef(selected.header) != tunnel.ServiceForwardingRef(h) {
+		<-p.gate
+		return nil, ErrServiceAdmission
+	}
 	life, cancel := context.WithCancel(p.ctx)
 	v := &ingressPeerVisitor{ctx: life, cancel: cancel, reserve: reserve}
 	p.mu.Lock()
@@ -456,7 +461,8 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 	p.mu.Unlock()
 	reserved := 0
 	var err error
-	for _, carrier := range p.carriers {
+	for _, slot := range []int{int(h.ConnectionSlot), 1 - int(h.ConnectionSlot)} {
+		carrier := p.carriers[slot]
 		if carrier == nil {
 			continue
 		}
@@ -465,7 +471,30 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		offer.Mode = tunnelv1.ServicePeerReserve
 		command.Peer = &offer
 		command.VisitorConnectionID = h.VisitorConnectionID
-		if err = p.command(ctx, command, carrier.relay); err != nil {
+		call, finish := ctx, func() {}
+		if carrier != selected {
+			// the selected carrier has already reserved this visitor. a silent
+			// sibling gets the ordinary relay-attempt budget, not the remainder
+			// of the visitor's whole admission deadline.
+			call, finish = backendAttemptContext(ctx, 2)
+		}
+		err = p.command(call, command, carrier.relay)
+		finish()
+		if err != nil {
+			// an absent carrier cannot admit this visitor or remain eligible
+			// for its packets. keep the surviving carrier; repair reserves all
+			// visitors before this slot becomes eligible again.
+			var rejected *tunnel.ProtocolError
+			capacity := errors.As(err, &rejected) && rejected.Code == tunnelv1.CapacityExceeded
+			var cleanup *tunnel.SessionCleanupError
+			if ctx.Err() == nil && !capacity && !errors.As(err, &cleanup) && (carrier != selected || !p.packets.PathHealthy(slot)) {
+				_ = p.paths[slot].Install(nil)
+				p.carriers[slot] = nil
+				if carrier != selected {
+					err = nil
+					continue
+				}
+			}
 			break
 		}
 		reserved++

@@ -95,7 +95,7 @@ func testWebSocketPortableClient(t *testing.T, fixture, wasm string, allowClassi
 		}
 		defer transport.Close()
 		state := transport.(muxsession.AcceptedPeer).TLSConnectionState()
-		if state.Version != tls.VersionTLS13 || state.DidResume ||
+		if state.Version != tls.VersionTLS13 ||
 			!allowClassical && state.CurveID != tls.X25519MLKEM768 {
 			done <- io.ErrUnexpectedEOF
 			return

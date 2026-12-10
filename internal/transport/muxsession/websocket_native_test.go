@@ -44,7 +44,7 @@ func TestWebSocketServerRequiresHybridAndClonesDynamicConfig(t *testing.T) {
 	for _, config := range []*tls.Config{wss, dynamic} {
 		if config.MinVersion != tls.VersionTLS13 ||
 			!slices.Equal(config.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768}) ||
-			!config.SessionTicketsDisabled || config.ClientSessionCache != nil ||
+			config.SessionTicketsDisabled || config.ClientSessionCache != nil ||
 			!slices.Equal(config.NextProtos, []string{"http/1.1"}) {
 			t.Fatal("WSS lost strict hybrid policy or ALPN", config)
 		}
@@ -104,7 +104,7 @@ func TestWebSocketNativeClientStillRequiresHybridTLS(t *testing.T) {
 	}
 }
 
-func TestWebSocketCompatibilityTLSIsVerifiedFreshAndHybridPreferred(t *testing.T) {
+func TestWebSocketCompatibilityTLSIsVerifiedResumableAndHybridPreferred(t *testing.T) {
 	serverTLS, trust := testTLSConfigs(t)
 	selected := serverTLS.Clone()
 	serverTLS.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return selected, nil }
@@ -118,7 +118,7 @@ func TestWebSocketCompatibilityTLSIsVerifiedFreshAndHybridPreferred(t *testing.T
 	}
 	for _, candidate := range []*tls.Config{config, dynamic} {
 		if candidate.MinVersion != tls.VersionTLS13 || candidate.MaxVersion != tls.VersionTLS13 ||
-			!candidate.SessionTicketsDisabled || candidate.ClientSessionCache != nil ||
+			candidate.SessionTicketsDisabled || candidate.ClientSessionCache != nil ||
 			candidate.WrapSession != nil || candidate.UnwrapSession != nil ||
 			!slices.Equal(candidate.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}) ||
 			!slices.Equal(candidate.NextProtos, []string{"http/1.1"}) {
@@ -156,7 +156,7 @@ func TestWebSocketCompatibilityTLSIsVerifiedFreshAndHybridPreferred(t *testing.T
 			transport := &http.Transport{TLSClientConfig: clientTLS, DisableKeepAlives: true}
 			defer transport.CloseIdleConnections()
 			client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-			for range 2 {
+			for attempt := range 2 {
 				response, err := client.Get(server.URL)
 				accepted := variant == "hybrid_preferred" || variant == "classical"
 				if (err == nil) != accepted {
@@ -175,8 +175,8 @@ func TestWebSocketCompatibilityTLSIsVerifiedFreshAndHybridPreferred(t *testing.T
 					want = tls.X25519
 				}
 				if response.TLS == nil || response.TLS.Version != tls.VersionTLS13 ||
-					response.TLS.CurveID != want || response.TLS.DidResume {
-					t.Fatal("WSS did not negotiate fresh preferred key agreement", response.TLS)
+					response.TLS.CurveID != want || response.TLS.DidResume != (attempt > 0) {
+					t.Fatal("WSS lost verified resumption or preferred key agreement", response.TLS)
 				}
 			}
 		})

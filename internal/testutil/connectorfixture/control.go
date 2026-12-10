@@ -69,7 +69,7 @@ func NewJoinedControl(ctx context.Context, scope tunnelv1.ConnectorControlScope,
 	return &JoinedControl{Context: life, cancel: cancel, Scope: scope, Lookup: lookup, pending: make(map[uint64]*joinedTerminal)}
 }
 
-func (c *JoinedControl) Serve(stream muxsession.Stream, gate *tunnel.ConnectorPermissionGate) error {
+func (c *JoinedControl) Serve(stream muxsession.Stream, gate *tunnel.ControlDelivery) error {
 	err := tunnel.ServeConnectorPermissionControl(c.Context, stream, c.Scope, c, gate)
 	c.mu.Lock()
 	c.closed = true

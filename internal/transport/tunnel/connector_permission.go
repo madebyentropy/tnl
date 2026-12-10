@@ -41,7 +41,7 @@ type ConnectorPermissionWriter struct {
 	err          error
 	uses         sync.WaitGroup
 	maxStreams   int
-	suspension   ConnectorPermissionGate
+	suspension   ControlDelivery
 }
 
 func OpenConnectorPermissionControl(lifetime, setup context.Context, session muxsession.Session, scope tunnelv1.ConnectorControlScope, streams ...int) (*ConnectorPermissionWriter, error) {

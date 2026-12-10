@@ -102,7 +102,7 @@ func TestConnectorPermissionControlIndependentOfRawDataDeadlinesAndHalfClose(t *
 	ctx, cancel := context.WithCancel(tunnelContext(t))
 	defer cancel()
 	updates := make(chan tunnelv1.ConnectorPermissionUpdate, 4)
-	var permissionGate ConnectorPermissionGate
+	var permissionGate ControlDelivery
 	done := tunnelWorker(t, func() { cancel() }, func() error {
 		return servePermissionTestControl(ctx, control, func(u tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 			updates <- u
@@ -195,7 +195,7 @@ func TestConnectorPermissionControlSkipsMalformedBoundedUpdate(t *testing.T) {
 	ctx, cancel := context.WithCancel(tunnelContext(t))
 	defer cancel()
 	updates := make(chan tunnelv1.ConnectorPermissionUpdate, 1)
-	var permissionGate ConnectorPermissionGate
+	var permissionGate ControlDelivery
 	done := tunnelWorker(t, cancel, func() error {
 		return servePermissionTestControl(ctx, control, func(update tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 			updates <- update
@@ -249,7 +249,7 @@ func TestConnectorPermissionStaleGrantsNothingAndKeepsControlReusable(t *testing
 	defer cancel()
 	var stale atomic.Bool
 	stale.Store(true)
-	var permissionGate ConnectorPermissionGate
+	var permissionGate ControlDelivery
 	done := tunnelWorker(t, cancel, func() error {
 		return servePermissionTestControl(ctx, control, func(update tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 			if responder.suspension != &permissionGate {
@@ -377,7 +377,7 @@ func TestConnectorPermissionCancellationJoinsPhysicalCallback(t *testing.T) {
 					_, control := permissionControlPair(t, client, server)
 					held.Stream = control
 					stopOwner = cancel
-					var permissionGate ConnectorPermissionGate
+					var permissionGate ControlDelivery
 					done = tunnelWorker(t, release, func() error {
 						return servePermissionTestControl(ctx, held, func(tunnelv1.ConnectorPermissionUpdate, *ConnectorPermissionResponder) {}, func(tunnelv1.ConnectorVisitorCompletion) {}, func() {}, &permissionGate)
 					})

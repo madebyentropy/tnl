@@ -57,7 +57,7 @@ func TestConnectorCompletionFollowsReturnDeliveryNotRequestFIN(t *testing.T) {
 						return
 					}
 					close(controlReady)
-					var gate tunnel.ConnectorPermissionGate
+					var gate tunnel.ControlDelivery
 					controlDone <- controlOwner.Serve(control, &gate)
 				}()
 				defer func() { cancel(); <-controlDone }()

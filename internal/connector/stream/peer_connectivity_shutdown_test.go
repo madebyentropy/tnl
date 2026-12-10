@@ -691,7 +691,7 @@ func TestConnectorDirectTerminalCleanup(t *testing.T) {
 		workers.Go(func() {
 			stream, err := tunnel.AcceptConnectorPermissionControl(ctx, serverSession)
 			if err == nil {
-				var gate tunnel.ConnectorPermissionGate
+				var gate tunnel.ControlDelivery
 				err = control.Serve(&directShutdownControlStream{
 					Stream: stream, joined: remoteJoined, results: results, observed: observed,
 					session: serverSession, closing: &closing, retire: control.Retire,

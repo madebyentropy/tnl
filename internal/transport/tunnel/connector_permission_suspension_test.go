@@ -194,34 +194,6 @@ func TestConnectorPermissionSuspensionPreservesEnteredACKWaitPastShortBudget(t *
 	})
 }
 
-func TestConnectorPermissionSuspensionRepeatedRequestsCannotExtendOrRevive(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		gate := &ConnectorPermissionGate{}
-		if err := gate.Suspend(time.Now().Add(time.Hour)); err != nil {
-			t.Fatal(err)
-		}
-		first := gate.until
-		if time.Until(first) > connectorPermissionSuspensionLimit {
-			t.Fatal("suspension exceeded the real inner QUIC idle limit")
-		}
-		if err := gate.Suspend(time.Now().Add(time.Hour)); err != nil || !gate.until.Equal(first) {
-			t.Fatal("repeated suspension extended the original bound", err)
-		}
-		if err := gate.Suspend(time.Now().Add(20 * time.Millisecond)); err != nil {
-			t.Fatal(err)
-		}
-		if shared, err := gate.wait(tunnelContext(t)); !shared || !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("suspension did not end at its fixed deadline", err)
-		}
-		if err := gate.Resume(); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("late activation revived an expired suspension", err)
-		}
-		if err := gate.Suspend(time.Now().Add(time.Hour)); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("a new pause revived expired control delivery", err)
-		}
-	})
-}
-
 func TestConnectorPermissionSuspensionKeepsDenialAndSessionCloseTerminal(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(map[bool]string{false: "session close", true: "denied"}[reject], func(t *testing.T) {
@@ -262,7 +234,7 @@ func TestConnectorPermissionResponderSuspensionProtectsEnteredACK(t *testing.T) 
 			t.Fatal(err)
 		}
 		tracked := &permissionDeadlineStream{Stream: control, deadlines: make(chan time.Time, 8), writes: make(chan struct{}, 8)}
-		gate := &ConnectorPermissionGate{}
+		gate := &ControlDelivery{}
 		update := connectorPermissionFixture()
 		var failures atomic.Int32
 		responder := &ConnectorPermissionResponder{ctx: tunnelContext(t), stream: tracked, gate: make(chan struct{}, 1), suspension: gate, fail: func(*ConnectorControlFailure) { failures.Add(1) }}

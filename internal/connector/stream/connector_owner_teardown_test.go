@@ -625,7 +625,7 @@ func newOwnerTeardownStdioFixture(t *testing.T, retainPackets, holdControlRead b
 			f.controlDone <- err
 			return
 		}
-		var suspension tunnel.ConnectorPermissionGate
+		var suspension tunnel.ControlDelivery
 		observed := ownerTeardownControlStream{Stream: control, ctx: ctx, latch: f.controlRead}
 		controlOwner := connectorfixture.NewJoinedControl(ctx, connectorTestControlScope(), func(key tunnelv1.ConnectorVisitorTerminalKey) *connectorfixture.JoinedVisitor {
 			f.remoteMu.Lock()

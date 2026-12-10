@@ -24,7 +24,7 @@ func TestConnectorResourcesStalledApplicationsPreserveControl(t *testing.T) {
 			defer cancel()
 			client, server := realTunnelTransportPair(t, ctx, "quic", config)
 			writer, control := permissionControlPair(t, client, server, streams)
-			var gate ConnectorPermissionGate
+			var gate ControlDelivery
 			served := tunnelWorker(t, cancel, func() error {
 				return servePermissionTestControl(ctx, control, func(u tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 					if err := responder.Respond(ctx, u, true); err != nil {

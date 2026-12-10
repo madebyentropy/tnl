@@ -40,7 +40,7 @@ type PeerSession struct {
 	installMu         sync.Mutex
 	packets           *peer.Endpoint
 	connectivity      *peer.Connectivity
-	permissionGate    tunnel.ConnectorPermissionGate
+	permissionGate    tunnel.ControlDelivery
 	packetPaths       [2]*peer.CarrierSlot
 	deliverySlots     [2]*Claimed
 	ctx               context.Context

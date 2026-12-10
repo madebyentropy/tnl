@@ -333,7 +333,7 @@ func TestConnectorTerminalObservedCanArriveBeforeResultWriteReturns(t *testing.T
 		},
 		completed: func(tunnelv1.ConnectorVisitorCompletion) {}, failed: func() {},
 		observe: func(value tunnelv1.ConnectorVisitorTerminalObserved) { observed <- value }}
-	var gate ConnectorPermissionGate
+	var gate ControlDelivery
 	serverDone := tunnelWorker(t, func() { releaseClient(); releaseServer(); cancel() }, func() error {
 		err := ServeConnectorPermissionControl(ctx, serverLatch, permissionControlScope(), handlers, &gate)
 		handlers.mu.Lock()

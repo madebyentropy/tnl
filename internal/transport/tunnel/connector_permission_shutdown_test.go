@@ -26,7 +26,7 @@ func TestConnectorPermissionShutdownRequestEOFFailsAfterOrderedCompletions(t *te
 	failed := make(chan struct{}, 1)
 	reset := make(chan struct{}, 1)
 	observed := permissionShutdownStream{Stream: control, reset: reset}
-	var suspension ConnectorPermissionGate
+	var suspension ControlDelivery
 	done := tunnelWorker(t, func() { unblock(); _ = control.Reset(0) }, func() error {
 		handlers := &permissionTestHandlers{ctx: ctx, rawOnly: true,
 			update: func(tunnelv1.ConnectorPermissionUpdate, *ConnectorPermissionResponder) {
@@ -131,7 +131,7 @@ func TestConnectorPermissionShutdownKeepsIndependentEOFReadFailure(t *testing.T)
 	independent := errors.New("independent permission control read failure")
 	failed := make(chan struct{}, 1)
 	observed := permissionShutdownStream{Stream: control, eofFailure: independent}
-	var suspension ConnectorPermissionGate
+	var suspension ControlDelivery
 	done := tunnelWorker(t, func() { _ = control.Reset(0) }, func() error {
 		return servePermissionTestControl(ctx, observed,
 			func(tunnelv1.ConnectorPermissionUpdate, *ConnectorPermissionResponder) {

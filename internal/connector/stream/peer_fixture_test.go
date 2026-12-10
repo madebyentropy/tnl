@@ -305,7 +305,7 @@ func (f *connectorFixture) serveConnectorPeer(p *fixtureConnectorPeer, ready cha
 		_ = f.retirePeerControl(session, control)
 	}
 	defer control.Retire()
-	var permissionGate tunnel.ConnectorPermissionGate
+	var permissionGate tunnel.ControlDelivery
 	workers.Go(func() {
 		_ = control.Serve(permissions, &permissionGate)
 	})

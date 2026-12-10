@@ -1,7 +1,12 @@
 import { expect, test } from "vitest";
 import { observePath } from "../src/path.ts";
 import { pagePathTiming } from "../src/path-display.ts";
-import { campaignPath, campaignPathTotals, unknownCampaignPath } from "./campaign-path.ts";
+import {
+  campaignPath,
+  campaignPathTotals,
+  captureCampaignPath,
+  unknownCampaignPath,
+} from "./campaign-path.ts";
 
 const run = `srun_${"a".repeat(22)}`;
 const headers = () =>
@@ -22,6 +27,26 @@ test("native response metadata preserves cross-region paths and both transports"
     ingressRelayTransport: "quic",
     publisherTransport: "wss",
   });
+});
+
+test("unavailable optional headers stay unknown without throwing or retrying", () => {
+  const cause = new Error("fixture private browser endpoint");
+  let reads = 0;
+  const observed = captureCampaignPath(() => {
+    reads++;
+    throw cause;
+  });
+  expect(reads).toBe(1);
+  expect(observed.path).toEqual(unknownCampaignPath());
+  expect(observed.failure).toMatchObject({
+    code: "keepalive.path_observation_failed",
+    classification: "unavailable",
+    retryable: false,
+    message: "response path metadata could not be observed",
+  });
+  expect(observed.failure?.cause).toBe(cause);
+  expect(JSON.stringify(observed)).not.toContain(cause.message);
+  expect(captureCampaignPath(headers)).toEqual({ path: campaignPath(headers()) });
 });
 
 test("the actual public edge timing format retains the upstream path", () => {

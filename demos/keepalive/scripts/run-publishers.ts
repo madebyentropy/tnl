@@ -28,7 +28,7 @@ import {
 } from "../tests/campaign-diagnostics.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
 import {
-  campaignPath,
+  captureCampaignPath,
   campaignPathSchema,
   campaignPathTotals,
   unknownCampaignPath,
@@ -222,9 +222,20 @@ const announce = () => {
 async function capture(slot: Slot, response: Response) {
   const url = new URL(response.url());
   if (hostOrigin(url.origin)) {
-    const path = campaignPath(new Headers(await response.allHeaders()));
+    // the response event has these headers already; no browser RPC during turnover.
+    const observed = captureCampaignPath(() => new Headers(response.headers()));
+    const { path } = observed;
     (slot.worker ? routing : seedRouting).record("publisher", path);
     emit("traffic_path", { workload: "publisher", region: slot.worker?.region ?? "seed", path });
+    if (observed.failure)
+      emit("path_observation_failed", {
+        slot: slot.id,
+        region: slot.worker?.region ?? "seed",
+        code: observed.failure.code,
+        classification: observed.failure.classification,
+        retryable: observed.failure.retryable,
+        causes: networkFailure(observed.failure),
+      });
   }
   if (url.origin !== new URL(config.controlURL).origin || response.request().method() !== "POST")
     return;

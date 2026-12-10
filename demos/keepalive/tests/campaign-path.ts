@@ -28,6 +28,28 @@ const observedRegion = (value: string | null | undefined) =>
 const observedTransport = (value: string | null | undefined) =>
   value === "quic" || value === "wss" ? value : null;
 
+export class CampaignPathObservationError extends Error {
+  readonly code = "keepalive.path_observation_failed";
+  readonly classification = "unavailable";
+  readonly retryable = false;
+  constructor(cause: unknown) {
+    super("response path metadata could not be observed", { cause });
+    this.name = "CampaignPathObservationError";
+  }
+}
+
+// optional path evidence must not interrupt credential capture or owned cleanup.
+export function captureCampaignPath(readHeaders: () => Headers) {
+  try {
+    return { path: campaignPath(readHeaders()) };
+  } catch (cause) {
+    return {
+      path: unknownCampaignPath(),
+      failure: new CampaignPathObservationError(cause),
+    };
+  }
+}
+
 // use the response's path, never the runner's location or a placement preference.
 export function campaignPath(headers: Headers): CampaignPath {
   const run = headers.get("Tnl-Service-Run-Id");

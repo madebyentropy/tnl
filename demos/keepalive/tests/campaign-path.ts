@@ -44,7 +44,9 @@ export function campaignPath(headers: Headers): CampaignPath {
   const publicRun = headers.get("X-Keepalive-Run");
   if (!timing || timing.length > 8192 || !publicRun || !/^srun_[A-Za-z0-9]{22}$/.test(publicRun))
     return unknownCampaignPath();
-  const encoded = /^keepalive;desc="([^"]+)"$/.exec(timing)?.[1];
+  const entries = [...timing.matchAll(/(?:^|,\s*)keepalive;desc="([^"]+)"(?=\s*(?:,|$))/g)];
+  if (entries.length !== 1) return unknownCampaignPath();
+  const encoded = entries[0]?.[1];
   if (!encoded) return unknownCampaignPath();
   let diagram: string;
   try {

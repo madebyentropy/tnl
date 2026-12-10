@@ -36,6 +36,24 @@ test("the actual public edge timing format retains the upstream path", () => {
   });
 });
 
+test("Cloudflare's additional Server-Timing metrics do not hide the keepalive path", () => {
+  const path = observePath(headers(), "c".repeat(64), run, crypto.randomUUID());
+  const timing = pagePathTiming(path, "LAX", "fixture");
+  for (const value of [
+    `${timing}, cfEdge;dur=5,cfOrigin;dur=0,cfWorker;dur=219`,
+    `cfEdge;dur=5, ${timing}, cfWorker;dur=219`,
+  ]) {
+    const response = new Headers({ "X-Keepalive-Run": run, "Server-Timing": value });
+    expect(campaignPath(response)).toEqual({
+      ...campaignPath(headers()),
+      source: "edge_server_timing",
+    });
+  }
+  expect(
+    campaignPath(new Headers({ "X-Keepalive-Run": run, "Server-Timing": `${timing}, ${timing}` })),
+  ).toEqual(unknownCampaignPath());
+});
+
 test("missing, malformed, oversized, and incomplete metadata never implies west routing", () => {
   for (const response of [
     new Headers(),

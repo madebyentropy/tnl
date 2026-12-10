@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	quic "github.com/quic-go/quic-go"
 )
 
 func forwardingTestPair(t *testing.T, ctx context.Context, sockets [2]*Socket, modes [2]pathselection.Mode) [2]*ForwardingConn {
@@ -198,5 +200,87 @@ func TestForwardingPeerCloseJoinsBlockedBootstrap(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("close did not join bootstrap")
+	}
+}
+
+func TestForwardingPeerRelayEndRetainsIndependentCleanupFailure(t *testing.T) {
+	independent := errors.New("independent relay cleanup failed")
+	for _, test := range []struct {
+		name string
+		end  error
+		want error
+	}{
+		{"closed", quic.ErrStreamClosed, nil},
+		{"closed twice", errors.Join(quic.ErrStreamClosed, quic.ErrStreamClosed), nil},
+		{"yamux closed", yamux.ErrStreamClosed, nil},
+		{"yamux joined", errors.Join(yamux.ErrStreamClosed, independent), independent},
+		{"independent", independent, independent},
+		{"joined", errors.Join(quic.ErrStreamClosed, independent), independent},
+		{"canceled", context.Canceled, context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			left, right := net.Pipe()
+			defer right.Close()
+			ends := 0
+			connection := NewForwardingConn(t.Context(), left, ForwardingOptions{
+				EndRelay: func(context.Context) error { ends++; return test.end },
+			})
+			for range 2 {
+				err := connection.Close()
+				if test.want == nil && err != nil || test.want != nil && !errors.Is(err, test.want) {
+					t.Fatal("relay cleanup changed its failure", err)
+				}
+			}
+			if ends != 1 {
+				t.Fatal("relay end ran more than once", ends)
+			}
+		})
+	}
+}
+
+func TestForwardingPeerFullCloseDoesNotWaitForVisitorTCPFIN(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	connections := forwardingTestPair(t, ctx, [2]*Socket{}, [2]pathselection.Mode{})
+	result := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(connections[1], "complete response")
+		result <- errors.Join(err, connections[1].Close())
+	}()
+	got, err := io.ReadAll(connections[0])
+	if err != nil || string(got) != "complete response" {
+		t.Fatal("publisher full close dropped its response", string(got), err)
+	}
+	// the visitor has consumed its response but has not closed its TCP write
+	// direction. publisher retirement must not depend on that later close.
+	if err := <-result; err != nil {
+		t.Fatal("publisher waited for visitor TCP FIN", err)
+	}
+	if err := connections[0].Close(); err != nil {
+		t.Fatal("close ingress after publisher retirement", err)
+	}
+}
+
+func TestForwardingPeerPublisherHalfCloseKeepsVisitorWritesLive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	connections := forwardingTestPair(t, ctx, [2]*Socket{}, [2]pathselection.Mode{})
+	if _, err := io.WriteString(connections[1], "response"); err != nil {
+		t.Fatal(err)
+	}
+	if err := connections[1].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(connections[0]); err != nil || string(got) != "response" {
+		t.Fatal("publisher half-close dropped its response", string(got), err)
+	}
+	if _, err := io.WriteString(connections[0], "after half-close"); err != nil {
+		t.Fatal("publisher half-close stopped visitor writes", err)
+	}
+	if err := connections[0].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(connections[1]); err != nil || string(got) != "after half-close" {
+		t.Fatal("publisher half-close dropped visitor bytes", string(got), err)
 	}
 }

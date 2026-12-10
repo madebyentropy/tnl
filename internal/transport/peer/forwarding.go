@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -47,6 +48,10 @@ type ForwardingConn struct {
 	handshakeDone               chan struct{}
 	stream                      muxsession.Stream
 	finish                      muxsession.Stream
+	deliveryDone                chan struct{}
+	deliveryOnce                sync.Once
+	finishDone                  chan struct{}
+	finishErr                   error
 	readMu                      sync.Mutex
 	writeMu                     sync.Mutex
 	session                     muxsession.Session
@@ -70,7 +75,8 @@ type ForwardingConn struct {
 
 func NewForwardingConn(parent context.Context, outer net.Conn, options ForwardingOptions) *ForwardingConn {
 	ctx, cancel := context.WithCancel(parent)
-	return &ForwardingConn{outer: outer, options: options, ctx: ctx, cancel: cancel, handshakeDone: make(chan struct{})}
+	return &ForwardingConn{outer: outer, options: options, ctx: ctx, cancel: cancel, handshakeDone: make(chan struct{}),
+		deliveryDone: make(chan struct{}), finishDone: make(chan struct{})}
 }
 
 // Handshake must finish before application I/O. setup cancellation interrupts
@@ -256,6 +262,12 @@ func (c *ForwardingConn) Handshake(setup context.Context) (result error) {
 	c.stream, c.finish = stream, finish
 	err = errors.Join(stream.SetReadDeadline(c.readDeadline), stream.SetWriteDeadline(c.writeDeadline), finish.SetDeadline(time.Time{}))
 	c.mu.Unlock()
+	if err == nil && !c.options.Server {
+		c.workers.Go(func() {
+			defer close(c.finishDone)
+			c.finishErr = c.acknowledgeDelivery()
+		})
+	}
 	return err
 }
 
@@ -282,7 +294,11 @@ func (c *ForwardingConn) Read(b []byte) (int, error) {
 		return 0, net.ErrClosed
 	}
 	if stream := c.current(); stream != nil {
-		return stream.Read(b)
+		n, err := stream.Read(b)
+		if err == io.EOF {
+			c.deliveryOnce.Do(func() { close(c.deliveryDone) })
+		}
+		return n, err
 	}
 	return 0, net.ErrClosed
 }
@@ -389,6 +405,9 @@ func (c *ForwardingConn) Close() error {
 		}
 		c.closeErr = errors.Join(c.closeErr, forwardingCleanup("relay carrier", c.closeRelay()))
 		c.workers.Wait()
+		if c.finishErr != nil && !muxsession.NormalSessionCloseOnly(c.finishErr) && !failure.Only(c.finishErr, context.Cause(c.ctx)) {
+			c.closeErr = errors.Join(c.closeErr, forwardingCleanup("delivery acknowledgment", c.finishErr))
+		}
 		c.mu.Lock()
 		c.closeErr = errors.Join(c.closeErr, c.workerErr)
 		c.mu.Unlock()
@@ -396,16 +415,22 @@ func (c *ForwardingConn) Close() error {
 	return c.closeErr
 }
 
-// QUIC Close only queues FIN. the publisher retires the finish stream after
-// consuming ingress FIN; ingress then closes the connection after consuming the
-// publisher's FIN too. neither side drops queued application data on clean close.
+// QUIC Close only queues FIN. the publisher signals full close separately from
+// half-close; ingress acknowledges only after consuming every publisher byte.
+// visitor TLS close-notify need not close the visitor's underlying TCP socket.
 func (c *ForwardingConn) finishDelivery(ctx context.Context) error {
 	until, _ := ctx.Deadline()
-	if err := c.stream.SetDeadline(time.Now()); err != nil {
+	if err := c.stream.SetWriteDeadline(time.Now()); err != nil {
 		return err
 	}
 	if err := c.CloseWrite(); err != nil {
 		return err
+	}
+	if c.options.Server {
+		if err := c.finish.CloseWrite(); err != nil {
+			return err
+		}
+		return c.readDeliveryEnd(ctx)
 	}
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
@@ -418,20 +443,17 @@ func (c *ForwardingConn) finishDelivery(ctx context.Context) error {
 		}
 		return err
 	}
-	if c.options.Server {
-		if err := c.finish.CloseWrite(); err != nil {
-			return err
-		}
-		select {
-		case <-c.session.Done():
-			if err := c.session.Err(); !muxsession.NormalSessionCloseOnly(err) {
-				return err
-			}
-			return nil
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		}
+	c.deliveryOnce.Do(func() { close(c.deliveryDone) })
+	select {
+	case <-c.finishDone:
+		return c.finishErr
+	case <-ctx.Done():
+		return context.Cause(ctx)
 	}
+}
+
+func (c *ForwardingConn) readDeliveryEnd(ctx context.Context) error {
+	until, _ := ctx.Deadline()
 	if err := c.finish.SetReadDeadline(until); err != nil {
 		return err
 	}
@@ -444,6 +466,18 @@ func (c *ForwardingConn) finishDelivery(ctx context.Context) error {
 		return ErrConfiguration
 	}
 	return err
+}
+
+func (c *ForwardingConn) acknowledgeDelivery() error {
+	if err := c.readDeliveryEnd(c.ctx); err != nil {
+		return err
+	}
+	select {
+	case <-c.deliveryDone:
+		return c.finish.CloseWrite()
+	case <-c.ctx.Done():
+		return context.Cause(c.ctx)
+	}
 }
 
 // the relay carrier has an explicit outer end frame. do not let tls.Close close
@@ -470,7 +504,14 @@ func (c *ForwardingConn) closeRelay() error {
 	c.relayOnce.Do(func() {
 		if c.options.EndRelay != nil {
 			finish, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), time.Second)
-			c.relayErr = forwardingCleanup("relay end", c.options.EndRelay(finish))
+			err := c.options.EndRelay(finish)
+			// the owning transport may already have closed its send side.
+			// that completed local close is idempotent; a joined independent
+			// failure is not. these sentinels do not wrap net.ErrClosed.
+			if failure.OnlyAny(err, quic.ErrStreamClosed, yamux.ErrStreamClosed) {
+				err = nil
+			}
+			c.relayErr = forwardingCleanup("relay end", err)
 			c.mu.Lock()
 			graceful := c.relayGraceful
 			c.mu.Unlock()

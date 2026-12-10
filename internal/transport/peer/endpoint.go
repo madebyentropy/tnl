@@ -54,11 +54,12 @@ type fragment struct {
 }
 
 type path struct {
-	carrier   Carrier
-	queue     chan queuedFrame
-	revision  carrierRevision
-	closeOnce sync.Once
-	closeErr  error
+	carrier    Carrier
+	queue      chan queuedFrame
+	failedDone chan struct{}
+	revision   carrierRevision
+	closeOnce  sync.Once
+	closeErr   error
 	// health, measurements, and counters are protected by Endpoint.mu.
 	alive, failed bool
 	ack           time.Time
@@ -205,11 +206,11 @@ func New(parent context.Context, config Config) (*Endpoint, error) {
 		if carrier == nil {
 			continue
 		}
-		p := &path{carrier: carrier, queue: make(chan queuedFrame, packetQueue)}
+		p := &path{carrier: carrier, queue: make(chan queuedFrame, packetQueue), failedDone: make(chan struct{})}
 		e.paths[index] = p
 	}
 	if config.Direct != nil {
-		e.paths[Direct] = &path{carrier: config.Direct, queue: make(chan queuedFrame, packetQueue)}
+		e.paths[Direct] = &path{carrier: config.Direct, queue: make(chan queuedFrame, packetQueue), failedDone: make(chan struct{})}
 	}
 	for index, p := range e.paths {
 		if p == nil {
@@ -430,6 +431,8 @@ func (e *Endpoint) flush(ctx context.Context) error {
 		done := make(chan struct{})
 		select {
 		case p.queue <- queuedFrame{flushed: done}:
+		case <-p.failedDone:
+			continue
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-e.ctx.Done():
@@ -437,6 +440,9 @@ func (e *Endpoint) flush(ctx context.Context) error {
 		}
 		select {
 		case <-done:
+		case <-p.failedDone:
+			// a failed sender cannot consume its queued flush marker.
+			// it is no more flushable than a path already failed above.
 		case <-ctx.Done():
 			return context.Cause(ctx)
 		case <-e.ctx.Done():
@@ -449,6 +455,9 @@ func (e *Endpoint) flush(ctx context.Context) error {
 func (e *Endpoint) fail(index int) {
 	e.mu.Lock()
 	p := e.paths[index]
+	if !p.failed && p.failedDone != nil {
+		close(p.failedDone)
+	}
 	p.failed, p.alive = true, false
 	e.chooseLocked()
 	terminal := true

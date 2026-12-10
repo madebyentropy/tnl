@@ -252,6 +252,26 @@ func TestIntegrationIngressPeerRetainsPostgresTransaction(t *testing.T) {
 			if err := transaction.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
+			if mode == pathselection.PreferDirect {
+				waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+			}
+			if err := f.identity.routes.RevokeVisitorDevice(ctx, signer.Subject.DeviceID); err != nil {
+				t.Fatal(err)
+			}
+			revoked, stop := context.WithTimeout(ctx, 8*time.Second)
+			defer stop()
+			for {
+				_, err := connection.PgConn().ReceiveMessage(revoked)
+				if err != nil {
+					if revoked.Err() != nil {
+						t.Fatal("revoked public peer retained its PostgreSQL connection", err)
+					}
+					if !connection.PgConn().IsClosed() {
+						t.Fatal("revocation ended the receive without closing the original PostgreSQL connection", err)
+					}
+					break
+				}
+			}
 		})
 	}
 }

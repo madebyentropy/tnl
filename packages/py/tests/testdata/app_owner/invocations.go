@@ -42,6 +42,15 @@ func gate(ctx context.Context, root, name string) error {
 	}
 }
 
+// the file's presence is a completion signal to the Python test.
+func publishReply(root, name string, data []byte) error {
+	path := filepath.Join(root, name)
+	if err := os.WriteFile(path+".tmp", data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
 func serveInvocations(cleanupReplyLoss string) error {
 	if cleanupReplyLoss != "" && cleanupReplyLoss != "terminal" && cleanupReplyLoss != "transient" && cleanupReplyLoss != "success" {
 		return errors.New("select a known cleanup reply-loss fixture")
@@ -164,10 +173,16 @@ func serveInvocations(cleanupReplyLoss string) error {
 					http.Error(w, "fixture expected registration acknowledgment", 500)
 					return
 				}
-				_ = os.WriteFile(filepath.Join(root, "committed.json"), reply.Body.Bytes(), 0600)
+				if err := publishReply(root, "committed.json", reply.Body.Bytes()); err != nil {
+					http.Error(w, "fixture evidence unavailable", 500)
+					return
+				}
 				_ = gate(ctx, root, "release-register")
 			} else {
-				_ = os.WriteFile(filepath.Join(root, "cleanup-reply.json"), reply.Body.Bytes(), 0600)
+				if err := publishReply(root, "cleanup-reply.json", reply.Body.Bytes()); err != nil {
+					http.Error(w, "fixture evidence unavailable", 500)
+					return
+				}
 			}
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err == nil {

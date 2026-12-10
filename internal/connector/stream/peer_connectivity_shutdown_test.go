@@ -647,21 +647,18 @@ func TestConnectorDirectTerminalCleanup(t *testing.T) {
 		serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{muxsession.ALPN}, Certificates: []tls.Certificate{certificate}}
 		trust := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{muxsession.ALPN}, RootCAs: roots, ServerName: "db.example"}
 		p.run.ServiceTLS = trust
-		p.transport, serverTransport = &quic.Transport{Conn: endpoints[0]}, &quic.Transport{Conn: endpoints[1]}
+		p.transport, serverTransport = peer.NewSessionTransport(endpoints[0]), &quic.Transport{Conn: endpoints[1]}
 		var err error
 		listener, err = serverTransport.Listen(serverTLS, tunnel.ConnectorQUICConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
-		p.connection, err = p.transport.Dial(ctx, endpoints[0].RemoteAddr(), trust, tunnel.ConnectorQUICConfig())
+		clientSession, connection, err := p.transport.Dial(ctx, trust, tunnel.ConnectorQUICConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
+		p.connection = connection
 		serverConnection, err := listener.Accept(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		clientSession, err := muxsession.AdoptQUIC(p.connection)
 		if err != nil {
 			t.Fatal(err)
 		}

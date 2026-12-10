@@ -1,0 +1,271 @@
+package peer
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"testing"
+	"time"
+
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+)
+
+type sessionTestPair struct {
+	packets    [2]*Endpoint
+	slots      [2][2]*CarrierSlot
+	transports [2]*SessionTransport
+	sessions   [2]muxsession.Session
+}
+
+func newSessionPacketPair(t *testing.T, ctx context.Context) *sessionTestPair {
+	t.Helper()
+	p := &sessionTestPair{}
+	for side := range p.slots {
+		for slot := range p.slots[side] {
+			p.slots[side][slot] = NewCarrierSlot()
+		}
+	}
+	p.install(t, RelayA)
+	p.install(t, RelayB)
+	for side := range p.packets {
+		var err error
+		p.packets[side], err = New(ctx, Config{Key: [32]byte{7}, Role: uint8(side),
+			Paths:         [2]Carrier{p.slots[side][0], p.slots[side][1]},
+			ProbeInterval: 10 * time.Millisecond, PathTimeout: 100 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.transports[side] = NewSessionTransport(p.packets[side])
+	}
+	t.Cleanup(func() {
+		for side := range p.sessions {
+			if p.sessions[side] != nil {
+				_ = p.sessions[side].Close()
+			}
+			_ = p.transports[side].Close()
+			_ = p.packets[side].Close()
+		}
+	})
+	return p
+}
+
+func newSessionTestPair(t *testing.T, ctx context.Context, streams int) *sessionTestPair {
+	t.Helper()
+	p := newSessionPacketPair(t, ctx)
+	serverTLS, trust := peerTLS(t)
+	config, err := (muxsession.QUICResources{Streams: streams, ControlStreams: 1, ControlUniStreams: 1, ReceiveBytes: 8 << 20}).QUICConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := p.transports[1].Listen(serverTLS, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	setup, stop := context.WithCancel(ctx)
+	p.sessions[0], _, err = p.transports[0].Dial(setup, trust, config)
+	if err != nil {
+		stop()
+		t.Fatal(err)
+	}
+	p.sessions[1], _, err = listener.Accept(setup)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func (p *sessionTestPair) install(t *testing.T, slot int) {
+	t.Helper()
+	left, right := memoryPair()
+	for side, carrier := range [2]Carrier{left, right} {
+		if err := p.slots[side][slot].Install(carrier); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPeerSessionSharesStreamsThroughCarrierLossAndRepair(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	const count = 96
+	p := newSessionTestPair(t, ctx, count)
+	var streams [count][2]muxsession.Stream
+	check := func(index int, message string) {
+		t.Helper()
+		for side := range 2 {
+			if _, err := io.WriteString(streams[index][side], message); err != nil {
+				t.Fatal(index, side, err)
+			}
+			got := make([]byte, len(message))
+			if _, err := io.ReadFull(streams[index][1-side], got); err != nil || string(got) != message {
+				t.Fatal("carrier change lost stream data", index, side, string(got), err)
+			}
+		}
+	}
+	for index := range count {
+		var err error
+		streams[index][0], err = p.sessions[0].OpenStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := streams[index][0].Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		streams[index][1], err = p.sessions[1].AcceptStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var introduction [1]byte
+		if _, err := io.ReadFull(streams[index][1], introduction[:]); err != nil {
+			t.Fatal(err)
+		}
+		check(index, "before failure")
+	}
+	// closing the first stream cannot retire the shared session.
+	for _, stream := range streams[0] {
+		if err := stream.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for side := range 2 {
+		if err := p.slots[side][RelayA].Install(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitPath(t, ctx, p.packets[0], p.packets[1], RelayB)
+	for index := 1; index < count; index++ {
+		check(index, "same stream through B")
+	}
+	p.install(t, RelayA)
+	for side := range 2 {
+		if err := p.slots[side][RelayB].Install(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	awaitPath(t, ctx, p.packets[0], p.packets[1], RelayA)
+	for index := 1; index < count; index++ {
+		check(index, "same stream through repaired A")
+	}
+	if err := streams[1][0].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	var extra [1]byte
+	if n, err := streams[1][1].Read(extra[:]); n != 0 || err != io.EOF {
+		t.Fatal("half-close was lost", n, err)
+	}
+	if _, err := io.WriteString(streams[1][1], "final bytes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams[1][1].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(streams[1][0])
+	if err != nil || string(got) != "final bytes" {
+		t.Fatal("half-close lost reverse final bytes", string(got), err)
+	}
+}
+
+func TestPeerSessionSetupRequiresTrustAndExplicitConfig(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := newSessionPacketPair(t, ctx)
+	for _, options := range []struct {
+		trust  *tls.Config
+		config bool
+	}{{nil, true}, {&tls.Config{}, false}} {
+		config, err := (muxsession.QUICResources{Streams: 1, ReceiveBytes: 1 << 20}).QUICConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !options.config {
+			config = nil
+		}
+		if _, _, err := p.transports[0].Dial(ctx, options.trust, config); !errors.Is(err, ErrConfiguration) {
+			t.Fatal("accepted incomplete peer setup", err)
+		}
+		if _, err := p.transports[0].Listen(options.trust, config); !errors.Is(err, ErrConfiguration) {
+			t.Fatal("accepted incomplete peer listener", err)
+		}
+	}
+}
+
+func TestPeerSessionRejectsUntrustedPublisher(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := newSessionPacketPair(t, ctx)
+	serverTLS, trust := peerTLS(t)
+	trust.RootCAs = x509.NewCertPool()
+	config, err := (muxsession.QUICResources{Streams: 1, ReceiveBytes: 1 << 20}).QUICConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := p.transports[1].Listen(serverTLS, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	session, connection, err := p.transports[0].Dial(ctx, trust, config)
+	var verification *tls.CertificateVerificationError
+	if session != nil || connection != nil || !errors.As(err, &verification) {
+		t.Fatal("untrusted publisher established a peer session", session, connection, err)
+	}
+}
+
+func TestPeerSessionSetupCancellationDoesNotRetireAcceptedSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	p := newSessionTestPair(t, ctx, 1)
+	// the fixture cancels setup and closes acceptance before returning.
+	// application streams still belong to the separately supplied packet owner.
+	stream, err := p.sessions[0].OpenStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if _, err := io.WriteString(stream, "after setup"); err != nil {
+		t.Fatal(err)
+	}
+	received, err := p.sessions[1].AcceptStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer received.Close()
+	var got [11]byte
+	if _, err := io.ReadFull(received, got[:]); err != nil || string(got[:]) != "after setup" {
+		t.Fatal("setup cancellation retired accepted delivery", string(got[:]), err)
+	}
+}
+
+func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
+	serverTLS, trust := peerTLS(t)
+	for _, source := range []*tls.Config{serverTLS, trust} {
+		source.NextProtos = []string{"application-owned"}
+		selected, err := sessionTLS(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if selected == source || len(source.NextProtos) != 1 || source.NextProtos[0] != "application-owned" ||
+			len(selected.NextProtos) != 1 || selected.NextProtos[0] != muxsession.ALPN ||
+			selected.MinVersion != tls.VersionTLS13 || len(selected.CurvePreferences) != 1 || selected.CurvePreferences[0] != tls.X25519MLKEM768 ||
+			selected.RootCAs != source.RootCAs || selected.ServerName != source.ServerName {
+			t.Fatal("peer setup changed caller trust or weakened its TLS policy")
+		}
+	}
+	source, err := (muxsession.QUICResources{Streams: 72, ControlStreams: 1, ControlUniStreams: 2, ReceiveBytes: 8 << 20}).QUICConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.Allow0RTT = true
+	source.InitialPacketSize = 1400
+	selected := sessionQUICConfig(source)
+	if selected == source || !source.Allow0RTT || source.DisablePathMTUDiscovery || source.InitialPacketSize != 1400 ||
+		selected.Allow0RTT || !selected.DisablePathMTUDiscovery || selected.InitialPacketSize > source.InitialPacketSize ||
+		selected.MaxIncomingStreams != source.MaxIncomingStreams || selected.MaxIncomingUniStreams != source.MaxIncomingUniStreams ||
+		selected.MaxConnectionReceiveWindow != source.MaxConnectionReceiveWindow || selected.MaxStreamReceiveWindow != source.MaxStreamReceiveWindow {
+		t.Fatal("peer setup changed caller limits or enabled early data", selected)
+	}
+}

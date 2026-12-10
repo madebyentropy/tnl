@@ -58,6 +58,9 @@ carries visitor TLS over either path; switching packet delivery does not reopen
 the visitor or target connection. Older endpoints keep ordinary relay forwarding.
 `transport/peer` owns this delivery machinery for ingress and connectors; ingress
 admission and publisher visitor policy stay with their existing owners.
+Its inner-session setup applies the same TLS policy and stream adoption at both
+ends. `transport/muxsession` calculates receive windows from explicit application,
+control, and byte budgets; each role still selects its limits and control layout.
 
 For public HTTP, ingress normally prefers runs with a ready relay in its own
 region, rotating among them before considering other regions. Control supplies

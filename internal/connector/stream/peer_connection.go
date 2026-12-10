@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
-	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -72,7 +72,7 @@ type connectorConnection struct {
 	socket          *peer.Socket
 	ownedSocket     bool
 	connectivity    *peer.Connectivity
-	transport       *quic.Transport
+	transport       *peer.SessionTransport
 	udpTransport    *muxsession.QUICTransport
 	connection      *quic.Conn
 	session         muxsession.Session
@@ -521,22 +521,23 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if result = awaitConnectorPaths(setup, p.endpoint); result != nil {
 		return nil, result
 	}
-	p.transport = &quic.Transport{Conn: p.endpoint}
-	trust := tlspolicy.RequirePostQuantum(config.ServiceTLS)
-	trust.ServerName, trust.NextProtos = p.run.Endpoint.Hostname, []string{muxsession.ALPN}
+	p.transport = peer.NewSessionTransport(p.endpoint)
+	trust := config.ServiceTLS
+	if trust == nil {
+		trust = &tls.Config{}
+	} else {
+		trust = trust.Clone()
+	}
+	trust.ServerName = p.run.Endpoint.Hostname
 	innerConfig, err := p.config.Resources.QUICConfig()
 	if err != nil {
 		return nil, err
 	}
 	innerConfig.MaxIncomingStreams = -1
 	stage = "inner TLS"
-	p.connection, result = p.transport.Dial(setup, p.endpoint.RemoteAddr(), trust, innerConfig)
+	p.session, p.connection, result = p.transport.Dial(setup, trust, innerConfig)
 	if result != nil {
 		return nil, failure.Wrap("prepare connector peer TLS", failure.ConnectionTLSRejected, result)
-	}
-	p.session, result = muxsession.AdoptQUIC(p.connection)
-	if result != nil {
-		return nil, result
 	}
 	stage = "permission control"
 	scope := tunnelv1.ConnectorControlScope{ServiceID: p.pair.ServiceId, ServiceRunID: p.pair.ServiceRunId, RunNumber: uint64(p.pair.RunNumber), PublisherIdentityID: p.pair.PublisherIdentityId, PairID: p.pair.PairId}

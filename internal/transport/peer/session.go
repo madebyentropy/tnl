@@ -1,0 +1,99 @@
+package peer
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
+)
+
+// SessionTransport owns inner QUIC setup on one peer endpoint. it borrows the
+// endpoint: the role owner closes packet delivery after finishing its streams and
+// connectivity workers. setup cancellation never becomes the session lifetime.
+type SessionTransport struct {
+	packets   *Endpoint
+	transport *quic.Transport
+}
+
+func NewSessionTransport(packets *Endpoint) *SessionTransport {
+	return &SessionTransport{packets: packets, transport: &quic.Transport{Conn: packets}}
+}
+
+func sessionTLS(trust *tls.Config) (*tls.Config, error) {
+	if trust == nil {
+		return nil, ErrConfiguration
+	}
+	config := tlspolicy.RequirePostQuantum(trust)
+	config.NextProtos = []string{muxsession.ALPN}
+	return config, nil
+}
+
+// Dial authenticates the publisher and adopts the connection's shared stream and
+// RTT implementation. raw QUIC is returned only for the connectivity exchange.
+func (t *SessionTransport) Dial(ctx context.Context, trust *tls.Config, config *quic.Config) (muxsession.Session, *quic.Conn, error) {
+	if t.packets == nil || config == nil {
+		return nil, nil, ErrConfiguration
+	}
+	trust, err := sessionTLS(trust)
+	if err != nil {
+		return nil, nil, err
+	}
+	connection, err := t.transport.Dial(ctx, t.packets.RemoteAddr(), trust, sessionQUICConfig(config))
+	if err != nil {
+		return nil, nil, err
+	}
+	return adoptSession(ctx, connection)
+}
+
+// SessionListener accepts a peer connection. closing the listener
+// stops acceptance, not an accepted session or its packet carriers.
+type SessionListener struct{ listener *quic.Listener }
+
+func (t *SessionTransport) Listen(trust *tls.Config, config *quic.Config) (*SessionListener, error) {
+	if t.packets == nil || config == nil {
+		return nil, ErrConfiguration
+	}
+	trust, err := sessionTLS(trust)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := t.transport.Listen(trust, sessionQUICConfig(config))
+	if err != nil {
+		return nil, err
+	}
+	return &SessionListener{listener: listener}, nil
+}
+
+func (l *SessionListener) Accept(ctx context.Context) (muxsession.Session, *quic.Conn, error) {
+	connection, err := l.listener.Accept(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return adoptSession(ctx, connection)
+}
+
+func adoptSession(ctx context.Context, connection *quic.Conn) (muxsession.Session, *quic.Conn, error) {
+	session, err := muxsession.AdoptQUIC(connection)
+	if err != nil {
+		return nil, nil, errors.Join(err, connection.CloseWithError(1, "peer session rejected"))
+	}
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, nil, errors.Join(cause, session.Close())
+	}
+	return session, connection, nil
+}
+
+func sessionQUICConfig(config *quic.Config) *quic.Config {
+	config = config.Clone()
+	config.Allow0RTT = false
+	config.InitialPacketSize = tunnelv1.MaxPeerPacketBytes
+	config.DisablePathMTUDiscovery = true
+	return config
+}
+
+func (l *SessionListener) Close() error  { return l.listener.Close() }
+func (t *SessionTransport) Close() error { return t.transport.Close() }

@@ -56,7 +56,7 @@ type ForwardingConn struct {
 	writeMu                     sync.Mutex
 	session                     muxsession.Session
 	packets                     *Endpoint
-	transport                   *quic.Transport
+	transport                   *SessionTransport
 	workerErr                   error
 	readDeadline, writeDeadline time.Time
 	workers                     sync.WaitGroup
@@ -176,8 +176,7 @@ func (c *ForwardingConn) Handshake(setup context.Context) (result error) {
 		return err
 	}
 	c.packets = packets
-	c.transport = &quic.Transport{Conn: packets}
-	trust.NextProtos = []string{muxsession.ALPN}
+	c.transport = NewSessionTransport(packets)
 	config := &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 45 * time.Second,
 		InitialPacketSize: tunnelv1.MaxPeerPacketBytes, DisablePathMTUDiscovery: true,
 		KeepAlivePeriod: 10 * time.Second, MaxIncomingStreams: 2, MaxIncomingUniStreams: 1,
@@ -189,21 +188,16 @@ func (c *ForwardingConn) Handshake(setup context.Context) (result error) {
 		if err != nil {
 			return err
 		}
-		connection, err = listener.Accept(ctx)
+		c.session, connection, err = listener.Accept(ctx)
 		closeErr := listener.Close()
 		if err != nil || closeErr != nil {
 			return errors.Join(err, closeErr)
 		}
 	} else {
-		connection, err = c.transport.Dial(ctx, packets.RemoteAddr(), trust, config)
+		c.session, connection, err = c.transport.Dial(ctx, trust, config)
 		if err != nil {
 			return err
 		}
-	}
-	c.session, err = muxsession.AdoptQUIC(connection)
-	if err != nil {
-		_ = connection.CloseWithError(1, "")
-		return err
 	}
 	c.workers.Go(func() {
 		<-c.ctx.Done()

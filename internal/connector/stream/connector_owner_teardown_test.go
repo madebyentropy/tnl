@@ -590,7 +590,7 @@ func newOwnerTeardownStdioFixture(t *testing.T, retainPackets, holdControlRead b
 	}
 	serverTLS := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{muxsession.ALPN}, Certificates: []tls.Certificate{certificate}}
 	clientTLS := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{muxsession.ALPN}, RootCAs: roots, ServerName: "db.example"}
-	f.owner.transport, f.serverQUIC = &quic.Transport{Conn: endpoint}, &quic.Transport{Conn: f.serverPacket}
+	f.owner.transport, f.serverQUIC = peer.NewSessionTransport(endpoint), &quic.Transport{Conn: f.serverPacket}
 	f.listener, err = f.serverQUIC.Listen(serverTLS, tunnel.ConnectorQUICConfig())
 	if err != nil {
 		t.Fatal(err)
@@ -605,12 +605,7 @@ func newOwnerTeardownStdioFixture(t *testing.T, retainPackets, holdControlRead b
 			accepted <- connection
 		}
 	})
-	connection, err := f.owner.transport.Dial(ctx, endpoint.RemoteAddr(), clientTLS, tunnel.ConnectorQUICConfig())
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.owner.connection = connection
-	f.owner.session, err = muxsession.AdoptQUIC(connection)
+	f.owner.session, f.owner.connection, err = f.owner.transport.Dial(ctx, clientTLS, tunnel.ConnectorQUICConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

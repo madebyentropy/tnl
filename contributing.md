@@ -120,6 +120,9 @@ It includes the regional reader program's aggregate scheduling and cancellation;
 no AWS resources or production requests are needed.
 See [Keepalive checks](demos/keepalive/tests/readme.md) for workload settings and
 the separate production-load approval requirements.
+`task js:keepalive:tcp-capture:check` checks early ClientHello correlation in
+isolated Linux loopback with Docker. It starts no production traffic; live
+capture has its own explicit approval and peer allowlist.
 For edge-only diagnostic changes against an already qualified browser release,
 use the pinned-asset build in [Keepalive operations](demos/keepalive/operations.md#load-tests);
 the normal Keepalive build also rebuilds browser assets and publisher WASM.

@@ -1,7 +1,11 @@
-import { createHash, randomUUID } from "node:crypto";
-import { Socket } from "node:net";
+import { randomUUID } from "node:crypto";
+import { isIP, Socket } from "node:net";
 import { TLSSocket } from "node:tls";
-import { networkFailure } from "./connection-diagnostics.ts";
+import {
+  networkAddressID,
+  networkFailure,
+  publicClientRandomID,
+} from "./connection-diagnostics.ts";
 
 // read only the public client random, never the traffic-secret field. ingress
 // hashes these same 32 bytes for client_hello_id. no keylog file is written.
@@ -11,7 +15,7 @@ export function clientHelloID(line: Buffer): string | undefined {
     return undefined;
   const random = line.subarray(space + 1, space + 65).toString("latin1");
   if (!/^[a-fA-F0-9]{64}$/.test(random)) return undefined;
-  return createHash("sha256").update(Buffer.from(random, "hex")).digest("hex").slice(0, 32);
+  return publicClientRandomID(Buffer.from(random, "hex"));
 }
 
 type Phase =
@@ -50,6 +54,14 @@ export function observeCampaignConnection(
   let dnsMs: number | undefined;
   let tcpMs: number | undefined;
   let tlsMs: number | undefined;
+  let endpoint:
+    | {
+        localPort: number;
+        remotePort: number;
+        remoteAddressID: string;
+        family: 4 | 6;
+      }
+    | undefined;
   let hadError: boolean | undefined;
   let closed = false;
   const elapsed = () => performance.now() - began;
@@ -73,6 +85,7 @@ export function observeCampaignConnection(
     tcpMs: tcpMs ?? null,
     tlsMs: tlsMs ?? null,
     clientHelloID: hello ?? null,
+    endpoint: endpoint ?? null,
     socketBytesRead: socket.bytesRead,
     socketBytesWritten: socket.bytesWritten,
     hadError: hadError ?? null,
@@ -121,6 +134,26 @@ export function observeCampaignConnection(
   );
   listen("connect", () => {
     tcpMs = elapsed();
+    const { localPort, remotePort, remoteAddress } = socket;
+    const family = remoteAddress === undefined ? 0 : isIP(remoteAddress);
+    const remoteAddressID =
+      remoteAddress === undefined ? undefined : networkAddressID(remoteAddress);
+    if (
+      localPort !== undefined &&
+      localPort >= 1 &&
+      localPort <= 65535 &&
+      remotePort !== undefined &&
+      remotePort >= 1 &&
+      remotePort <= 65535 &&
+      remoteAddressID !== undefined &&
+      (family === 4 || family === 6)
+    )
+      endpoint = {
+        localPort,
+        remotePort,
+        remoteAddressID,
+        family,
+      };
     phase("tcp_connected");
   });
   if (socket instanceof TLSSocket) {

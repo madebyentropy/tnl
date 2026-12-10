@@ -176,7 +176,7 @@ tasks:
       - node demos/keepalive/tests/campaign-check.ts
 
   keepalive:publishers:
-    desc: Keep regional browser publisher slots running until the target hold or run deadline
+    desc: Keep west-only browser publisher slots running until the target hold or run deadline
     requires:
       vars: [CONFIG, MANIFEST, REPORT, APPROVE_PRODUCTION_CAMPAIGN]
     preconditions:

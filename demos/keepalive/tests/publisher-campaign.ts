@@ -58,6 +58,71 @@ export const publisherWorkerRound = z.object({
   verified: publisherWorkerHosts,
 });
 
+const workerPlanMessages = {
+  "keepalive.campaign_workers_invalid":
+    "publisher workers must run in us-west-1 with a declared browser capacity",
+  "keepalive.campaign_capacity_exceeded":
+    "publisher allocation exceeds a worker's declared browser capacity",
+} as const;
+type WorkerPlanCode = keyof typeof workerPlanMessages;
+
+export class PublisherWorkerPlanError extends Error {
+  readonly code: WorkerPlanCode;
+  readonly classification = "invalid";
+  readonly retryable = false;
+  constructor(code: WorkerPlanCode, options?: ErrorOptions) {
+    super(workerPlanMessages[code], options);
+    this.name = "PublisherWorkerPlanError";
+    this.code = code;
+  }
+}
+
+export function publisherWorkerPlanFailure(cause: unknown) {
+  const error =
+    cause instanceof PublisherWorkerPlanError
+      ? cause
+      : new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  return {
+    code: error.code,
+    classification: error.classification,
+    retryable: error.retryable,
+    message: error.message,
+  };
+}
+
+const workerPlanInput = z.strictObject({
+  publishers: z.int().check(z.positive()),
+  workers: z
+    .array(
+      z.object({
+        region: z.literal("us-west-1"),
+        capacity: z.int().check(z.positive()),
+      }),
+    )
+    .check(z.minLength(1)),
+});
+
+export function publisherWorkerPlan(
+  publishers: number,
+  workers: readonly { region: string; capacity?: number | undefined }[],
+) {
+  let input: z.infer<typeof workerPlanInput>;
+  try {
+    input = workerPlanInput.parse({ publishers, workers });
+  } catch (cause) {
+    throw new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  }
+  const allocations = input.workers.map((worker, index) => {
+    const slots =
+      Math.floor(input.publishers / input.workers.length) +
+      (index < input.publishers % input.workers.length ? 1 : 0);
+    if (slots > worker.capacity)
+      throw new PublisherWorkerPlanError("keepalive.campaign_capacity_exceeded");
+    return { slots, readerShare: 1 / input.workers.length };
+  });
+  return { allocations };
+}
+
 export function publisherStartPacer(
   intervalMs: number,
   now = Date.now,

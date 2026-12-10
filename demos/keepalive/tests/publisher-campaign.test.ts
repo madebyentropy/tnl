@@ -5,8 +5,77 @@ import {
   publisherCampaignConfig,
   publisherRoundRobin,
   publisherStartPacer,
+  publisherWorkerPlan,
+  publisherWorkerPlanFailure,
+  PublisherWorkerPlanError,
   recruitPublishers,
 } from "./publisher-campaign.ts";
+
+test("west-only publisher workers retain the full target and aggregate reader rate", () => {
+  const workers = Array.from({ length: 4 }, () => ({ region: "us-west-1", capacity: 50 }));
+  const plan = publisherWorkerPlan(200, workers);
+  expect(plan.allocations.map((worker) => worker.slots)).toEqual([50, 50, 50, 50]);
+  expect(plan.allocations.map((worker) => 5 * worker.readerShare)).toEqual([
+    1.25, 1.25, 1.25, 1.25,
+  ]);
+  expect(plan.allocations.reduce((total, worker) => total + worker.slots * 50, 0)).toBe(10_000);
+});
+
+test("west-only allocation distributes an uneven total across workers", () => {
+  const plan = publisherWorkerPlan(101, [
+    { region: "us-west-1", capacity: 50 },
+    { region: "us-west-1", capacity: 50 },
+    { region: "us-west-1", capacity: 50 },
+  ]);
+  expect(plan.allocations).toEqual([
+    { slots: 34, readerShare: 1 / 3 },
+    { slots: 34, readerShare: 1 / 3 },
+    { slots: 33, readerShare: 1 / 3 },
+  ]);
+});
+
+test("a campaign rejects insufficient or missing declared worker capacity before startup", () => {
+  for (const [workers, code] of [
+    [[{ region: "us-west-1", capacity: 50 }], "keepalive.campaign_capacity_exceeded"],
+    [[{ region: "us-west-1" }], "keepalive.campaign_workers_invalid"],
+    [[{ region: "us-east-1", capacity: 200 }], "keepalive.campaign_workers_invalid"],
+    [
+      [
+        { region: "us-west-1", capacity: 100 },
+        { region: "us-east-1", capacity: 100 },
+      ],
+      "keepalive.campaign_workers_invalid",
+    ],
+    [[{ region: "eu-central-1", capacity: 200 }], "keepalive.campaign_workers_invalid"],
+    [[], "keepalive.campaign_workers_invalid"],
+  ] as const) {
+    try {
+      publisherWorkerPlan(200, workers);
+      throw new Error("expected allocation failure");
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(PublisherWorkerPlanError);
+      expect(cause).toMatchObject({ code, classification: "invalid", retryable: false });
+      expect(publisherWorkerPlanFailure(cause)).toMatchObject({
+        code,
+        classification: "invalid",
+        retryable: false,
+      });
+    }
+  }
+});
+
+test("worker plan error reporting keeps the original cause private and unchanged", () => {
+  const cause = new Error("fixture private worker data");
+  const error = new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  expect(error.cause).toBe(cause);
+  expect(publisherWorkerPlanFailure(error)).toEqual({
+    code: "keepalive.campaign_workers_invalid",
+    classification: "invalid",
+    retryable: false,
+    message: "publisher workers must run in us-west-1 with a declared browser capacity",
+  });
+  expect(JSON.stringify(publisherWorkerPlanFailure(cause))).not.toContain(cause.message);
+});
 
 test("initial starts and retries share one paced queue without catch-up bursts", async () => {
   let now = 0;

@@ -104,8 +104,11 @@ mise exec -- task js:keepalive:publishers \
 
 The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
 instances when the command exits. The runner creates a fixed set of browser
-contexts, divided evenly between east and west. Each context retains its identity
-across failed and completed turns. Starts alternate regions and workers, with
+contexts on `us-west-1` runners only. East and mixed-region inventories are
+rejected before startup. This does not move control, ingress, or relays.
+Each worker needs an explicit calibrated browser capacity, and the allocation
+must fit before any publisher starts. Each context retains its identity
+across failed and completed turns. Starts alternate workers, with
 `startIntervalSeconds` between each navigation attempt, including retries
 (default: three seconds). A volunteer can keep waiting for an invitation.
 There is no cumulative attempt, enrollment, arrival, or HTTP-byte ceiling.
@@ -137,6 +140,16 @@ heartbeats remain visible; insufficient offered demand is not server capacity.
 Readers retain the six-second HTML-plus-script budget, a per-transfer request ID
 for the edge's bounded attempt logs, and response `Server-Timing` observations.
 Shutdown cancellations are counted separately from reader failures.
+
+Reports retain observed ingress and relay regions and both transports for reader,
+presence, verification, and browser-copy responses. Native responses use tnl's
+path headers; proxied page loads use the edge's bounded `Server-Timing` diagram.
+`routing` snapshots distinguish west-only paths, observed non-west hops, and
+unknown metadata, with counts by workload and path. These are application HTTP
+observations, not every packet or control API call. The bootstrap seed and
+operator health probes remain local and are not west-runner traffic. Missing
+headers, failed requests without a response, and unrecognized regions stay
+unknown; runner location never fills them in.
 
 Shutdown closes browser contexts, joins workers, closes owned runs, and revokes
 only identities created by this invocation. It verifies the original identities,

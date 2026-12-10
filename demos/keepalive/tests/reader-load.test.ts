@@ -20,6 +20,12 @@ it("verifies compressed bytes and makes connection reuse observable", async () =
       "Content-Encoding": "gzip",
       "X-Keepalive-Run": expectedRun,
       "Server-Timing": 'keepalive;desc="bounded%20path"',
+      "Tnl-Service-Run-Id": expectedRun,
+      "Tnl-Visitor-Connection-Id": `vc_${"c".repeat(22)}`,
+      "Tnl-Ingress-Region": "aws:us-west-1",
+      "Tnl-Relay-Region": "aws:us-east-1",
+      "Tnl-Ingress-Relay-Transport": "quic",
+      "Tnl-Publisher-Transport": "wss",
     });
     res.end(gzipSync(mode === "corrupt" ? bytes.slice().fill(1) : bytes));
   });
@@ -53,10 +59,18 @@ it("verifies compressed bytes and makes connection reuse observable", async () =
     expect(samples[0]?.requestID).toBe(requestIDs[0]);
     expect(new Set(requestIDs).size).toBe(requestIDs.length);
     expect(samples[0]?.serverTiming).toBe('keepalive;desc="bounded%20path"');
+    expect(samples[0]?.route).toMatchObject({
+      source: "native_headers",
+      ingressRegion: "aws:us-west-1",
+      relayRegion: "aws:us-east-1",
+      ingressRelayTransport: "quic",
+      publisherTransport: "wss",
+    });
     mode = "corrupt";
     expect(await open()).toMatchObject({ ok: false, reason: "integrity" });
     mode = "unavailable";
     expect(await open()).toMatchObject({ ok: false, reason: "upstream_status" });
+    expect(samples.at(-1)?.route?.relayRegion).toBe("aws:us-east-1");
   } finally {
     connections.close();
     server.closeAllConnections();

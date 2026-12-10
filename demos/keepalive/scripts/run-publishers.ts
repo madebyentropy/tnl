@@ -28,10 +28,18 @@ import {
 } from "../tests/campaign-diagnostics.ts";
 import { distribution, probeHost } from "../tests/measure.ts";
 import {
+  campaignPath,
+  campaignPathSchema,
+  campaignPathTotals,
+  unknownCampaignPath,
+} from "../tests/campaign-path.ts";
+import {
   publisherCampaignConfig,
   retirePublisherSlot,
   publisherRoundRobin,
   publisherStartPacer,
+  publisherWorkerPlan,
+  publisherWorkerPlanFailure,
   publisherWorkerRound,
 } from "../tests/publisher-campaign.ts";
 
@@ -55,9 +63,13 @@ const workers = z
   .parse(JSON.parse(readFileSync(process.env.KEEPALIVE_LOAD_WORKERS, "utf8")));
 assert(workers.length && workers.every((worker) => worker.role === "browser" && worker.endpoint));
 assert.equal(new Set(workers.map((worker) => worker.id)).size, workers.length);
-const regions = ["us-east-1", "us-west-1"];
-assert(workers.every((worker) => regions.includes(worker.region)));
-assert(regions.every((region) => workers.some((worker) => worker.region === region)));
+let workerPlan: ReturnType<typeof publisherWorkerPlan>;
+try {
+  workerPlan = publisherWorkerPlan(config.publishers, workers);
+} catch (cause) {
+  process.stderr.write(JSON.stringify(publisherWorkerPlanFailure(cause)) + "\n");
+  process.exit(1);
+}
 const report = values.report;
 writeFileSync(report, "", { flag: "wx", mode: 0o600 });
 const journal = `${report}.cleanup.json`;
@@ -161,6 +173,8 @@ const rounds = new Map<number, Map<string, Host[]>>();
 const readerTotals = { scheduled: 0, successful: 0, failed: 0, canceled: 0, skipped: 0 };
 const readerLatencies: number[] = [];
 const readerRegions = new Map<string, number>();
+const routing = campaignPathTotals();
+const seedRouting = campaignPathTotals();
 const seedDirectory = statSync(config.seedProfile);
 function closeSlot(slot: Slot) {
   slot.closing ??= (async () => {
@@ -207,6 +221,11 @@ const announce = () => {
 };
 async function capture(slot: Slot, response: Response) {
   const url = new URL(response.url());
+  if (hostOrigin(url.origin)) {
+    const path = campaignPath(new Headers(await response.allHeaders()));
+    (slot.worker ? routing : seedRouting).record("publisher", path);
+    emit("traffic_path", { workload: "publisher", region: slot.worker?.region ?? "seed", path });
+  }
   if (url.origin !== new URL(config.controlURL).origin || response.request().method() !== "POST")
     return;
   if (!response.ok()) {
@@ -437,12 +456,9 @@ function checkRound(worker: LoadWorker, value: unknown) {
     round: result.round,
     startupVerified: slots.filter((slot) => slot.startupVerified && slot.host).length,
     independentlyVerified: verified.length,
-    regions: Object.fromEntries(
-      regions.map((region) => [
-        region,
-        verified.filter((slot) => slot.worker?.region === region).length,
-      ]),
-    ),
+    regions: { "us-west-1": verified.length },
+    routing: routing.snapshot(),
+    seedRouting: seedRouting.snapshot(),
   });
   if (verified.length >= 3 && seed?.context && !seedStopped) {
     seedStopped = true;
@@ -460,6 +476,8 @@ function checkRound(worker: LoadWorker, value: unknown) {
   rounds.delete(result.round);
 }
 function startWorker(worker: LoadWorker, code: string, index: number, startAt: number) {
+  const allocation = workerPlan.allocations[index];
+  assert(allocation);
   const child = spawn(
     "ssh",
     [
@@ -479,6 +497,15 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
       assert.equal(row.id, worker.id);
       assert.equal(row.region, worker.region);
       emit("worker", row);
+      if (row.event === "reader_transfer") {
+        const path = campaignPathSchema.safeParse(row.route);
+        routing.record("reader", path.success ? path.data : unknownCampaignPath());
+      }
+      if (row.event === "traffic_path") {
+        const workload = z.enum(["presence", "verification"]).parse(row.workload);
+        const path = campaignPathSchema.safeParse(row.path);
+        routing.record(workload, path.success ? path.data : unknownCampaignPath());
+      }
       if (row.event === "reader_arrival") {
         const sample = z
           .object({ ms: z.number(), result: z.object({ ok: z.boolean(), reason: z.string() }) })
@@ -520,10 +547,7 @@ function startWorker(worker: LoadWorker, code: string, index: number, startAt: n
       id: worker.id,
       region: worker.region,
       release,
-      readerRate:
-        config.readerRate /
-        regions.length /
-        workers.filter((candidate) => candidate.region === worker.region).length,
+      readerRate: config.readerRate * allocation.readerShare,
       audience: slots.filter((slot) => slot.worker?.id === worker.id).length * 50,
       audienceRampSeconds: config.audienceRampSeconds ?? 600,
       startAt: startAt + (index * 1_000) / config.readerRate,
@@ -595,22 +619,15 @@ try {
     emit("seed_probe_failed", seedProbe.observation);
     throw seedProbe.failure;
   }
-  for (const worker of workers) {
+  for (const [workerIndex, worker] of workers.entries()) {
     lifetime.signal.throwIfAborted();
     assert(worker.endpoint);
     const browser = await playwright.chromium.connect(worker.endpoint, { timeout: 20_000 });
     assert.equal(browser.contexts().length, 0, "worker browser already has an owner");
     browsers.push(browser);
-    const regional = workers.filter((candidate) => candidate.region === worker.region);
-    const regionalIndex = regional.findIndex((candidate) => candidate.id === worker.id);
-    const regionalTarget =
-      worker.region === regions[0]
-        ? Math.ceil(config.publishers / 2)
-        : Math.floor(config.publishers / 2);
-    const count =
-      Math.floor(regionalTarget / regional.length) +
-      (regionalIndex < regionalTarget % regional.length ? 1 : 0);
-    for (let index = 0; index < count; index++) {
+    const allocation = workerPlan.allocations[workerIndex];
+    assert(allocation);
+    for (let index = 0; index < allocation.slots; index++) {
       const slot: Slot = { id: slots.length, worker, runs: new Set(), startupVerified: false };
       slots.push(slot);
       await attach(slot, await browser.newContext({ serviceWorkers: "block" }));
@@ -632,11 +649,8 @@ try {
   for (const [index, worker] of workers.entries())
     sessions.push(startWorker(worker, code, index, startAt));
   if (lifetime.signal.aborted) cancel();
-  const balancedWorkers = publisherRoundRobin(
-    regions.map((region) => workers.filter((worker) => worker.region === region)),
-  );
   const startingSlots = publisherRoundRobin(
-    balancedWorkers.map((worker) => slots.filter((slot) => slot.worker?.id === worker.id)),
+    workers.map((worker) => slots.filter((slot) => slot.worker?.id === worker.id)),
   );
   for (const slot of startingSlots) work.push(keepPublishing(slot));
   await Promise.all(work);
@@ -739,6 +753,8 @@ try {
     newIdentities: enrolled.size,
     readerTotals,
     readerRegions: Object.fromEntries(readerRegions),
+    routing: routing.snapshot(),
+    seedRouting: seedRouting.snapshot(),
     successfulReadLatencyMs: distribution(readerLatencies),
     failures: failures.length,
   });

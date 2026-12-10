@@ -4,6 +4,7 @@ import { createGunzip } from "node:zlib";
 import { Readable } from "node:stream";
 import { TLSSocket } from "node:tls";
 import { readAssetResponse, type Asset } from "../src/release.ts";
+import { campaignPath, unknownCampaignPath, type CampaignPath } from "./campaign-path.ts";
 
 const abortReason = (signal: AbortSignal) =>
   signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
@@ -27,6 +28,7 @@ export type ReaderTransfer = {
   errorCode: string | null;
   runID: string | null;
   serverTiming: string | null;
+  route?: CampaignPath;
 };
 
 // core HTTP agents make fresh/reused connections explicit. this generator uses
@@ -57,6 +59,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
       let decodedBytes = 0;
       let runID: string | null = null;
       let serverTiming: string | null = null;
+      let route = unknownCampaignPath();
       let ok = false;
       let reason = "unknown";
       let errorCode: string | null = null;
@@ -102,6 +105,10 @@ export function readerConnections(reuse: boolean, sockets: number) {
           request.end();
         });
         status = incoming.statusCode ?? null;
+        const pathHeaders = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers))
+          if (typeof value === "string") pathHeaders.set(name, value);
+        route = campaignPath(pathHeaders);
         const reportedRun = incoming.headers["x-keepalive-run"];
         runID =
           typeof reportedRun === "string" && /^srun_[A-Za-z0-9]{22}$/.test(reportedRun)
@@ -187,6 +194,7 @@ export function readerConnections(reuse: boolean, sockets: number) {
         errorCode,
         runID,
         serverTiming,
+        route,
       };
     },
     close() {

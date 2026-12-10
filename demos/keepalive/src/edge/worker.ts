@@ -22,7 +22,7 @@ type Bindings = CredentialBindings & {
 
 const app = new Hono<{ Bindings: Bindings }>();
 const proxy = createProxy(release, fetch, tnl.ingress, (sample) =>
-  console.log(JSON.stringify({ event: "keepalive_read", ...sample })),
+  console.log({ event: "keepalive_read", ...sample }),
 );
 
 app.use("*", async (c, next) => {

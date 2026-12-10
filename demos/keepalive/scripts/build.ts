@@ -52,6 +52,8 @@ const edge = await build({
   ...options,
   entryPoints: ["src/edge/worker.ts"],
   outfile: path.join(dist, "worker.mjs"),
+  // keep edge exception maps beside the worker, outside public site assets.
+  sourcemap: "linked",
   loader: { ".wasm": "file" },
   external: ["cloudflare:workers"],
   metafile: true,

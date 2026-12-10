@@ -3,6 +3,7 @@ import { PEERS_PATH, SHARED_HOST, hostIdentity, runIDSchema } from "../peers/hos
 import { MAX_MESSAGE_BYTES } from "../peers/report.ts";
 import { contentType, readAssetResponse, readJSON, type Release } from "../release.ts";
 import { NO_HOST_HEADER, PEER_DISCOVERY_MS } from "../network.ts";
+import { safeCauses } from "../diagnostics.ts";
 import {
   PATH_CHECK,
   PATH_BYTES,
@@ -14,6 +15,7 @@ import { pagePathTiming } from "../path-display.ts";
 import {
   clientRTT,
   edgeColo,
+  edgeRayID,
   ingressObserver,
   matchingIngressRTT,
   type MeasureIngress,
@@ -64,9 +66,16 @@ type ReadAttempt = {
   runID: string | null;
   visitorConnectionID: string | null;
   ingressRunID: string | null;
+  causes?: ReturnType<typeof safeCauses>;
 };
 export type ProxyRead = {
   requestID: string;
+  releaseID: string;
+  startedAtUnixMS: number;
+  rayID: string | null;
+  edgeColo: string | null;
+  clientRTTMs: number | null;
+  requestAborted: boolean;
   path: string;
   status: number | null;
   totalMs: number;
@@ -150,6 +159,7 @@ export function createProxy(
     let stage: ReadAttempt["stage"] = "headers";
     let result: ReadAttempt["result"] = "transport";
     let headersMs: number | null = null;
+    let causes: ReturnType<typeof safeCauses> | undefined;
     const headers = new AbortController();
     try {
       const timer =
@@ -171,6 +181,7 @@ export function createProxy(
       result = value === undefined ? "invalid" : "verified";
       return value;
     } catch (error) {
+      causes = safeCauses(error);
       if (
         headers.signal.aborted ||
         (signal.aborted &&
@@ -210,6 +221,7 @@ export function createProxy(
             id("Tnl-Service-Run-Id", /^srun_[A-Za-z0-9]{22}$/) ?? known.get(origin)?.runID ?? null,
           visitorConnectionID: id("Tnl-Visitor-Connection-Id", /^vc_[A-Za-z0-9]{22}$/),
           ingressRunID: id("Tnl-Ingress-Run-Id", /^ir_[A-Za-z0-9]{22}$/),
+          ...(causes === undefined ? {} : { causes }),
         });
     }
   }
@@ -504,6 +516,7 @@ export function createProxy(
         return new Response(null, { status: 404 });
       }
       const started = performance.now();
+      const startedAtUnixMS = Date.now();
       const suppliedID = request.headers.get("X-Keepalive-Request");
       const requestID = validPathChallenge(suppliedID) ? suppliedID : crypto.randomUUID();
       const attempts: ReadAttempt[] = [];
@@ -584,6 +597,12 @@ export function createProxy(
       } finally {
         record?.({
           requestID,
+          releaseID: release.id,
+          startedAtUnixMS,
+          rayID: edgeRayID(request),
+          edgeColo: edgeColo(request),
+          clientRTTMs: clientRTT(request),
+          requestAborted: request.signal.aborted,
           path: asset.path,
           status,
           totalMs: performance.now() - started,

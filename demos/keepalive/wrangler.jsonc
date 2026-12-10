@@ -4,6 +4,21 @@
   "compatibility_date": "2026-11-18",
   "workers_dev": false,
   "preview_urls": false,
+  "upload_source_maps": true,
+  "observability": {
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+    },
+  },
   "migrations": [
     { "tag": "admission-v1", "new_sqlite_classes": ["AdmissionCoordinator"] },
     { "tag": "local-turns-v2", "deleted_classes": ["AdmissionCoordinator"] },

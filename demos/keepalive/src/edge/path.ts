@@ -1,6 +1,11 @@
 import type { IngressMeasurement, IngressOptions } from "@madebyentropy/tnl";
 import type { PathObservation } from "../path.ts";
 
+export function edgeRayID(request: Request): string | null {
+  const ray = request.headers.get("CF-Ray");
+  return ray !== null && /^[a-f0-9]{16}(?:-[A-Z]{3})?$/.test(ray) ? ray : null;
+}
+
 // the worker's own colo metadata survives requests without a CF-Ray suffix.
 export function edgeColo(request: Request): string | null {
   const cf: unknown = "cf" in request ? request.cf : undefined;

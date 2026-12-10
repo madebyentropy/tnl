@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { writeFile } from "node:fs/promises";
-import { createServer, type Socket } from "node:net";
+import { createConnection, createServer, type Socket } from "node:net";
 import { createInterface } from "node:readline";
 import * as z from "zod/mini";
 import { campaignFetch } from "./campaign-fetch.ts";
@@ -126,6 +126,8 @@ try {
       scope: "loopback mechanism proof, not a production root-cause reproduction",
     }),
   );
+  for (const mode of ["deadline", "event_limit", "output_failed"] as const)
+    await checkLifecycle(mode);
 } finally {
   clearTimeout(deadline);
   tracing.close();
@@ -136,4 +138,92 @@ try {
     reader,
     new Promise<void>((resolve) => server.close(() => resolve())),
   ]);
+}
+
+async function checkLifecycle(mode: "deadline" | "event_limit" | "output_failed") {
+  assert(address && typeof address !== "string");
+  const filename = `/tmp/packet-capture-${mode}.json`;
+  await writeFile(
+    filename,
+    JSON.stringify({
+      id: `loopback-${mode}`,
+      interface: "lo",
+      port: address.port,
+      peers: [{ id: "loopback-endpoint", address: "127.0.0.1" }],
+      seconds: mode === "deadline" ? 1 : 5,
+      maxFlows: 32,
+      maxEvents: mode === "event_limit" ? 1 : 1000,
+    }),
+    { mode: 0o600, flag: "wx" },
+  );
+  assert(capture);
+  const child = spawn(
+    process.execPath,
+    [capture, "--config", filename, "--approve-passive-capture"],
+    {
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  const closed = once(child, "close", { signal: AbortSignal.timeout(9000) });
+  const ready = Promise.withResolvers<void>();
+  child.once("close", () => ready.resolve());
+  const rows: Row[] = [];
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const reader = (async () => {
+    for await (const line of lines) {
+      const value = row.parse(JSON.parse(line));
+      rows.push(value);
+      if (value.event === "capture_ready") ready.resolve();
+    }
+  })();
+  let visitor: Socket | undefined;
+  let accepted: Socket | undefined;
+  try {
+    await ready.promise;
+    assert(rows.some((value) => value.event === "capture_ready"));
+    if (mode === "output_failed") {
+      lines.close();
+      child.stdout.destroy();
+    }
+    if (mode !== "deadline") {
+      const connection = once(server, "connection", { signal: AbortSignal.timeout(3000) });
+      visitor = createConnection({ host: "127.0.0.1", port: address.port });
+      visitor.on("error", () => {});
+      await once(visitor, "connect", { signal: AbortSignal.timeout(3000) });
+      [accepted] = await connection;
+    }
+    const [code] = await closed;
+    await reader;
+    if (mode === "output_failed") assert.equal(code, 1, "lost output was reported as complete");
+    else {
+      const end = rows.find((value) => value.event === "capture_end");
+      assert(end);
+      assert.equal(end.reason, mode === "deadline" ? "deadline" : "capture.event_limit");
+      assert.equal(end.incomplete, mode === "event_limit");
+      assert.equal(end.forcedKill, false);
+      assert.equal(end.unexpectedlyEnded, false);
+      assert.equal(code, mode === "deadline" ? 0 : 1);
+      if (mode === "event_limit") assert.equal(end.events, 1);
+    }
+    if (visitor && accepted) {
+      // stopping the observer must leave the measured connection usable.
+      const data = once(accepted, "data", { signal: AbortSignal.timeout(3000) });
+      visitor.write(Buffer.from([1]));
+      await data;
+      assert(!visitor.destroyed);
+    }
+    console.log(
+      JSON.stringify({
+        event: "passive_capture_lifecycle_verified",
+        mode,
+        code,
+        measuredConnectionPreserved: mode === "deadline" ? null : true,
+      }),
+    );
+  } finally {
+    visitor?.destroy();
+    accepted?.destroy();
+    child.kill("SIGTERM");
+    await Promise.allSettled([closed, reader]);
+  }
 }

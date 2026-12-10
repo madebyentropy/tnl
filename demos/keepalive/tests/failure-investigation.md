@@ -75,6 +75,21 @@ Fast port reuse, stale TCP timestamps, network loss and teardown races remain
 hypotheses. No duplicate tuple or timestamp conflict has been proved. No TCP,
 source-IP-preservation, TLS, timeout, retry or serving setting is changed here.
 
+The next observation needs to distinguish these cases, not just collect another
+timeout:
+
+| hypothesis                                        | evidence needed                                                                                                                                                    |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| client transport closes unexpectedly              | client-leg reset direction and socket error/close, tied to the same setup ID; no caller abort alone does not exclude a runtime-internal close                      |
+| reused tuple encounters stale TCP state           | a new SYN on the same tuple, initial sequence/timestamps, early ACKs or resets, and the corresponding ingress-side observation                                     |
+| loss or incomplete accelerator backend connection | an observed outgoing ClientHello with no matching ingress receive; client-edge ACKs do not prove backend delivery, and missing ingress logs alone are insufficient |
+| ingress initiates teardown                        | an ingress-leg outgoing close/reset preceding the failure, tied to its owner/lease/close trigger rather than timestamp proximity                                   |
+
+Runner pressure and sampled Linux conntrack counts do not establish or exclude
+EC2 ENA allowance exhaustion or transient loss. Those host counters and both TCP
+legs still need approved observation. The new client witness alone cannot name
+which accelerator/backend participant caused a reset.
+
 ## capture the missing evidence before TLS responds
 
 The keylog observer learns the public ClientHello random only after TLS makes
@@ -103,6 +118,8 @@ network, a read-only filesystem, bounded memory/CPU/processes and only capture/
 privilege-drop/supervision capabilities. It waits for capture readiness before
 starting a real default-fetch TLS stall. The packet observer obtains the hash
 while the keylog ID stays null, matches the TCP tuple and joins both observers.
+It also checks deadline shutdown, the event ceiling and a broken metadata pipe.
+The last two return nonzero without closing the measured fixture connection.
 This proves the evidence mechanism, not the production reset's cause.
 
 ### approved live use only
@@ -142,7 +159,10 @@ Hashes are correlation hints, not authentication or anonymization guarantees.
 Each flow retains at most 96 initial bytes plus a 96-byte presence map. The
 configured flow count is bounded and entries expire after 30 seconds idle.
 Snapshots cannot exceed 256 bytes; framing chunks cannot exceed 1 MiB. Each flow
-has at most 32 flag events; the global event limit stops capture. Output flushing
+reports its first eight packet headers, including pure ACKs that a flags-only
+capture would miss. It has at most 32 packet events in total, including later
+SYN/FIN/RST; later ordinary data/ACK packets are deliberately not reported.
+The global event limit stops capture. Output flushing
 and child shutdown each have a three-second bound. Active capture is at most
 20 minutes.
 

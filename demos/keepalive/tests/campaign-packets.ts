@@ -211,6 +211,7 @@ type Flow = {
   contiguous: number;
   finished: boolean;
   events: number;
+  packets: number;
 };
 
 export class PacketWitness {
@@ -280,6 +281,7 @@ export class PacketWitness {
         contiguous: 0,
         finished: false,
         events: 0,
+        packets: 0,
       };
       this.#flows.set(key, flow);
       if (!syn) this.counters.flowsWithoutSyn++;
@@ -301,7 +303,9 @@ export class PacketWitness {
       observedSyn: flow.sequence !== undefined,
     };
     const events: object[] = [];
-    if ((packet.flags & 0x07) !== 0 || reused) {
+    // keep early ACKs too: a challenge ACK can distinguish stale TCP state from
+    // silence. later ordinary data/ACK packets are deliberately not reported.
+    if (flow.packets++ < 8 || (packet.flags & 0x07) !== 0 || reused) {
       if (flow.events++ < 32)
         events.push({
           event: "tcp_packet",

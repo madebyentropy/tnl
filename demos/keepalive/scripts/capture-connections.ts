@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { readFile, stat } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
@@ -61,7 +60,9 @@ process.once("SIGINT", interrupted);
 process.once("SIGTERM", interrupted);
 const outputError = () => {
   outputFailed = true;
+  process.exitCode = 1;
   stop("capture.output_failed");
+  process.stdout.destroy();
 };
 process.stdout.on("error", outputError);
 child.stderr.on("data", (bytes: Buffer) => {
@@ -82,8 +83,21 @@ const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null 
 const deadline = setTimeout(() => stop("deadline"), config.seconds * 1000);
 async function emit(fields: object) {
   if (outputFailed) return;
-  if (!process.stdout.write(JSON.stringify(fields) + "\n"))
-    await once(process.stdout, "drain", { signal: AbortSignal.timeout(3000) });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(() => reject(new PacketCaptureError("capture.output_failed")), 3000);
+      process.stdout.write(JSON.stringify(fields) + "\n", (error) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  } catch {
+    outputError();
+    throw new PacketCaptureError("capture.output_failed");
+  } finally {
+    clearTimeout(timer);
+  }
 }
 let failed = false;
 try {
@@ -100,6 +114,8 @@ try {
     prefixBytesPerFlow: 96,
     flowIdleMs: 30_000,
     maxEvents: config.maxEvents,
+    earlyPacketsPerFlow: 8,
+    maxPacketEventsPerFlow: 32,
   });
   for await (const packet of capturePackets(child.stdout)) {
     for (const event of witness.packet(packet.bytes, packet.link, packet.at)) {
@@ -109,6 +125,10 @@ try {
       }
       events++;
       await emit(event);
+      if (events === config.maxEvents) {
+        stop("capture.event_limit");
+        break;
+      }
     }
   }
 } catch (cause) {
@@ -130,6 +150,7 @@ try {
   const counters = witness.close();
   const incomplete =
     failed ||
+    outputFailed ||
     unexpectedlyEnded ||
     !ready ||
     processError ||

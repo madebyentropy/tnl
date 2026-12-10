@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -8,12 +8,10 @@ import { build } from "esbuild";
 
 const run = promisify(execFile);
 const fixture = new URL("../tests/testdata/tcp-capture.Dockerfile", import.meta.url).pathname;
-const image = `tnl-keepalive-packet-check:${createHash("sha256")
-  .update(await readFile(fixture))
-  .digest("hex")
-  .slice(0, 16)}`;
+const id = randomUUID();
+const image = `tnl-keepalive-packet-check:${id}`;
 const directory = await mkdtemp(path.join(tmpdir(), "keepalive-packet-check-"));
-const name = `tnl-keepalive-packet-check-${randomUUID()}`;
+const name = `tnl-keepalive-packet-check-${id}`;
 try {
   for (const [entry, output] of [
     ["./capture-connections.ts", "capture.mjs"],
@@ -61,8 +59,6 @@ try {
       "64",
       "--tmpfs",
       "/tmp:rw,noexec,nosuid,size=8m",
-      "--mount",
-      `type=bind,source=${directory},target=/evidence,readonly`,
       image,
       "node",
       "/evidence/check.mjs",
@@ -73,5 +69,6 @@ try {
   process.stdout.write(result.stdout);
 } finally {
   await run("docker", ["rm", "--force", name], { timeout: 10_000 }).catch(() => {});
+  await run("docker", ["image", "rm", image], { timeout: 10_000 }).catch(() => {});
   await rm(directory, { recursive: true, force: true });
 }

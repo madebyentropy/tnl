@@ -68,6 +68,9 @@ func StartProcess(ctx context.Context, role string) (context.Context, *Metrics, 
 	if err != nil {
 		return ctx, nil, err
 	}
+	if parsed, ok := ParseRole(role); ok && !config.Disabled {
+		config.Resource = append(config.Resource, ecsTaskAttribute(parsed)...)
+	}
 	m, err := newOwner(role, config)
 	if err != nil {
 		return ctx, nil, safeExportError("initialize observability exporters", err)

@@ -3,6 +3,20 @@
 Release preparation, compatibility changes, and upgrade steps are recorded in
 [0.2.0-rc.9](v0.2.0-rc.9.md).
 
+## Linux capacity telemetry
+
+Linux server processes now export host CPU and busiest-core use, I/O wait,
+steal, memory pressure averages, swap and zram state, and passive capacity
+evidence through the existing OpenTelemetry exporter. Available cgroup v1/v2
+memory limits, CPU quotas and throttling, OOM kills, TCP listen drops and
+retransmissions are reported separately from whole-host measurements.
+Unavailable sources remain absent; they do not become zero or gate readiness.
+
+Capacity evidence retains brief pressure events and breaks idle continuity
+after a busy sample or sampling gap. ECS processes include their task identity
+when the local v4 metadata endpoint is available. No AWS scaling policy or
+classic custom-metric publication is added to `tnld`.
+
 ## strict relay and private control TLS
 
 Relay WSS and private control HTTPS now require TLS 1.3 with

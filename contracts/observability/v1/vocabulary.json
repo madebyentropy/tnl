@@ -1156,6 +1156,62 @@
       ]
     },
     {
+      "name": "tnl_container_cpu_quota_cores",
+      "semantics": "Effective finite CPU bandwidth quota across visible cgroup ancestors; CPU shares are not a quota.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_cpu_throttled_periods_total",
+      "semantics": "Observed CPU bandwidth throttling periods for this process's cgroup.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_cpu_throttled_seconds_total",
+      "semantics": "Observed CPU bandwidth throttling time for this process's cgroup.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_memory_limit_bytes",
+      "semantics": "Effective finite memory limit across visible cgroup ancestors; absent when unlimited or unknown.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_memory_oom_events_total",
+      "semantics": "Observed cgroup v2 memory OOM events; not host OOMs or failed charges.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_memory_oom_kills_total",
+      "semantics": "Observed OOM kills charged to this process's cgroup, when supported.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_container_memory_usage_bytes",
+      "semantics": "Memory charged to this process's cgroup, including charged cache; not process RSS.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_control_certificate_claims_total",
       "semantics": "Certificate worker claims by certificate kind and outcome.",
       "kind": "counter",
@@ -1929,6 +1985,14 @@
       ]
     },
     {
+      "name": "tnl_host_busiest_cpu_utilization_percent",
+      "semantics": "Highest busy percentage of one host CPU.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_host_connection_count",
       "semantics": "Linux conntrack entries, including recently closed connections; not process admission slots.",
       "kind": "gauge",
@@ -1969,8 +2033,56 @@
       ]
     },
     {
+      "name": "tnl_host_connection_utilization_peak_percent",
+      "semantics": "Highest observed conntrack utilization in the last 90 seconds, preserving peaks between minute exports.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_host_connection_utilization_percent",
       "semantics": "Percentage of Linux conntrack entries used; can exceed 100 during limit changes.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_cpu_iowait_percent",
+      "semantics": "Whole-host CPU time waiting for I/O.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_cpu_steal_percent",
+      "semantics": "Whole-host CPU time stolen by the hypervisor.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_cpu_utilization_percent",
+      "semantics": "Whole-host busy CPU percentage, excluding idle, iowait and steal.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_disk_swap_devices",
+      "semantics": "Number of swap devices backed by disk; absent when inventory is unknown.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_idle_since_timestamp_seconds",
+      "semantics": "Beginning of uninterrupted healthy idle samples; zero means not idle, gaps and restarts reset it.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
@@ -1993,9 +2105,41 @@
       ]
     },
     {
+      "name": "tnl_host_memory_pressure_full_minute_percent",
+      "semantics": "Linux memory PSI full avg60 percentage.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_full_percent",
+      "semantics": "Linux memory PSI full avg10 percentage.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_host_memory_pressure_full_seconds_total",
       "semantics": "Observed host memory PSI full stall seconds; all non-idle tasks stalled. Excludes pre-start history and unknown/reset intervals.",
       "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_some_minute_percent",
+      "semantics": "Linux memory PSI some avg60 percentage.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_memory_pressure_some_percent",
+      "semantics": "Linux memory PSI some avg10 percentage.",
+      "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
       ]
@@ -2020,6 +2164,22 @@
       "name": "tnl_host_oom_kills_total",
       "semantics": "Observed host vmstat oom_kill events since process startup; not limited to this container.",
       "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_pressure_last_observed_timestamp_seconds",
+      "semantics": "Last qualified host pressure or immediate critical memory/OOM observation since startup; zero means none observed.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_sample_timestamp_seconds",
+      "semantics": "Time of the latest complete host capacity sample; never an exporter timestamp.",
+      "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
       ]
@@ -2051,6 +2211,22 @@
     {
       "name": "tnl_host_swap_used_bytes",
       "semantics": "Host SwapTotal minus SwapFree; not cumulative swap activity.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_zram_growth_bytes_per_second",
+      "semantics": "Per-device positive net physical growth over at least one minute.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_host_zram_physical_bytes",
+      "semantics": "Physical bytes occupied by memory-only zram swap devices.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
@@ -2311,6 +2487,30 @@
         30,
         60,
         120
+      ]
+    },
+    {
+      "name": "tnl_network_tcp_listen_drops_total",
+      "semantics": "Observed TCP listen drops in this network namespace; not process-specific.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_network_tcp_listen_overflows_total",
+      "semantics": "Observed TCP listen queue overflows in this network namespace; not process-specific.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_network_tcp_retransmitted_segments_total",
+      "semantics": "Observed retransmitted TCP segments in this network namespace; not process-specific.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow"
       ]
     },
     {

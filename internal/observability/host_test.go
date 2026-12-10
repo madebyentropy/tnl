@@ -166,7 +166,18 @@ func TestHostOTLPUsesGaugesAndCumulativeCounters(t *testing.T) {
 				}
 			}
 		}
-		if seen != hostGaugeCount+hostCounterCount {
+		expected := 0
+		for _, v := range sample.gauges {
+			if v.valid {
+				expected++
+			}
+		}
+		for _, v := range sample.counters {
+			if v.valid {
+				expected++
+			}
+		}
+		if seen != expected {
 			t.Fatal("host instruments missing from OTLP", seen)
 		}
 	}

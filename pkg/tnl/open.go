@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -48,6 +49,9 @@ const (
 )
 
 type Options struct {
+	// AllowClassicalControlTLS permits verified classical TLS 1.3 only for
+	// public control and authority requests. hybrid remains preferred.
+	AllowClassicalControlTLS bool
 	// path selection affects outgoing packets only; zero inherits the environment.
 	PathSelection PathSelection
 	// Certificate supplies visitor TLS material; nil selects managed issuance.
@@ -88,6 +92,7 @@ type Tunnel struct {
 // Open binds an HTTP handler and returns after its service is routable.
 // visitors need current permission unless AccessMode is explicitly anonymous.
 func Open(ctx context.Context, handler http.Handler, options Options) (*Tunnel, error) {
+	ctx = httpclient.WithClassicalControlTLS(ctx, options.AllowClassicalControlTLS)
 	if handler == nil {
 		return nil, errors.New("an HTTP handler is required")
 	}

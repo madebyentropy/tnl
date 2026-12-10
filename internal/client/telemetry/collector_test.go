@@ -13,6 +13,7 @@ import (
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
 
@@ -49,6 +50,11 @@ func collectorForTest(t *testing.T, cfg Config) *Collector {
 		cfg.Client = &http.Client{Transport: transportFunc(func(*http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
 		})}
+	}
+	if cfg.Client.Transport != nil {
+		copy := *cfg.Client
+		copy.Transport = testutil.HTTPClient(t, copy.Transport).Transport
+		cfg.Client = &copy
 	}
 	c, err := New(t.Context(), cfg)
 	if err != nil {

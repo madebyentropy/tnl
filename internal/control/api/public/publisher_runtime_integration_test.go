@@ -103,7 +103,7 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	transport := &runtimeHTTPTransport{handler: proxy, peer: "10.0.0.2:1234", source: "8.8.8.8"}
-	httpClient := &http.Client{Transport: transport}
+	httpClient := testutil.HTTPClient(t, transport)
 	owner, err := clientcontrol.New(server, httpClient, session.AccessToken)
 	if err != nil {
 		t.Fatal(err)

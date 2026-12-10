@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/httpclient"
 )
 
 // matchedAPIPattern also probes known HTTP methods when the router reports a
@@ -116,5 +118,5 @@ func newPrivateHTTPClient(base *http.Client, dialAddress string) (*http.Client, 
 	client := *base
 	client.Transport = baseTransport
 	client.Timeout = 30 * time.Second
-	return &client, nil
+	return httpclient.PostQuantum(&client)
 }

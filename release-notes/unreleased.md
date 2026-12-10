@@ -3,6 +3,36 @@
 Release preparation, compatibility changes, and upgrade steps are recorded in
 [0.2.0-rc.10](v0.2.0-rc.10.md).
 
+## native API HTTP clients
+
+Native control, authority, and process-enrollment HTTPS clients now default to
+verified TLS 1.3 with `X25519MLKEM768`, including reconnects and HTTPS proxies.
+Control uses the same policy for human OIDC discovery, token exchange, and
+signing-key retrieval, and for invitation delivery. Installation-linked
+telemetry also uses strict transport. External workload identity integrations
+remain a separately documented provider boundary.
+
+This is part of the owner-approved coordinated post-quantum compatibility
+break. Configure hybrid-capable endpoints and trusted certificates before
+upgrading. Remote plaintext proxies and custom TLS dial overrides are rejected;
+an opaque Go `http.RoundTripper` cannot silently bypass the policy. Go SDK users
+may supply a standard `http.Transport` with their roots, client certificates,
+timeouts, and network dialer. Loopback HTTP must connect to a loopback peer.
+The visitor compatibility option does not weaken any of these API connections.
+No credential, database, or client-state reset is required by this transport step.
+
+Use `tnl --allow-classical-control-tls …` or
+`TNL_ALLOW_CLASSICAL_CONTROL_TLS=true` for an explicit public control/authority
+exception. It defaults to `false`; an explicit flag overrides the environment.
+Go publishers use `Options.AllowClassicalControlTLS`. Hybrid remains preferred,
+and TLS 1.3 plus certificate and hostname verification remain required. TLS
+resumption stays available; 0-RTT stays disabled.
+
+Background processes and installed jobs retain the selected setting. It does
+not weaken HTTPS proxies, private process enrollment, human OIDC, invitation
+delivery, telemetry, or relay, visitor, target, and database TLS. Classical
+control traffic does not have hybrid protection against future decryption.
+
 ## strict relay and private control TLS
 
 Relay WSS and private control HTTPS now require TLS 1.3 with

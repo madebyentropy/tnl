@@ -16,6 +16,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/client/filelock"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
@@ -251,6 +252,48 @@ func TestInstalledTelemetryOptOutSurvivesSupervisorRestart(t *testing.T) {
 				joinEngine(t, cancel, done)
 			}
 		})
+	}
+}
+
+func TestInstalledClassicalControlTLSIsPerJobAcrossSupervisorRestart(t *testing.T) {
+	registry := userRegistry(t)
+	for _, allow := range []bool{false, true} {
+		job, _, _ := kindFixture(t, KindConnector)
+		job.AllowClassicalControlTLS = allow
+		if _, err := registry.InstallConnector(t.Context(), job); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		observed := make(chan bool, 2)
+		engine := Engine{Registry: registry, PollInterval: 5 * time.Millisecond,
+			Connect: func(ctx context.Context, job Job, _ *clienttelemetry.Collector, _ func() error, _ func() time.Time, shutdown context.Context) error {
+				if httpclient.ClassicalControlTLSAllowed(ctx) != job.AllowClassicalControlTLS ||
+					httpclient.ClassicalControlTLSAllowed(shutdown) != job.AllowClassicalControlTLS {
+					t.Error("job inherited the supervisor's TLS policy")
+				}
+				observed <- job.AllowClassicalControlTLS
+				<-ctx.Done()
+				return nil
+			}}
+		ctx, cancel := context.WithCancel(httpclient.WithClassicalControlTLS(t.Context(), true))
+		done := make(chan error, 1)
+		go func() { done <- engine.Serve(ctx) }()
+		seen := map[bool]bool{}
+		for range 2 {
+			select {
+			case allow := <-observed:
+				seen[allow] = true
+			case <-time.After(3 * time.Second):
+				cancel()
+				joinEngine(t, cancel, done)
+				t.Fatal("installed job did not start")
+			}
+		}
+		joinEngine(t, cancel, done)
+		if len(seen) != 2 {
+			t.Fatal("saved jobs lost their independent TLS choices")
+		}
 	}
 }
 

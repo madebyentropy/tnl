@@ -12,6 +12,7 @@ import (
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/workerloop"
@@ -40,16 +41,16 @@ func New(store Store, origin, secret string, client *http.Client) (*Worker, erro
 	if err != nil {
 		return nil, failure.Wrap("create invitation email worker ID", failure.ServerEmailDeliveryFailed, err)
 	}
-	configured := http.Client{}
-	if client != nil {
-		configured = *client
+	configured, err := httpclient.PostQuantum(client)
+	if err != nil {
+		return nil, failure.Wrap("configure invitation email transport", failure.ServerEmailConfigInvalid, err)
 	}
 	configured.Timeout = 10 * time.Second
-	configured.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Worker{store: store, url: origin + "/api/internal/tnl/emails", secret: secret, owner: owner, client: &configured}, nil
+	return &Worker{store: store, url: origin + "/api/internal/tnl/emails", secret: secret, owner: owner, client: configured}, nil
 }
 
 func (w *Worker) Run(ctx context.Context) error {
+	defer w.client.CloseIdleConnections()
 	return workerloop.Run(ctx, workerloop.Config{OperationTimeout: 30 * time.Second, IdleInterval: 5 * time.Second, Process: w.Process,
 		OnError: func(err error) {
 			if ctx.Err() == nil {

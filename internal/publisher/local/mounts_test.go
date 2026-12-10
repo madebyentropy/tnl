@@ -146,12 +146,12 @@ func TestAppWorkflowEnrolledPreflightPreservesTLSName(t *testing.T) {
 	root := state.Root()
 	_ = state.Close()
 	original := http.DefaultTransport
-	http.DefaultTransport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme+"://"+r.URL.Host == f.URL {
 			return f.HTTP.Transport.RoundTrip(r)
 		}
 		return original.RoundTrip(r)
-	})
+	})).Transport
 	defer func() { http.DefaultTransport = original }()
 	options := invocation.EnrolledOptions{PublicOptions: invocation.PublicOptions{Target: target, TargetTLSName: "target.internal", ServerURL: f.URL, StateDir: root, TargetCAFile: ca, InspectionMode: "none"}}
 	err = invocation.PublishEnrolled(ctx, options, invocation.EnrolledSelection{PublisherIdentityID: identity.ClientId}, &invocation.Presentation{}, nil)

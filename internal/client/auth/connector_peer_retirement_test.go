@@ -8,6 +8,7 @@ import (
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -28,7 +29,7 @@ func TestConnectorPeerRetireBypassesManagementRefreshTransport(t *testing.T) {
 	// no store, authority client, or explicit token exists. a management-token
 	// read would fail before reaching the base; a 401 must not initiate refresh.
 	source := &tokenSource{control: control{serverEndpoint: testControlOrigin}}
-	client, err := clientcontrol.NewExternallyAuthenticated(testControlOrigin, &http.Client{Transport: &bearerTransport{base: base, source: source}})
+	client, err := clientcontrol.NewExternallyAuthenticated(testControlOrigin, testutil.HTTPClient(t, &bearerTransport{base: base, source: source}))
 	if err != nil {
 		t.Fatal(err)
 	}

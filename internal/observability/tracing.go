@@ -169,6 +169,17 @@ type ownedTransport struct {
 	surface string
 }
 
+// OwnedHTTPMiddleware decorates an already configured tnl-owned HTTP transport.
+// transport policy and idle connections remain with the composing client.
+func OwnedHTTPMiddleware(surface string) func(http.RoundTripper) http.RoundTripper {
+	return func(base http.RoundTripper) http.RoundTripper {
+		if apiOperation(surface) == "" {
+			return base
+		}
+		return ownedTransport{base: base, surface: surface}
+	}
+}
+
 func (t ownedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	m := FromContext(r.Context())
 	if m == nil {

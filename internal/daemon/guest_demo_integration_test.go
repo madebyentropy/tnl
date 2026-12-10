@@ -33,6 +33,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
@@ -330,21 +331,23 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	closing := make(chan struct{})
 	noteClosing := sync.OnceFunc(func() { close(closing) })
 	withOutage := func(client *http.Client) *http.Client {
-		base := client.Transport
-		if base == nil {
-			base = http.DefaultTransport
-		}
-		client.Transport = splitACMERoundTripFunc(func(request *http.Request) (*http.Response, error) {
-			if offline.Load() {
-				rejected.Add(1)
-				if request.Method == http.MethodDelete && strings.HasPrefix(request.URL.Path, "/v1/services/") && strings.Contains(request.URL.Path, "/runs/") {
-					noteClosing()
+		wrapped, err := httpclient.WithMiddleware(client, func(base http.RoundTripper) http.RoundTripper {
+			return splitACMERoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if offline.Load() {
+					rejected.Add(1)
+					if request.Method == http.MethodDelete && strings.HasPrefix(request.URL.Path, "/v1/services/") && strings.Contains(request.URL.Path, "/runs/") {
+						noteClosing()
+					}
+					return nil, clientcontrol.ErrUnavailable
 				}
-				return nil, clientcontrol.ErrUnavailable
-			}
-			return base.RoundTrip(request)
+				return base.RoundTrip(request)
+			})
 		})
-		return client
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(wrapped.CloseIdleConnections)
+		return wrapped
 	}
 	process := startIntegrationProcessWithOptions(t, cfg, integrationProcessOptions{
 		dns: dns, listeners: listeners,
@@ -383,7 +386,7 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 	})
 	waitForProcessReady(t, process)
 	controlHTTP, _ := newIntegrationHTTPSClient(t, ca.roots, publicControl, false, owner)
-	withOutage(controlHTTP)
+	controlHTTP = withOutage(controlHTTP)
 	serverURL := "https://" + cfg.ServerHostname()
 	control, err := clientcontrol.New(serverURL, controlHTTP, "")
 	if err != nil {

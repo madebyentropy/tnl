@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/testutil/relayservices"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
@@ -165,39 +166,45 @@ func TestIntegrationRuntimeProvisionsPrimaryIngressPool(t *testing.T) {
 // only explicit, non-secret response fields are logged. preserve the response
 // bytes and closer for the real client; never log headers or challenge material.
 func traceRuntimeCertificateHTTP(t *testing.T, client *http.Client, start time.Time) {
-	base := client.Transport
+	t.Helper()
 	var observations atomic.Int64
-	client.Transport = splitACMERoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		at := time.Now()
-		response, err := base.RoundTrip(request)
-		path := request.URL.Path
-		if !strings.Contains(path, "/certificate-issuances") && !strings.HasSuffix(path, "/certificate-installed") &&
-			!(strings.Contains(path, "/publish-runs/") && strings.HasSuffix(path, "/ready")) {
+	configured, err := httpclient.WithMiddleware(client, func(base http.RoundTripper) http.RoundTripper {
+		return splitACMERoundTripFunc(func(request *http.Request) (*http.Response, error) {
+			at := time.Now()
+			response, err := base.RoundTrip(request)
+			path := request.URL.Path
+			if !strings.Contains(path, "/certificate-issuances") && !strings.HasSuffix(path, "/certificate-installed") &&
+				!(strings.Contains(path, "/publish-runs/") && strings.HasSuffix(path, "/ready")) {
+				return response, err
+			}
+			if observations.Add(1) > 4096 {
+				return response, err
+			}
+			if err != nil {
+				t.Logf("provision_http elapsed=%s path=%s failed=true", time.Since(start), path)
+				return response, err
+			}
+			body, readErr := io.ReadAll(response.Body)
+			response.Body = struct {
+				io.Reader
+				io.Closer
+			}{bytes.NewReader(body), response.Body}
+			var value struct {
+				ID             string     `json:"id"`
+				State          string     `json:"state"`
+				RetryAt        *time.Time `json:"retry_at"`
+				CertificatePEM *string    `json:"certificate_pem"`
+			}
+			_ = json.Unmarshal(body, &value)
+			t.Logf("provision_http elapsed=%s duration=%s path=%s status=%d issuance=%s state=%s retry_at=%v material=%t read_error=%v",
+				time.Since(start), time.Since(at), path, response.StatusCode, value.ID, value.State, value.RetryAt, value.CertificatePEM != nil, readErr)
 			return response, err
-		}
-		if observations.Add(1) > 4096 {
-			return response, err
-		}
-		if err != nil {
-			t.Logf("provision_http elapsed=%s path=%s failed=true", time.Since(start), path)
-			return response, err
-		}
-		body, readErr := io.ReadAll(response.Body)
-		response.Body = struct {
-			io.Reader
-			io.Closer
-		}{bytes.NewReader(body), response.Body}
-		var value struct {
-			ID             string     `json:"id"`
-			State          string     `json:"state"`
-			RetryAt        *time.Time `json:"retry_at"`
-			CertificatePEM *string    `json:"certificate_pem"`
-		}
-		_ = json.Unmarshal(body, &value)
-		t.Logf("provision_http elapsed=%s duration=%s path=%s status=%d issuance=%s state=%s retry_at=%v material=%t read_error=%v",
-			time.Since(start), time.Since(at), path, response.StatusCode, value.ID, value.State, value.RetryAt, value.CertificatePEM != nil, readErr)
-		return response, err
+		})
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*client = *configured
 }
 
 // sample at 250ms while activating, logging only state transitions. this is a

@@ -5,13 +5,14 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
 func TestWorkloadSessionRequestsRejectNoContent(t *testing.T) {
-	client, err := New("https://authority.example", &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+	client, err := New("https://authority.example", testutil.HTTPClient(t, roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}

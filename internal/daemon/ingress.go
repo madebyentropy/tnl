@@ -15,6 +15,7 @@ import (
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/ingress"
 	ingresspool "github.com/madebyentropy/tnl/internal/naming/ingresspool"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -392,7 +393,11 @@ func newIngressControlClient(ctx context.Context, endpoint, credential string, b
 	if err != nil {
 		return nil, tcpport.Inventory{}, err
 	}
-	client, err := controlauth.New(endpoint, credential, observability.OwnedHTTPClient(base, "private_ingress"))
+	base, err = httpclient.WithMiddleware(base, observability.OwnedHTTPMiddleware("private_ingress"))
+	if err != nil {
+		return nil, tcpport.Inventory{}, err
+	}
+	client, err := controlauth.New(endpoint, credential, base)
 	if err != nil {
 		return nil, tcpport.Inventory{}, err
 	}

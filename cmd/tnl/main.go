@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/connector"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/failure/diagnostic"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
@@ -32,6 +33,8 @@ import (
 )
 
 type cli struct {
+	AllowClassicalControlTLS bool `name:"allow-classical-control-tls" env:"TNL_ALLOW_CLASSICAL_CONTROL_TLS" help:"Allow verified classical TLS 1.3 for public control and authority requests; prefer hybrid."`
+
 	Cwd         string `name:"cwd" type:"path" help:"Select a checkout directory without changing the shell's working directory."`
 	ConfigPath  string `name:"config" help:"Use a project configuration file; put this flag before the command." type:"relative-path"`
 	NoConfig    bool   `name:"no-config" help:"Skip project configuration; put this flag before the command."`
@@ -475,6 +478,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, factories
 
 func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) error) (result error) {
 	ctx, flags := parsed.Context(), a.flags
+	ctx = httpclient.WithClassicalControlTLS(ctx, flags.AllowClassicalControlTLS)
 	ctx = operatorlog.WithClientOutput(ctx, strings.EqualFold(os.Getenv("TNL_LOG_LEVEL"), "debug"), func(summary string) {
 		_ = writeResult(a.errOut, clioutput.Text(summary))
 	})

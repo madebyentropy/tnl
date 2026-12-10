@@ -24,6 +24,8 @@ func registerBackgroundFlag(cmd *cobra.Command) {
 // backgroundInvocation carries parsed options privately, not a second command
 // line. changed flags distinguish explicit overrides from environment values.
 type backgroundInvocation struct {
+	AllowClassicalControlTLS bool
+
 	Cwd         string
 	ConfigPath  string
 	NoConfig    bool
@@ -37,6 +39,7 @@ type backgroundInvocation struct {
 
 func parsedBackgroundInvocation(f *cli, cmd *cobra.Command, kind background.Kind) backgroundInvocation {
 	inv := backgroundInvocation{Cwd: f.Cwd, ConfigPath: f.ConfigPath, NoConfig: f.NoConfig, NoProgress: f.NoProgress, NoTelemetry: f.NoTelemetry}
+	inv.AllowClassicalControlTLS = f.AllowClassicalControlTLS
 	cmd.Flags().Visit(func(flag *pflag.Flag) {
 		inv.Changed = append(inv.Changed, flag.Name)
 	})
@@ -60,6 +63,7 @@ func parsedBackgroundInvocation(f *cli, cmd *cobra.Command, kind background.Kind
 func (inv backgroundInvocation) restore(f *cli, kind background.Kind, root string) ([]string, error) {
 	f.Cwd, f.ConfigPath, f.NoConfig = inv.Cwd, inv.ConfigPath, inv.NoConfig
 	f.NoProgress, f.NoTelemetry = inv.NoProgress, inv.NoTelemetry
+	f.AllowClassicalControlTLS = inv.AllowClassicalControlTLS
 	switch kind {
 	case background.KindPublish:
 		if inv.Publish != nil && inv.Connect == nil && inv.Publisher == nil &&

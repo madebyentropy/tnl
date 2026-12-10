@@ -17,6 +17,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -131,7 +132,7 @@ func newAuthFixture(t *testing.T, respond func(*http.Request) (*http.Response, e
 		return respond(request)
 	}}
 	return &authFixture{
-		config: Config{ServerEndpoint: testControlOrigin, State: db, Diagnostics: io.Discard, HTTPClient: &http.Client{Transport: transport}},
+		config: Config{ServerEndpoint: testControlOrigin, State: db, Diagnostics: io.Discard, HTTPClient: testutil.HTTPClient(t, transport)},
 		store:  store, transport: transport, root: root,
 	}
 }
@@ -523,6 +524,7 @@ func TestAuthenticateReusesOrRefreshesSavedSessionForControlRequests(t *testing.
 				}
 			})
 			f.save(t, old)
+			suppliedTransport := f.config.HTTPClient.Transport
 			client, err := Authenticate(t.Context(), f.config)
 			if err != nil {
 				t.Fatal(err)
@@ -549,7 +551,7 @@ func TestAuthenticateReusesOrRefreshesSavedSessionForControlRequests(t *testing.
 				assertAuthRequest(t, requests[1], http.MethodPost, testControlOrigin+"/v1/auth/refresh", "", authorityv1.RefreshControlSessionRequest{RefreshToken: old.RefreshToken})
 			}
 			f.assertSession(t, want)
-			if f.config.HTTPClient.Transport != f.transport {
+			if f.config.HTTPClient.Transport != suppliedTransport {
 				t.Fatal("authentication mutated the caller's HTTP client")
 			}
 		})

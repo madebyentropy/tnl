@@ -116,7 +116,7 @@ func TestPublishEnrolledNamespaceLostReplyRetainsSharedCleanupOwner(t *testing.T
 	defer cancel()
 	transport := fixture.HTTP.Transport
 	var declarations []string
-	fixture.HTTP.Transport = publicationHTTPTransport(func(r *http.Request) (*http.Response, error) {
+	fixture.HTTP.Transport = testutil.HTTPClient(t, publicationHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/publisher/services" {
 			return transport.RoundTrip(r)
 		}
@@ -133,14 +133,14 @@ func TestPublishEnrolledNamespaceLostReplyRetainsSharedCleanupOwner(t *testing.T
 			return nil, io.ErrUnexpectedEOF
 		}
 		return response, err
-	})
+	})).Transport
 	original := http.DefaultTransport
-	http.DefaultTransport = publicationHTTPTransport(func(r *http.Request) (*http.Response, error) {
+	http.DefaultTransport = testutil.HTTPClient(t, publicationHTTPTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme+"://"+r.URL.Host == fixture.URL {
 			return fixture.HTTP.Transport.RoundTrip(r)
 		}
 		return original.RoundTrip(r)
-	})
+	})).Transport
 	defer func() { http.DefaultTransport = original }()
 	options := EnrolledOptions{PublicOptions: PublicOptions{StateDir: filepath.Join(t.TempDir(), "state"), ServerURL: fixture.URL,
 		Target: target.URL, ProjectRoot: t.TempDir(), InspectionMode: config.InspectionNone}}

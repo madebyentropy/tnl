@@ -21,6 +21,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
@@ -143,7 +144,7 @@ func newReadyTelemetryCollector(t *testing.T, root string, capture *readyTelemet
 	metadata := api.Client{Version: "ready-restoration", Os: api.ClientOsDarwin, Arch: api.ClientArchArm64}
 	collector, err := clienttelemetry.New(context.WithoutCancel(t.Context()), clienttelemetry.Config{
 		Root: root, Protection: clientstate.ProtectionFile, Interval: time.Hour, Metadata: &metadata, ServerURL: clientserver.DefaultURL,
-		Client: &http.Client{Transport: publicationHTTPTransport(capture.send)},
+		Client: testutil.HTTPClient(t, publicationHTTPTransport(capture.send)),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -92,7 +92,7 @@ func restoredInstallPublisher(t *testing.T, r *Registry, f *publishingtest.Fixtu
 
 func restoredPublisherClients(t *testing.T, f *publishingtest.Fixture, runtime *publishingtest.Runtime, transport http.RoundTripper) ClientFactory {
 	t.Helper()
-	control, err := clientcontrol.New(f.URL, &http.Client{Transport: transport}, "")
+	control, err := clientcontrol.New(f.URL, testutil.HTTPClient(t, transport), "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/client/filelock"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
@@ -253,8 +254,10 @@ func (e Engine) Serve(ctx context.Context) (result error) {
 }
 
 func (e Engine) run(ctx context.Context, job Job) (result error) {
+	ctx = httpclient.WithClassicalControlTLS(ctx, job.AllowClassicalControlTLS)
 	var joinShutdown func() error
 	e.ShutdownDeadline, e.ShutdownContext, joinShutdown = installedShutdown(ctx, e.DrainTime, e.ShutdownDeadline, e.ShutdownContext)
+	e.ShutdownContext = httpclient.WithClassicalControlTLS(e.ShutdownContext, job.AllowClassicalControlTLS)
 	defer func() { result = errors.Join(result, joinShutdown()) }()
 	if job.TelemetryDisabled {
 		e.Telemetry = nil

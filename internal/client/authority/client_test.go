@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -32,7 +33,7 @@ func TestAuthenticationRequestsUseAuthorityContract(t *testing.T) {
 			calls := 0
 			body := &responseBody{Reader: strings.NewReader(sessionJSON)}
 			var requestContext context.Context
-			client, err := New("https://authority.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			client, err := New("https://authority.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				calls++
 				requestContext = request.Context()
 				defer request.Body.Close()
@@ -48,7 +49,7 @@ func TestAuthenticationRequestsUseAuthorityContract(t *testing.T) {
 					t.Error("request lacks bounded deadline")
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
-			})}, "")
+			})), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -78,13 +79,13 @@ func TestExplicitAccessTokenOverridesConfiguredToken(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
-			client, err := New("https://authority.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			client, err := New("https://authority.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				calls++
 				if request.Method != test.method || request.URL.String() != "https://authority.example"+test.path || request.Header.Get("Authorization") != "Bearer "+test.wantToken || request.Header.Get("Accept") != "application/json, application/problem+json" || request.Body != nil {
 					t.Errorf("unexpected authorized request: %s %s", request.Method, request.URL)
 				}
 				return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
-			})}, "configured-access")
+			})), "configured-access")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -99,13 +100,13 @@ func TestRequestCancellationPreservesCauseAndReturnsNoSession(t *testing.T) {
 	cause := errors.New("caller stopped")
 	ctx, cancel := context.WithCancelCause(t.Context())
 	calls := 0
-	client, err := New("https://authority.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+	client, err := New("https://authority.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 		calls++
 		defer request.Body.Close()
 		cancel(cause)
 		<-request.Context().Done()
 		return nil, request.Context().Err()
-	})}, "")
+	})), "")
 	if err != nil {
 		t.Fatal(err)
 	}

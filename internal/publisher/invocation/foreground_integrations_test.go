@@ -21,6 +21,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -147,7 +148,7 @@ func TestForegroundIntegrationsRetainAuthenticatedSelection(t *testing.T) {
 				return f.serve(copy)
 			})
 			previous := http.DefaultTransport
-			http.DefaultTransport = transport
+			http.DefaultTransport = testutil.HTTPClient(t, transport).Transport
 			defer func() { http.DefaultTransport = previous }()
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 			defer target.Close()
@@ -197,7 +198,7 @@ func TestForegroundIntegrationsRetainAuthenticatedSelection(t *testing.T) {
 						t.Fatal("foreground entry omitted its explicit credential")
 					}
 					var err error
-					original, err = auth.Authenticate(ctx, auth.Config{ServerEndpoint: server, State: state, AccessToken: token, HTTPClient: &http.Client{Transport: transport}})
+					original, err = auth.Authenticate(ctx, auth.Config{ServerEndpoint: server, State: state, AccessToken: token, HTTPClient: testutil.HTTPClient(t, transport)})
 					return original, err
 				}}
 			if scenario == "generated_without_dns_automation" {

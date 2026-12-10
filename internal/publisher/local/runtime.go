@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
@@ -201,6 +203,7 @@ func EnsureOwner(ctx context.Context, project clientproject.Project, root string
 		return publisherprotocol.Endpoint{}, err
 	}
 	args := []string{"runtime", "serve", "--directory", project.Root, "--state-dir", root, "--snapshot-stdin"}
+	args = append(args, "--allow-classical-control-tls="+strconv.FormatBool(httpclient.ClassicalControlTLSAllowed(ctx)))
 	if project.Config.PathSelection != nil {
 		args = append(args, "--path-selection", string(*project.Config.PathSelection))
 	}

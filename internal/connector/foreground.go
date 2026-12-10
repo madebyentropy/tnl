@@ -16,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -205,6 +206,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		Protocol: config.ProtocolName(flags.Protocol), Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
 	job.TelemetryDisabled = flags.TelemetryDisabled
+	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.PathSelection = flags.PathSelection
 	writeReady := func(job installedjobs.Job, destination io.Writer) error {
 		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target)
@@ -441,6 +443,10 @@ func waitInstalledConnectorReady(ctx context.Context, registry *installedjobs.Re
 }
 
 func (o Operations) RunInstalled(ctx context.Context, job installedjobs.Job, ready func() error) error {
+	ctx = httpclient.WithClassicalControlTLS(ctx, job.AllowClassicalControlTLS)
+	if o.ShutdownContext != nil {
+		o.ShutdownContext = httpclient.WithClassicalControlTLS(o.ShutdownContext, job.AllowClassicalControlTLS)
+	}
 	session, err := o.OpenSession(ctx, SessionOptions{ServerURL: job.Server, StateDir: job.StateDir}, "tnl connect", io.Discard)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	clientteam "github.com/madebyentropy/tnl/internal/client/team"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
@@ -346,6 +347,7 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 		TrustRevision: approved.TrustRevision, PublisherPool: approved.PublisherPool, Endpoint: approved.Endpoint,
 		StreamCapacity: flags.StreamCapacity, Traffic: flags.Traffic}
 	job.PreferredRegions = flags.PreferredRegions
+	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.PathSelection = flags.PathSelection
 	if flags.Service != "" {
 		job.Project, job.ProjectService = &project.Project, flags.Service

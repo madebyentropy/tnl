@@ -16,6 +16,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/failure/diagnostic"
+	"github.com/madebyentropy/tnl/internal/testutil"
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
 
@@ -48,7 +49,7 @@ func (r *recordingTelemetry) factory(config clienttelemetry.Config) *clienttelem
 	if err := state.Close(); err != nil {
 		r.t.Fatal(err)
 	}
-	config.Client = &http.Client{Transport: telemetryTransport(func(request *http.Request) (*http.Response, error) {
+	config.Client = testutil.HTTPClient(r.t, telemetryTransport(func(request *http.Request) (*http.Response, error) {
 		var batch api.Batch
 		if err := json.NewDecoder(request.Body).Decode(&batch); err != nil {
 			r.t.Error(err)
@@ -59,7 +60,7 @@ func (r *recordingTelemetry) factory(config clienttelemetry.Config) *clienttelem
 		}
 		r.mu.Unlock()
 		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
-	})}
+	}))
 	c, err := clienttelemetry.New(context.WithoutCancel(r.t.Context()), config)
 	if err != nil {
 		r.t.Fatal(err)

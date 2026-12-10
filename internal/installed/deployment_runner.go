@@ -10,6 +10,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
@@ -41,8 +42,10 @@ type deploymentRunnerScope struct {
 }
 
 func (r DeploymentRunner) Serve(ctx context.Context, job Job, profile *clientstate.Store, private ed25519.PrivateKey, observe func(int64, bool) error) (result error) {
+	ctx = httpclient.WithClassicalControlTLS(ctx, job.AllowClassicalControlTLS)
 	var joinShutdown func() error
 	r.ShutdownDeadline, r.ShutdownContext, joinShutdown = installedShutdown(ctx, 10*time.Second, r.ShutdownDeadline, r.ShutdownContext)
+	r.ShutdownContext = httpclient.WithClassicalControlTLS(r.ShutdownContext, job.AllowClassicalControlTLS)
 	defer func() { result = errors.Join(result, joinShutdown()) }()
 	if validateJob(&job) != nil || job.Kind != KindDeployment || profile == nil || r.Discovery == nil || publisherprovenance.Validate(r.Deployment) != nil || r.Deployment != nil && r.Deployment.Instance != job.DeploymentInstance {
 		return ErrScope

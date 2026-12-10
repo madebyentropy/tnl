@@ -33,7 +33,7 @@ func TestInvocationExhaustedCleanupCanExplicitlyRetryExactAllocation(t *testing.
 	var deleted sync.Map
 	unavailable.Store(true)
 	deleting := make(chan time.Time, 8)
-	f.HTTP.Transport = invocationTransport(func(r *http.Request) (*http.Response, error) {
+	f.HTTP.Transport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/publisher/services/") {
 			attempts.Add(1)
 			deleted.Store(r.URL.Path, true)
@@ -48,7 +48,7 @@ func TestInvocationExhaustedCleanupCanExplicitlyRetryExactAllocation(t *testing.
 			}
 		}
 		return transport.RoundTrip(r)
-	})
+	})).Transport
 	defer func() { f.HTTP.Transport = transport }()
 	var registration publisherprotocol.Registration
 	if err := publisherprotocol.Call(t.Context(), endpoint, http.MethodPost, "/v1/publications/register", body, &registration); err != nil {

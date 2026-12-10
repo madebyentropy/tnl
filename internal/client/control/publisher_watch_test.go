@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -34,7 +35,7 @@ func TestPublisherWatchValidatesChangesAgainstSubscriptions(t *testing.T) {
 		{"invalid version", `{"changes":[{"service_run_id":"` + run + `","connector_revision":"-2"}]}`, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client, err := New("https://control.example", &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			client, err := New("https://control.example", testutil.HTTPClient(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				defer request.Body.Close()
 				if request.Method != http.MethodPost || request.URL.Path != "/v1/publisher/watch" || request.URL.RawQuery != "" || request.Header.Get("Authorization") != "" || !VisitorSourceAuthenticates(request.Context()) {
 					t.Error("watch should put exact run credentials only in the request body")
@@ -45,7 +46,7 @@ func TestPublisherWatchValidatesChangesAgainstSubscriptions(t *testing.T) {
 					t.Error("watch did not send the requested scope and bookmark")
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.response))}, nil
-			})}, "")
+			})), "")
 			if err != nil {
 				t.Fatal(err)
 			}

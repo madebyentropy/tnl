@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	controlauthority "github.com/madebyentropy/tnl/internal/control/api/authority"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
@@ -37,10 +38,16 @@ func TestIntegrationWorkloadExchangeFreshAssertionRetry(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newWorkloadExchangeRetryFixture(t)
-			transport := &workloadExchangeRetryTransport{base: f.server.Client().Transport, loseFirst: test.loseFirst}
-			httpClient := *f.server.Client()
-			httpClient.Transport = transport
-			job, err := workload.New(f.server.URL, &httpClient)
+			transport := &workloadExchangeRetryTransport{loseFirst: test.loseFirst}
+			httpClient, err := httpclient.WithMiddleware(f.server.Client(), func(base http.RoundTripper) http.RoundTripper {
+				transport.base = base
+				return transport
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(httpClient.CloseIdleConnections)
+			job, err := workload.New(f.server.URL, httpClient)
 			if err != nil {
 				t.Fatal(err)
 			}

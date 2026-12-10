@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/buildinfo"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
 
@@ -132,6 +134,10 @@ func New(parent context.Context, cfg Config) (*Collector, error) {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
+	cfg.Client, err = httpclient.PostQuantum(cfg.Client)
+	if err != nil {
+		return nil, errors.Join(err, state.Close())
+	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = ReceiverURL
 	}
@@ -155,7 +161,12 @@ func New(parent context.Context, cfg Config) (*Collector, error) {
 	var workers sync.WaitGroup
 	workers.Go(func() { c.run(cfg.Interval) })
 	workers.Go(c.watchPreference)
-	go func() { workers.Wait(); _ = state.Close(); close(c.done) }()
+	go func() {
+		workers.Wait()
+		c.client.CloseIdleConnections()
+		_ = state.Close()
+		close(c.done)
+	}()
 	return c, nil
 }
 

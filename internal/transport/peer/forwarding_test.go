@@ -284,3 +284,26 @@ func TestForwardingPeerPublisherHalfCloseKeepsVisitorWritesLive(t *testing.T) {
 		t.Fatal("publisher half-close dropped visitor bytes", string(got), err)
 	}
 }
+
+func TestForwardingPeerRelayCloseDrainsWithoutAnotherPacketRead(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	ended := make(chan struct{})
+	connection := NewForwardingConn(t.Context(), left, ForwardingOptions{
+		EndRelay: func(context.Context) error { close(ended); return nil },
+	})
+	connection.relay = &forwardingRelayConn{Conn: left, close: connection.closeRelay}
+	connection.relayGraceful = true
+	result := make(chan error, 1)
+	go func() {
+		<-ended
+		_, err := io.WriteString(right, "queued carrier control bytes")
+		result <- errors.Join(err, right.Close())
+	}()
+	if err := connection.Close(); err != nil {
+		t.Fatal("relay cleanup failed", err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal("close waited for a future packet read instead of draining", err)
+	}
+}

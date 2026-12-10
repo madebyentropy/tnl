@@ -168,7 +168,7 @@ func (c *ForwardingConn) Handshake(setup context.Context) (result error) {
 	if params.Direct {
 		direct = NewCarrierSlot()
 	}
-	c.relay = &forwardingRelayConn{Conn: bootstrap, close: c.closeRelay, readDone: make(chan struct{})}
+	c.relay = &forwardingRelayConn{Conn: bootstrap, close: c.closeRelay}
 	packets, err := New(c.ctx, Config{Key: [32]byte(key), Role: forwardingRole(c.options.Server),
 		Binding: binding, Paths: [2]Carrier{&StreamCarrier{Conn: c.relay}, NewCarrierSlot()},
 		Direct: direct, PathSelection: c.options.PathSelection})
@@ -485,17 +485,7 @@ func (c *ForwardingConn) acknowledgeDelivery() error {
 // the retained QUIC stream and has its own independent close-notify and FIN.
 type forwardingRelayConn struct {
 	net.Conn
-	close    func() error
-	readDone chan struct{}
-	readOnce sync.Once
-}
-
-func (c *forwardingRelayConn) Read(b []byte) (int, error) {
-	n, err := c.Conn.Read(b)
-	if err != nil {
-		c.readOnce.Do(func() { close(c.readDone) })
-	}
-	return n, err
+	close func() error
 }
 
 func (c *forwardingRelayConn) Close() error { return c.close() }
@@ -516,11 +506,15 @@ func (c *ForwardingConn) closeRelay() error {
 			graceful := c.relayGraceful
 			c.mu.Unlock()
 			if graceful && c.relay != nil {
-				// let the relay forward its end frame before resetting our read
-				// direction. this bounded drain carries no application data.
-				select {
-				case <-c.relay.readDone:
-				case <-finish.Done():
+				// packet receive cancellation can call Close while returning a
+				// successful frame. drain here: waiting for its next Read would
+				// wait on the same callback that is joining this close.
+				until, _ := finish.Deadline()
+				if err := c.relay.SetReadDeadline(until); err != nil {
+					c.relayErr = errors.Join(c.relayErr, forwardingCleanup("relay drain deadline", err))
+				} else {
+					// the outer end frame is EOF, not a bootstrap TLS alert.
+					_, _ = io.Copy(io.Discard, c.relay)
 				}
 			}
 			cancel()

@@ -9,9 +9,36 @@ export function publisherHandler(runtime: string) {
   let calls = 0;
   const uploadEntered = Promise.withResolvers<void>();
   const encoder = new TextEncoder();
+  const carrierStreams = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
   const handle = async (request: Request): Promise<Response> => {
     calls++;
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/carrier-stream/")) {
+      const id = path.slice("/carrier-stream/".length);
+      check(!carrierStreams.has(id), "carrier repair reopened an application stream");
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          carrierStreams.set(id, controller);
+          controller.enqueue(encoder.encode("open\n"));
+        },
+        cancel() {
+          carrierStreams.delete(id);
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "application/octet-stream" } });
+    }
+    if (path.startsWith("/carrier-step/")) {
+      const [id, phase] = path.slice("/carrier-step/".length).split("/");
+      check(id !== undefined && phase !== undefined, "invalid carrier stream step");
+      const controller = carrierStreams.get(id);
+      check(controller !== undefined, "carrier repair lost the original application stream");
+      controller.enqueue(encoder.encode(phase + "\n"));
+      if (phase === "end") {
+        controller.close();
+        carrierStreams.delete(id);
+      }
+      return new Response("same-stream");
+    }
     check(request.headers.get("Tnl-Access-Token") === null, "visitor credential reached handler");
     if (path === "/network-path") return Response.json(Object.fromEntries(request.headers));
     if (path === "/evidence") return Response.json({ canceled, requestAborted, calls });

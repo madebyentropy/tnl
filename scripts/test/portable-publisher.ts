@@ -418,6 +418,7 @@ async function workerdSmoke(configuration: PublisherFixture) {
       before.status === 200 && before.publisher_runtime === first.runtime,
       "publication died when initiating request ended",
     );
+    await fixtureCall(configuration, "/continuity", first.url, apiFetch);
     await worker.close(true);
     await fixtureCall(configuration, "/await-restartable", first.url, apiFetch);
     worker = await startWorker(config);

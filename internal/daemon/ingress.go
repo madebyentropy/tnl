@@ -275,9 +275,17 @@ func (d *daemon) startIngressRuntime(
 		forwardingTLS = forwardingTLS.Clone()
 		forwardingTLS.MinVersion = tls.VersionTLS13
 	}
+	routing := ingress.NewServiceRouting()
+	defer func() {
+		if runtime.server == nil {
+			routing.Close()
+		}
+	}()
 	forwarderConfig := ingress.ForwarderConfig{
-		PublisherTLS:  runtimeConfig.publisherTLS,
-		PathSelection: settings.pathSelection, PeerListen: settings.peerListen, PeerConnections: settings.peerConnections,
+		PeerState:           routing.PeerState,
+		PeerVisitorCapacity: int(settings.visitorConnectionLimit),
+		PublisherTLS:        runtimeConfig.publisherTLS,
+		PathSelection:       settings.pathSelection, PeerListen: settings.peerListen, PeerConnections: settings.peerConnections,
 		Context:   ctx,
 		TLSConfig: forwardingTLS, ClusterSecret: runtimeConfig.clusterSecret, Observer: metrics,
 		OnSessionClosed: func(relayServiceID, relayID, origin string, cause error) {
@@ -300,8 +308,10 @@ func (d *daemon) startIngressRuntime(
 	closeBudget := operatorlog.NewBudget(4, 24)
 	logCtx := observability.WithMetrics(ctx, metrics)
 	ingressConfig := ingress.Config{
-		AuditSink: runtime.audit,
-		Control:   runtimeConfig.client, Forwarder: forwarder, CurrentLease: controller.Lease,
+		ServiceRouting:     routing,
+		SharedPeerDelivery: true,
+		AuditSink:          runtime.audit,
+		Control:            runtimeConfig.client, Forwarder: forwarder, CurrentLease: controller.Lease,
 		IngressPoolID: string(settings.ingressPoolID), ServicePortRanges: settings.servicePortRanges.Ranges(),
 		RequireProxyHeader: settings.requireProxyHeader, TrustedProxyPeers: settings.trustedProxyPeers, MaxConnections: publicCapacity,
 		Traffic: settings.traffic, Pending: settings.pending,
@@ -363,6 +373,7 @@ func (d *daemon) startIngressRuntime(
 		return err
 	}
 	runtime.server = server
+	metrics.RegisterIngressPeers(forwarder.PeerSnapshot)
 	metrics.RegisterIngressServiceRouting(server.RoutingObservedAt)
 	if metrics != nil {
 		for resource, limit := range map[string]int64{

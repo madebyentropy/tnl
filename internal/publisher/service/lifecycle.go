@@ -450,6 +450,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	// the run owner cancels these workers only after visitors have joined.
 	runCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRun()
+	bound.runContext = runCtx
 	bound.telemetry = telemetry
 	bound.connectivityOptions = telemetry.Connectivity(config.Connectivity)
 	bound.pathSelection = config.PathSelection
@@ -588,6 +589,9 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			}
 			if err == nil {
 				servingConfirmation = next
+				bound.mu.Lock()
+				bound.authorityObservedAt, bound.authorityStartedAt = state.ObservedAt, started
+				bound.mu.Unlock()
 				delay := time.Duration(state.RenewAfterMs) * time.Millisecond
 				if config.HeartbeatInterval > 0 {
 					delay = min(delay, config.HeartbeatInterval)

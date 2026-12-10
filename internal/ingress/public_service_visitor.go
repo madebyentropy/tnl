@@ -676,7 +676,19 @@ func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.
 	if header.Validate() != nil {
 		return nil, ErrServiceAdmission
 	}
-	connection, err := p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)
+	opening := attempt
+	shared := p.config.SharedPeerDelivery && header.Peer != nil
+	if shared {
+		opening = ctx
+	}
+	connection, err := p.config.Forwarder.OpenService(opening, relay, header, reserveCapacity)
+	if shared && errors.Is(err, errSharedPeerUnsupported) {
+		// unsupported peers and exhausted optimization resources fall back
+		// before any metadata or visitor byte enters the ordinary stream.
+		shared = false
+		header.Peer = nil
+		connection, err = p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -686,7 +698,11 @@ func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.
 	}
 	setup, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	boundedAttempt, stop := context.WithDeadline(attempt, deadline)
+	delivery := attempt
+	if shared {
+		delivery = ctx
+	}
+	boundedAttempt, stop := context.WithDeadline(delivery, deadline)
 	defer stop()
 	// metadata is retryable, but any inspected visitor byte commits this relay.
 	// join setup cancellation before the successful stream enters live copying.

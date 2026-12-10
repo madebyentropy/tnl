@@ -17,6 +17,9 @@ import (
 // it sends no PROXY or visitor bytes itself.
 func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
 	if header.Peer != nil && f != nil && f.peerTLS != nil {
+		if f.peerState != nil {
+			return f.openSharedServicePeer(ctx, relay, header, reserve)
+		}
 		return f.openServicePeer(ctx, relay, header, reserve)
 	}
 	header.Peer = nil

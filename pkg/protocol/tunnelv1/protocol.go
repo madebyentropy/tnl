@@ -102,8 +102,10 @@ type Message struct {
 type StreamKind string
 
 const (
-	ServiceForwardingStream StreamKind = "service_forward"
-	ServiceCapacityStream   StreamKind = "service_capacity"
+	ServiceForwardingStream  StreamKind = "service_forward"
+	ServiceCapacityStream    StreamKind = "service_capacity"
+	ServicePeerCarrierStream StreamKind = "service_peer_carrier"
+	ServicePeerFinishStream  StreamKind = "service_peer_finish"
 )
 
 type StreamResponseType string

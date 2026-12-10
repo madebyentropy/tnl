@@ -47,6 +47,16 @@ func (h ServiceStreamHeader) validate() error {
 	if err := h.TraceContext.Validate(); err != nil {
 		return err
 	}
+	if h.Kind == ServicePeerCarrierStream {
+		if h.ProtocolVersion != Version || !opaqueid.Valid(h.ServiceID, opaqueid.ServicePrefix) || !opaqueid.Valid(h.ServiceRunID, opaqueid.ServiceRunPrefix) ||
+			h.RunNumber == 0 || !opaqueid.Valid(h.PublisherConnectionID, opaqueid.PublisherConnectionPrefix) || h.ConnectionAssignmentRevision == 0 ||
+			h.ExpiresAt.IsZero() || h.PublicService == nil || !validIdentifier(h.PublicService.IngressID) ||
+			!opaqueid.Valid(h.PublicService.IngressRunID, opaqueid.IngressRunPrefix) || h.PublicService.IngressLeaseRevision == 0 ||
+			h.PublicService.DestinationPort != 0 || h.SourceIP != "" {
+			return errors.New("tunnelv1: invalid service peer carrier")
+		}
+		return nil
+	}
 	if h.ProtocolVersion != Version || h.Kind != ServiceForwardingStream ||
 		!opaqueid.Valid(h.ServiceID, opaqueid.ServicePrefix) ||
 		!opaqueid.Valid(h.ServiceRunID, opaqueid.ServiceRunPrefix) || h.RunNumber == 0 ||
@@ -87,6 +97,37 @@ func (h ServiceForwardingHeader) Validate() error {
 		if err != nil || hostname != h.Peer.ServerName {
 			return errors.New("tunnelv1: invalid service peer hostname")
 		}
+		if h.Peer.Mode != "" {
+			if !opaqueid.Valid(h.Peer.PeerID, IngressPeerPrefix) {
+				return errors.New("tunnelv1: invalid service peer identity")
+			}
+			if h.Kind == ServicePeerCarrierStream {
+				p := h.Peer
+				if p.Revision == 0 || p.Authority == nil || !p.Authority.ValidBinding() || len(p.Authority.MAC) != 32 ||
+					p.Authority.ServiceID != h.ServiceID || p.Authority.ServiceRunID != h.ServiceRunID || p.Authority.RunNumber != h.RunNumber ||
+					p.Authority.IngressID != h.PublicService.IngressID || p.Authority.IngressRunID != h.PublicService.IngressRunID ||
+					p.Authority.IngressLeaseRevision != h.PublicService.IngressLeaseRevision {
+					return errors.New("tunnelv1: invalid service peer delegation")
+				}
+				switch p.Mode {
+				case ServicePeerCarrier, ServicePeerRenew:
+					if h.VisitorConnectionID != "" {
+						return errors.New("tunnelv1: carrier borrowed a visitor identity")
+					}
+				case ServicePeerReserve, ServicePeerRelease:
+					if !opaqueid.Valid(h.VisitorConnectionID, opaqueid.VisitorConnectionPrefix) {
+						return errors.New("tunnelv1: invalid carrier reservation")
+					}
+				default:
+					return errors.New("tunnelv1: invalid carrier operation")
+				}
+			} else if h.Peer.Mode != ServicePeerVisitor || h.Peer.Authority != nil || h.Peer.Revision != 0 {
+				return errors.New("tunnelv1: invalid peer visitor")
+			}
+		}
+	}
+	if h.Kind == ServicePeerCarrierStream && (h.Peer == nil || h.Peer.Mode == "") {
+		return errors.New("tunnelv1: missing carrier operation")
 	}
 	if h.ConnectionSlot > 1 || !validIdentifier(h.RelayServiceID) || !validIdentifier(h.RelayID) ||
 		!opaqueid.Valid(h.RelayRunID, opaqueid.RelayRunPrefix) || h.RelayLeaseRevision == 0 || h.ServingUntil.IsZero() {

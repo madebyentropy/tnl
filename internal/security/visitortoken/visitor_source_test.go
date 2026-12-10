@@ -32,6 +32,70 @@ func sourceProofFixture(t *testing.T) ([32]byte, tunnelv1.VisitorSourceProof, tu
 	return master, proof, binding, now
 }
 
+func TestServicePeerBootstrapIsScopedAndPurposeSeparated(t *testing.T) {
+	master, proof, binding, now := sourceProofFixture(t)
+	authority := proof.Authority
+	header := tunnelv1.ServiceForwardingHeader{
+		ServiceStreamHeader: tunnelv1.ServiceStreamHeader{ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ServicePeerCarrierStream,
+			ServiceID: binding.ServiceID, ServiceRunID: binding.ServiceRunID, RunNumber: binding.RunNumber,
+			PublicService:         &tunnelv1.PublicServiceAdmission{IngressID: authority.IngressID, IngressRunID: authority.IngressRunID, IngressLeaseRevision: authority.IngressLeaseRevision},
+			PublisherConnectionID: "pc_" + strings.Repeat("P", 22), ConnectionAssignmentRevision: 1, ExpiresAt: now.Add(time.Second)},
+		ConnectionSlot: 0, RelayServiceID: "relay-a", RelayID: "relay-process-a", RelayRunID: "rr_" + strings.Repeat("R", 22), RelayLeaseRevision: 1, ServingUntil: now.Add(time.Second),
+		Peer: &tunnelv1.ServicePeerOffer{ServerName: "app.example.com", Mode: tunnelv1.ServicePeerCarrier, PeerID: "ipp_" + strings.Repeat("I", 22), Revision: 1, Authority: &authority},
+	}
+	bootstrap, err := SignServicePeer(visitorSourceChildKey(master, authority), header, [32]byte{8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyServicePeer(master, header, bootstrap, now); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*tunnelv1.ServiceForwardingHeader){
+		"peer":          func(h *tunnelv1.ServiceForwardingHeader) { h.Peer.PeerID = "ipp_" + strings.Repeat("J", 22) },
+		"revision":      func(h *tunnelv1.ServiceForwardingHeader) { h.Peer.Revision++ },
+		"slot":          func(h *tunnelv1.ServiceForwardingHeader) { h.ConnectionSlot = 1 },
+		"assignment":    func(h *tunnelv1.ServiceForwardingHeader) { h.ConnectionAssignmentRevision++ },
+		"connection":    func(h *tunnelv1.ServiceForwardingHeader) { h.PublisherConnectionID = "pc_" + strings.Repeat("Q", 22) },
+		"relay service": func(h *tunnelv1.ServiceForwardingHeader) { h.RelayServiceID = "relay-b" },
+		"relay process": func(h *tunnelv1.ServiceForwardingHeader) { h.RelayID = "relay-process-b" },
+		"relay run":     func(h *tunnelv1.ServiceForwardingHeader) { h.RelayRunID = "rr_" + strings.Repeat("S", 22) },
+		"relay lease":   func(h *tunnelv1.ServiceForwardingHeader) { h.RelayLeaseRevision++ },
+		"hostname":      func(h *tunnelv1.ServiceForwardingHeader) { h.Peer.ServerName = "other.example.com" },
+		"mode":          func(h *tunnelv1.ServiceForwardingHeader) { h.Peer.Mode = tunnelv1.ServicePeerRenew },
+		"direct":        func(h *tunnelv1.ServiceForwardingHeader) { h.Peer.Direct = !h.Peer.Direct },
+		"expiry":        func(h *tunnelv1.ServiceForwardingHeader) { h.ExpiresAt = h.ExpiresAt.Add(time.Second) },
+		"relay expiry":  func(h *tunnelv1.ServiceForwardingHeader) { h.ServingUntil = h.ServingUntil.Add(time.Second) },
+		"ingress": func(h *tunnelv1.ServiceForwardingHeader) {
+			ingress := *h.PublicService
+			ingress.IngressID = "other"
+			h.PublicService = &ingress
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := header
+			offer := *header.Peer
+			changed.Peer = &offer
+			change(&changed)
+			if err := VerifyServicePeer(master, changed, bootstrap, now); !errors.Is(err, ErrVisitorSource) {
+				t.Fatal("accepted rebound bootstrap", err)
+			}
+		})
+	}
+	changed := bootstrap
+	changed.Key = bytes.Repeat([]byte{9}, 32)
+	if err := VerifyServicePeer(master, header, changed, now); !errors.Is(err, ErrVisitorSource) {
+		t.Fatal("accepted different packet key", err)
+	}
+	changed = bootstrap
+	changed.Proof = proof.MAC
+	if err := VerifyServicePeer(master, header, changed, now); !errors.Is(err, ErrVisitorSource) {
+		t.Fatal("visitor proof authorized peer bootstrap", err)
+	}
+	if err := VerifyServicePeer(master, header, bootstrap, time.Unix(authority.ValidUntil, 0)); !errors.Is(err, ErrVisitorSource) {
+		t.Fatal("accepted expired delegation", err)
+	}
+}
+
 func TestVisitorSourceProofBindsRunProcessSequenceAndTrustedEndpoints(t *testing.T) {
 	master, proof, binding, now := sourceProofFixture(t)
 	if err := VerifyVisitorSource(master, proof, binding, 3, now); err != nil {

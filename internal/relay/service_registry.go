@@ -20,10 +20,11 @@ import (
 )
 
 type serviceConnection struct {
-	ref     tunnelv1.ServicePublisherConnectionRef
-	lease   relayv1.RelayLease
-	paths   *streamLifetime
-	packets *connectorPacketSession
+	ref          tunnelv1.ServicePublisherConnectionRef
+	lease        relayv1.RelayLease
+	paths        *streamLifetime
+	packets      *connectorPacketSession
+	peerReserved atomic.Int64
 }
 
 // PublisherConnectionLoss reports the streams still owned when a carrier
@@ -186,6 +187,7 @@ func (r *ServiceRegistry) Load() (connections, streams int64) {
 		connections++
 		c.paths.mu.Lock()
 		streams += int64(c.paths.opening + len(c.paths.streams))
+		streams += c.peerReserved.Load()
 		c.paths.mu.Unlock()
 	}
 	return
@@ -376,6 +378,9 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 }
 
 func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (retErr error) {
+	if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
+		return a.forwardPeerCarrier(ctx, incoming)
+	}
 	ctx, endSpan := observability.Start(ctx, "relay.open_connector_visitor_stream")
 	observability.Visitor(ctx, incoming.Header.VisitorConnectionID)
 	finishOpen := startOperation(ctx, a.observer, observability.OpRelayOpenVisitorStream)

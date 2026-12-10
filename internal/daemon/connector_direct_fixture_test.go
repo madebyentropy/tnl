@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,9 +15,11 @@ import (
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/transport/httpstream"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -314,8 +318,29 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 			Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
 			PathSelection: mode,
+			WebSocketOnly: f.publisherTCPOnly,
 			Ready:         func() error { close(ready); return nil }}
-		if socket != nil {
+		config.HTTPResponseHooks = func(publisherservice.HTTPRun) httpstream.ResponseHooks {
+			return httpstream.ResponseHooks{ObserveStatus: func(r *http.Request, status int) {
+				if status == 0 {
+					t.Logf("disposable loopback HTTP target failed: %v", observability.PublisherHTTPFailure(r.Context()))
+				}
+			}}
+		}
+		if f.publisherConnections != nil {
+			config.Connect = func(ctx context.Context, bound *publisherservice.Bound, slot uint8, options publisherservice.ConnectOptions) (publisherservice.SlotSession, error) {
+				claimed, err := bound.ConnectSlot(ctx, slot, options)
+				if err == nil {
+					select {
+					case f.publisherConnections <- claimed:
+					case <-ctx.Done():
+						return nil, errors.Join(context.Cause(ctx), claimed.Close())
+					}
+				}
+				return claimed, err
+			}
+		}
+		if socket != nil && !config.WebSocketOnly {
 			// the physical UDP fence must cover every relay carrier in direct-only
 			// exchanges. default composition separately exercises both transports.
 			config.RelayWebSocket = privateDisabledConnector()

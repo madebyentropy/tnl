@@ -42,6 +42,8 @@ type ForwardingAcceptor struct {
 	report           func(error)
 	observeClose     func(*ForwardingError)
 	observer         ForwardingObserver
+	peerMu           sync.Mutex
+	peers            map[servicePeerCarrierKey]*servicePeerCarrier
 }
 
 func NewForwardingAcceptor(config ForwardingAcceptorConfig) (*ForwardingAcceptor, error) {

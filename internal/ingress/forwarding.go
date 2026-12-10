@@ -24,16 +24,18 @@ const relaySessionSetupTimeout = 10 * time.Second
 const relayTransportFallbackDelay = 50 * time.Millisecond
 
 type ForwarderConfig struct {
-	PublisherTLS     *tls.Config
-	PathSelection    pathselection.Mode
-	PeerListen       string
-	PeerConnections  int
-	PeerSocket       *peer.Socket
-	PeerConnectivity peer.ConnectivityOptions
-	Context          context.Context
-	TLSConfig        *tls.Config
-	ClusterSecret    string
-	TransportConfig  muxsession.WebSocketConfig
+	PeerState           func(context.Context, string, string) (ServicePeerState, error)
+	PeerVisitorCapacity int
+	PublisherTLS        *tls.Config
+	PathSelection       pathselection.Mode
+	PeerListen          string
+	PeerConnections     int
+	PeerSocket          *peer.Socket
+	PeerConnectivity    peer.ConnectivityOptions
+	Context             context.Context
+	TLSConfig           *tls.Config
+	ClusterSecret       string
+	TransportConfig     muxsession.WebSocketConfig
 	// QUIC optionally supplies a borrowed transport; nil uses an owned UDP socket
 	// per pooled connection. DisabledConnector selects WSS without opening UDP.
 	QUIC            muxsession.Connector
@@ -44,19 +46,22 @@ type ForwarderConfig struct {
 // Forwarder pools authenticated sessions to exact relay processes and waits for
 // each internal-forwarding stream's acceptance before sending visitor bytes.
 type Forwarder struct {
-	peerTLS          *tls.Config
-	peerSocket       *peer.Socket
-	ownedPeerSocket  bool
-	peerMode         pathselection.Mode
-	peerConnectivity peer.ConnectivityOptions
-	peerCapacity     chan struct{}
-	peers            map[*servicePeerConn]struct{}
-	connector        relayConnector
-	quic             muxsession.Connector
-	observer         OperationObserver
-	context          context.Context
-	cancel           context.CancelFunc
-	onSessionClosed  func(relayServiceID, relayID, origin string, cause error)
+	peerState           func(context.Context, string, string) (ServicePeerState, error)
+	sharedPeers         map[servicePeerKey]*ingressPeer
+	peerVisitorCapacity int
+	peerTLS             *tls.Config
+	peerSocket          *peer.Socket
+	ownedPeerSocket     bool
+	peerMode            pathselection.Mode
+	peerConnectivity    peer.ConnectivityOptions
+	peerCapacity        chan struct{}
+	peers               map[*servicePeerConn]struct{}
+	connector           relayConnector
+	quic                muxsession.Connector
+	observer            OperationObserver
+	context             context.Context
+	cancel              context.CancelFunc
+	onSessionClosed     func(relayServiceID, relayID, origin string, cause error)
 
 	mu        sync.Mutex
 	sessions  map[relaySessionKey]*relaySession
@@ -76,6 +81,13 @@ func NewForwarder(config ForwarderConfig) (*Forwarder, error) {
 		return nil, err
 	}
 	f := newForwarderContext(config.Context, connector)
+	f.peerState = config.PeerState
+	f.peerVisitorCapacity = config.PeerVisitorCapacity
+	if f.peerState != nil && f.peerVisitorCapacity <= 0 {
+		f.cancel()
+		return nil, errors.New("ingress peers require the visitor connection capacity")
+	}
+	f.sharedPeers = make(map[servicePeerKey]*ingressPeer)
 	f.peerMode, f.peerConnectivity = mode, config.PeerConnectivity
 	f.peerTLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	if config.PublisherTLS != nil {
@@ -139,6 +151,10 @@ func (f *Forwarder) Close() error {
 	done := f.closeDone
 	entries := make([]*relaySession, 0, len(f.sessions))
 	peers := make([]*servicePeerConn, 0, len(f.peers))
+	sharedPeers := make([]*ingressPeer, 0, len(f.sharedPeers))
+	for _, p := range f.sharedPeers {
+		sharedPeers = append(sharedPeers, p)
+	}
 	for peer := range f.peers {
 		peers = append(peers, peer)
 	}
@@ -148,6 +164,12 @@ func (f *Forwarder) Close() error {
 	clear(f.sessions)
 	f.mu.Unlock()
 	var result error
+	for _, p := range sharedPeers {
+		p.cancel()
+	}
+	for _, p := range sharedPeers {
+		<-p.done
+	}
 	for _, peer := range peers {
 		result = errors.Join(result, peer.Close())
 	}

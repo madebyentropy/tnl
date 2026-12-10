@@ -80,6 +80,8 @@ func TestGoldenJSONAndFramedWireFixtures(t *testing.T) {
 		ProtocolVersion: Version, PairID: "ipp_1234567890123456789012",
 		DeliveryID: "AQEBAQEBAQEBAQEBAQEBAQ", Direct: true,
 	}, WriteServicePeerParameters, ReadServicePeerParameters)
+	assertGoldenFrame(t, "service-peer-bootstrap", ServicePeerBootstrap{Key: bytes.Repeat([]byte{1}, 32), Proof: bytes.Repeat([]byte{2}, 32)}, WriteServicePeerBootstrap, ReadServicePeerBootstrap)
+	assertGoldenFrame(t, "peer-control-capacity", PeerControlMessage{Number: 1, Kind: PeerControlCapacity, Deadline: now.Add(5 * time.Second), VisitorConnectionID: "vc_1234567890123456789012"}, WritePeerControl, ReadPeerControl)
 }
 
 func TestInvalidFixtures(t *testing.T) {

@@ -27,13 +27,19 @@ import (
 
 // public visitors use ingress admission and visitor TLS, never connector
 // permission streams. only UDP fault gates and fixture trust differ from serving.
-func ingressPeerFixture(t *testing.T, mode pathselection.Mode, protocol controlv1.ServiceProtocol, target string) (*privateSeparatedFixture, controlv1.Service, *ingress.Server, [2]*connectorDirectPacketConn, [2]*connectorDirectObservation) {
+func ingressPeerFixture(t *testing.T, mode pathselection.Mode, protocol controlv1.ServiceProtocol, target string, configure ...func(*privateSeparatedFixture)) (*privateSeparatedFixture, controlv1.Service, *ingressRuntime, [2]*connectorDirectPacketConn, [2]*connectorDirectObservation) {
 	t.Helper()
 	f := newConnectorDirectFixture(t)
+	for _, configure := range configure {
+		configure(f)
+	}
 	sockets, packets := connectorDirectSockets(t, f, nil)
 	packets[0].blockDirect.Store(true)
 	observations := connectorDirectObservations(t)
 	options := connectorDirectOptions(observations)
+	if f.publisherTCPOnly {
+		options[0].DisableDirect, options[1].DisableDirect = true, true
+	}
 	key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
 	if err != nil {
 		t.Fatal(err)
@@ -49,9 +55,12 @@ func ingressPeerFixture(t *testing.T, mode pathselection.Mode, protocol controlv
 	}
 	process := startSeparatedPrivateIngressRuntime(t, f, 0, nil, false, func(config *ingress.ForwarderConfig) {
 		config.PeerSocket, config.PeerConnectivity, config.PathSelection = sockets[0], options[0], mode
+		if f.publisherTCPOnly {
+			config.QUIC = privateDisabledConnector()
+		}
 	})
 	startConnectorDirectPublisher(t, f, service, target, sockets[1], options[1], mode)
-	return f, service, process.ingresses[0].server, packets, observations
+	return f, service, process.ingresses[0], packets, observations
 }
 
 func recoverIngressPeerUDP(t *testing.T, packets [2]*connectorDirectPacketConn, observations [2]*connectorDirectObservation) {
@@ -100,7 +109,8 @@ func TestIntegrationIngressPeerRetainsHTTPUpgrade(t *testing.T) {
 				_, _ = io.Copy(connection, buffer)
 			}))
 			defer target.Close()
-			f, service, server, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, strings.TrimPrefix(target.URL, "http://"))
+			f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, strings.TrimPrefix(target.URL, "http://"))
+			server := runtime.server
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			raw, err := workloadPublicEndpointDialer(t, server, 443)(ctx, "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
@@ -171,7 +181,8 @@ func TestIntegrationIngressPeerRetainsPostgresTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			target := net.JoinHostPort(targetConfig.Host, strconv.Itoa(int(targetConfig.Port)))
-			f, service, server, packets, observations := ingressPeerFixture(t, mode, controlv1.Tcp, target)
+			f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.Tcp, target)
+			server := runtime.server
 			identity, err := f.identity.authority.IdentityContext(t.Context())
 			if err != nil {
 				t.Fatal(err)

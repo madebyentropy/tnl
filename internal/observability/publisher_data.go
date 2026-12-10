@@ -293,6 +293,17 @@ func PublisherHTTPError(ctx context.Context, err error) {
 	}
 }
 
+// PublisherHTTPFailure returns the request-local failure already recorded by the
+// forwarding owner. it does not log the cause or export it as a metric dimension.
+func PublisherHTTPFailure(ctx context.Context) error {
+	if o, ok := ctx.Value(httpObservationKey{}).(*httpObservation); ok {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return o.err
+	}
+	return nil
+}
+
 // PublisherHTTP observes the whole handler independently of inspection settings.
 // no propagation headers are injected into customer requests.
 func PublisherHTTP(next http.Handler) http.Handler {

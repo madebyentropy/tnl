@@ -79,6 +79,7 @@ type httpAdmission struct {
 	bound      *Bound
 	visitor    *boundVisitor
 	ref        tunnelv1.ServicePublisherConnectionRef
+	peerID     string
 	ctx        context.Context
 	cancel     context.CancelFunc
 	setupUntil time.Time
@@ -125,7 +126,7 @@ func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherCo
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	if !b.currentLocked(ref) || !headerMatches(ref, header, now) {
+	if !b.currentAdmissionLocked(ref, peerHeaderID(header)) || !headerMatches(ref, header, now) {
 		return nil, tunnelv1.StaleConnectionAssignment
 	}
 	if ctx == nil || ctx.Err() != nil || stream == nil || header.PublicService == nil || b.active[stream] != nil {
@@ -157,7 +158,7 @@ func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherCo
 	life, cancel := context.WithCancel(ctx)
 	v := &boundVisitor{Conn: stream}
 	a := &httpAdmission{bound: b, visitor: v, ref: ref, ctx: life, cancel: cancel,
-		setupUntil: until, state: unverifiedHTTPAdmission{}, timerDone: make(chan struct{}),
+		setupUntil: until, peerID: peerHeaderID(header), state: unverifiedHTTPAdmission{}, timerDone: make(chan struct{}),
 		ownerDone: make(chan struct{}), completed: make(chan struct{})}
 	v.http = a
 	b.active[stream] = v
@@ -182,7 +183,7 @@ func (a *httpAdmission) verifySource(source netip.Addr) error {
 	defer b.mu.Unlock()
 	network := trafficlimits.SourceNetwork(source)
 	if _, pending := a.state.(unverifiedHTTPAdmission); !pending || !network.IsValid() ||
-		a.ctx.Err() != nil || !b.currentLocked(a.ref) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) {
+		a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) {
 		return ErrPrivateStream
 	}
 	if b.httpPendingSources[network] >= b.resourceLimits().HTTPPendingSource {
@@ -225,7 +226,7 @@ func (a *httpAdmission) reserveCapacity(waiter context.Context, reserve func(con
 			limit = defaultStreamCapacity
 		}
 		switch {
-		case !verified || a.ctx.Err() != nil || !b.currentLocked(a.ref) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) || reserve == nil:
+		case !verified || a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) || reserve == nil:
 			decision.result = ErrPrivateStream
 			close(decision.done)
 		case b.reservedStreams >= limit:
@@ -262,7 +263,7 @@ func (a *httpAdmission) decideCapacity(decision *httpCapacityDecision, reserve f
 		joinTimer := false
 		_, final := a.state.(finalHTTPAdmission)
 		switch {
-		case !final || a.ctx.Err() != nil || !b.currentLocked(a.ref):
+		case !final || a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID):
 			err = ErrPrivateStream
 		case !time.Now().Before(a.setupUntil):
 			err = context.DeadlineExceeded

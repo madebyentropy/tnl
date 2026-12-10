@@ -139,8 +139,9 @@ func (p *Prepared) currentPolicy() bool {
 // Bound accepts only the exact control-approved run and two different assigned
 // relay services. neither the run token nor cached TLS key enters any log.
 type Bound struct {
-	telemetry *clienttelemetry.Scope
-	prepared  *Prepared
+	telemetry  *clienttelemetry.Scope
+	runContext context.Context
+	prepared   *Prepared
 	*boundState
 	streamCapacity      int
 	resources           ResourceLimits
@@ -158,6 +159,9 @@ type boundState struct {
 	closed              bool
 	reservedStreams     int
 	ingressPeers        int
+	publicPeers         map[string]*publicPeer
+	authorityObservedAt time.Time
+	authorityStartedAt  time.Time
 	connectorPending    int
 	connectorPeers      map[string]*PeerSession
 	packetSlots         [2]*Claimed
@@ -577,6 +581,24 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 			_ = incoming.Reject(tunnelv1.StaleConnectionAssignment)
 			continue
 		}
+		if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
+			if incoming.Header.Peer.Mode != tunnelv1.ServicePeerCarrier {
+				_ = incoming.Reject(tunnelv1.InvalidMessage)
+				continue
+			}
+			if err := incoming.AcceptPeer(); err != nil {
+				_ = incoming.Stream().Close()
+				continue
+			}
+			workers.Go(func() {
+				setup, finish := context.WithTimeout(ctx, 10*time.Second)
+				defer finish()
+				if err := c.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream()); err != nil {
+					_ = incoming.Stream().Close()
+				}
+			})
+			continue
+		}
 		forwarded, code := c.newForwardingVisitor(incoming)
 		if forwarded == nil {
 			_ = incoming.Reject(code)
@@ -652,14 +674,24 @@ func (b *Bound) Invalidate() {
 		peers = append(peers, p)
 	}
 	streams := make([]net.Conn, 0, len(b.active))
+	publicPeers := make([]*publicPeer, 0, len(b.publicPeers))
+	for _, p := range b.publicPeers {
+		publicPeers = append(publicPeers, p)
+	}
 	for _, visitor := range b.active {
 		streams = append(streams, visitor)
 	}
 	b.mu.Unlock()
+	for _, p := range publicPeers {
+		p.stop()
+	}
 	for _, stream := range streams {
 		_ = stream.Close()
 	}
 	for _, p := range peers {
+		p.Close()
+	}
+	for _, p := range publicPeers {
 		p.Close()
 	}
 	if b.closePolicy != nil {
@@ -670,12 +702,12 @@ func (b *Bound) Invalidate() {
 func (b *Bound) serveBody(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader, endStream func(context.Context) error, reserveCapacity func(context.Context) error, owned *boundVisitor) (result error) {
 	ctx = observability.ExtractWireTrace(ctx, header.TraceContext)
 	ctx = observability.WithVisitor(ctx, header.VisitorConnectionID)
-	if b == nil || stream == nil || !b.current(ref) ||
+	if b == nil || stream == nil || !b.currentAdmission(ref, header) ||
 		!headerMatches(ref, header, time.Now()) {
 		return ErrPrivateStream
 	}
 	b.mu.Lock()
-	if !b.currentLocked(ref) {
+	if !b.currentAdmissionLocked(ref, peerHeaderID(header)) {
 		b.mu.Unlock()
 		return ErrPrivateStream
 	}
@@ -1077,11 +1109,24 @@ func (b *Bound) joinDrain() error {
 		}
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	peers := make([]*publicPeer, 0, len(b.publicPeers))
+	for _, p := range b.publicPeers {
+		peers = append(peers, p)
+	}
 	for _, peer := range b.connectorPeers {
 		result = errors.Join(result, peer.err)
 	}
-	if !time.Now().Before(b.drainUntil) {
+	until := b.drainUntil
+	b.mu.Unlock()
+	// carriers are run-owned, not visitor workers. retire them after all
+	// admitted visitors join and before asking relays to finish their drain.
+	for _, p := range peers {
+		p.stop()
+	}
+	for _, p := range peers {
+		result = errors.Join(result, p.Close())
+	}
+	if !time.Now().Before(until) {
 		return errors.Join(result, context.DeadlineExceeded)
 	}
 	return result

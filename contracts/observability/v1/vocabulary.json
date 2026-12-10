@@ -2441,6 +2441,30 @@
       ]
     },
     {
+      "name": "tnl_ingress_shared_peer_healthy_carriers",
+      "semantics": "Relay carriers with recent authenticated peer health evidence.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_ingress_shared_peer_visitors",
+      "semantics": "Visitor reservations held by shared ingress-publisher peers.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_ingress_shared_peers",
+      "semantics": "Shared ingress-publisher peers, including setup and retirement.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_ingress_traffic_admissions_total",
       "semantics": "Process-local traffic decisions by fixed stage and result; excludes identities and network addresses.",
       "kind": "counter",

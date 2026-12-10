@@ -205,7 +205,26 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	stopped := make(chan struct{})
-	api := newPublisherWASMAPI(t, f, apiToken, visitor, stopped, ingress.ingresses[0].server.RoutingObservedAt)
+	type relayRestart struct {
+		id   string
+		done chan struct{}
+	}
+	restarts := make(chan relayRestart)
+	restart := func(ctx context.Context, id string) error {
+		request := relayRestart{id: id, done: make(chan struct{})}
+		select {
+		case restarts <- request:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+		select {
+		case <-request.done:
+			return nil
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	api := newPublisherWASMAPI(t, f, apiToken, visitor, stopped, ingress.ingresses[0], restart)
 	leaf := api.TLS.Certificates[0]
 	privateDER, err := x509.MarshalPKCS8PrivateKey(leaf.PrivateKey)
 	if err != nil {
@@ -249,13 +268,22 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), *publisherWASMDuration)
 	defer cancel()
+	wait := func(done <-chan struct{}) {
+		for {
+			select {
+			case <-done:
+				return
+			case request := <-restarts:
+				restartRebindingRelay(t, f, request.id)
+				close(request.done)
+			case <-ctx.Done():
+				t.Fatal("actual Go/WASM publisher runner exceeded fixture lifetime", ctx.Err())
+			}
+		}
+	}
 	if len(argv) == 0 {
 		t.Log("actual Go/WASM publisher fixture ready; credentials remain in the private descriptor")
-		select {
-		case <-stopped:
-		case <-ctx.Done():
-			t.Fatal("publisher fixture ended without explicit shutdown", ctx.Err())
-		}
+		wait(stopped)
 		return
 	}
 	for index := range argv {
@@ -274,18 +302,15 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 			t.Error("actual Go/WASM publisher runner cleanup", err)
 		}
 	})
-	select {
-	case <-owner.done:
-		if err := owner.result(); err != nil {
-			t.Fatal("actual Go/WASM publisher runner", err)
-		}
-	case <-ctx.Done():
-		t.Fatal("actual Go/WASM publisher runner exceeded fixture lifetime", ctx.Err())
+	wait(owner.done)
+	if err := owner.result(); err != nil {
+		t.Fatal("actual Go/WASM publisher runner", err)
 	}
 }
 
-func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string, visitor *http.Client, stopped chan struct{}, routingObserved func() time.Time) *httptest.Server {
+func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string, visitor *http.Client, stopped chan struct{}, runtime *ingressRuntime, restart func(context.Context, string) error) *httptest.Server {
 	t.Helper()
+	routingObserved := runtime.server.RoutingObservedAt
 	var stopOnce sync.Once
 	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -371,7 +396,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.Method != http.MethodPost || r.URL.Path != "/observe" && r.URL.Path != "/exercise" && r.URL.Path != "/drain" && r.URL.Path != "/unavailable" && r.URL.Path != "/state" && r.URL.Path != "/await-restartable" {
+		if r.Method != http.MethodPost || r.URL.Path != "/observe" && r.URL.Path != "/exercise" && r.URL.Path != "/continuity" && r.URL.Path != "/drain" && r.URL.Path != "/unavailable" && r.URL.Path != "/state" && r.URL.Path != "/await-restartable" {
 			http.NotFound(w, r)
 			return
 		}
@@ -437,7 +462,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 				}
 			}
 		}
-		if r.URL.Path == "/observe" || r.URL.Path == "/exercise" || r.URL.Path == "/drain" || r.URL.Path == "/unavailable" {
+		if r.URL.Path == "/observe" || r.URL.Path == "/exercise" || r.URL.Path == "/continuity" || r.URL.Path == "/drain" || r.URL.Path == "/unavailable" {
 			if r.URL.Path == "/unavailable" {
 				readyAt = time.Now()
 			}
@@ -484,6 +509,14 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 					http.Error(w, err.Error(), http.StatusBadGateway)
 					return
 				}
+			}
+			if r.URL.Path == "/continuity" {
+				if err := exercisePublisherWASMPeerContinuity(ctx, f, runtime, visitor, body.URL, restart); err != nil {
+					t.Logf("portable peer continuity failed: %v", err)
+					http.Error(w, err.Error(), http.StatusBadGateway)
+					return
+				}
+				t.Log("portable public response retained one application stream through relay A loss, A repair, and relay B loss")
 			}
 			if r.URL.Path == "/drain" {
 				// the workerd runner stops the publication and releases this

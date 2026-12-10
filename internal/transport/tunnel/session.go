@@ -429,6 +429,10 @@ func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxses
 
 func (r *IncomingServiceForwardingStream) Stream() muxsession.Stream { return r.stream }
 
+// OwnerSession identifies the borrowed authenticated carrier session. it grants
+// no permission to close that session or use another stream's reservations.
+func (r *IncomingServiceForwardingStream) OwnerSession() *Session { return r.session }
+
 // RequestCapacity asks the sender of this exact stream to reserve capacity.
 // visitor access is checked separately by the publisher.
 func (r *IncomingServiceForwardingStream) RequestCapacity(ctx context.Context) error {

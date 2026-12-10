@@ -103,7 +103,7 @@ export type Observation = z.output<typeof observationSchema>;
 
 export async function fixtureCall(
   fixture: PublisherFixture,
-  route: "/observe" | "/exercise" | "/drain" | "/unavailable" | "/state" | "/await-restartable",
+  route: "/observe" | "/exercise" | "/continuity" | "/drain" | "/unavailable" | "/state" | "/await-restartable",
   url: string,
   fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = globalThis.fetch,
 ): Promise<Observation> {

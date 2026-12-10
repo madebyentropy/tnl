@@ -335,6 +335,9 @@ type PublicServiceVisitorAdmission struct {
 	// ExpiresAt The time after which this value or permission is no longer valid.
 	ExpiresAt time.Time `json:"expires_at"`
 
+	// PublisherHostname Certificate hostname for the selected publisher. Omitted by older control processes; ingress then uses ordinary relay forwarding.
+	PublisherHostname string `json:"publisher_hostname,omitempty"`
+
 	// RecoveryEpisodeId Open recovery episode for this exact service run. Report only after successfully writing a publisher byte to this visitor.
 	RecoveryEpisodeId *int64 `json:"recovery_episode_id,omitempty"`
 
@@ -492,6 +495,9 @@ type ServiceRelay struct {
 
 	// Region Authoritative region of the connected relay process. Omitted on older control processes. local and unknown regions make no locality claim.
 	Region string `json:"region,omitempty"`
+
+	// RelayAddress Public relay hostname and port used for authenticated peer connectivity discovery. Omitted by older control processes.
+	RelayAddress string `json:"relay_address,omitempty"`
 
 	// RelayId An opaque identifier or address in the format required by the field.
 	RelayId Identifier `json:"relay_id"`

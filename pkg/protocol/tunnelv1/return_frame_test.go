@@ -25,6 +25,7 @@ func TestReturnFrameGoldenAndBounds(t *testing.T) {
 		{ReturnFrame{Kind: ReturnRejected, Code: Unavailable}, "020000000b756e617661696c61626c65"},
 		{ReturnFrame{Kind: ReturnData, Data: []byte("TLS")}, "0400000003544c53"},
 		{ReturnFrame{Kind: ReturnEnded}, "0500000000"},
+		{ReturnFrame{Kind: ReturnPeerAccepted}, "0600000000"},
 	} {
 		var out bytes.Buffer
 		if err := WriteReturnFrame(&out, test.frame); err != nil {
@@ -59,7 +60,7 @@ func TestReturnFrameGoldenAndBounds(t *testing.T) {
 		kind ReturnFrameKind
 		size uint32
 	}{
-		{ReturnAccepted, 1}, {ReturnEnded, 1}, {ReturnRejected, 0}, {ReturnRejected, 129},
+		{ReturnAccepted, 1}, {ReturnPeerAccepted, 1}, {ReturnEnded, 1}, {ReturnRejected, 0}, {ReturnRejected, 129},
 		{ReturnFrameKind(3), 0}, {ReturnFrameKind(3), MaxHeaderBytes + 1}, {ReturnData, 0}, {ReturnData, MaxStreamDataBytes + 1}, {99, 1},
 	} {
 		header := binary.BigEndian.AppendUint32([]byte{byte(test.kind)}, test.size)

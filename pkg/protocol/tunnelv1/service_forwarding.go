@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 )
 
@@ -67,6 +68,7 @@ func validPrivateSourceIP(value string) bool {
 // admission. it never accepts a connector admission.
 type ServiceForwardingHeader struct {
 	ServiceStreamHeader
+	Peer               *ServicePeerOffer   `json:"peer,omitempty"`
 	NetworkPath        *ServiceNetworkPath `json:"network_path,omitempty"`
 	ConnectionSlot     uint8               `json:"connection_slot"`
 	RelayServiceID     string              `json:"relay_service_id"`
@@ -79,6 +81,12 @@ type ServiceForwardingHeader struct {
 func (h ServiceForwardingHeader) Validate() error {
 	if err := h.ServiceStreamHeader.validate(); err != nil {
 		return err
+	}
+	if h.Peer != nil {
+		hostname, err := naming.CanonicalizeHostname(h.Peer.ServerName)
+		if err != nil || hostname != h.Peer.ServerName {
+			return errors.New("tunnelv1: invalid service peer hostname")
+		}
 	}
 	if h.ConnectionSlot > 1 || !validIdentifier(h.RelayServiceID) || !validIdentifier(h.RelayID) ||
 		!opaqueid.Valid(h.RelayRunID, opaqueid.RelayRunPrefix) || h.RelayLeaseRevision == 0 || h.ServingUntil.IsZero() {

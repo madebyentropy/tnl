@@ -56,6 +56,7 @@ func TestPublisherResourcesConcurrentPeerAdmissionAndJoinedReuse(t *testing.T) {
 func TestPublisherResourcesSelection(t *testing.T) {
 	env := map[string]string{
 		"TNL_PUBLISHER_STREAMS":                 "16384",
+		"TNL_PUBLISHER_INGRESS_PEERS":           "32",
 		"TNL_PUBLISHER_CONNECTOR_PEERS":         "1024",
 		"TNL_PUBLISHER_HTTP_PENDING":            "2048",
 		"TNL_PUBLISHER_CONNECTOR_STREAMS":       "512",
@@ -66,7 +67,7 @@ func TestPublisherResourcesSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resources.Streams != 16384 || resources.ConnectorPeers != 1024 || resources.HTTPPending != 3072 ||
+	if resources.Streams != 16384 || resources.IngressPeers != 32 || resources.ConnectorPeers != 1024 || resources.HTTPPending != 3072 ||
 		resources.Connector.Streams != 512 || resources.Connector.ReceiveBytes != 64<<20 {
 		t.Fatal("explicit fields, process settings, and defaults were not resolved together", resources)
 	}

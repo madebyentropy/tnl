@@ -11,7 +11,9 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -22,10 +24,16 @@ const relaySessionSetupTimeout = 10 * time.Second
 const relayTransportFallbackDelay = 50 * time.Millisecond
 
 type ForwarderConfig struct {
-	Context         context.Context
-	TLSConfig       *tls.Config
-	ClusterSecret   string
-	TransportConfig muxsession.WebSocketConfig
+	PublisherTLS     *tls.Config
+	PathSelection    pathselection.Mode
+	PeerListen       string
+	PeerConnections  int
+	PeerSocket       *peer.Socket
+	PeerConnectivity peer.ConnectivityOptions
+	Context          context.Context
+	TLSConfig        *tls.Config
+	ClusterSecret    string
+	TransportConfig  muxsession.WebSocketConfig
 	// QUIC optionally supplies a borrowed transport; nil uses an owned UDP socket
 	// per pooled connection. DisabledConnector selects WSS without opening UDP.
 	QUIC            muxsession.Connector
@@ -36,12 +44,19 @@ type ForwarderConfig struct {
 // Forwarder pools authenticated sessions to exact relay processes and waits for
 // each internal-forwarding stream's acceptance before sending visitor bytes.
 type Forwarder struct {
-	connector       relayConnector
-	quic            muxsession.Connector
-	observer        OperationObserver
-	context         context.Context
-	cancel          context.CancelFunc
-	onSessionClosed func(relayServiceID, relayID, origin string, cause error)
+	peerTLS          *tls.Config
+	peerSocket       *peer.Socket
+	ownedPeerSocket  bool
+	peerMode         pathselection.Mode
+	peerConnectivity peer.ConnectivityOptions
+	peerCapacity     chan struct{}
+	peers            map[*servicePeerConn]struct{}
+	connector        relayConnector
+	quic             muxsession.Connector
+	observer         OperationObserver
+	context          context.Context
+	cancel           context.CancelFunc
+	onSessionClosed  func(relayServiceID, relayID, origin string, cause error)
 
 	mu        sync.Mutex
 	sessions  map[relaySessionKey]*relaySession
@@ -52,11 +67,39 @@ type Forwarder struct {
 }
 
 func NewForwarder(config ForwarderConfig) (*Forwarder, error) {
+	mode, err := pathselection.Resolve(config.PathSelection, "", "")
+	if err != nil || config.PeerConnections < 0 {
+		return nil, errors.Join(err, errors.New("invalid ingress peer configuration"))
+	}
 	connector, err := newWebSocketRelayConnector(config.TLSConfig, config.ClusterSecret, config.TransportConfig)
 	if err != nil {
 		return nil, err
 	}
 	f := newForwarderContext(config.Context, connector)
+	f.peerMode, f.peerConnectivity = mode, config.PeerConnectivity
+	f.peerTLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	if config.PublisherTLS != nil {
+		f.peerTLS = config.PublisherTLS.Clone()
+	}
+	f.peerSocket = config.PeerSocket
+	if f.peerSocket == nil {
+		address := config.PeerListen
+		if address == "" {
+			address = ":0"
+		}
+		f.peerSocket, err = peer.ListenSocket(f.context, "udp", address)
+		if err != nil && config.PeerListen != "" {
+			f.cancel()
+			return nil, err
+		}
+		f.ownedPeerSocket = f.peerSocket != nil
+	}
+	limit := config.PeerConnections
+	if limit == 0 {
+		limit = 64
+	}
+	f.peerCapacity = make(chan struct{}, limit)
+	f.peers = make(map[*servicePeerConn]struct{})
 	f.quic = config.QUIC
 	if f.quic == nil {
 		f.quic = muxsession.OwnedQUICConnector{TLSConfig: config.TLSConfig.Clone()}
@@ -95,12 +138,23 @@ func (f *Forwarder) Close() error {
 	f.closeDone = make(chan struct{})
 	done := f.closeDone
 	entries := make([]*relaySession, 0, len(f.sessions))
+	peers := make([]*servicePeerConn, 0, len(f.peers))
+	for peer := range f.peers {
+		peers = append(peers, peer)
+	}
 	for _, entry := range f.sessions {
 		entries = append(entries, entry)
 	}
 	clear(f.sessions)
 	f.mu.Unlock()
-	result := closeRelaySessions(entries)
+	var result error
+	for _, peer := range peers {
+		result = errors.Join(result, peer.Close())
+	}
+	result = errors.Join(result, closeRelaySessions(entries))
+	if f.ownedPeerSocket {
+		result = errors.Join(result, f.peerSocket.Close())
+	}
 	f.workers.Wait()
 	f.mu.Lock()
 	result = errors.Join(result, f.closeErr)

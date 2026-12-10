@@ -94,6 +94,9 @@ func testDirectManagedAdmission(t *testing.T, d *Database, r ApplyProjectConfigu
 	if err != nil || admitted.RunID != run.RunID || len(admitted.Relays) != 2 {
 		t.Fatal("direct selection lost the certified run", admitted, err)
 	}
+	if admitted.PublisherHostname == "" {
+		t.Fatal("public admission omitted publisher certificate identity")
+	}
 	var persisted string
 	if err := d.pool.QueryRow(ctx, `SELECT row_to_json(v)::text FROM control.public_service_visitors v WHERE visitor_connection_id=$1`, visitor).Scan(&persisted); err != nil ||
 		strings.Contains(persisted, source.String()) || strings.Contains(persisted, "source_ip") ||
@@ -112,7 +115,7 @@ func testDirectManagedAdmission(t *testing.T, d *Database, r ApplyProjectConfigu
 		}
 	}
 	retry, err := admit()
-	if err != nil || retry.ServiceID != admitted.ServiceID || retry.RunID != admitted.RunID || retry.RunNumber != admitted.RunNumber || retry.ConnectionID != admitted.ConnectionID || !retry.ExpiresAt.Equal(admitted.ExpiresAt) || !reflect.DeepEqual(retry.Relays, admitted.Relays) {
+	if err != nil || retry.ServiceID != admitted.ServiceID || retry.PublisherHostname != admitted.PublisherHostname || retry.RunID != admitted.RunID || retry.RunNumber != admitted.RunNumber || retry.ConnectionID != admitted.ConnectionID || !retry.ExpiresAt.Equal(admitted.ExpiresAt) || !reflect.DeepEqual(retry.Relays, admitted.Relays) {
 		t.Fatal("lost admission response changed its reservation", retry, err)
 	}
 	if err = d.PromotePublicServiceVisitor(ctx, lease.IngressLeaseIdentity, visitor, now); !errors.Is(err, ErrServiceAccess) {

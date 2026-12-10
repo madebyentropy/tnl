@@ -77,6 +77,7 @@ type queuedFrame struct {
 	epoch    uint64
 	kind     tunnelv1.PeerPacketKind
 	probe    uint64
+	flushed  chan struct{}
 }
 
 type queuedPacket struct {
@@ -193,7 +194,7 @@ func New(parent context.Context, config Config) (*Endpoint, error) {
 	ctx, cancel := context.WithCancel(parent)
 	if config.Binding == (BindingRevision{}) {
 		config.Binding.Generation = 1
-	} else if config.Binding.Generation < 1 || !opaqueid.Valid(config.Binding.PairID, "cpp_") ||
+	} else if config.Binding.Generation < 1 || !(opaqueid.Valid(config.Binding.PairID, "cpp_") || opaqueid.Valid(config.Binding.PairID, tunnelv1.IngressPeerPrefix)) ||
 		(config.Binding.OperationID != "" || config.Binding.Challenge != "") && !config.Binding.valid() {
 		cancel()
 		return nil, ErrConfiguration
@@ -372,6 +373,10 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 		case <-e.ctx.Done():
 			return
 		case frame := <-p.queue:
+			if frame.flushed != nil {
+				close(frame.flushed)
+				continue
+			}
 			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
 			var err error
 			e.mu.Lock()
@@ -407,6 +412,38 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			e.mu.Unlock()
 		}
 	}
+}
+
+// flush hands already-queued frames to their carriers before their owner closes
+// the packet transport. it proves local submission, not remote packet delivery.
+func (e *Endpoint) flush(ctx context.Context) error {
+	for _, p := range e.paths {
+		if p == nil {
+			continue
+		}
+		e.mu.Lock()
+		failed := p.failed
+		e.mu.Unlock()
+		if failed {
+			continue
+		}
+		done := make(chan struct{})
+		select {
+		case p.queue <- queuedFrame{flushed: done}:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-e.ctx.Done():
+			return net.ErrClosed
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-e.ctx.Done():
+			return net.ErrClosed
+		}
+	}
+	return nil
 }
 
 func (e *Endpoint) fail(index int) {

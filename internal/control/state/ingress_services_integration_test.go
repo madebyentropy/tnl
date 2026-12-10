@@ -40,7 +40,7 @@ func TestIntegrationIngressServicesReadsReadyRunsWithoutVisitorWrites(t *testing
 			for _, assignment := range f.run.Connections {
 				if relay.PublisherConnectionID == assignment.PublisherConnectionID &&
 					relay.ConnectionSlot == assignment.ConnectionSlot && relay.ConnectionAssignmentRevision == assignment.Revision &&
-					relay.RelayServiceID == assignment.RelayServiceID {
+					relay.RelayServiceID == assignment.RelayServiceID && relay.RelayAddress == assignment.RelayAddress {
 					matched = true
 				}
 			}

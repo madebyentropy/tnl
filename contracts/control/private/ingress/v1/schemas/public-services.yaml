@@ -163,6 +163,10 @@ schemas:
       - connected_relays
       - traffic
     properties:
+      publisher_hostname:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Certificate hostname for the selected publisher. Omitted by older control processes; ingress then uses ordinary relay forwarding.
       service_id:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       service_run_id:
@@ -236,6 +240,10 @@ schemas:
       - lease_expires_at
       - serving_until
     properties:
+      relay_address:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Public relay hostname and port used for authenticated peer connectivity discovery. Omitted by older control processes.
       region:
         type: string
         x-go-type-skip-optional-pointer: true

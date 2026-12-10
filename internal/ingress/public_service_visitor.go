@@ -296,6 +296,9 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			SourceIP:      source.Addr().Unmap().String(), VisitorConnectionID: selected.visitorID, PublisherConnectionID: relay.PublisherConnectionId, ConnectionAssignmentRevision: uint64(relay.ConnectionAssignmentRevision), ExpiresAt: deadline,
 		}, ConnectionSlot: uint8(relay.ConnectionSlot), RelayServiceID: relay.RelayServiceId, RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, RelayLeaseRevision: uint64(relay.RelayLeaseRevision), ServingUntil: relay.ServingUntil,
 			NetworkPath: &tunnelv1.ServiceNetworkPath{Version: 1, IngressRegion: lease.Region}}
+		if selected.publisherHostname != "" {
+			header.Peer = &tunnelv1.ServicePeerOffer{ServerName: selected.publisherHostname}
+		}
 		attemptCtx, stopAttempt := backendAttemptContext(setup, len(relays)-attempt)
 		attemptStarted := time.Now()
 		attemptUntil, _ := attemptCtx.Deadline()

@@ -1,0 +1,7 @@
+{
+  "protocol_version": 1,
+  "pair_id": "ipp_1234567890123456789012",
+  "delivery_id": "AQEBAQEBAQEBAQEBAQEBAQ",
+  "direct": true,
+  "run_token": "not-authority"
+}

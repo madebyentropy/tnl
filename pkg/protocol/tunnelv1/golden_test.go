@@ -76,6 +76,10 @@ func TestGoldenJSONAndFramedWireFixtures(t *testing.T) {
 	assertGoldenFrame(t, "service-capacity", ServiceCapacityRequest{
 		Kind: "service_capacity", Stream: forwarding, Deadline: now.Add(5 * time.Second),
 	}, WriteServiceCapacityRequest, ReadServiceCapacityRequest)
+	assertGoldenFrame(t, "service-peer", ServicePeerParameters{
+		ProtocolVersion: Version, PairID: "ipp_1234567890123456789012",
+		DeliveryID: "AQEBAQEBAQEBAQEBAQEBAQ", Direct: true,
+	}, WriteServicePeerParameters, ReadServicePeerParameters)
 }
 
 func TestInvalidFixtures(t *testing.T) {
@@ -99,6 +103,7 @@ func TestInvalidFixtures(t *testing.T) {
 		{"invalid-connector-peer-unknown-field", readConnectorPeerVisitor},
 		{"invalid-connector-peer-missing-field", readConnectorPeerVisitor},
 		{"invalid-connector-peer-wrong-subject", readConnectorPeerVisitor},
+		{"invalid-service-peer-foreign-authority", func(r io.Reader) error { _, err := ReadServicePeerParameters(r); return err }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := test.read(frame(string(readFixture(t, test.name+".json")))); err == nil {

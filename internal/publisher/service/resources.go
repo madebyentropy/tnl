@@ -12,6 +12,7 @@ import (
 // retired peer records are retained until their authority and replay deadlines;
 // they never consume live peer admission or evict another peer.
 type ResourceLimits struct {
+	IngressPeers      int                       `json:"ingress_peers,omitempty"`
 	Streams           int                       `json:"streams,omitempty"`
 	ConnectorPeers    int                       `json:"connector_peers,omitempty"`
 	ConnectorWorkers  int                       `json:"connector_workers,omitempty"`
@@ -31,6 +32,7 @@ func (r ResourceLimits) Resolve(lookup func(string) (string, bool)) (ResourceLim
 		fallback int
 	}{
 		{"STREAMS", &r.Streams, defaultStreamCapacity},
+		{"INGRESS_PEERS", &r.IngressPeers, 64},
 		{"CONNECTOR_PEERS", &r.ConnectorPeers, 256},
 		{"CONNECTOR_WORKERS", &r.ConnectorWorkers, 8},
 		{"CONNECTOR_PENDING", &r.ConnectorPending, 1024},

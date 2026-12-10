@@ -439,7 +439,7 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 		return incoming.Reject(tunnelv1.DrainingPublisherConnection)
 	}
 	diagnostic.step = "open_publisher_stream"
-	stream, err := connection.paths.session.OpenServiceForwardingStream(ctx, header)
+	stream, peerAccepted, err := connection.paths.session.OpenServiceForwardingDelivery(ctx, header)
 	publisher, err := connection.paths.finishOpen(stream, err)
 	if err != nil {
 		a.streamRejected("publisher_unavailable")
@@ -471,7 +471,11 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
 	}
 	diagnostic.step = "ack_ingress"
-	if err := incoming.Accept(); err != nil {
+	accept := incoming.Accept
+	if header.Peer != nil && peerAccepted {
+		accept = incoming.AcceptPeer
+	}
+	if err := accept(); err != nil {
 		return err
 	}
 	opened = true

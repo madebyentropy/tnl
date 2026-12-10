@@ -52,6 +52,12 @@ settings.
 
 Ingress may try another eligible relay before sending the first visitor byte.
 After that byte, it never retries the connection against another relay.
+When both endpoints support peer delivery, ingress authenticates the publisher
+over that admitted relay stream and tries direct UDP. The same inner connection
+carries visitor TLS over either path; switching packet delivery does not reopen
+the visitor or target connection. Older endpoints keep ordinary relay forwarding.
+`transport/peer` owns this delivery machinery for ingress and connectors; ingress
+admission and publisher visitor policy stay with their existing owners.
 
 For public HTTP, ingress normally prefers runs with a ready relay in its own
 region, rotating among them before considering other regions. Control supplies

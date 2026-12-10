@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -47,6 +48,7 @@ type sourceForwardingFixture struct {
 	update       visitorlease.Update
 	delivered    atomic.Int32
 	capacity     atomic.Int32
+	peerDelivery bool
 }
 
 func newSourceForwardingFixture(t *testing.T) *sourceForwardingFixture {
@@ -116,6 +118,24 @@ func (f *sourceForwardingFixture) opening(t *testing.T, slot int, header tunnelv
 	header.PublisherConnectionID, header.ConnectionSlot = ref.PublisherConnectionID, ref.ConnectionSlot
 	header.ConnectionAssignmentRevision, header.RelayServiceID = ref.ConnectionAssignmentRevision, ref.RelayServiceID
 	client, server := net.Pipe()
+	var visitor, publisher net.Conn = client, server
+	if f.peerDelivery {
+		publisherTLS := &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return f.prepared.currentCertificate() }}
+		ingress := peer.NewForwardingConn(t.Context(), client, peer.ForwardingOptions{TLS: f.verification})
+		run := peer.NewForwardingConn(t.Context(), server, peer.ForwardingOptions{TLS: publisherTLS, Server: true})
+		setup, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		ready := make(chan error, 1)
+		go func() { ready <- run.Handshake(setup) }()
+		err := ingress.Handshake(setup)
+		if err != nil {
+			_ = server.Close()
+		}
+		if other := <-ready; err != nil || other != nil {
+			t.Fatal("public peer bootstrap", err, other)
+		}
+		visitor, publisher = ingress, run
+	}
 	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
@@ -123,24 +143,76 @@ func (f *sourceForwardingFixture) opening(t *testing.T, slot int, header tunnelv
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
-		defer server.Close()
-		done <- f.bound.serveBody(t.Context(), ref, server, header, nil, func(context.Context) error {
+		defer publisher.Close()
+		done <- f.bound.serveBody(t.Context(), ref, publisher, header, nil, func(context.Context) error {
 			f.capacity.Add(1)
 			return nil
 		}, nil)
 	}()
 	t.Cleanup(func() {
-		_ = client.Close()
+		_ = visitor.Close()
 		select {
 		case <-joined:
 		case <-time.After(5 * time.Second):
 			t.Error("source forwarding worker outlived its owner")
 		}
 	})
-	if _, err := client.Write(metadata); err != nil {
+	if _, err := visitor.Write(metadata); err != nil {
 		t.Fatal("write signed source metadata", err)
 	}
-	return client, done
+	return visitor, done
+}
+
+func TestIngressPeerPreservesPublicSourceAuthority(t *testing.T) {
+	for _, mutation := range []string{"valid", "signature", "source", "expired"} {
+		t.Run(mutation, func(t *testing.T) {
+			f := newSourceForwardingFixture(t)
+			f.peerDelivery = true
+			f.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.prepared.managedHostname}
+			if mutation == "valid" {
+				f.request(t, 0)
+				if f.delivered.Load() != 1 || f.capacity.Load() != 1 {
+					t.Fatal("peer changed public admission")
+				}
+				return
+			}
+			header := f.header
+			metadata := f.metadata
+			if mutation == "source" {
+				header.SourceIP = "198.51.100.7"
+			} else if mutation == "expired" {
+				header.ExpiresAt = time.Now().Add(-time.Second)
+			} else {
+				decoded, _, err := proxyproto.Decode(bytes.NewReader(metadata))
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof, err := tunnelv1.ReadVisitorSourceProof([]byte(decoded.VisitorSourceProof))
+				if err != nil {
+					t.Fatal(err)
+				}
+				proof.MAC[0] ^= 1
+				wire, err := proof.MarshalBinary()
+				if err != nil {
+					t.Fatal(err)
+				}
+				decoded.VisitorSourceProof = string(wire)
+				metadata, err = proxyproto.Encode(decoded)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			raw, done := f.opening(t, 0, header, metadata)
+			_, _ = raw.Write([]byte{1})
+			if err := sourceForwardingJoined(t, done); err == nil {
+				t.Fatal("peer bypassed public source authority", mutation)
+			}
+			_ = raw.Close()
+			if f.delivered.Load() != 0 || f.capacity.Load() != 0 {
+				t.Fatal("denied peer reached the application or reserved capacity")
+			}
+		})
+	}
 }
 
 func sourceForwardingJoined(t *testing.T, done <-chan error) error {

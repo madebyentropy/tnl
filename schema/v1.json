@@ -3465,6 +3465,21 @@
           "type": "string",
           "description": "Public visitor TCP listen address."
         },
+        "path_selection": {
+          "type": "string",
+          "enum": ["auto", "prefer-direct"],
+          "description": "Outgoing ingress peer delivery: auto selects by sustained quality; prefer-direct prefers healthy direct UDP. Both retain relay fallback.",
+          "default": "auto"
+        },
+        "ingress_peer_listen": {
+          "type": "string",
+          "description": "Optional UDP bind address for ingress-to-publisher peers. Defaults to an automatically allocated port; independent of visitor TCP and Global Accelerator."
+        },
+        "ingress_peer_connection_limit": {
+          "type": "integer",
+          "description": "Concurrent peer-optimized visitor connections per ingress process. Excess visitors use ordinary relay forwarding.",
+          "default": 64
+        },
         "ingress_http_listen": {
           "type": "string",
           "description": "Optional plaintext HTTP listener that redirects to the same hostname on HTTPS port 443."

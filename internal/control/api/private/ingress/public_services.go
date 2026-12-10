@@ -96,7 +96,7 @@ func (s *service) AdmitPublicServiceVisitor(ctx context.Context, id string, body
 		return result, serverhttp.NewProblemError(500, "internal", "invalid service traffic approval")
 	}
 	traffic := ingressTraffic(admitted.Traffic)
-	return ingressv1.PublicServiceVisitorAdmission{ServiceId: admitted.ServiceID, ServiceRunId: admitted.RunID, RunNumber: admitted.RunNumber, VisitorConnectionId: admitted.ConnectionID, ExpiresAt: admitted.ExpiresAt, ConnectedRelays: privateRelayResponses(admitted.Relays), Traffic: traffic, RecoveryEpisodeId: admitted.RecoveryEpisodeID}, nil
+	return ingressv1.PublicServiceVisitorAdmission{ServiceId: admitted.ServiceID, ServiceRunId: admitted.RunID, RunNumber: admitted.RunNumber, VisitorConnectionId: admitted.ConnectionID, ExpiresAt: admitted.ExpiresAt, ConnectedRelays: privateRelayResponses(admitted.Relays), Traffic: traffic, RecoveryEpisodeId: admitted.RecoveryEpisodeID, PublisherHostname: admitted.PublisherHostname}, nil
 }
 
 func (s *service) PublicServiceVisitorStatus(ctx context.Context, id string, body ingressv1.PublicServiceVisitorLookup) (ingressv1.PublicServiceVisitorStatus, error) {

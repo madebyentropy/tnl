@@ -22,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/transport/controlauth"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
@@ -61,6 +62,7 @@ func (d *daemon) publishIngressRuntime(runtime *ingressRuntime) {
 }
 
 type ingressProcessSettings struct {
+	publisherTLS         *tls.Config
 	controlEndpoint      string
 	controlAddress       string
 	enrollmentCredential string
@@ -113,7 +115,7 @@ func (d *daemon) startIngress(startup, ctx context.Context, settings ingressProc
 		}
 	}
 	if err := d.startIngressRuntime(ctx, settings.runtime, metrics, ingressRuntimeConfig{
-		client: privateClient, ingressID: settings.ingressID, runID: runID, listener: listener, clusterSecret: settings.forwardingCredential,
+		publisherTLS: settings.publisherTLS, client: privateClient, ingressID: settings.ingressID, runID: runID, listener: listener, clusterSecret: settings.forwardingCredential,
 	}); err != nil {
 		_ = listener.Close()
 		return err
@@ -129,15 +131,20 @@ type ingressRuntimeControl interface {
 }
 
 type ingressRuntimeConfig struct {
-	client        ingressRuntimeControl
-	ingressID     string
-	runID         string
-	listener      net.Listener
-	clusterSecret string
-	configure     func(*ingress.Config)
+	configureForwarder func(*ingress.ForwarderConfig)
+	publisherTLS       *tls.Config
+	client             ingressRuntimeControl
+	ingressID          string
+	runID              string
+	listener           net.Listener
+	clusterSecret      string
+	configure          func(*ingress.Config)
 }
 
 type ingressSettings struct {
+	pathSelection                    pathselection.Mode
+	peerListen                       string
+	peerConnections                  int
 	rttURL                           string
 	rttCertificateFile               string
 	rttPrivateKeyFile                string
@@ -166,6 +173,7 @@ func ingressSettingsFrom(cfg daemonconfig.Config) ingressSettings {
 	}
 	peers, _ := proxyproto.TrustedPeers(cfg.IngressTrustedProxies)
 	return ingressSettings{
+		pathSelection: cfg.PathSelection, peerListen: cfg.IngressPeerListen, peerConnections: cfg.IngressPeerConnectionLimit,
 		rttURL: cfg.IngressRTTURL, rttCertificateFile: cfg.IngressTLSCertificateFile, rttPrivateKeyFile: cfg.IngressTLSPrivateKeyFile,
 		rttConnections: cfg.IngressRTTConnectionLimit, rttSourceConnections: cfg.IngressRTTSourceConnectionLimit,
 		region:                           string(cfg.ServingRegion()),
@@ -267,13 +275,19 @@ func (d *daemon) startIngressRuntime(
 		forwardingTLS = forwardingTLS.Clone()
 		forwardingTLS.MinVersion = tls.VersionTLS13
 	}
-	forwarder, err := ingress.NewForwarder(ingress.ForwarderConfig{
+	forwarderConfig := ingress.ForwarderConfig{
+		PublisherTLS:  runtimeConfig.publisherTLS,
+		PathSelection: settings.pathSelection, PeerListen: settings.peerListen, PeerConnections: settings.peerConnections,
 		Context:   ctx,
 		TLSConfig: forwardingTLS, ClusterSecret: runtimeConfig.clusterSecret, Observer: metrics,
 		OnSessionClosed: func(relayServiceID, relayID, origin string, cause error) {
 			logOperationalError(ctx, "close ingress relay session", failure.ServerConnectionFailed, cause)
 		},
-	})
+	}
+	if runtimeConfig.configureForwarder != nil {
+		runtimeConfig.configureForwarder(&forwarderConfig)
+	}
+	forwarder, err := ingress.NewForwarder(forwarderConfig)
 	if err != nil {
 		return err
 	}

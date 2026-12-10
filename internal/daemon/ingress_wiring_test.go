@@ -241,6 +241,11 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 							if err != nil {
 								return
 							}
+							if incoming.Header.Peer != nil {
+								// this fixture models an ordinary forwarding-only publisher.
+								_ = incoming.Reject(tunnelv1.InvalidMessage)
+								continue
+							}
 							streams.Add(1)
 							workers.Go(func() {
 								defer incoming.Stream().Close()

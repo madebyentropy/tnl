@@ -70,7 +70,7 @@ func newStandalonePublishFixture(t *testing.T, hostnameLabel string, beforeStart
 	process := startIntegrationProcessWithOptions(t, cfg, integrationProcessOptions{
 		dns: dns, listeners: listeners,
 		acmeHTTPClient: pebble.httpClient, serviceHTTPClient: &http.Client{Timeout: 10 * time.Second},
-		relayClientTLS: relayTLS, owner: owner,
+		publisherTLS: &tls.Config{RootCAs: pebble.roots}, relayClientTLS: relayTLS, owner: owner,
 	})
 	t.Cleanup(func() {
 		if t.Failed() {

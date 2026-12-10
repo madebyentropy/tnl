@@ -105,6 +105,7 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 	relays := make(map[string][]ServiceRelay, len(rows))
 	for _, slot := range connections {
 		relays[slot.ServiceRunID] = append(relays[slot.ServiceRunID], ServiceRelay{
+			RelayAddress:          slot.RelayAddress,
 			PublisherConnectionID: slot.PublisherConnectionID, ConnectionSlot: slot.ConnectionSlot,
 			ConnectionAssignmentRevision: slot.ConnectionAssignmentRevision, RelayServiceID: slot.RelayServiceID,
 			RelayID: slot.RelayID, RelayRunID: slot.RelayRunID, RelayLeaseRevision: slot.RelayLeaseRevision,

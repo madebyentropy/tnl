@@ -141,6 +141,11 @@ with each case's evidence.
 See the [fixture](tests/integration/fixtures/connector-nat/README.md) for profiles
 and scenarios. The existing loopback direct-UDP suite remains separate.
 
+`task go:test:integration:ingress-peer` checks public HTTP upgrades and PostgreSQL
+transactions through ingress, direct UDP, relay fallback, and UDP recovery.
+It owns disposable PostgreSQL and runs with the race detector. Use `RUN` and
+`COUNT` to select or repeat cases.
+
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
 builds the SDK and prepares the locked Python environment. No PostgreSQL,

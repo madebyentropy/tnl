@@ -58,7 +58,7 @@ func startSeparatedPrivateIngressWithServicePorts(t *testing.T, f *privateSepara
 	return startSeparatedPrivateIngressRuntime(t, f, index, opened, true)
 }
 
-func startSeparatedPrivateIngressRuntime(t *testing.T, f *privateSeparatedFixture, index int, opened chan<- privateObservation, serveServicePorts bool) *daemon {
+func startSeparatedPrivateIngressRuntime(t *testing.T, f *privateSeparatedFixture, index int, opened chan<- privateObservation, serveServicePorts bool, forwarders ...func(*ingress.ForwarderConfig)) *daemon {
 	t.Helper()
 	var serviceListeners servicePortListeners
 	if serveServicePorts {
@@ -119,7 +119,13 @@ func startSeparatedPrivateIngressRuntime(t *testing.T, f *privateSeparatedFixtur
 		})
 	}
 	if err := d.startIngressRuntime(ctx, settings, metrics, ingressRuntimeConfig{
-		client: client, ingressID: id, runID: runID, listener: listener, clusterSecret: relayservices.Forwarding,
+		configureForwarder: func(config *ingress.ForwarderConfig) {
+			for _, configure := range forwarders {
+				configure(config)
+			}
+		},
+		publisherTLS: f.visitorRoots,
+		client:       client, ingressID: id, runID: runID, listener: listener, clusterSecret: relayservices.Forwarding,
 		configure: func(config *ingress.Config) {
 			if !f.defaultTiming {
 				config.RecheckInterval, config.RecheckTimeout, config.HardAuthorizationTTL = 500*time.Millisecond, 500*time.Millisecond, 3*time.Second

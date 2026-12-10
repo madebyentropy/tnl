@@ -16,6 +16,7 @@ type returnStream struct {
 	muxsession.Stream
 	readMu    sync.Mutex
 	accepted  bool
+	peer      bool
 	remaining []byte
 	terminal  error
 }
@@ -31,10 +32,11 @@ func (s *returnStream) accept() error {
 	if frame.Kind == tunnelv1.ReturnRejected {
 		return &ProtocolError{Code: frame.Code}
 	}
-	if frame.Kind != tunnelv1.ReturnAccepted {
+	if frame.Kind != tunnelv1.ReturnAccepted && frame.Kind != tunnelv1.ReturnPeerAccepted {
 		return tunnelv1.ErrReturnFrame
 	}
 	s.accepted = true
+	s.peer = frame.Kind == tunnelv1.ReturnPeerAccepted
 	return nil
 }
 
@@ -55,7 +57,7 @@ func (s *returnStream) Read(p []byte) (int, error) {
 			break
 		}
 		switch frame.Kind {
-		case tunnelv1.ReturnAccepted:
+		case tunnelv1.ReturnAccepted, tunnelv1.ReturnPeerAccepted:
 			if s.accepted {
 				s.terminal = tunnelv1.ErrReturnFrame
 			} else {
@@ -97,6 +99,7 @@ type replyStream struct {
 	responded  bool
 	respondErr error
 	accepted   bool
+	peer       bool
 	sent       bool
 	ended      bool
 	writeErr   error
@@ -153,11 +156,16 @@ func (s *replyStream) decide(ctx context.Context, write func() error) (err error
 }
 
 func (s *replyStream) respond(ctx context.Context, response tunnelv1.StreamResponse) error {
+	return s.respondWithPeer(ctx, response, false)
+}
+
+func (s *replyStream) respondWithPeer(ctx context.Context, response tunnelv1.StreamResponse, peer bool) error {
 	if err := response.Validate(); err != nil {
 		return err
 	}
 	return s.decide(ctx, func() error {
 		if !s.responded {
+			s.peer = peer
 			s.responded = true
 			s.respondErr = s.respondLocked(response)
 		}
@@ -199,7 +207,11 @@ func (s *replyStream) writable() error {
 		return io.ErrClosedPipe
 	}
 	if !s.sent {
-		s.writeErr = tunnelv1.WriteReturnFrame(s.Stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted})
+		kind := tunnelv1.ReturnAccepted
+		if s.peer {
+			kind = tunnelv1.ReturnPeerAccepted
+		}
+		s.writeErr = tunnelv1.WriteReturnFrame(s.Stream, tunnelv1.ReturnFrame{Kind: kind})
 		s.sent = s.writeErr == nil
 	}
 	return s.writeErr

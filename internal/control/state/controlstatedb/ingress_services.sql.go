@@ -14,7 +14,7 @@ import (
 const listIngressServiceRelays = `-- name: ListIngressServiceRelays :many
 SELECT slot.service_run_id,slot.publisher_connection_id,slot.connection_slot,slot.connection_assignment_revision,
     slot.relay_service_id,lease.relay_id,lease.relay_run_id,lease.relay_lease_revision,
-    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name,lease.region
+    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name,lease.region,service.relay_address
 FROM control.service_connection_slots slot
 JOIN control.relay_services service ON service.relay_service_id=slot.relay_service_id
 JOIN control.relay_leases lease ON lease.relay_id=slot.relay_id
@@ -44,6 +44,7 @@ type ListIngressServiceRelaysRow struct {
 	ServingUntil                 pgtype.Timestamptz
 	TlsServerName                string
 	Region                       string
+	RelayAddress                 string
 }
 
 func (q *Queries) ListIngressServiceRelays(ctx context.Context, arg ListIngressServiceRelaysParams) ([]ListIngressServiceRelaysRow, error) {
@@ -69,6 +70,7 @@ func (q *Queries) ListIngressServiceRelays(ctx context.Context, arg ListIngressS
 			&i.ServingUntil,
 			&i.TlsServerName,
 			&i.Region,
+			&i.RelayAddress,
 		); err != nil {
 			return nil, err
 		}

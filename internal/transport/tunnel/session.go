@@ -453,6 +453,15 @@ func (r *IncomingServiceForwardingStream) Accept() error {
 	return r.response.respond(r.Context(), tunnelv1.StreamResponse{Type: tunnelv1.StreamAccepted})
 }
 
+// AcceptPeer explicitly accepts the requested peer framing before bootstrap TLS.
+// older publishers use ordinary acceptance or reject the unknown offer.
+func (r *IncomingServiceForwardingStream) AcceptPeer() error {
+	if r.Header.Peer == nil {
+		return &ProtocolError{Code: tunnelv1.InvalidMessage}
+	}
+	return r.response.respondWithPeer(r.Context(), tunnelv1.StreamResponse{Type: tunnelv1.StreamAccepted}, true)
+}
+
 func (r *IncomingServiceForwardingStream) Reject(code tunnelv1.ErrorCode) error {
 	return r.response.respond(r.Context(), tunnelv1.StreamResponse{Type: tunnelv1.StreamRejected, Code: code})
 }

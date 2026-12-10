@@ -199,6 +199,7 @@ func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- p
 		}
 		owner.cleanupResource(t, func() { _ = settings.publicListener.Close() })
 		settings.relayTransportTLS = serviceRuntimeTLS(t, ca, settings.relayHostname)
+		settings.publisherTLS = &tls.Config{RootCAs: pebble.roots}
 		settings.configureIngress = func(config *ingress.Config) {
 			if !defaults {
 				config.RecheckInterval, config.RecheckTimeout, config.HardAuthorizationTTL = 500*time.Millisecond, 500*time.Millisecond, 3*time.Second

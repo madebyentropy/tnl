@@ -206,7 +206,7 @@ func newSplitPublishFixtureWithOptions(t *testing.T, hostnameLabel string, optio
 	f.relayB.process = f.startRelay(t, relayBConfig)
 	f.ingress = startIntegrationProcessWithOptions(t, ingressConfig, integrationProcessOptions{
 		context:        f.contextFor("ingress"),
-		acmeHTTPClient: pebble.httpClient, serviceHTTPClient: serviceHTTP, relayClientTLS: f.roots, owner: owner, listeners: ingressSockets,
+		acmeHTTPClient: pebble.httpClient, serviceHTTPClient: serviceHTTP, publisherTLS: &tls.Config{RootCAs: pebble.roots}, relayClientTLS: f.roots, owner: owner, listeners: ingressSockets,
 		observeOperationalReport: options.observeOperationalReport,
 	})
 	for _, process := range []*integrationProcess{f.relayA.process, f.relayB.process, f.ingress} {

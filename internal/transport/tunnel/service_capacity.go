@@ -32,6 +32,10 @@ func (s *Session) RegisterServiceCapacity(ctx context.Context, header tunnelv1.S
 	life, cancel := context.WithCancel(ctx)
 	ingress := *header.PublicService
 	header.PublicService = &ingress
+	if header.Peer != nil {
+		offer := *header.Peer
+		header.Peer = &offer
+	}
 	entry := &serviceCapacity{header: header, ctx: life, reserve: reserve}
 	s.capacityMu.Lock()
 	if s.capacityRequests == nil {

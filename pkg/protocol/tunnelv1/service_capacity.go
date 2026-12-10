@@ -46,6 +46,10 @@ func SameServiceStream(a, b ServiceForwardingHeader) bool {
 	if !a.ExpiresAt.Equal(b.ExpiresAt) || !a.ServingUntil.Equal(b.ServingUntil) {
 		return false
 	}
+	if (a.Peer == nil) != (b.Peer == nil) || a.Peer != nil && *a.Peer != *b.Peer {
+		return false
+	}
+	a.Peer, b.Peer = nil, nil
 	a.PublicService, b.PublicService = nil, nil
 	a.TraceContext, b.TraceContext = TraceContext{}, TraceContext{}
 	a.NetworkPath, b.NetworkPath = nil, nil

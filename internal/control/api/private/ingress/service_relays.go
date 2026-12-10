@@ -35,6 +35,7 @@ func privateRelayResponses(rows []controlstate.ServiceRelay) []ingressv1.Service
 	relays := make([]ingressv1.ServiceRelay, 0, len(rows))
 	for _, relay := range rows {
 		relays = append(relays, ingressv1.ServiceRelay{PublisherConnectionId: relay.PublisherConnectionID,
+			RelayAddress:  relay.RelayAddress,
 			Region:        relay.Region,
 			TlsServerName: relay.TLSServerName, ConnectionSlot: int(relay.ConnectionSlot), RelayServiceId: relay.RelayServiceID,
 			RelayId: relay.RelayID, RelayRunId: relay.RelayRunID, RelayLeaseRevision: relay.RelayLeaseRevision,

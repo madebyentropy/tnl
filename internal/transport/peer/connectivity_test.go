@@ -25,13 +25,16 @@ const directPacketOverhead = tunnelv1.ConnectorPeerDirectHeaderBytes + tunnelv1.
 
 type connectivityGate struct {
 	net.PacketConn
-	dropDirect atomic.Bool
-	dropChecks atomic.Bool
-	directSent atomic.Uint64
+	dropDirect  atomic.Bool
+	dropChecks  atomic.Bool
+	directSent  atomic.Uint64
+	directDelay atomic.Int64
 }
 
 func (g *connectivityGate) WriteTo(packet []byte, addr net.Addr) (int, error) {
 	if len(packet) > directPacketOverhead && packet[0] == tunnelv1.Version && !stun.IsMessage(packet) {
+		// inject network delay, not a readiness wait.
+		time.Sleep(time.Duration(g.directDelay.Load()))
 		g.directSent.Add(1)
 		if g.dropDirect.Load() {
 			return len(packet), nil

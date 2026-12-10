@@ -16,6 +16,14 @@ import (
 // OpenService uses the exact-process relay pool for public service streams.
 // it sends no PROXY or visitor bytes itself.
 func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
+	if header.Peer != nil && f != nil && f.peerTLS != nil {
+		return f.openServicePeer(ctx, relay, header, reserve)
+	}
+	header.Peer = nil
+	return f.openServiceRelay(ctx, relay, header, reserve)
+}
+
+func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
 	ctx, finish := observability.Start(ctx, "ingress.private_relay_attempt")
 	defer func() { finish(retErr) }()
 	if f == nil || f.connector == nil || header.Validate() != nil || relay.TlsServerName == "" || relay.InternalRelayAddress == "" ||
@@ -49,7 +57,14 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 				return nil, &tunnel.OpeningError{Step: "register_capacity", Err: err}
 			}
 		}
-		stream, err := session.OpenServiceForwardingStream(ctx, header)
+		stream, acceptedPeer, err := session.OpenServiceForwardingDelivery(ctx, header)
+		if err == nil && (header.Peer != nil) != acceptedPeer {
+			var cleanup error
+			if closeErr := stream.Close(); closeErr != nil {
+				cleanup = &tunnel.SessionCleanupError{Err: closeErr}
+			}
+			err = errors.Join(&tunnel.ProtocolError{Code: tunnelv1.InvalidMessage}, cleanup)
+		}
 		f.observe(ctx, observability.OpIngressForwardingAck, err, started)
 		if err == nil {
 			return &serviceForwardingConn{Conn: stream, unregister: unregister}, nil

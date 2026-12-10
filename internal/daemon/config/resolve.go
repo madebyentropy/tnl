@@ -3,9 +3,16 @@ package config
 import (
 	"errors"
 	"net"
+
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 func Resolve(config Config) (Config, error) {
+	var err error
+	config.PathSelection, err = pathselection.Resolve(config.PathSelection, "", "")
+	if err != nil {
+		return Config{}, err
+	}
 	if config.PublisherConnectionStreamLimit < -1 {
 		return Config{}, errors.New("publisher connection stream limit must be positive or -1")
 	}

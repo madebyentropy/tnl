@@ -11,10 +11,11 @@ const MaxStreamDataBytes = 64 << 10
 type ReturnFrameKind byte
 
 const (
-	ReturnAccepted ReturnFrameKind = 1
-	ReturnRejected ReturnFrameKind = 2
-	ReturnData     ReturnFrameKind = 4
-	ReturnEnded    ReturnFrameKind = 5
+	ReturnAccepted     ReturnFrameKind = 1
+	ReturnRejected     ReturnFrameKind = 2
+	ReturnData         ReturnFrameKind = 4
+	ReturnEnded        ReturnFrameKind = 5
+	ReturnPeerAccepted ReturnFrameKind = 6
 )
 
 var ErrReturnFrame = errors.New("visitor return frame is invalid")
@@ -31,7 +32,7 @@ func (f ReturnFrame) Validate() error {
 		return ErrReturnFrame
 	}
 	switch f.Kind {
-	case ReturnAccepted, ReturnEnded:
+	case ReturnAccepted, ReturnPeerAccepted, ReturnEnded:
 	case ReturnRejected:
 		if !validErrorCode(f.Code) {
 			return ErrReturnFrame
@@ -76,7 +77,7 @@ func ReadReturnFrame(r io.Reader) (ReturnFrame, error) {
 	f := ReturnFrame{Kind: ReturnFrameKind(header[0])}
 	length := binary.BigEndian.Uint32(header[1:])
 	switch f.Kind {
-	case ReturnAccepted, ReturnEnded:
+	case ReturnAccepted, ReturnPeerAccepted, ReturnEnded:
 		if length != 0 {
 			return f, ErrReturnFrame
 		}

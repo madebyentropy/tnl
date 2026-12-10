@@ -65,6 +65,25 @@ that arbitrary fields are safe.
 The edge bundle's source maps are uploaded for exception stacks, outside the
 public site assets.
 
+To build only the edge while keeping a qualified browser release unchanged:
+
+```sh
+mise exec -- node demos/keepalive/scripts/build-edge.ts \
+  --manifest /private/rc10/release.json --assets /private/rc10/site \
+  --publisher-revision "$PUBLISHER_COMMIT" \
+  --sdk-directory /private/rc10/sdk-dist --output /private/new-edge-build
+```
+
+Use the retained SDK build from the same pinned release. The output directory
+must be new. The build verifies every manifest asset and the publisher WASM's
+clean embedded commit, copies the site and unchanged bootstrap document, and
+bundles only the edge. It does not rebuild the page, publisher worker or WASM.
+After reviewing the generated configuration and a Wrangler dry-run, deploy with
+`mise exec -- wrangler deploy --config /private/new-edge-build/wrangler.json`.
+Recheck both deployed manifests and browser asset hashes afterward. Verify an
+actual stored diagnostic query before relying on persistence for a new run;
+live tail alone does not prove historical access.
+
 The page shows the HTML response's ingress, relay, and transport path using
 navigation response metadata. Missing observations stay unknown. This does not
 send a separate diagnostic request or change the pinned HTML bytes.

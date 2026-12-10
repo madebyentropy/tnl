@@ -6,21 +6,10 @@ import {
   publisherBuild,
   verifyBrowserBuild,
 } from "./browser-build.ts";
+import { wasmBuildFixture, wasmBuildPrefix as prefix } from "./browser-build-fixture.ts";
 
 const revision = "b".repeat(40);
-const prefix = Buffer.from("3077af0c9274080241e1c107e6d618e6", "hex");
-const suffix = Buffer.from("f932433186182072008242104116d8f2", "hex");
-const wasm = (settings = "") =>
-  Buffer.concat([
-    Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]),
-    prefix,
-    Buffer.from(
-      "path\tgithub.com/madebyentropy/tnl/packages/ts/wasm\n" +
-        "build\tGOOS=js\nbuild\tGOARCH=wasm\nbuild\t-tags=tnlsdk,tnlpublisher\n" +
-        `build\tvcs=git\nbuild\tvcs.revision=${revision}\nbuild\tvcs.modified=false\n${settings}`,
-    ),
-    suffix,
-  ]);
+const wasm = (settings = "") => wasmBuildFixture(revision, settings);
 
 test("reads the framed Go module identity retained by wasm-opt", () => {
   expect(publisherBuild(wasm())).toEqual({ revision });

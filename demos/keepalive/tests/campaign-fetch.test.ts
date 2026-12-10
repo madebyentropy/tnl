@@ -3,8 +3,17 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { TLSSocket } from "node:tls";
 import { Socket } from "node:net";
+import { createServer as createTCPServer } from "node:net";
+import { createServer as createHTTPSServer } from "node:https";
+import { spawn } from "node:child_process";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { expect, test } from "vitest";
 import { campaignFetch } from "./campaign-fetch.ts";
+import { cert, key } from "../../../packages/ts/test/fixtures/workload_tls.ts";
+import { clientHelloID } from "./campaign-connection.ts";
+import * as z from "zod/mini";
 
 const host = { runID: `srun_${"a".repeat(22)}` };
 const publish = (name: string, data: object) => channel(`undici:${name}`).publish(data);
@@ -151,3 +160,120 @@ test("caller deadlines keep their classification and original cause identity", a
     tracing.close();
   }
 });
+
+test("real default fetch distinguishes a TLS stall from a post-handshake remote close", async () => {
+  const sockets = new Set<Socket>();
+  const hellos = new Set<string>();
+  const https = createHTTPSServer({ cert, key }, (request, response) => {
+    if (request.url === "/reset") request.socket.destroy();
+    else response.end("fixture");
+  });
+  // the fixture retains a TCP connection but never sends a TLS ServerHello.
+  const stalled = createTCPServer();
+  for (const server of [https, stalled]) {
+    server.on("connection", (socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
+    server.listen(0, "localhost");
+    await once(server, "listening");
+  }
+  https.on("keylog", (line: Buffer) => {
+    const id = clientHelloID(line);
+    if (id) hellos.add(id);
+  });
+  const address = https.address();
+  const stallAddress = stalled.address();
+  if (!address || typeof address === "string" || !stallAddress || typeof stallAddress === "string")
+    throw new Error("fixture has no ports");
+  const directory = await mkdtemp(path.join(tmpdir(), "keepalive-connection-"));
+  const ca = path.join(directory, "fixture-ca.pem");
+  await writeFile(ca, cert, { mode: 0o600 });
+  const source = `
+    import {campaignFetch} from ${JSON.stringify(new URL("./campaign-fetch.ts", import.meta.url).pathname)};
+    const rows=[], results=[], tracing=campaignFetch((event, fields)=>rows.push({event,...fields}));
+    for (const [name, port, route, milliseconds] of [
+      ["ok",${address.port},"/",6000],
+      ["reset",${address.port},"/reset",6000],
+      ["stall",${stallAddress.port},"/",150]
+    ]) {
+      try {
+        const response=await tracing.fetch("verification",${JSON.stringify(host)})(
+          "https://localhost:"+port+route,{signal:AbortSignal.timeout(milliseconds)});
+        await response.text();
+        results.push({name,ok:true});
+      } catch {results.push({name,ok:false});}
+    }
+    const observation=tracing.close();
+    process.send({rows,results,observation});
+    process.disconnect();
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
+    env: { ...process.env, NODE_EXTRA_CA_CERTS: ca },
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+  });
+  let stderr = "";
+  child.stdout?.resume();
+  child.stderr?.on("data", (bytes: Buffer) => {
+    stderr = (stderr + bytes.toString()).slice(-4096);
+  });
+  const ended = once(child, "exit");
+  const timer = setTimeout(() => child.kill("SIGTERM"), 10_000);
+  try {
+    const [message] = await Promise.race([
+      once(child, "message"),
+      ended.then(() => {
+        throw new Error(`connection fixture exited before reporting: ${stderr}`);
+      }),
+    ]);
+    const result = z
+      .object({
+        rows: z.array(z.record(z.string(), z.unknown())),
+        results: z.array(z.unknown()),
+        observation: z.object({ observationFailures: z.int() }),
+      })
+      .parse(message);
+    expect(result.results).toEqual([
+      { name: "ok", ok: true },
+      { name: "reset", ok: false },
+      { name: "stall", ok: false },
+    ]);
+    expect(result.observation).toEqual({ observationFailures: 0 });
+    const requests = result.rows.filter((row) => row.event === "request_trace");
+    expect(requests).toHaveLength(3);
+    expect(requests[0]).toMatchObject({ outcome: "complete", status: 200 });
+    expect(requests[1]).toMatchObject({ outcome: "failed", stage: "request_sent" });
+    expect(requests[2]).toMatchObject({
+      outcome: "deadline",
+      stage: "connecting",
+      abortCauses: [{ name: "TimeoutError" }],
+    });
+    const connections = result.rows.filter((row) => row.event === "connection_trace");
+    const stalledConnection = connections.find(
+      (row) => row.connectionID === requests[2]?.connectAttemptID,
+    );
+    expect(stalledConnection).toMatchObject({
+      tlsMs: null,
+      clientHelloID: null,
+      termination: "observer_closed",
+    });
+    expect(stalledConnection?.tcpMs).toBeTypeOf("number");
+    for (const connection of connections.filter((row) => row.tlsMs !== null)) {
+      expect(hellos.has(String(connection.clientHelloID))).toBe(true);
+      expect(connection.tcpMs).toBeTypeOf("number");
+      expect(connection.dnsMs).toBeTypeOf("number");
+    }
+    expect(JSON.stringify(result.rows)).not.toMatch(/TRAFFIC_SECRET|CLIENT_RANDOM|PRIVATE KEY/);
+  } finally {
+    clearTimeout(timer);
+    for (const socket of sockets) socket.destroy();
+    child.kill("SIGTERM");
+    await ended;
+    await Promise.all(
+      [https, stalled].map(
+        (server) => new Promise<void>((resolve) => server.close(() => resolve())),
+      ),
+    );
+    await rm(directory, { recursive: true });
+  }
+}, 15_000);

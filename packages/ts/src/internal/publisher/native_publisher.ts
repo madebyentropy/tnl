@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { isIP } from "node:net";
 import * as z from "zod";
 import { TnlError } from "../../errors.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment } from "../tracing.js";
 import { serviceNameSchema } from "../values.js";
@@ -42,6 +43,7 @@ const controlSchema = z
     );
   });
 const optionsSchema = z.strictObject({
+  pathSelection: pathSelectionSchema.exactOptional(),
   resources: publisherResourcesSchema.exactOptional(),
   instance: serviceNameSchema.exactOptional(),
   controlUrl: controlSchema.exactOptional(),
@@ -58,6 +60,7 @@ const readySchema = z.strictObject({
 const challengeSchema = z.strictObject({ type: z.literal("enrollment") });
 
 export interface PublisherOptions {
+  readonly pathSelection?: PathSelection;
   readonly resources?: PublisherResources;
   readonly controlUrl?: string;
   readonly instance?: string;
@@ -106,6 +109,7 @@ export async function publisher(options: PublisherOptions = {}): Promise<Publish
       "--instance",
       selected.instance ?? "default",
       ...(selected.controlUrl === undefined ? [] : ["--control-url", selected.controlUrl]),
+      ...(selected.pathSelection === undefined ? [] : ["--path-selection", selected.pathSelection]),
     ],
     { env: launchEnvironment(environment), stdio: ["pipe", "pipe", "inherit"] },
   );

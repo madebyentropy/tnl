@@ -58,6 +58,15 @@ test("direct async IPC reuses one authenticated socket and rejects unsafe handle
     expect(requests).toBe(10);
     expect(connections).toBe(1);
     server.removeAllListeners("request");
+    server.once("request", (request, response) => {
+      request.resume();
+      response
+        .writeHead(409, { "content-type": "application/json" })
+        .end('{"code":"connections.configuration_conflict"}');
+    });
+    await expect(
+      client.prepare("db", undefined, undefined, undefined, "prefer-direct"),
+    ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
     for (const body of ["{private-invalid", "x".repeat(128 * 1024 + 1)]) {
       server.once("request", (request, response) => {
         request.resume();

@@ -11,7 +11,7 @@ export interface NativeScope {
   readonly signal?: AbortSignal;
   readonly environment: Pick<
     NodeJS.ProcessEnv,
-    "TNL_STATE_DIR" | "TNL_SERVER" | "TNL_CONNECTION_HANDLE"
+    "TNL_STATE_DIR" | "TNL_SERVER" | "TNL_CONNECTION_HANDLE" | "TNL_PATH_SELECTION"
   >;
   open(file: string): Promise<OwnerIPC>;
   select(

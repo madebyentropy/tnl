@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
@@ -146,6 +147,7 @@ type Bound struct {
 	audit               serviceaudit.Sink
 	peerSocket          *peer.Socket
 	connectivityOptions peer.ConnectivityOptions
+	pathSelection       pathselection.Mode
 }
 
 type boundState struct {

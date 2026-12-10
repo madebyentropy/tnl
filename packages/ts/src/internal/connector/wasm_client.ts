@@ -12,6 +12,7 @@ import { hostnameSchema, protocolSchema, serviceNameSchema } from "../values.js"
 import { clientFactory } from "./client_factory.js";
 import type { WasmRuntime } from "./wasm_loader.js";
 import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import type { WasmConnection, WasmDeployment } from "./wasm_abi.js";
 import { isWasmByteStream, wasmStream } from "./wasm_stream.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
@@ -95,6 +96,7 @@ export interface StreamDeployment<Services extends ServiceFacts> {
 }
 
 export type StreamClientOptions<Services extends ServiceFacts> = {
+  readonly pathSelection?: PathSelection;
   readonly connectorResources?: ConnectorResources;
   readonly publisherResources?: PublisherResources;
   readonly controlUrl?: string;
@@ -128,6 +130,7 @@ export interface StreamRuntimeContext {
 
 const optionsSchema = z
   .strictObject({
+    pathSelection: pathSelectionSchema.exactOptional(),
     project: z
       .string()
       .regex(/^[^/]+\/[^/]+$/)
@@ -242,6 +245,7 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
     controlUrl,
     connectorResources,
     publisherResources,
+    pathSelection,
   } = parsed.data;
   const protocols = new Map(
     Object.entries(parsed.data.services ?? {}).map(([name, service]) => [name, service.protocol]),
@@ -321,6 +325,7 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
             // exchange instead requests the exact set of selected names.
             {
               project: selectedProject,
+              ...(pathSelection === undefined ? {} : { pathSelection }),
               ...(connectorResources === undefined
                 ? {}
                 : { resources: connectorResourceSelection(connectorResources) }),
@@ -547,6 +552,7 @@ export function createStreamClient<const Services extends ServiceFacts = Record<
               bridge: current.bridge,
               selection: {
                 project: selectedProject,
+                ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
                 deployment: name,
                 credential,
                 ...(publisherResources === undefined

@@ -350,6 +350,7 @@ var typeScriptKeyMappings = map[string]string{
 	"require_post_quantum":      "requirePostQuantum",
 	"publisher_alias_parent":    "publisherAliasParent",
 	"preferred_regions":         "preferredRegions",
+	"path_selection":            "pathSelection",
 	"certificate_scope":         "certificateScope",
 }
 

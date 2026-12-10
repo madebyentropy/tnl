@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 from ._connection_ipc import OwnerIPC, _InterruptedError
 from ._native import native_binary
+from ._path_selection import PathSelection, validate_path_selection
 from ._protocol import TnlError, _service_metadata, hostname, service_name
 from ._workload import Selection, Source, select_workload
 
@@ -79,6 +80,10 @@ def _native_error(
         return _error("invalid")
     if reason == "TNL_CLIENT_CONNECTION_EXPIRED":
         return _error("expired")
+    if reason == "TNL_CLIENT_APP_CONFIGURATION_CONFLICT":
+        return TnlError(
+            "sdk.configuration_invalid", "path selection conflicts with the connector owner"
+        )
     workload_errors = {
         "TNL_CLIENT_WORKLOAD_REQUIRED": "sdk.workload_required",
         "TNL_CLIENT_WORKLOAD_MANIFEST_INVALID": "sdk.workload_manifest_invalid",
@@ -663,10 +668,17 @@ class _Scope:
         *,
         deployment: dict[str, object] | None = None,
         selection: dict[str, str] | None = None,
+        path_selection: PathSelection | None = None,
     ) -> None:
         self.directory, self.mounted = directory, mounted
         self.deployment = deployment
         self.selection = None if selection is None else dict(selection)
+        preference = path_selection
+        if preference is None:
+            environment = os.environ.get("TNL_PATH_SELECTION") or None
+            validate_path_selection(environment)
+            preference = cast(PathSelection | None, environment)
+        self.path_selection = preference
         self.creator_pid = os.getpid()
         self.registry: str | None = None
         self._binary: Path | None = None
@@ -704,6 +716,8 @@ class _Scope:
             expected: dict[str, object] | None = (
                 None if self.selection is None else {"selection": self.selection}
             )
+            if self.path_selection is not None:
+                expected = {**(expected or {}), "path_selection": self.path_selection}
             return _prepared(
                 self.selected.ipc.prepare(service, selection=expected), service
             ), self.selected
@@ -733,6 +747,7 @@ class _Scope:
             "schema": 1,
             **(selection.private_input() if selection is not None else {}),
             **({"deployment": self.deployment} if self.deployment is not None else {}),
+            **({"path_selection": self.path_selection} if self.path_selection is not None else {}),
         }
         selector = (
             "human"
@@ -920,13 +935,20 @@ class _Scope:
                     service,
                     selection.assertion if selection else None,
                     sdk=True,
-                    selection=(
-                        {"deployment": self.deployment}
-                        if self.deployment is not None
-                        else selection.private_input()
-                        if selection
-                        else None
-                    ),
+                    selection={
+                        **(
+                            {"deployment": self.deployment}
+                            if self.deployment is not None
+                            else selection.private_input()
+                            if selection
+                            else {}
+                        ),
+                        **(
+                            {"path_selection": self.path_selection}
+                            if self.path_selection is not None
+                            else {}
+                        ),
+                    },
                     requested_at=requested_at,
                     request_handle=request_handle,
                     interrupted=lambda: request.interrupted,

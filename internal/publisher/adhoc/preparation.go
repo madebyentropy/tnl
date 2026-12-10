@@ -119,6 +119,7 @@ func Prepare(ctx context.Context, options Options) (*Prepared, error) {
 		SuppliedCertificate: options.SuppliedCertificate,
 		CertificateExport:   options.CertificateExport,
 		Resources:           options.Resources,
+		PathSelection:       options.PathSelection,
 	}
 	return prepared, nil
 }

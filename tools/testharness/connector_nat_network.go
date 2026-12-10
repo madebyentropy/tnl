@@ -338,6 +338,36 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 		return nil
 	case "impairment":
 		return h.script(ctx, "router-a", fmt.Sprintf("dev=%s\ntc qdisc replace dev \"$dev\" root netem delay 15ms 2ms loss 1%% reorder 2%% 50%%\nip link set dev \"$dev\" mtu 1280", connectorNATInterface(h.prefix+".0.2")))
+	case "quality-delay", "quality-loss", "quality-recover", "quality-clear":
+		for side, router := range []string{"router-a", "router-b"} {
+			address := fmt.Sprintf("%s.0.%d", h.prefix, side+2)
+			script := fmt.Sprintf("dev=%s\n", connectorNATInterface(address))
+			if action == "quality-clear" {
+				script += "tc qdisc del dev \"$dev\" root\n"
+			} else {
+				peer := fmt.Sprintf("%s.0.%d/32", h.prefix, 3-side)
+				shape := "delay 120ms 10ms"
+				if action == "quality-loss" {
+					shape = "delay 40ms 15ms loss 5%"
+				}
+				if action == "quality-recover" {
+					shape = "delay 100ms"
+				}
+				// replace through a different handle to discard old filters.
+				script += fmt.Sprintf("tc qdisc replace dev \"$dev\" root handle 99: pfifo\ntc qdisc replace dev \"$dev\" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\ntc qdisc replace dev \"$dev\" parent 1:3 handle 30: netem %s\n", shape)
+				destinations := []string{peer}
+				if action == "quality-recover" {
+					destinations = []string{h.prefix + ".0.10/32", h.prefix + ".0.11/32"}
+				}
+				for index, destination := range destinations {
+					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio %d u32 match ip protocol 17 0xff match ip dst %s flowid 1:3\n", index+1, destination)
+				}
+			}
+			if err := h.script(ctx, router, script); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "evidence":
 		return h.evidence(ctx)
 	default:

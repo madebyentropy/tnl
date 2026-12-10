@@ -290,7 +290,8 @@ func projectAliasPublisher(state *clientstate.Database, services publisherServic
 			PublisherIdentityID: native.PublisherIdentityID(), PublisherGrantID: native.PublisherGrantID(), PublisherKeyID: native.PublisherKeyID(),
 			ServiceID: saved.Id, Metadata: publisheridentity.ServiceMetadata(saved), Target: base.Target, Handler: base.Handler,
 			InspectionMode: base.InspectionMode, PreferredRegions: slices.Clone(base.PreferredRegions),
-			Mounts: slices.Clone(base.Mounts), ResolveHTTPTarget: base.ResolveHTTPTarget, TargetResolver: base.TargetResolver,
+			PathSelection: base.PathSelection,
+			Mounts:        slices.Clone(base.Mounts), ResolveHTTPTarget: base.ResolveHTTPTarget, TargetResolver: base.TargetResolver,
 			HTTPResponseHooks: base.HTTPResponseHooks, AdmitRequest: base.AdmitRequest, TransportTLS: base.TransportTLS}
 		(integrationShutdown{deadline: base.ShutdownDeadline, fence: base.ShutdownContext}).bind(ctx, &cfg)
 		return integrations.Snapshot{Config: cfg, Service: saved}, nil

@@ -16,6 +16,7 @@ import (
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 const DocumentVersion = 1
@@ -36,6 +37,7 @@ type TNL struct {
 	Server             *string             `json:"server,omitempty" yaml:"server,omitempty" jsonschema_description:"Control URL used by this project."`
 	Team               *string             `json:"team,omitempty" yaml:"team,omitempty" jsonschema_description:"Unique lowercase team name or team ID used by this project."`
 	PreferredRegions   []string            `json:"preferred_regions,omitempty" yaml:"preferred_regions,omitempty"`
+	PathSelection      *pathselection.Mode `json:"path_selection,omitempty" yaml:"path_selection,omitempty"`
 	Naming             string              `json:"naming,omitempty" yaml:"naming,omitempty"`
 	Feedback           *bool               `json:"feedback,omitempty" yaml:"feedback,omitempty" jsonschema_description:"Show the feedback toolbar on development pages."`
 	OAuth              bool                `json:"oauth,omitempty" yaml:"oauth,omitempty" jsonschema_description:"Publish one shared OAuth callback URL while project tunnels run."`

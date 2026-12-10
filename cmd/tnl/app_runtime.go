@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/app"
 	"github.com/madebyentropy/tnl/internal/publisher/local"
 )
@@ -27,6 +28,7 @@ type runtimeOptions struct {
 	StateDir      string `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
 	SnapshotStdin bool   `name:"snapshot-stdin" hidden:""`
 	Publications  bool   `name:"publications" hidden:""`
+	PathSelection string `name:"path-selection" enum:"auto,prefer-direct"`
 }
 
 type runtimeEndpointOptions struct {
@@ -36,19 +38,20 @@ type runtimeEndpointOptions struct {
 }
 
 type runtimePublisherOptions struct {
-	telemetry  *clienttelemetry.Collector
-	StateDir   string `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
-	Instance   string `name:"instance"`
-	ControlURL string `name:"control-url"`
+	telemetry     *clienttelemetry.Collector
+	StateDir      string `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
+	Instance      string `name:"instance"`
+	ControlURL    string `name:"control-url"`
+	PathSelection string `name:"path-selection" enum:"auto,prefer-direct"`
 }
 
 func runRuntimePublisher(ctx context.Context, options runtimePublisherOptions, output io.Writer) error {
-	return local.ServeSDKPublisher(ctx, local.Options{Telemetry: options.telemetry, Directory: ".", StateDir: options.StateDir},
+	return local.ServeSDKPublisher(ctx, local.Options{Telemetry: options.telemetry, Directory: ".", StateDir: options.StateDir, PathSelection: pathselection.Mode(options.PathSelection)},
 		options.Instance, options.ControlURL, os.Stdin, output)
 }
 
 func (o runtimeOptions) settings() local.Options {
-	settings := local.Options{Telemetry: o.telemetry, Directory: o.Directory, StateDir: o.StateDir, Publications: o.Publications}
+	settings := local.Options{Telemetry: o.telemetry, Directory: o.Directory, StateDir: o.StateDir, Publications: o.Publications, PathSelection: pathselection.Mode(o.PathSelection)}
 	if o.SnapshotStdin {
 		settings.Snapshot = os.Stdin
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/relayservices"
@@ -38,6 +39,8 @@ const connectorNATOrigin = "https://control.nat.integration.test:9443"
 
 type connectorNATScenario struct {
 	Name, Connector, Publisher, Topology, Fault, Prefix string
+	PathSelection                                       pathselection.Mode
+	Quality                                             string
 	Direct                                              bool
 }
 
@@ -96,6 +99,7 @@ type connectorNATNetwork struct{ sequence int }
 
 func (n *connectorNATNetwork) apply(t *testing.T, ctx context.Context, action string) {
 	t.Helper()
+	t.Logf("network action=%s", action)
 	connectorNATWrite(t, fmt.Sprintf("network-%d.request", n.sequence), action)
 	connectorNATAwait(t, ctx, fmt.Sprintf("network-%d.done", n.sequence), nil)
 	n.sequence++

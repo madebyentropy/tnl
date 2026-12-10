@@ -15,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -86,6 +87,7 @@ type Config struct {
 	TransportTLS                    *tls.Config
 	MaxConnections                  int
 	Resources                       tunnel.ConnectorResources
+	PathSelection                   pathselection.Mode
 	Endpoint                        *controlv1.ServiceEndpoint
 	ServiceTLS                      *tls.Config            `json:"-"`
 	CleanupContext                  func() context.Context `json:"-"`
@@ -192,6 +194,11 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 }
 
 func validateConfig(config *Config) error {
+	var err error
+	config.PathSelection, err = pathselection.Resolve(config.PathSelection, "", "")
+	if err != nil {
+		return err
+	}
 	if config.Control == nil || !opaqueid.Valid(config.ServiceID, opaqueid.ServicePrefix) || config.IdentityID != "" && !opaqueid.Valid(config.IdentityID, opaqueid.IdentityPrefix) || !validProtocol(config.Protocol) || config.TrustRevision < 1 || config.Endpoint == nil || !serviceendpoint.Valid(config.Protocol, config.Endpoint.Hostname, config.Endpoint.Port, config.Endpoint.Public) {
 		return ErrServiceConnection
 	}

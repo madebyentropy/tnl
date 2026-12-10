@@ -22,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/tcptarget"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/publisher/httpaccess"
@@ -67,6 +68,7 @@ type RunConfig struct {
 	// framework is optional; unknown generated enum values are omitted.
 	Framework        telemetryv1.PublicationReadyFramework
 	PreferredRegions []string
+	PathSelection    pathselection.Mode
 	// discovery captures a successful observation made by the composing owner.
 	// automatic placement reuses it rather than issuing another control request.
 	Discovery *controlv1.ControlDiscovery
@@ -169,6 +171,10 @@ func (c RunConfig) hasFetchTarget() bool {
 // Publish keeps the managed certificate lifecycle, two independently claimed
 // relay slots and current control heartbeat together. live bytes are never replayed.
 func Publish(ctx context.Context, config RunConfig) (result error) {
+	config.PathSelection, result = pathselection.Resolve(config.PathSelection, "", "")
+	if result != nil {
+		return result
+	}
 	diagnostics := newDiagnosticSink(config.ObserveDiagnostic)
 	ctx = context.WithValue(ctx, diagnosticKey{}, diagnostics)
 	diagnostics.phase(ctx, "starting", time.Time{})
@@ -444,6 +450,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	defer stopRun()
 	bound.telemetry = telemetry
 	bound.connectivityOptions = telemetry.Connectivity(config.Connectivity)
+	bound.pathSelection = config.PathSelection
 	if peer.HostUDP && !config.Connectivity.DisableDirect {
 		// a borrowed socket has no family guarantee. guest relay claims must
 		// use the same address family as admission, including after ICE setup.

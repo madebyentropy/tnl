@@ -39,8 +39,13 @@ def test_private_ipc_reuses_socket_and_service_denial_does_not_poison_owner(tmp_
             assert raw.get("assertion") == "private-assertion"
             requests.append(service)
             connections.add(self.client_address[1])
-            data = json.dumps({"schema": 1, "state": "prepared"}).encode()
-            self.send_response(403 if service == "denied" else 200)
+            conflict = raw.get("path_selection") == "prefer-direct"
+            data = json.dumps(
+                {"code": "connections.configuration_conflict"}
+                if conflict
+                else {"schema": 1, "state": "prepared"}
+            ).encode()
+            self.send_response(409 if conflict else 403 if service == "denied" else 200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -76,6 +81,10 @@ def test_private_ipc_reuses_socket_and_service_denial_does_not_poison_owner(tmp_
             client.prepare("denied", "private-assertion")
         assert client.prepare("db", "private-assertion") == {"schema": 1, "state": "prepared"}
         assert requests == ["db"] * 10 + ["denied", "db"]
+        with pytest.raises(tnl.TnlError) as conflict:
+            client.prepare("db", "private-assertion", selection={"path_selection": "prefer-direct"})
+        assert conflict.value.code == "sdk.configuration_invalid"
+        assert client.prepare("db", "private-assertion") == {"schema": 1, "state": "prepared"}
         file.chmod(0o644)
         with pytest.raises(tnl.TnlError):
             OwnerIPC(str(file))

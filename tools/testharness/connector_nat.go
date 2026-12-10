@@ -23,6 +23,7 @@ import (
 // between the application and its target.
 type connectorNATCase struct {
 	Name, Connector, Publisher, Topology, Fault string
+	PathSelection, Quality                      string
 	Direct                                      bool
 }
 
@@ -69,6 +70,22 @@ func connectorNATCases() []connectorNATCase {
 	}
 	for _, topology := range []string{"lan", "nested", "hairpin", "no-hairpin", "ipv6", "ipv6-blackhole"} {
 		cases = append(cases, connectorNATCase{Name: topology, Connector: "easy-strict", Publisher: "easy-strict", Direct: topology != "no-hairpin", Topology: topology})
+	}
+	// traversal cases assert the original preference independently of quality.
+	for index := range cases {
+		cases[index].PathSelection = "prefer-direct"
+	}
+	for _, mode := range []string{"auto", "prefer-direct"} {
+		for _, quality := range []string{"delay", "loss", "postgres"} {
+			c := connectorNATCase{Name: "quality-" + quality + "-" + mode, Connector: "easy-strict", Publisher: "easy-strict", Direct: true, PathSelection: mode, Quality: quality}
+			if quality == "postgres" {
+				c.Fault, c.Quality = "postgres", "delay"
+			}
+			cases = append(cases, c)
+		}
+	}
+	for _, fault := range []string{"block", "postgres"} {
+		cases = append(cases, connectorNATCase{Name: "continuity-" + fault + "-auto", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Fault: fault})
 	}
 	return cases
 }
@@ -225,7 +242,7 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	}
 	h.env = append(os.Environ(), "NAT_IMAGE="+image, "NAT_PRIVATE="+private, "NAT_PREFIX="+h.prefix, "NAT_V6="+strings.Split(h.prefix, ".")[1])
 	defer func() { result = errors.Join(result, h.phase("cleanup", h.close)) }()
-	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix}
+	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix, "PathSelection": c.PathSelection, "Quality": c.Quality}
 	if err := h.write("scenario.json", manifest); err != nil {
 		return err
 	}

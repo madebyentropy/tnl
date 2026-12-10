@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { TnlError } from "../../errors.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import type { loadWasm } from "../connector/wasm_loader.js";
 import type { WasmPublisherHost } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
@@ -28,6 +29,7 @@ import {
 export type { PublisherEnrollment } from "../enrollment_source.js";
 
 export interface PublisherOptions {
+  readonly pathSelection?: PathSelection;
   readonly resources?: PublisherResources;
   readonly controlUrl?: string;
   /** stable origin-local identity slot; defaults to "default". */
@@ -82,6 +84,7 @@ function isEnrolledPublisher(value: unknown): value is RawEnrolledPublisher {
 }
 
 const enrollmentSchema = z.strictObject({
+  pathSelection: pathSelectionSchema.exactOptional(),
   resources: publisherResourcesSchema.exactOptional(),
   controlUrl: z.url().max(2048).exactOptional(),
   instance: serviceNameSchema.exactOptional(),
@@ -198,6 +201,7 @@ export async function enrollPortablePublisher(
       JSON.stringify({
         ...(selected.controlUrl === undefined ? {} : { control_url: selected.controlUrl }),
         instance: selected.instance ?? "default",
+        ...(selected.pathSelection === undefined ? {} : { path_selection: selected.pathSelection }),
       }),
       {
         storage,

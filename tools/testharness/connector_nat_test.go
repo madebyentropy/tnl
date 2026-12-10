@@ -54,15 +54,62 @@ func TestConnectorNATMatrix(t *testing.T) {
 			t.Fatal("duplicate scenario", scenario.Name)
 		}
 		seen[scenario.Name] = true
+		if scenario.PathSelection != "" && scenario.PathSelection != "auto" && scenario.PathSelection != "prefer-direct" {
+			t.Fatal("invalid path-selection mode", scenario)
+		}
 		for _, profile := range []string{scenario.Connector, scenario.Publisher} {
 			if !connectorNATProfileValid(profile) {
 				t.Fatal("invalid matrix profile", profile)
 			}
 		}
 	}
-	for _, name := range []string{"open--hard-address", "hard-address--open", "easy-address--hard-endpoint", "hard-endpoint--easy-address", "continuity-postgres", "ipv6-blackhole", "no-hairpin"} {
+	for _, name := range []string{"open--hard-address", "hard-address--open", "easy-address--hard-endpoint", "hard-endpoint--easy-address", "continuity-postgres", "ipv6-blackhole", "no-hairpin", "quality-delay-auto", "quality-delay-prefer-direct", "quality-loss-auto", "quality-loss-prefer-direct", "quality-postgres-auto", "quality-postgres-prefer-direct", "continuity-block-auto", "continuity-postgres-auto"} {
 		if !seen[name] {
 			t.Fatal("missing required matrix entry", name)
+		}
+	}
+}
+
+func TestConnectorNATQualityFaultsShapeOnlySelectedUDPPaths(t *testing.T) {
+	h := &connectorNATLab{prefix: "10.90"}
+	for _, action := range []string{"quality-delay", "quality-loss", "quality-recover", "quality-clear"} {
+		var commands []string
+		h.runCommand = func(_ context.Context, _ string, args ...string) (string, error) {
+			commands = append(commands, strings.Join(args, " "))
+			return "", nil
+		}
+		if err := h.action(t.Context(), action); err != nil {
+			t.Fatal(err)
+		}
+		if len(commands) != 2 {
+			t.Fatal("quality fault did not cover both routers")
+		}
+		for side, command := range commands {
+			if !strings.Contains(command, []string{"router-a", "router-b"}[side]) {
+				t.Fatal("quality fault escaped the routers", command)
+			}
+			if action == "quality-clear" {
+				if !strings.Contains(command, "tc qdisc del") {
+					t.Fatal("quality cleanup retained shaping")
+				}
+				continue
+			}
+			peer := fmt.Sprintf("10.90.0.%d/32", 3-side)
+			want := []string{peer}
+			if action == "quality-recover" {
+				want = []string{"10.90.0.10/32", "10.90.0.11/32"}
+				if strings.Contains(command, "match ip dst "+peer) {
+					t.Fatal("quality recovery retained peer shaping")
+				}
+			}
+			for _, destination := range want {
+				if !strings.Contains(command, "match ip dst "+destination) {
+					t.Fatal("quality fault did not isolate its destinations", command)
+				}
+			}
+			if !strings.Contains(command, "match ip protocol 17 0xff") || !strings.Contains(command, "root handle 99: pfifo") {
+				t.Fatal("quality fault shaped TCP or retained stale filters", command)
+			}
 		}
 	}
 }

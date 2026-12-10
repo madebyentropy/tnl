@@ -16,6 +16,8 @@ import (
 // longest cases go first into the lightest shard; every case keeps its own lab.
 func connectorNATWeight(c connectorNATCase) int {
 	switch {
+	case c.Quality != "":
+		return 80
 	case c.Fault == "idle":
 		return 65
 	case c.Topology != "":

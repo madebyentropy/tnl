@@ -16,6 +16,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
@@ -119,6 +120,7 @@ func TestRegistryRestartAndScopeBinding(t *testing.T) {
 	job.Target = "https://127.0.0.1:3000"
 	job.Trust = capturedTrust(t, "web.internal", nil)
 	job.ReadinessPath = "/health"
+	job.PathSelection = pathselection.PreferDirect
 	job, err = r.Install(t.Context(), job, identity, private)
 	if err != nil {
 		t.Fatal(err)
@@ -134,6 +136,9 @@ func TestRegistryRestartAndScopeBinding(t *testing.T) {
 	jobs, err := r.List(t.Context())
 	if err != nil || len(jobs) != 1 || jobs[0].ID != job.ID || !opaqueid.Valid(job.ID, opaqueid.JobPrefix) || !jobs[0].Enabled || jobs[0].Trust == nil || jobs[0].Trust.Hostname != "web.internal" || jobs[0].ReadinessPath != "/health" {
 		t.Fatalf("restart: %+v, %v", jobs, err)
+	}
+	if jobs[0].PathSelection != pathselection.PreferDirect {
+		t.Fatal("installed job lost its captured path preference after reopening")
 	}
 	loaded, key, _, err := r.signingIdentity(t.Context(), jobs[0])
 	if err != nil || loaded.GrantId != identity.GrantId || !bytes.Equal(key, private) {

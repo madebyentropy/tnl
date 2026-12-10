@@ -16,6 +16,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 // accept fencing, HTTP shutdown, and setup cleanup share one raw close. keep its
@@ -247,6 +248,14 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 			}
 			_ = json.NewEncoder(w).Encode(current)
 		case "connect", "prepare", "prepared":
+			if request.PathSelection != "" {
+				selected, err := pathselection.Resolve(request.PathSelection, "", "")
+				current, _ := pathselection.Resolve(scope.PathSelection, "", "")
+				if err != nil || selected != current {
+					writeConnectionFailure(w, ErrConfigurationConflict)
+					return
+				}
+			}
 			bounded, done := context.WithTimeout(r.Context(), 25*time.Second)
 			defer done()
 			stop := context.AfterFunc(lifetime, done)
@@ -410,6 +419,9 @@ func renewedOwnerDeadline(now, deadline, previous, next time.Time, renewable boo
 
 func writeConnectionFailure(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, ErrConfigurationConflict):
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"code":"connections.configuration_conflict"}`)
 	case errors.Is(err, ErrUnprepared):
 		w.WriteHeader(425)
 		_, _ = io.WriteString(w, `{"code":"connections.unprepared"}`)

@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { digestSchema, pathTextSchema, serviceNameSchema } from "../../values.js";
+import type { PathSelection } from "../../path_selection.js";
 
 export interface WorkloadRequest {
   selection?: { project: string; name: string };
@@ -18,6 +19,7 @@ export interface WorkloadRequest {
 }
 
 export interface SelectionOptions {
+  path_selection?: PathSelection;
   deployment?: { project: string; name: string; token: string; services?: string[] };
   requested_at?: string;
   assertion?: string;

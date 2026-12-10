@@ -76,6 +76,31 @@ afterEach(() => {
   mocks.load.mockReset();
 });
 
+test.each(["auto", "prefer-direct"] as const)(
+  "captures %s on the portable publisher owner",
+  async (pathSelection) => {
+    const f = fixture();
+    const owner = await publisher({
+      controlUrl,
+      publisherStorage: f.publisherStorage,
+      pathSelection,
+    });
+    expect(JSON.parse(f.bridge.enrollPublisher.mock.calls[0]?.[0] ?? "")).toMatchObject({
+      path_selection: pathSelection,
+    });
+    await owner.close();
+  },
+);
+
+test("rejects an invalid publisher preference before loading WASM", async () => {
+  const f = fixture();
+  await expect(
+    // @ts-expect-error invalid JavaScript options are rejected at runtime.
+    publisher({ controlUrl, publisherStorage: f.publisherStorage, pathSelection: "direct-first" }),
+  ).rejects.toMatchObject({ code: "sdk.configuration_invalid" });
+  expect(mocks.load).not.toHaveBeenCalled();
+});
+
 test("enrollment exposes named publication only and joins the run before releasing its identity", async () => {
   const f = fixture();
   const enrollment = vi.fn(() => "private-bootstrap");

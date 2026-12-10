@@ -304,6 +304,7 @@ func PublishEnrolled(ctx context.Context, flags EnrolledOptions, selection Enrol
 	cfg.TransportTLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	cfg.InspectionMode = policy.Mode
 	cfg.PreferredRegions = slices.Clone(flags.PreferredRegions)
+	cfg.PathSelection = flags.PathSelection
 	cfg.ProjectRoot, cfg.ProjectService = flags.ProjectRoot, flags.Service
 	recorder, err = NewInspectionRecorder(ctx, tunnel, flags.ProjectRoot, flags.Service, config.InspectionMode(policy.Mode), flags.Inspection)
 	if err != nil {

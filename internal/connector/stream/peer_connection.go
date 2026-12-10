@@ -514,7 +514,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if peer.HostUDP && p.socket != nil {
 		direct = peer.NewCarrierSlot()
 	}
-	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding})
+	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding, PathSelection: config.PathSelection})
 	if result != nil {
 		return nil, result
 	}

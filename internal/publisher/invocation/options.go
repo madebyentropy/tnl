@@ -11,6 +11,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/target"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -21,6 +22,7 @@ type PublicOptions struct {
 	Telemetry          *clienttelemetry.Collector
 	TelemetryDisabled  bool
 	PreferredRegions   []string
+	PathSelection      pathselection.Mode
 	RequirePostQuantum *bool
 	Target             string
 	TargetCAFile       string

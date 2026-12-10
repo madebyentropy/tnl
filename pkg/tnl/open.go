@@ -15,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/adhoc"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -39,7 +40,16 @@ type PublisherResources = publisherservice.ResourceLimits
 // ConnectorResources selects per-pair stream and receive-credit budgets.
 type ConnectorResources = tunnel.ConnectorResources
 
+type PathSelection string
+
+const (
+	PathSelectionAuto         PathSelection = "auto"
+	PathSelectionPreferDirect PathSelection = "prefer-direct"
+)
+
 type Options struct {
+	// path selection affects outgoing packets only; zero inherits the environment.
+	PathSelection PathSelection
 	// Certificate supplies visitor TLS material; nil selects managed issuance.
 	// the callback is polled for replacement and must honor cancellation.
 	Certificate func(context.Context) (ServiceCertificate, error)
@@ -80,6 +90,10 @@ type Tunnel struct {
 func Open(ctx context.Context, handler http.Handler, options Options) (*Tunnel, error) {
 	if handler == nil {
 		return nil, errors.New("an HTTP handler is required")
+	}
+	mode, err := pathselection.Resolve(pathselection.Mode(options.PathSelection), pathselection.Mode(os.Getenv("TNL_PATH_SELECTION")), "")
+	if err != nil {
+		return nil, err
 	}
 	limits := applicationlimits.Limits{Requests: options.Limits.Requests, RateRequests: options.Limits.Rate.Requests,
 		RatePer: options.Limits.Rate.Per, RateBurst: options.Limits.Rate.Burst, Concurrency: options.Limits.Concurrency}
@@ -126,6 +140,7 @@ func Open(ctx context.Context, handler http.Handler, options Options) (*Tunnel, 
 				SuppliedCertificate: suppliedCertificateSource(options.Certificate),
 				CertificateExport:   tunnel.certificate,
 				Resources:           options.Resources,
+				PathSelection:       mode,
 				ControlURL:          serverURL, HTTPClient: options.HTTPClient, State: profile,
 				Publisher: native, InvocationID: invocationID, ExpiresAt: options.ExpiresAt, Public: &public,
 				Target: "http://" + listener.Addr().String(), AccessMode: options.AccessMode, IP: slices.Clone(options.IP), Limits: limits,

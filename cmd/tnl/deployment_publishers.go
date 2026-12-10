@@ -11,6 +11,7 @@ import (
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 )
 
@@ -52,6 +53,10 @@ func readFixedDeploymentRuntime(f publisherServeCommand) ([]fixedDeploymentInput
 	if err := validateFixedDeploymentRuntime(f); err != nil {
 		return nil, err
 	}
+	mode, err := pathselection.Resolve(pathselection.Mode(f.PathSelection), pathselection.Mode(os.Getenv("TNL_PATH_SELECTION")), "")
+	if err != nil {
+		return nil, err
+	}
 	bindings := map[installedjobs.DeploymentScope]installedjobs.DeploymentBinding{}
 	for _, path := range f.BindingFile {
 		binding, err := installedjobs.ReadDeploymentBinding(path)
@@ -91,6 +96,7 @@ func readFixedDeploymentRuntime(f publisherServeCommand) ([]fixedDeploymentInput
 		}
 		runner.Demo = f.demoOptions()
 		job := installedjobs.Job{Kind: installedjobs.KindDeployment, Name: value.Member.DeploymentName + "-" + value.Instance, Server: value.ControlURL, PublisherIdentityID: value.Member.PublisherIdentityId, DeploymentMember: &value.Member, DeploymentInstance: value.Instance, ServerCAPEM: trust}
+		job.PathSelection = mode
 		inputs = append(inputs, fixedDeploymentInput{value, runner, job})
 	}
 	if len(bindings) != 0 {

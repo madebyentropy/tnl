@@ -1,4 +1,5 @@
 export type * from "./project.js";
+export type { PathSelection } from "./internal/path_selection.js";
 export type { Deployment, DeploymentOptions } from "./internal/connector/deployment_types.js";
 export type { FetchHandler } from "./internal/publisher/fetch_types.js";
 export type { ConnectorResources, PublisherResources } from "./internal/runtime_resources.js";

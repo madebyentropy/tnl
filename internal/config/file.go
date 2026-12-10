@@ -30,6 +30,9 @@ func ValidateDocument(document Document) error {
 }
 
 func ValidateTNL(config TNL) error {
+	if config.PathSelection != nil && !config.PathSelection.Valid() {
+		return errors.New("path_selection must be auto or prefer-direct")
+	}
 	if _, err := region.Preferences(config.PreferredRegions); err != nil {
 		return fmt.Errorf("preferred_regions: %w", err)
 	}

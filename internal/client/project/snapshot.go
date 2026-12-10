@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 const MaxSnapshotBytes = 1 << 20
@@ -22,6 +24,11 @@ type projectSnapshot struct {
 // Snapshot transfers an already evaluated configuration to a connector owner. it
 // stays in the private process pipe; metadata and journals never contain it.
 func (p Project) Snapshot() ([]byte, string, error) {
+	// owners capture overrides before transfer. canonicalize only the default
+	// here so omission and explicit auto retain the same configuration identity.
+	if p.Config.PathSelection == nil {
+		p.Config.PathSelection = new(pathselection.Auto)
+	}
 	parts := p.Worktree.labelParts
 	encoded, err := json.Marshal(projectSnapshot{Project: p, PrimaryCheckoutRoot: p.Worktree.PrimaryCheckoutRoot(), LabelParts: WorktreeLabel{Project: parts.project, Checkout: parts.checkout, ID: parts.id}, LocalSource: p.localSource, LocalWorktree: p.localWorktree})
 	if err != nil {

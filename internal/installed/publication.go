@@ -75,7 +75,8 @@ func (e Engine) publishJob(ctx context.Context, job Job, attempts uint64, runtim
 	}
 	cfg := publisherservice.RunConfig{
 		Telemetry: e.Telemetry, PreferredRegions: slices.Clone(job.PreferredRegions),
-		Control: native, State: profile, Access: native.Access,
+		PathSelection: job.PathSelection,
+		Control:       native, State: profile, Access: native.Access,
 		PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
 		ServiceID: job.ServiceID, Target: job.Target, Metadata: publisheridentity.ServiceMetadata(service),
 		StreamCapacity: job.StreamCapacity, DrainTime: e.DrainTime, ShutdownDeadline: e.ShutdownDeadline, ShutdownContext: e.ShutdownContext,

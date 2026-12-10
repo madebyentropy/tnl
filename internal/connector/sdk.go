@@ -21,6 +21,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"golang.org/x/sys/unix"
 )
 
@@ -59,6 +60,7 @@ type sdkOwnerRecord struct {
 	StartFailure  bool                      `json:"start_failure,omitempty"`
 	Adopted       bool                      `json:"adopted,omitempty"`
 	RequestHandle string                    `json:"request_handle,omitempty"`
+	PathSelection pathselection.Mode        `json:"path_selection,omitempty"`
 }
 
 // keep completed failures and close fences for requests delayed before identity
@@ -168,12 +170,16 @@ func (o sdkOperations) prepareSDK(ctx context.Context, options SDKOptions, input
 		WorkloadPolicy string                               `json:"sdk_workload_policy,omitempty"`
 		Environment    *connectorruntime.SDKEnvironment     `json:"sdk_environment,omitempty"`
 		Deployment     *connectorruntime.DeploymentRequest  `json:"deployment,omitempty"`
+		PathSelection  pathselection.Mode                   `json:"path_selection,omitempty"`
 	}
 	if connectorruntime.ReadJSON(input, &request) != nil || request.Schema != 1 {
 		return connectorruntime.SDKPrepared{}, connectorruntime.ErrInvalid
 	}
 	options.WorkloadSelection, options.WorkloadPolicy, options.Environment = request.Workload, request.WorkloadPolicy, request.Environment
 	options.Deployment = request.Deployment
+	if request.PathSelection != "" {
+		options.PathSelection = request.PathSelection
+	}
 	return o.selectSDK(ctx, options, request.Assertion)
 }
 
@@ -265,7 +271,9 @@ func (o sdkOperations) selectSDK(ctx context.Context, options SDKOptions, assert
 	if !slices.Contains(scope.Services, options.Service) {
 		return connectorruntime.SDKPrepared{}, connectorruntime.ErrUnauthorized
 	}
-	scopeBytes, _ := json.Marshal(scope)
+	ownerScope := scope
+	ownerScope.PathSelection = ""
+	scopeBytes, _ := json.Marshal(ownerScope)
 	policy := sdkDigest(string(scopeBytes))
 	key := policy
 	if options.Workload != "" {
@@ -400,12 +408,20 @@ func (o sdkOperations) sdkOwner(ctx context.Context, options SDKOptions, scope c
 				return owner, false, failure.Wrap("join expired SDK owner", failure.ConnectionUnavailable, err)
 			}
 		} else if o.stopped(owner.ConnectionHandle) != nil {
+			current, err := pathselection.Resolve(record.PathSelection, "", "")
+			if err != nil {
+				return connectorruntime.Status{}, false, err
+			}
+			selected, err := pathselection.Resolve(scope.PathSelection, "", "")
+			if err != nil || selected != current {
+				return connectorruntime.Status{}, false, failure.Wrap("reuse connector owner", failure.AppConfigurationConflict, connectorruntime.ErrConfigurationConflict)
+			}
 			if err := bindSDKRequest(options, key, owner.ConnectionHandle); err != nil {
 				return owner, false, err
 			}
 			// adopting under the startup gate ends the creator's exclusive rollback
 			// right before either caller prepares a service outside that gate.
-			err := sdkUpdate(ctx, options, func(r *sdkRegistry) error {
+			err = sdkUpdate(ctx, options, func(r *sdkRegistry) error {
 				if r.Closed {
 					return connectorruntime.ErrExpired
 				}
@@ -442,7 +458,7 @@ func (o sdkOperations) sdkOwner(ctx context.Context, options SDKOptions, scope c
 		if active >= sdkMaxActiveOwners {
 			return connectorruntime.ErrUnavailable
 		}
-		r.Owners[key] = sdkOwnerRecord{ClosedAt: record.ClosedAt, RequestHandle: options.RequestHandle}
+		r.Owners[key] = sdkOwnerRecord{ClosedAt: record.ClosedAt, RequestHandle: options.RequestHandle, PathSelection: scope.PathSelection}
 		return nil
 	}); err != nil {
 		return connectorruntime.Status{}, false, err
@@ -461,7 +477,7 @@ func (o sdkOperations) sdkOwner(ctx context.Context, options SDKOptions, scope c
 		}
 		return sdkUpdate(context.WithoutCancel(ctx), options, func(r *sdkRegistry) error {
 			closed = r.Closed
-			r.Owners[key] = sdkOwnerRecord{Owner: status.SDKOwner(), ClosedAt: record.ClosedAt}
+			r.Owners[key] = sdkOwnerRecord{Owner: status.SDKOwner(), ClosedAt: record.ClosedAt, PathSelection: scope.PathSelection}
 			return nil
 		})
 	}); err != nil {
@@ -498,6 +514,7 @@ func (b *connectorConnectionBackend) SDKPrepare(ctx context.Context, request con
 	options := *b.sdk
 	options.Workload, options.Manifest = request.Workload, request.Manifest
 	options.Deployment = request.Deployment
+	options.PathSelection = request.PathSelection
 	options.WorkloadSelection, options.WorkloadPolicy, options.Environment = request.SDKWorkload, request.SDKWorkloadPolicy, request.SDKEnvironment
 	options.Service = request.Service
 	options.RequestedAt = request.RequestedAt
@@ -505,7 +522,12 @@ func (b *connectorConnectionBackend) SDKPrepare(ctx context.Context, request con
 	options.ContextOptions.Service = nil
 	operations := nativeSDKOperations()
 	if request.Deployment == nil && b.deployment == nil && request.Workload == "" && request.SDKWorkload == nil && b.scope.Workload == "" {
-		operations.resolve = func(context.Context, ContextOptions) (connectorruntime.Context, error) { return b.scope, nil }
+		operations.resolve = func(_ context.Context, options ContextOptions) (connectorruntime.Context, error) {
+			scope := b.scope
+			var err error
+			scope.PathSelection, err = pathselection.Resolve(options.PathSelection, "", b.scope.PathSelection)
+			return scope, err
+		}
 	}
 	remote := operations.prepare
 	operations.prepare = func(ctx context.Context, owner connectorruntime.Status, service, assertion string) (connectorruntime.Prepared, error) {

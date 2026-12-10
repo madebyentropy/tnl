@@ -180,6 +180,7 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 		}
 	}
 	job.PreferredRegions = slices.Clone(flags.PreferredRegions)
+	job.PathSelection = flags.PathSelection
 	var err error
 	job.Server, err = clientstate.CanonicalServer(job.Server)
 	if err != nil {

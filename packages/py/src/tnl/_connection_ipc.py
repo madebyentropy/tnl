@@ -175,6 +175,7 @@ class OwnerIPC:
         deadline = time.monotonic() + _TIMEOUT
         watchdog: threading.Timer | None = None
         expired = threading.Event()
+        configuration_conflict = False
         try:
             with self._expiry_lock:
                 if self.closed:
@@ -245,13 +246,21 @@ class OwnerIPC:
                 expired.is_set()
                 or time.monotonic() >= deadline
                 or len(data) > 128 << 10
-                or response.status != 200
+                or response.status not in (200, 409)
                 and not sdk
                 or response.getheader("Content-Type", "").split(";")[0] != "application/json"
             ):
                 raise ValueError("invalid owner response")
             result: object = json.loads(data)
-            return result
+            if response.status == 409:
+                if (
+                    not isinstance(result, dict)
+                    or result.get("code") != "connections.configuration_conflict"
+                ):
+                    raise ValueError("invalid configuration conflict")
+                configuration_conflict = True
+            else:
+                return result
         except Exception:
             if connection is not None:
                 connection.close()
@@ -265,6 +274,10 @@ class OwnerIPC:
             if connection is not None:
                 self.available.put_nowait(connection)
             self.pending.release()
+        if configuration_conflict:
+            raise TnlError(
+                "sdk.configuration_invalid", "path selection conflicts with the connector owner"
+            )
         raise _failure() from None
 
     def close(self) -> None:

@@ -12,12 +12,14 @@ import (
 	"golang.org/x/term"
 
 	"github.com/madebyentropy/tnl/internal/client/auth"
+	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/publisher/target"
 	"github.com/madebyentropy/tnl/internal/region"
@@ -25,6 +27,7 @@ import (
 )
 
 type publishCommand struct {
+	PathSelection           string   `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
 	PreferredRegions        []string `name:"prefer-region" env:"TNL_PREFERRED_REGIONS" help:"Prefer an exact provider:region, such as fly:sjc; repeat in priority order. Nearby capacity is a fallback, not a hard provider constraint."`
 	openOptions             `embed:""`
 	remoteFlags             `embed:""`
@@ -57,6 +60,12 @@ type publishCommand struct {
 
 func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Writer) (result error) {
 	var err error
+	mode, err := clientproject.ResolvePathSelection(pathselection.Mode(flags.PathSelection), flags.project.Config)
+	if err != nil {
+		return err
+	}
+	flags.PathSelection = string(mode)
+	flags.project.Config.PathSelection = &mode
 	flags.PreferredRegions, err = region.Preferences(flags.PreferredRegions)
 	if err != nil {
 		return failure.Wrap("select publisher regions", failure.InvalidTunnelFlags, err)
@@ -158,7 +167,7 @@ func runPublish(ctx context.Context, flags publishCommand, stdout, stderr io.Wri
 }
 
 func publicOptions(flags publishCommand) invocation.PublicOptions {
-	return invocation.PublicOptions{Telemetry: flags.telemetry, TelemetryDisabled: flags.TelemetryDisabled, PreferredRegions: flags.PreferredRegions, RequirePostQuantum: flags.RequirePostQuantum, Target: flags.Target, TargetCAFile: flags.TargetCAFile, TargetTLSName: flags.TargetTLSName, ProjectRoot: flags.projectRoot, Project: flags.project.Project, Service: flags.Service, StateDir: flags.StateDir, ServerURL: flags.ServerURL, AccessToken: flags.AccessToken, PublicURL: flags.PublicURL, Name: flags.Name, FallbackName: flags.fallbackName, Domain: flags.Domain, Team: flags.Team, SelectedTeam: flags.selectedTeam, Ephemeral: flags.Ephemeral, Demo: flags.Demo, Anonymous: flags.Anonymous, IP: flags.IP, Access: flags.access, Limits: flags.limits(), InspectionMode: flags.InspectionMode, Inspection: flags.inspection, Resolver: runtimeTargetResolver}
+	return invocation.PublicOptions{Telemetry: flags.telemetry, TelemetryDisabled: flags.TelemetryDisabled, PreferredRegions: flags.PreferredRegions, PathSelection: pathselection.Mode(flags.PathSelection), RequirePostQuantum: flags.RequirePostQuantum, Target: flags.Target, TargetCAFile: flags.TargetCAFile, TargetTLSName: flags.TargetTLSName, ProjectRoot: flags.projectRoot, Project: flags.project.Project, Service: flags.Service, StateDir: flags.StateDir, ServerURL: flags.ServerURL, AccessToken: flags.AccessToken, PublicURL: flags.PublicURL, Name: flags.Name, FallbackName: flags.fallbackName, Domain: flags.Domain, Team: flags.Team, SelectedTeam: flags.selectedTeam, Ephemeral: flags.Ephemeral, Demo: flags.Demo, Anonymous: flags.Anonymous, IP: flags.IP, Access: flags.access, Limits: flags.limits(), InspectionMode: flags.InspectionMode, Inspection: flags.inspection, Resolver: runtimeTargetResolver}
 }
 
 func publisherAuthentication(stderr io.Writer) func(context.Context, *clientstate.Database, string, string) (*auth.Client, error) {

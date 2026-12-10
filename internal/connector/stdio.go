@@ -14,11 +14,12 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"golang.org/x/sys/unix"
 )
 
-func runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, telemetry *clienttelemetry.Collector) error {
+func runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, telemetry *clienttelemetry.Collector, mode pathselection.Mode) error {
 	configuration, err := connectConfiguration(ctx, session, installedjobs.Job{ServiceID: service.Id,
 		IdentityID: session.identity.Identity.Id, Protocol: config.ProtocolTCP, TrustRevision: service.TrustRevision, Endpoint: service.Endpoint})
 	if err != nil {
@@ -29,6 +30,7 @@ func runConnectStdio(ctx context.Context, session *Session, service controlv1.Se
 		return err
 	}
 	configuration.Telemetry = telemetry
+	configuration.PathSelection = mode
 	return connectorstream.Stream(ctx, local, configuration)
 }
 

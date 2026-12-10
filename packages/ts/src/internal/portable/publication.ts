@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { TnlError, type TnlErrorCode } from "../../errors.js";
+import type { PathSelection } from "../path_selection.js";
 import type { TnlRatePeriod } from "../../config.gen.js";
 import type { WasmBridge, WasmPublication } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
@@ -207,7 +208,10 @@ export interface PortablePublication extends Publication {
 
 export async function publishPortable(options: {
   readonly bridge: Pick<WasmBridge, "publish">;
-  readonly selection: { readonly resources?: ReturnType<typeof publisherResourceSelection> } & (
+  readonly selection: {
+    readonly resources?: ReturnType<typeof publisherResourceSelection>;
+    readonly path_selection?: PathSelection;
+  } & (
     | {
         readonly project: string;
         readonly deployment: string;

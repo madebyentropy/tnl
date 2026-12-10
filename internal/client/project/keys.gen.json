@@ -8,6 +8,7 @@
   "max_duration": "maxDuration",
   "max_entries": "maxEntries",
   "max_entry_bytes": "maxEntryBytes",
+  "path_selection": "pathSelection",
   "pipeline_source": "pipelineSource",
   "preferred_regions": "preferredRegions",
   "publisher_alias_parent": "publisherAliasParent",

@@ -2,12 +2,17 @@ import { TnlError } from "../../errors.js";
 import { createStreamClient } from "../connector/wasm_client.js";
 import { loadWasm } from "../connector/wasm_loader.js";
 import type { PublisherStorageHost } from "./storage-host.js";
+import type { PathSelection } from "../path_selection.js";
 
 // the durable owner supplies its persisted opaque credential and storage host.
 // go validates authority; this adapter only decodes the private transport value.
 export function durablePublisherDeployment(
   context: {
-    readonly configuration: { readonly project: string; readonly deployment: string };
+    readonly configuration: {
+      readonly project: string;
+      readonly deployment: string;
+      readonly pathSelection?: PathSelection;
+    };
     readonly identity: Uint8Array;
     readonly storageHost: PublisherStorageHost;
     readonly signal: AbortSignal;
@@ -27,7 +32,13 @@ export function durablePublisherDeployment(
     throw new TnlError("sdk.configuration_invalid");
   }
   return createStreamClient(
-    { project: context.configuration.project, token },
+    {
+      project: context.configuration.project,
+      token,
+      ...(context.configuration.pathSelection === undefined
+        ? {}
+        : { pathSelection: context.configuration.pathSelection }),
+    },
     () => loadWasm(module),
     {
       storageHost: context.storageHost,

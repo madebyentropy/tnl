@@ -18,7 +18,9 @@ import (
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/app"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
@@ -108,6 +110,54 @@ func assertProcessStopped(t *testing.T, state *clientstate.Database, project cli
 		if service.RegistrationID != "" || service.Registered || service.Routable || service.Ready {
 			t.Fatalf("shutdown retained a live registration: %+v", service)
 		}
+	}
+}
+
+func TestAppWorkflowProcessPathSelectionOwnerReuse(t *testing.T) {
+	t.Setenv("TNL_PATH_SELECTION", "")
+	for _, ownerMode := range []pathselection.Mode{"", pathselection.Auto, pathselection.PreferDirect} {
+		name := string(ownerMode)
+		if name == "" {
+			name = "omitted"
+		}
+		t.Run(name, func(t *testing.T) {
+			project, state, _, path := processFixture(t)
+			if ownerMode != "" {
+				project.Config.PathSelection = &ownerMode
+			}
+			snapshot, _, err := project.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			endpoint, _ := startProcess(t, project, state, snapshot, path)
+			currentMode, err := pathselection.Resolve(ownerMode, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, requested := range []pathselection.Mode{"", pathselection.Auto, pathselection.PreferDirect} {
+				selected := project
+				selected.Config.PathSelection = nil
+				if requested != "" {
+					selected.Config.PathSelection = &requested
+				}
+				want, err := pathselection.Resolve(requested, "", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				reused, err := EnsureOwner(t.Context(), selected, state.Root())
+				if want == currentMode {
+					if err != nil || reused != endpoint {
+						t.Fatalf("compatible preference %q did not reuse owner: %v", requested, err)
+					}
+				} else if reason, ok := failure.ReasonOf(err); !ok || reason != failure.AppConfigurationConflict {
+					t.Fatalf("conflicting preference %q did not report configuration conflict: %v", requested, err)
+				}
+				current, err := publisherprotocol.ReadEndpoint(path)
+				if err != nil || current != endpoint || !Available(t.Context(), endpoint) {
+					t.Fatalf("preference %q replaced or stopped the live owner: %v", requested, err)
+				}
+			}
+		})
 	}
 }
 

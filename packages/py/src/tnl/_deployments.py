@@ -32,6 +32,7 @@ from ._connections import (
     _TLSConnection,
 )
 from ._management_client import Deployments, NativeManagement, Publishers
+from ._path_selection import PathSelection, validate_path_selection
 from ._protocol import TnlError, hostname, service_name
 from ._workload import capture_workload, uses_workload
 
@@ -109,13 +110,21 @@ type DeploymentConnection = Connection | LocalConnection
 
 class Deployment:
     def __init__(
-        self, project: str, name: str, token: str | None, services: Mapping[str, Protocol]
+        self,
+        project: str,
+        name: str,
+        token: str | None,
+        services: Mapping[str, Protocol],
+        path_selection: PathSelection | None = None,
     ) -> None:
         if re.fullmatch(r"dpl_[A-Za-z0-9]{22}", name) is None:
             service_name(name)
         self._local = name == "local"
         self._project, self._name, self._token = project, name, token
         self._environment = dict(os.environ)
+        validate_path_selection(path_selection)
+        if path_selection is not None:
+            self._environment["TNL_PATH_SELECTION"] = path_selection
         mounted = (
             self._environment.get("TNL_CONNECTION_HANDLE")
             if token is None and not self._local
@@ -142,6 +151,7 @@ class Deployment:
                 "services": list(services),
             },
             selection={"project": project, "name": name},
+            path_selection=path_selection,
         )
         self._pid = os.getpid()
         self._acquisitions: dict[str, ConnectionAcquisition] = {}
@@ -541,10 +551,13 @@ class Client:
         project: str,
         services: Mapping[str, Mapping[str, Protocol]] | None = None,
         token: str | None = None,
+        path_selection: PathSelection | None = None,
     ) -> None:
         if len(project.split("/")) != 2 or any(not part for part in project.split("/")):
             raise TnlError("sdk.configuration_invalid", "select TEAM/PROJECT")
         self._project = project
+        validate_path_selection(path_selection)
+        self._path_selection = path_selection
         self._token = token if token is not None else os.environ.get("TNL_TOKEN")
         management = NativeManagement(project, self._token)
         self.deployments = Deployments(management)
@@ -568,7 +581,7 @@ class Client:
         return "<tnl client (private)>"
 
     def deployment(self, name: str) -> Deployment:
-        return Deployment(self._project, name, self._token, self._services)
+        return Deployment(self._project, name, self._token, self._services, self._path_selection)
 
 
 def deployment(
@@ -577,9 +590,12 @@ def deployment(
     project: str,
     services: Mapping[str, Mapping[str, Protocol]] | None = None,
     token: str | None = None,
+    path_selection: PathSelection | None = None,
 ) -> Deployment:
     """select one deployment without opening a connector or starting a publication."""
-    return Client(project=project, services=services, token=token).deployment(name)
+    return Client(
+        project=project, services=services, token=token, path_selection=path_selection
+    ).deployment(name)
 
 
 async def connect(owner: Deployment, name: str) -> DeploymentConnection:
@@ -603,5 +619,6 @@ def create_client(
     project: str,
     services: Mapping[str, Mapping[str, Protocol]] | None = None,
     token: str | None = None,
+    path_selection: PathSelection | None = None,
 ) -> Client:
-    return Client(project=project, services=services, token=token)
+    return Client(project=project, services=services, token=token, path_selection=path_selection)

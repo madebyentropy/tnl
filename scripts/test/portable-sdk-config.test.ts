@@ -43,6 +43,10 @@ const fixture = fixtureSchema.parse({
   redis_password: "private",
   kubernetes_token: "private",
   source_fingerprint: "a".repeat(64),
+  post_quantum_probe: {
+    address: "127.0.0.1:10005",
+    observation_url: "http://127.0.0.1:10006",
+  },
 });
 
 test("Chrome maps exact control and relay endpoints and pins disposable leaf keys", () => {
@@ -60,11 +64,13 @@ test("workerd preserves TLS names while mapping exact loopback addresses", () =>
   const config = workerdConfiguration(fixture, "../tnl-fixture.wasm");
   expect(config).toContain('certificateHost = "control.fixture.test"');
   expect(config).toContain('address = "127.0.0.1:10001"');
-  expect(config.match(/certificateHost = "localhost"/g)).toHaveLength(2);
+  expect(config.match(/certificateHost = "localhost"/g)).toHaveLength(3);
   expect(config).toContain('certificateHost = "process.a.test"');
   expect(config).toContain('certificateHost = "process.b.test"');
   expect(config).toContain('(name = "RELAY2", service = "relay2")');
   expect(config).toContain('(name = "RELAY3", service = "relay3")');
+  expect(config).toContain('(name = "POST_QUANTUM", service = "post-quantum")');
+  expect(config).toContain('address = "127.0.0.1:10005"');
   expect(config).toContain('allow = ["127.0.0.0/8", "::1/128"]');
   expect(config).toContain("trustBrowserCas = false");
   expect(config).toContain('(name = "connector.wasm", wasm = embed "../tnl-fixture.wasm")');

@@ -57,6 +57,7 @@ type relayProcessSettings struct {
 	connectorAddress     string
 	tlsServerName        string
 	transportTLS         *tls.Config
+	allowClassicalTLS    bool
 	internalListen       string
 	internalListener     net.Listener
 	internalPacket       net.PacketConn
@@ -76,13 +77,14 @@ func relayProcessSettingsFrom(cfg daemonconfig.Config) relayProcessSettings {
 		enrollmentCredential: cfg.EnrollmentCredential,
 		relayServiceID:       cfg.RelayServiceID, relayID: cfg.RelayID,
 		relayAddress: cfg.RelayAddress, tlsServerName: tlsServerName,
-		connectorAddress: cfg.RelayConnectorAddress,
-		internalListen:   cfg.InternalRelayListen,
-		internalAddress:  cfg.InternalRelayAddress,
-		tcpListen:        cfg.RelayTCPListen,
-		udpListen:        cfg.RelayUDPListen,
-		quic:             cfg.RelayQUICConfig(),
-		runtime:          relaySettingsFrom(cfg),
+		connectorAddress:  cfg.RelayConnectorAddress,
+		internalListen:    cfg.InternalRelayListen,
+		internalAddress:   cfg.InternalRelayAddress,
+		tcpListen:         cfg.RelayTCPListen,
+		allowClassicalTLS: cfg.AllowClassicalRelayTLS,
+		udpListen:         cfg.RelayUDPListen,
+		quic:              cfg.RelayQUICConfig(),
+		runtime:           relaySettingsFrom(cfg),
 	}
 }
 
@@ -148,7 +150,7 @@ func (d *daemon) startRelay(ctx context.Context, settings relayProcessSettings, 
 	})
 	d.start("serve WSS publisher connections", func() error {
 		return serveWebSocketSessions(ctx, tcpListener, runtime.transportTLS,
-			muxsession.WebSocketConfig{MaxIncomingStreams: maxStreams}, runtime.publisher.AcceptSetup)
+			muxsession.WebSocketConfig{MaxIncomingStreams: maxStreams, AllowClassicalTLS: settings.allowClassicalTLS}, runtime.publisher.AcceptSetup)
 	})
 	d.start("serve QUIC publisher connections", func() error {
 		return serveQUICSessions(ctx, udpListener, runtime.publisher.Accept)

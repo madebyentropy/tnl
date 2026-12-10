@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,11 +56,12 @@ type connectivityFixture struct {
 	fallbacks   [2]chan struct{}
 	done        [2]chan error
 	binding     ConnectivityBinding
+	stop        func()
 }
 
 func newConnectivityFixture(t *testing.T) *connectivityFixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 45*time.Second)
 	f := &connectivityFixture{ctx: ctx, cancel: cancel}
 	t.Cleanup(cancel)
 	discovery, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -150,19 +152,24 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 
 func (f *connectivityFixture) start(t *testing.T) {
 	t.Helper()
+	// join signaling owners before canceling endpoints or closing their QUIC
+	// connections. a shared cancellation can close a transport before its owner
+	// receives cancellation, turning fixture cleanup into a spurious failure.
+	ctx, cancel := context.WithCancel(context.WithoutCancel(f.ctx))
 	for side := range 2 {
 		f.done[side] = make(chan error, 1)
 		f.owners[side].SetBinding(f.binding)
-		go func() { f.done[side] <- f.owners[side].Serve(f.ctx) }()
+		go func() { f.done[side] <- f.owners[side].Serve(ctx) }()
 	}
-	t.Cleanup(func() {
-		f.cancel()
+	f.stop = sync.OnceFunc(func() {
+		cancel()
 		for _, done := range f.done {
 			if err := <-done; err != nil {
 				t.Error(err)
 			}
 		}
 	})
+	t.Cleanup(f.stop)
 }
 
 func (f *connectivityFixture) exchange(t *testing.T) func() {
@@ -180,6 +187,9 @@ func (f *connectivityFixture) exchange(t *testing.T) func() {
 		}
 	}()
 	t.Cleanup(func() {
+		if f.stop != nil {
+			f.stop()
+		}
 		out.CancelRead(0)
 		out.CancelWrite(0)
 		f.cancel()

@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,10 +15,35 @@ import (
 )
 
 func TestRequirePostQuantumClonesDynamicConfigurations(t *testing.T) {
-	selected := &tls.Config{MinVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.X25519}}
+	testKeyAgreementClonesDynamicConfigurations(t, false)
+}
+
+func TestAllowClassicalTLSClonesDynamicConfigurations(t *testing.T) {
+	testKeyAgreementClonesDynamicConfigurations(t, true)
+}
+
+func testKeyAgreementClonesDynamicConfigurations(t *testing.T, allowClassical bool) {
+	t.Helper()
+	selected := &tls.Config{
+		MinVersion: tls.VersionTLS12, CurvePreferences: []tls.CurveID{tls.X25519},
+		ClientSessionCache: tls.NewLRUClientSessionCache(1),
+		WrapSession: func(tls.ConnectionState, *tls.SessionState) ([]byte, error) {
+			t.Fatal("strict policy used an inherited ticket issuer")
+			return nil, nil
+		},
+		UnwrapSession: func([]byte, tls.ConnectionState) (*tls.SessionState, error) {
+			t.Fatal("strict policy accepted an inherited ticket")
+			return nil, nil
+		},
+	}
 	base := selected.Clone()
 	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return selected, nil }
 	strict := RequirePostQuantum(base)
+	wantCurves := []tls.CurveID{tls.X25519MLKEM768}
+	if allowClassical {
+		strict = AllowClassicalTLS(base)
+		wantCurves = append(wantCurves, tls.X25519, tls.CurveP256, tls.CurveP384)
+	}
 	for _, original := range []*tls.Config{base, selected} {
 		if original.MinVersion != tls.VersionTLS12 || !slices.Equal(original.CurvePreferences, []tls.CurveID{tls.X25519}) {
 			t.Fatal("policy mutated caller configuration")
@@ -27,8 +54,11 @@ func TestRequirePostQuantumClonesDynamicConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, config := range []*tls.Config{strict, dynamic} {
-		if config.MinVersion != tls.VersionTLS13 || !slices.Equal(config.CurvePreferences, []tls.CurveID{tls.X25519MLKEM768}) {
-			t.Fatal("dynamic configuration lost strict post-quantum policy")
+		if config.MinVersion != tls.VersionTLS13 || config.MaxVersion != tls.VersionTLS13 ||
+			!config.SessionTicketsDisabled || config.ClientSessionCache != nil ||
+			config.WrapSession != nil || config.UnwrapSession != nil ||
+			!slices.Equal(config.CurvePreferences, wantCurves) {
+			t.Fatal("dynamic configuration lost key agreement or fresh TLS policy")
 		}
 	}
 	dynamic.CurvePreferences[0] = tls.X25519
@@ -37,7 +67,93 @@ func TestRequirePostQuantumClonesDynamicConfigurations(t *testing.T) {
 	}
 }
 
+func TestRequirePostQuantumDynamicSelectionResults(t *testing.T) {
+	selectionErr := errors.New("certificate selection failed")
+	for _, result := range []error{nil, selectionErr} {
+		config := RequirePostQuantum(&tls.Config{
+			GetConfigForClient: func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, result },
+		})
+		selected, err := config.GetConfigForClient(&tls.ClientHelloInfo{})
+		if selected != nil || !errors.Is(err, result) {
+			t.Fatalf("selection result = %v, %v; want nil, %v", selected, err, result)
+		}
+	}
+	if RequirePostQuantum(nil).MinVersion != tls.VersionTLS13 {
+		t.Fatal("nil configuration lost strict defaults")
+	}
+}
+
+func TestRequirePostQuantumRejectsPreCutoverTickets(t *testing.T) {
+	// seed the cache with a classical session and reuse its ticket key on the
+	// strict server. neither side may reuse that session after the cutover.
+	var ticketKey [32]byte
+	ticketKey[0] = 1
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := io.WriteString(w, "ok"); err != nil {
+			t.Error(err)
+		}
+	})
+	legacy := httptest.NewUnstartedServer(handler)
+	legacy.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519},
+	}
+	legacy.TLS.SetSessionTicketKeys([][32]byte{ticketKey})
+	legacy.StartTLS()
+	defer legacy.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(legacy.Certificate())
+	trust := &tls.Config{
+		RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS13,
+		ClientSessionCache: tls.NewLRUClientSessionCache(1), CurvePreferences: []tls.CurveID{tls.X25519},
+	}
+	get := func(server *httptest.Server, config *tls.Config) tls.ConnectionState {
+		t.Helper()
+		transport := &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}
+		defer transport.CloseIdleConnections()
+		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+		response, err := client.Get(server.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if _, err := io.Copy(io.Discard, response.Body); err != nil {
+			t.Fatal(err)
+		}
+		return *response.TLS
+	}
+	get(legacy, trust)
+	if !get(legacy, trust).DidResume {
+		t.Fatal("fixture did not establish a resumable classical session")
+	}
+	trust.CurvePreferences = nil
+	server := httptest.NewUnstartedServer(handler)
+	server.TLS = RequirePostQuantum(legacy.TLS)
+	server.StartTLS()
+	defer server.Close()
+	for range 2 {
+		state := get(server, trust)
+		if state.DidResume || state.CurveID != tls.X25519MLKEM768 {
+			t.Fatalf("strict server resumed pre-cutover keys: %+v", state)
+		}
+	}
+	for range 2 {
+		state := get(legacy, RequirePostQuantum(trust))
+		if state.DidResume || state.CurveID != tls.X25519MLKEM768 {
+			t.Fatal("strict client resumed pre-cutover keys")
+		}
+	}
+}
+
 func TestRequirePostQuantumTLSHandshake(t *testing.T) {
+	testKeyAgreementTLSHandshake(t, false)
+}
+
+func TestAllowClassicalTLSHandshake(t *testing.T) {
+	testKeyAgreementTLSHandshake(t, true)
+}
+
+func testKeyAgreementTLSHandshake(t *testing.T, allowClassical bool) {
+	t.Helper()
 	// explicit requirements must not depend on process-wide default switches.
 	t.Setenv("GODEBUG", "tlsmlkem=0,tlssecpmlkem=0")
 	fixture := httptest.NewTLSServer(http.NotFoundHandler())
@@ -52,7 +168,7 @@ func TestRequirePostQuantumTLSHandshake(t *testing.T) {
 		accepted bool
 	}{
 		{"hybrid", tls.X25519MLKEM768, tls.VersionTLS13, true},
-		{"classical", tls.X25519, tls.VersionTLS13, false},
+		{"classical", tls.X25519, tls.VersionTLS13, allowClassical},
 		{"tls12", tls.X25519, tls.VersionTLS12, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -63,7 +179,11 @@ func TestRequirePostQuantumTLSHandshake(t *testing.T) {
 			base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
 				return &tls.Config{Certificates: []tls.Certificate{certificate}}, nil
 			}
-			listener, err := tls.Listen("tcp", "127.0.0.1:0", RequirePostQuantum(base))
+			serverTLS := RequirePostQuantum(base)
+			if allowClassical {
+				serverTLS = AllowClassicalTLS(base)
+			}
+			listener, err := tls.Listen("tcp", "127.0.0.1:0", serverTLS)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,7 +205,7 @@ func TestRequirePostQuantumTLSHandshake(t *testing.T) {
 			if conn != nil {
 				defer conn.Close()
 				state := conn.(*tls.Conn).ConnectionState()
-				if state.CurveID != tls.X25519MLKEM768 {
+				if state.CurveID != test.group || state.DidResume {
 					t.Errorf("negotiated %s", state.CurveID)
 				}
 			}

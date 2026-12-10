@@ -31,11 +31,26 @@ func transportTLSConfigForALPN(config *tls.Config, serverName string, server boo
 		return nil, errors.New("muxsession: TLS configuration is required")
 	}
 	result := tlspolicy.RequirePostQuantum(config)
-	result.NextProtos = []string{alpn}
+	withTransportALPN(result, alpn)
 	if !server {
 		result.ServerName = serverName
 	}
 	return result, nil
+}
+
+// the policy owns this configuration and every dynamically selected clone.
+func withTransportALPN(result *tls.Config, alpn string) {
+	result.NextProtos = []string{alpn}
+	if selectConfig := result.GetConfigForClient; selectConfig != nil {
+		result.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+			selected, err := selectConfig(hello)
+			if selected == nil || err != nil {
+				return nil, err
+			}
+			selected.NextProtos = []string{alpn}
+			return selected, nil
+		}
+	}
 }
 
 func requireTransportALPN(state tls.ConnectionState, alpn string) error {

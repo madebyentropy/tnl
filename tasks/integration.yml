@@ -7,6 +7,15 @@ vars:
   HARNESS: 'go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}}'
 
 tasks:
+  post-quantum:
+    desc: Check pinned Node TLS and ML-DSA-65 interoperability with Go and Go/WASM
+    cmds:
+      - go test -race -v ./internal/security/tlspolicy ./internal/security/publisherproof -run='^TestIntegrationPostQuantumNode' -count=1 -timeout=1m -args -tnl-test-tier=integration
+      - task: :go:test:wasm
+        vars:
+          PACKAGES: ./internal/security/publisherproof
+          RUN: ^TestMLDSA65Runtime$
+
   transport-rtt:
     desc: Check the first RTT read after more than a minute idle on real QUIC and WSS sessions
     cmds:
@@ -21,7 +30,7 @@ tasks:
       - go test -race -v ./internal/client/state -run='^TestIntegrationKeychain(StateAcrossProcesses|LockedStateRecovers)$' -count=1 -timeout=2m -args -tnl-test-tier=integration
 
   publisher-wasm:
-    desc: Check browser and Durable Object Go/WASM publishers with disposable PostgreSQL
+    desc: Check browser and workerd publishers with disposable PostgreSQL and explicit workerd WSS compatibility
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'
     cmds:
@@ -61,7 +70,7 @@ tasks:
       - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"]'''
 
   websocket:
-    desc: Check Chrome and workerd WASM WebSocket/yamux bytes and authentication against the native relay transport
+    desc: Check portable WebSocket/yamux conformance, strict rejection, and explicit classical WSS compatibility
     cmds:
       - go test -race -v ./internal/transport/muxsession -run='^TestIntegrationWebSocket(WASMClient|WorkerdClient)$' -count=1 -timeout=2m -args -tnl-test-tier=integration
 
@@ -392,7 +401,7 @@ tasks:
       - go -C tools/testharness run . postgres -- go test -race -v ./internal/control/certificates -run='^TestIntegrationRoute53StagingACME$' -count=1 -timeout=12m -args -tnl-test-tier=route53 -tnl-route53-zone-id='{{.ZONE_ID}}'
 
   connector-wasm:
-    desc: Check the normal browser and Worker SDK against real control, WSS relays, and disposable databases
+    desc: Check browser and workerd connectors with disposable databases and explicit workerd WSS compatibility
     deps: [":js:build"]
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'

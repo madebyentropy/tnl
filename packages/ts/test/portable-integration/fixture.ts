@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { postQuantumProbeSchema } from "../fixtures/post-quantum.ts";
 
 const credentials = z.strictObject({
   user: z.string().min(1),
@@ -45,6 +46,7 @@ export const fixtureSchema = z.strictObject({
   redis_password: z.string().min(1),
   kubernetes_token: z.string().min(1),
   source_fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  post_quantum_probe: postQuantumProbeSchema,
 });
 
 export type PortableFixture = z.output<typeof fixtureSchema>;

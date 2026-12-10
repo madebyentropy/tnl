@@ -225,6 +225,9 @@ importers:
       '@types/semver':
         specifier: 7.8.0
         version: 7.8.0
+      '@types/tr46':
+        specifier: 5.0.1
+        version: 5.0.1
       '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
@@ -321,6 +324,9 @@ importers:
       '@actions/core':
         specifier: 3.0.1
         version: 3.0.1
+      tr46:
+        specifier: 7.0.0
+        version: 7.0.0
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -358,6 +364,9 @@ importers:
       '@vercel/oidc':
         specifier: 4.0.9
         version: 4.0.9
+      tr46:
+        specifier: 7.0.0
+        version: 7.0.0
       undici:
         specifier: 7.30.2
         version: 7.30.2
@@ -1720,6 +1729,9 @@ packages:
 
   '@types/tough-cookie@4.0.5':
     resolution: {integrity: sha512-/Ad8+nIOV7Rl++6f1BdKxFSMgmoqEoYbHRpPcx3JEfv8VRsQe9Z4mCXeJBzxs7mbHY/XOZZuXlRNfhpVPbs6ZA==}
+
+  '@types/tr46@5.0.1':
+    resolution: {integrity: sha512-/nNLTzy884WMMjksAFsrazXpwKcipQn1FltlXu4PycQFD8t6a4aq/z+F7mw05UI7p5O8MUvXLTPbISOoQtaugg==}
 
   '@types/ws@8.18.2':
     resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
@@ -4236,6 +4248,8 @@ snapshots:
   '@types/semver@7.8.0': {}
 
   '@types/tough-cookie@4.0.5': {}
+
+  '@types/tr46@5.0.1': {}
 
   '@types/ws@8.18.2':
     dependencies:

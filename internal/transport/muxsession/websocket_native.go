@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -93,7 +94,7 @@ func AcceptWebSocket(ctx context.Context, network net.Conn, config *tls.Config, 
 			_ = network.Close()
 		}
 	}()
-	trust, err := webSocketServerTLSConfig(config)
+	trust, err := webSocketServerTLSConfig(config, options.AllowClassicalTLS)
 	if err != nil {
 		return nil, err
 	}
@@ -185,27 +186,18 @@ func AcceptWebSocket(ctx context.Context, network net.Conn, config *tls.Config, 
 	return session, nil
 }
 
-// only the outer WSS server permits platform TLS key agreement. native clients
-// still offer hybrid only; QUIC and inner peer TLS retain RequirePostQuantum.
-// clone dynamic certificate configurations too, without changing their owners.
-func webSocketServerTLSConfig(config *tls.Config) (*tls.Config, error) {
-	if config == nil {
-		return nil, errors.New("muxsession: TLS configuration is required")
-	}
-	result := config.Clone()
-	result.MinVersion = tls.VersionTLS13
-	result.CurvePreferences = []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256, tls.CurveP384}
-	result.NextProtos = []string{"http/1.1"}
-	if selectConfig := config.GetConfigForClient; selectConfig != nil {
-		result.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
-			selected, err := selectConfig(hello)
-			if selected == nil || err != nil {
-				return nil, err
-			}
-			return webSocketServerTLSConfig(selected)
+// outer WSS requires hybrid key agreement unless its operator explicitly permits
+// classical TLS. both modes protect credentials and metadata with fresh TLS 1.3.
+func webSocketServerTLSConfig(config *tls.Config, allowClassical bool) (*tls.Config, error) {
+	if allowClassical {
+		if config == nil {
+			return nil, errors.New("muxsession: TLS configuration is required")
 		}
+		result := tlspolicy.AllowClassicalTLS(config)
+		withTransportALPN(result, "http/1.1")
+		return result, nil
 	}
-	return result, nil
+	return transportTLSConfigForALPN(config, "", true, "http/1.1")
 }
 
 // the HTTP server accepts exactly one connection; closing this listener does not

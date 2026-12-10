@@ -86,6 +86,7 @@ type wasmFixtureDescriptor struct {
 	RedisPassword      string                               `json:"redis_password"`
 	KubernetesToken    string                               `json:"kubernetes_token"`
 	SourceFingerprint  string                               `json:"source_fingerprint"`
+	PostQuantumProbe   portableTLSProbe                     `json:"post_quantum_probe"`
 }
 
 // reuse the separated daemon fixture and native publication owner. this test
@@ -235,6 +236,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 		Services: services, Endpoints: endpoints, Relays: relays, SPKIPins: pins, APIURL: api.URL, APIToken: apiToken,
 		Postgres: wasmFixtureCredentials{User: pgConfig.User, Password: pgConfig.Password, Database: pgConfig.Database},
 		MySQL:    mySQLCredentials, KubernetesToken: clusterToken, RedisPassword: "testpass", SourceFingerprint: applied.SourceFingerprint,
+		PostQuantumProbe: newPortableTLSProbe(t, serviceRuntimeTLS(t, f.certificateAuthority, "localhost")),
 	}
 	bytes, err := json.Marshal(descriptor)
 	if err != nil {
@@ -316,6 +318,9 @@ func wasmFixtureRelays(t *testing.T) (*privateSeparatedFixture, *githubtest.Issu
 				relayServiceID: id, relayID: id, relayAddress: address, connectorAddress: processAddress, tlsServerName: host, transportTLS: serviceRuntimeTLS(t, ca, host, processHost),
 				internalListener: internal, internalPacket: forwarding, internalAddress: internal.Addr().String(), tcpListener: listener, udpPacket: packets, udpListen: packets.LocalAddr().String(),
 				quic: config.RelayQUICConfig(), runtime: relaySettingsFrom(config),
+				// standalone workerd needs the operator's public WSS exception.
+				// QUIC, internal forwarding, and inner peer TLS stay strict.
+				allowClassicalTLS: true,
 			}
 			planned = append(planned, settings)
 			proxies[address] = proxy

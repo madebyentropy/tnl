@@ -102,6 +102,15 @@ Check first-run setup against real Vite and Next.js development servers with
 `mise exec -- task go:test:integration:cli:init`.
 `task js:keepalive:test:browser` checks Keepalive's built page in Chrome with
 protocol fixtures; it does not need a deployed server.
+`task go:test:integration:post-quantum` checks hybrid Node TLS, Go/Node ML-DSA-65
+signatures, and Go/WASM signing with the pinned tools.
+`task go:test:integration:websocket` checks Chrome's strict relay traffic,
+workerd's strict rejection, and workerd traffic with the public WSS exception.
+The `connector-wasm` and `publisher-wasm` integration tasks run all workerd
+workflows against disposable relays with `allow_classical_relay_tls` enabled.
+A separate credential-free probe records whether workerd can also use strict
+WSS; its rejection never skips the workflow tests. The contributor Compose stack
+enables the same public WSS exception for local workerd development.
 `task go:test:integration:keepalive` checks peer copy, readiness, certificate
 transfer, and donor drain through real browser publishers and a disposable server.
 `task js:keepalive:coordination` runs an opt-in virtual-time gossip simulation;

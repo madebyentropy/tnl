@@ -25,6 +25,8 @@ func SettingApplies(name string, role Role) bool {
 		return role == RoleIngress || role == RoleRelay
 	case name == "relay_connector_address":
 		return role == RoleRelay
+	case name == "allow_classical_relay_tls":
+		return role.RunsRelay()
 	case name == "forwarding_credential":
 		return role == RoleIngress || role == RoleRelay
 	case name == "forwarding_credential_previous":

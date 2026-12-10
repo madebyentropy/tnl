@@ -48,6 +48,10 @@ const fixture = fixtureSchema.parse({
   api_token: "private-fixture-api-token",
   runner_certificate_pem: "fixture-runner-certificate",
   runner_private_key_pem: "fixture-runner-key",
+  post_quantum_probe: {
+    address: "127.0.0.1:10005",
+    observation_url: "http://127.0.0.1:10006",
+  },
 });
 
 test("publisher diagnostics retain safe phases and codes without private error messages", () => {
@@ -144,6 +148,9 @@ test("workerd uses persisted SQLite, static Go/WASM, and no node compatibility m
   expect(config).not.toContain("inMemory");
   expect(config).not.toContain("nodejs_compat");
   expect(config).not.toContain("preventEviction");
+  expect(config).toContain('(name = "POST_QUANTUM", service = "post-quantum")');
+  expect(config).toContain('address = "127.0.0.1:10005"');
+  expect(config.match(/certificateHost = "localhost"/g)).toHaveLength(3);
 });
 
 // these prove fixture synchronization only, not Go/WASM publication. the opt-in

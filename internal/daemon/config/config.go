@@ -89,6 +89,7 @@ type Config struct {
 	IngressHTTPListen          string            `name:"ingress-http-listen" env:"TNLD_INGRESS_HTTP_LISTEN" help:"Optional plaintext HTTP listener that redirects to the same hostname on HTTPS port 443."`
 	IngressHTTPConnectionLimit int               `name:"ingress-http-connection-limit" env:"TNLD_INGRESS_HTTP_CONNECTION_LIMIT" default:"-1" help:"Maximum concurrent HTTP redirect connections per process; -1 sizes from process resources."`
 	RelayTCPListen             string            `name:"relay-tcp-listen" env:"TNLD_RELAY_TCP_LISTEN" help:"Public WSS publisher-connection listen address."`
+	AllowClassicalRelayTLS     bool              `name:"allow-classical-relay-tls" env:"TNLD_ALLOW_CLASSICAL_RELAY_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement on public relay WSS. Hybrid remains preferred; QUIC and internal forwarding stay hybrid-only."`
 	RelayUDPListen             string            `name:"relay-udp-listen" env:"TNLD_RELAY_UDP_LISTEN" help:"Public QUIC publisher-connection listen address."`
 	InternalRelayListen        string            `name:"internal-relay-listen" env:"TNLD_INTERNAL_RELAY_LISTEN" help:"Internal forwarding listen address (QUIC/UDP and WSS/TCP)."`
 	DNSServer                  string            `name:"dns-server" env:"TNLD_DNS_SERVER" help:"DNS resolver used to verify custom domains. Defaults to the system resolver."`

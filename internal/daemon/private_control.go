@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
@@ -15,6 +16,7 @@ import (
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 )
 
@@ -71,10 +73,19 @@ func (d *daemon) startPrivateControlAPIs(_ context.Context, settings privateCont
 		}
 	}
 	d.privateControlListener = listener
-	d.privateControlServer = controlHTTPServer(handler, d.controlTLS)
+	d.privateControlServer = privateControlHTTPServer(handler, d.controlTLS)
 	d.start("serve private control API", func() error { return serveTLS(d.privateControlServer, listener) })
 	log.Printf("private control API listening on %s", listener.Addr())
 	return nil
+}
+
+// private control owns its TLS policy. deployment proxies using the shared HTTP
+// server mechanics retain their separately configured public TLS policy.
+func privateControlHTTPServer(handler http.Handler, config *tls.Config) *http.Server {
+	if config != nil {
+		config = tlspolicy.RequirePostQuantum(config)
+	}
+	return controlHTTPServer(handler, config)
 }
 
 type privateAPIHandler interface {

@@ -49,7 +49,11 @@ func TestRelayTransportRejectsRetiredALPNAndWrongHostname(t *testing.T) {
 						if state.CurveID != tls.X25519MLKEM768 {
 							t.Error("relay lost hybrid post-quantum key agreement")
 						}
-						if state.NegotiatedProtocol != ALPN || state.ServerName != "relay.test" {
+						wantALPN := ALPN
+						if tcp {
+							wantALPN = "http/1.1"
+						}
+						if state.NegotiatedProtocol != wantALPN || state.ServerName != "relay.test" {
 							t.Error("relay lost verified transport identity")
 						}
 					}
@@ -97,7 +101,7 @@ func TestRelayTransportRejectsRetiredALPNAndWrongHostname(t *testing.T) {
 						_ = connection.CloseWithError(0, "")
 					}
 				}
-				if (err == nil) != (variant == "current" || tcp && variant == "classical only") {
+				if (err == nil) != (variant == "current") {
 					t.Fatalf("transport boundary: %v", err)
 				}
 			})

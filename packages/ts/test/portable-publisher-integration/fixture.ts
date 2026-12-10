@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { postQuantumProbeSchema } from "../fixtures/post-quantum.ts";
 import { portableDiagnosticsSchema } from "../portable-integration/errors.ts";
 
 // this descriptor is private test input, not browser-safe project metadata.
@@ -34,6 +35,7 @@ export const fixtureSchema = z.strictObject({
   api_token: z.string().min(1),
   runner_certificate_pem: z.string().min(1),
   runner_private_key_pem: z.string().min(1),
+  post_quantum_probe: postQuantumProbeSchema,
 });
 export type PublisherFixture = z.output<typeof fixtureSchema>;
 

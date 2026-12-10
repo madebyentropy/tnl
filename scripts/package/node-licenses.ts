@@ -24,7 +24,7 @@ export async function writeDependencyLicenses(root: string, output: string): Pro
     if (include) {
       assert(manifest.version && manifest.license, `missing dependency metadata: ${manifest.name}`);
       const names = (await readdir(directory))
-        .filter((name) => /^(licen[cs]e|notice)(\.(md|txt))?$/i.test(name))
+        .filter((name) => /^(licen[cs]e(?:-[a-z0-9-]+)?|notice)(\.(md|txt))?$/i.test(name))
         .sort();
       assert(
         names.some((name) => /^licen[cs]e/i.test(name)),

@@ -198,6 +198,24 @@ func TestRelayOriginRetainsNonDefaultPortForBothTransports(t *testing.T) {
 	})
 }
 
+func TestRegionProbeRetainsSuccessWithinClockResolution(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		relay := controlv1.InfrastructureEntrypoint{Url: "https://relay.example.test", Region: new("local")}
+		var closed atomic.Int32
+		connect := muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
+			return &regionProbeSession{closed: &closed}, nil
+		})
+		for _, options := range []ConnectOptions{{QUIC: connect}, {WebSocket: connect, PreferWebSocket: true}} {
+			if measured, err := measureRelayEntrypoint(t.Context(), relay, options); err != nil || measured != time.Nanosecond {
+				t.Fatal("successful handshake was lost within clock resolution", measured, err)
+			}
+		}
+		if closed.Load() != 6 {
+			t.Fatal("measurement did not close every transport", closed.Load())
+		}
+	})
+}
+
 type regionDiscoveryControl struct {
 	RunControl
 	url     string

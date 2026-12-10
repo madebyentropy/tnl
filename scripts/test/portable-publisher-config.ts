@@ -43,13 +43,15 @@ const config :Workerd.Config = (
         (name = "PUBLISHERS", durableObjectNamespace = "Publisher"),
         (name = "PRIVATE_PUBLISHERS", durableObjectNamespace = "PrivatePublisher"),
         (name = "CONTROL", service = "control"),
-        ${fixture.relays.map((_, index) => `(name = "RELAY${index}", service = "relay${index}")`).join(",\n        ")}
+        ${fixture.relays.map((_, index) => `(name = "RELAY${index}", service = "relay${index}")`).join(",\n        ")},
+        (name = "POST_QUANTUM", service = "post-quantum")
       ],
       globalOutbound = "local"
     )),
     (name = "storage", disk = (path = ${JSON.stringify(storage)}, writable = true)),
     ${external("control", fixture.control_dial_address, new URL(fixture.control_url).hostname, fixture.control_root_pem)},
     ${fixture.relays.map((relay, index) => external(`relay${index}`, relay.dial_address, relay.tls_server_name, fixture.relay_root_pem)).join(",\n    ")},
+    ${external("post-quantum", fixture.post_quantum_probe.address, "localhost", fixture.relay_root_pem)},
     (name = "local", network = (allow = ["127.0.0.0/8", "::1/128"], tlsOptions = ${tls(fixture.control_root_pem)}))
   ],
   sockets = [(name = "http", address = "127.0.0.1:0", http = (), service = "main")]

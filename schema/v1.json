@@ -3363,6 +3363,11 @@
           "type": "string",
           "description": "Public WSS publisher-connection listen address."
         },
+        "allow_classical_relay_tls": {
+          "type": "boolean",
+          "description": "Permit classical TLS 1.3 key agreement on public relay WSS. Hybrid remains preferred; QUIC and internal forwarding stay hybrid-only.",
+          "default": false
+        },
         "relay_udp_listen": {
           "type": "string",
           "description": "Public QUIC publisher-connection listen address."

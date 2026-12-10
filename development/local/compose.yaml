@@ -106,6 +106,8 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       TNLD_RELAY_TLS_CERTIFICATE_FILE: /etc/tnl/local.crt
       TNLD_RELAY_TLS_PRIVATE_KEY_FILE: /etc/tnl/local.key
+      # standalone workerd uses classical WSS; other TLS boundaries stay strict.
+      TNLD_ALLOW_CLASSICAL_RELAY_TLS: "true"
       TNLD_DATABASE_URL: postgresql://tnl:tnl@postgres/${TNL_LOCAL_DATABASE:-tnl}?sslmode=disable
       TNLD_INGRESS_LISTEN: :443
       TNLD_OIDC_ISSUER: http://localhost:8444

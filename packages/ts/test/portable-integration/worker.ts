@@ -15,6 +15,7 @@ import {
 import { PortableSmokeError, portableDiagnostics } from "./errors.ts";
 import { check, fixtureSchema } from "./fixture.ts";
 import { installFixtureHost } from "./host.ts";
+import { probeHostTLS } from "../fixtures/post-quantum.ts";
 
 const runtime = { client, connect, deployment };
 
@@ -24,6 +25,7 @@ interface Fetcher {
 interface Environment {
   CONTROL: Fetcher;
   [name: `RELAY${number}`]: Fetcher;
+  POST_QUANTUM: Fetcher;
 }
 const nativeFetch = globalThis.fetch.bind(globalThis);
 const hostRequests: string[] = [];
@@ -52,6 +54,13 @@ export default {
     if (request.method !== "POST") return new Response("POST required", { status: 405 });
     try {
       const fixture = fixtureSchema.parse(await request.json());
+      if (url.pathname === "/post-quantum")
+        return Response.json(
+          await probeHostTLS(
+            (input, init) => environment.POST_QUANTUM.fetch(new Request(input, init)),
+            fixture.post_quantum_probe.address,
+          ),
+        );
       installFixtureHost(fixture, async (input, init) => {
         const outgoing = new Request(input, init);
         const target = new URL(outgoing.url);

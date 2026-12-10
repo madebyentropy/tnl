@@ -60,6 +60,7 @@ type publisherWASMDescriptor struct {
 	APIToken                   string             `json:"api_token"`
 	RunnerCertificate          string             `json:"runner_certificate_pem"`
 	RunnerPrivateKeyPEM        string             `json:"runner_private_key_pem"`
+	PostQuantumProbe           portableTLSProbe   `json:"post_quantum_probe"`
 }
 
 type publisherWASMObservation struct {
@@ -227,6 +228,7 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 		Relays:               relays, SPKIPins: pins, APIURL: strings.Replace(api.URL, "127.0.0.1", "localhost", 1), APIToken: apiToken,
 		RunnerCertificate:   string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Certificate[0]})),
 		RunnerPrivateKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER})),
+		PostQuantumProbe:    newPortableTLSProbe(t, serviceRuntimeTLS(t, f.certificateAuthority, "localhost")),
 	}
 	data, err := json.Marshal(descriptor)
 	if err != nil {

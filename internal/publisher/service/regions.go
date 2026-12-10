@@ -205,7 +205,9 @@ func measureRelayEntrypoint(ctx context.Context, r controlv1.InfrastructureEntry
 			attempt, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 			started := time.Now()
 			session, err := candidate.Connect(attempt, endpoint)
-			duration := time.Since(started)
+			// zero marks an unavailable relay, not a successful handshake
+			// completed within the clock's resolution.
+			duration := max(time.Nanosecond, time.Since(started))
 			cancel()
 			if err != nil {
 				var cleanup *muxsession.QUICTransportCloseError

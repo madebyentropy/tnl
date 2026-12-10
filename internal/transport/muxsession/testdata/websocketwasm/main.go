@@ -20,6 +20,10 @@ import (
 
 func main() {
 	if err := probe(); err != nil {
+		var websocket *muxsession.WebSocketError
+		if errors.As(err, &websocket) {
+			js.Global().Set("tnlWASMErrorCode", websocket.Code)
+		}
 		js.Global().Set("tnlWASMResult", err.Error())
 		return
 	}

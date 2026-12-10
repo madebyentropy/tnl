@@ -104,6 +104,9 @@ jobs:
       - name: Test portable relay WebSockets
         run: task go:test:integration:websocket
 
+      - name: Test post-quantum runtime interoperability
+        run: task go:test:integration:post-quantum
+
   python:
     name: Python
     runs-on: ubuntu-latest

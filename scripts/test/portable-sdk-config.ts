@@ -30,12 +30,14 @@ const config :Workerd.Config = (
       compatibilityDate = "2026-10-31",
       bindings = [
         (name = "CONTROL", service = "control"),
-        ${fixture.relays.map((_, index) => `(name = "RELAY${index}", service = "relay${index}")`).join(",\n        ")}
+        ${fixture.relays.map((_, index) => `(name = "RELAY${index}", service = "relay${index}")`).join(",\n        ")},
+        (name = "POST_QUANTUM", service = "post-quantum")
       ],
       globalOutbound = "local"
     )),
     ${external("control", fixture.control_dial_address, new URL(fixture.control_url).hostname, fixture.control_root_pem)},
     ${relays.join(",\n    ")},
+    ${external("post-quantum", fixture.post_quantum_probe.address, "localhost", fixture.relay_root_pem)},
     (name = "local", network = (
       allow = ["127.0.0.0/8", "::1/128"],
       tlsOptions = ${tls(fixture.relay_root_pem)}

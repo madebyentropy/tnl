@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { toASCII } from "tr46";
 
 export const serviceNameSchema = z.string().regex(/^[a-z](?:[a-z0-9-]{0,30}[a-z0-9])?$/);
 export function isServiceName(value: unknown): value is string {
@@ -31,8 +32,16 @@ export const hostnameSchema = z
       return false;
     return labels.every((label) => {
       if (!label.startsWith("xn--")) return true;
-      const url = URL.parse(`https://${label}.example`);
-      return url?.hostname === `${label}.example`;
+      // WHATWG URL parsing is permissive about invalid A-labels on some hosts.
+      return (
+        toASCII(label, {
+          checkBidi: true,
+          checkJoiners: true,
+          useSTD3ASCIIRules: true,
+          transitionalProcessing: false,
+          verifyDNSLength: true,
+        }) === label
+      );
     });
   });
 

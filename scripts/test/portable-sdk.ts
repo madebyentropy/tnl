@@ -15,6 +15,7 @@ import {
   type PortableFixture,
 } from "../../packages/ts/test/portable-integration/fixture.ts";
 import { portableDiagnosticsSchema } from "../../packages/ts/test/portable-integration/errors.ts";
+import { observeHostTLS } from "../../packages/ts/test/fixtures/post-quantum.ts";
 import { buildGoWasm } from "../build/go-wasm.ts";
 import { chromeArguments, workerdConfiguration } from "./portable-sdk-config.ts";
 
@@ -373,6 +374,13 @@ async function workerdSmoke(configuration: PortableFixture) {
       }
       return body;
     }
+    const strictRelayTLSAvailable = await observeHostTLS(
+      await call("/post-quantum"),
+      configuration.post_quantum_probe,
+      lifetime.signal,
+    );
+    // the separate strict probe never carries credentials. the actual fixture
+    // relays explicitly permit classical WSS so every workerd workflow runs.
     const smoke = smokeSchema.parse(await call("/smoke"));
     const pg = z.object({ backendPID: z.number().int().positive() }).parse(await call("/pg"));
     const redis = z.object({ redis: z.literal(true) }).parse(await call("/redis"));
@@ -383,7 +391,15 @@ async function workerdSmoke(configuration: PortableFixture) {
         call(`/isolation?role=second&run=${run}`),
       ]),
     );
-    return { runtime: "workerd", smoke, isolation, pg, redis };
+    return {
+      runtime: "workerd",
+      strictRelayTLSAvailable,
+      classicalRelayTLSAllowed: true,
+      smoke,
+      isolation,
+      pg,
+      redis,
+    };
   } finally {
     lines.close();
     child.kill("SIGTERM");

@@ -12,6 +12,7 @@ import {
 import { check, durablePublisherFailure, fixtureSchema, publisherFailures } from "./fixture.ts";
 import { publisherHandler } from "./handler.ts";
 import { installPublisherFixtureHost, runtimeStarts } from "./host.ts";
+import { probeHostTLS } from "../fixtures/post-quantum.ts";
 
 interface Fetcher {
   fetch(request: Request): Promise<Response>;
@@ -24,6 +25,7 @@ interface Environment {
   FIXTURE: string;
   CONTROL: Fetcher;
   [name: `RELAY${number}`]: Fetcher;
+  POST_QUANTUM: Fetcher;
   PUBLISHERS: {
     idFromName(name: string): unknown;
     get(id: unknown): Fetcher;
@@ -175,6 +177,15 @@ export default {
     ctx: { exports: unknown },
   ): Promise<Response> {
     const route = new URL(request.url);
+    if (route.pathname === "/post-quantum") {
+      const fixture = fixtureSchema.parse(JSON.parse(environment.FIXTURE));
+      return Response.json(
+        await probeHostTLS(
+          (input, init) => environment.POST_QUANTUM.fetch(new Request(input, init)),
+          fixture.post_quantum_probe.address,
+        ),
+      );
+    }
     if (route.pathname === "/managed-target") return new Response("private managed publisher");
     if (route.pathname.startsWith("/managed-")) {
       const fixture = fixtureSchema.parse(JSON.parse(environment.FIXTURE));

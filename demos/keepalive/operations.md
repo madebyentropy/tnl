@@ -43,6 +43,28 @@ Once a new volunteer enrolls and serves, revoke the old Worker identity with
 
 ## Load tests
 
+The worker configuration enables persisted invocation logs and automatic fetch
+traces at full sampling. Apply it before a run; a config edit alone does not turn
+on production logging. Record the deployed worker version and browser manifest,
+and leave the deployment unchanged during that run. Logs and traces incur
+Cloudflare storage and ingestion usage; platform sampling or limits can still
+omit observations.
+
+Each `keepalive_read` record is a structured object with the release ID,
+request ID, validated Cloudflare ray ID, observed colo and request start time.
+Its bounded attempt list retains header/body stage, result, timing, safe causes,
+and available native run/visitor IDs. Match `X-Keepalive-Request` from a reader
+failure to that record, then use its native IDs in ingress, relay and publisher
+logs. Missing IDs stay unknown. Direct publisher-alias probes bypass this worker.
+
+These read records exclude request headers, bodies, cookies and error messages.
+Query strings are redacted from platform logs and traces. Cloudflare's own
+diagnostics still include request metadata, which can include client IP
+addresses, and exception details; automatic header redaction is not a guarantee
+that arbitrary fields are safe.
+The edge bundle's source maps are uploaded for exception stacks, outside the
+public site assets.
+
 The page shows the HTML response's ingress, relay, and transport path using
 navigation response metadata. Missing observations stay unknown. This does not
 send a separate diagnostic request or change the pinned HTML bytes.

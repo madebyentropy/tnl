@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { CONFIG_PATH } from "../src/enrollment.ts";
-import { RELEASE_PATH } from "../src/release.ts";
+import { RELEASE_PATH, digest } from "../src/release.ts";
+import { PEERS_PATH } from "../src/peers/host.ts";
 
 vi.mock("@madebyentropy/tnl/cloudflare", () => ({
   tnl: {
@@ -26,7 +27,10 @@ async function worker() {
   return (await import("../src/edge/worker.ts")).default;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 test.each([
   ["keepthisalive.com", "GET", "/index.html?test=1&next=%2Ffoo"],
@@ -49,4 +53,56 @@ test.each([
   expect(response.status).toBe(200);
   expect(response.headers.get("location")).toBeNull();
   expect(await response.json()).toEqual(release);
+});
+
+test("emits an indexable read object without copying private request fields", async () => {
+  vi.resetModules();
+  const bytes = new TextEncoder().encode("export {};");
+  const requestID = crypto.randomUUID();
+  vi.stubGlobal("KEEPALIVE_RELEASE", {
+    ...release,
+    assets: [{ path: "/app.js", size: bytes.length, sha256: await digest(bytes) }],
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) =>
+      new URL(String(input)).pathname === PEERS_PATH
+        ? new Response(null, { status: 503 })
+        : new Response(bytes),
+    ),
+  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const app = (await import("../src/edge/worker.ts")).default;
+  const retained: Promise<unknown>[] = [];
+  const response = await app.request(
+    "https://keepthisalive.com/app.js",
+    {
+      headers: {
+        "X-Keepalive-Request": requestID,
+        "CF-Ray": "a60235872cf36cfe-IAD",
+        Authorization: "Bearer private credential",
+        Cookie: "private visitor identity",
+      },
+    },
+    env,
+    {
+      props: {},
+      waitUntil: (work) => retained.push(work),
+      passThroughOnException() {},
+    },
+  );
+  await Promise.all(retained);
+  expect(response.status).toBe(200);
+  expect(await response.text()).toBe("export {};");
+  expect(log).toHaveBeenCalledOnce();
+  expect(log.mock.calls[0]?.[0]).toMatchObject({
+    event: "keepalive_read",
+    requestID,
+    releaseID: release.id,
+    rayID: "a60235872cf36cfe-IAD",
+    edgeColo: "IAD",
+    path: "/app.js",
+    status: 200,
+  });
+  expect(JSON.stringify(log.mock.calls)).not.toContain("private");
 });

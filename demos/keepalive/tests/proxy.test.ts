@@ -194,6 +194,47 @@ it("records bounded attempt results and correlates failures without logging remo
     visitorConnectionID: `vc_${"b".repeat(22)}`,
     ingressRunID: `ir_${"c".repeat(22)}`,
   });
+  expect(sample?.attempts.find((attempt) => attempt.result === "transport")?.causes).toEqual([
+    { name: "Error" },
+  ]);
+  expect(JSON.stringify(samples)).not.toContain("private");
+});
+
+it("records release, ray, colo and safe causes without copying headers or error text", async () => {
+  const samples: ProxyRead[] = [];
+  const { proxy, fetchHost, release } = await setup(undefined, (sample) => samples.push(sample));
+  const cause = Object.assign(new Error("private socket detail"), { code: "ECONNRESET" });
+  const error = new TypeError("private fetch detail", { cause });
+  fetchHost.mockRejectedValue(error);
+  const incoming = Object.assign(
+    request("/app.js", {
+      headers: {
+        "CF-Ray": "a60235872cf36cfe-IAD",
+        Authorization: "Bearer private credential",
+        Cookie: "private visitor identity",
+      },
+    }),
+    { cf: { colo: "LAX", httpProtocol: "HTTP/2", clientTcpRtt: 12.25 } },
+  );
+  const before = Date.now();
+  expect((await proxy.file(incoming)).status).toBe(503);
+  expect(samples).toHaveLength(1);
+  expect(samples[0]).toMatchObject({
+    releaseID: release.id,
+    rayID: "a60235872cf36cfe-IAD",
+    edgeColo: "LAX",
+    clientRTTMs: 12.25,
+    requestAborted: false,
+    status: 503,
+  });
+  expect(samples[0]?.startedAtUnixMS).toBeGreaterThanOrEqual(before);
+  expect(samples[0]?.startedAtUnixMS).toBeLessThanOrEqual(Date.now());
+  expect(samples[0]?.attempts[0]?.causes).toEqual([
+    { name: "TypeError" },
+    { name: "Error", code: "ECONNRESET" },
+  ]);
+  expect(error.cause).toBe(cause);
+  expect(cause.message).toBe("private socket detail");
   expect(JSON.stringify(samples)).not.toContain("private");
 });
 
@@ -236,6 +277,12 @@ it.each(["headers", "body"])(
       stage,
       result: "deadline",
       status: stage === "body" ? 200 : null,
+    });
+    expect(samples[0]).toMatchObject({
+      requestAborted: true,
+      rayID: null,
+      edgeColo: null,
+      clientRTTMs: null,
     });
     expect(JSON.stringify(samples)).not.toContain("private");
   },

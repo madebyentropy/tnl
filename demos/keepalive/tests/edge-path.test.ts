@@ -1,11 +1,29 @@
 import { expect, test, vi } from "vitest";
-import { clientRTT, edgeColo, ingressObserver, matchingIngressRTT } from "../src/edge/path.ts";
+import {
+  clientRTT,
+  edgeColo,
+  edgeRayID,
+  ingressObserver,
+  matchingIngressRTT,
+} from "../src/edge/path.ts";
 import { observePath } from "../src/path.ts";
 import type { IngressMeasurement } from "@madebyentropy/tnl";
 
 function request(cf: unknown) {
   return Object.assign(new Request("https://keepalive.test"), { cf });
 }
+
+test("retains only bounded Cloudflare ray identifiers", () => {
+  for (const ray of ["a60235872cf36cfe", "a60235872cf36cfe-IAD"])
+    expect(edgeRayID(new Request("https://keepalive.test", { headers: { "CF-Ray": ray } }))).toBe(
+      ray,
+    );
+  for (const ray of ["", "private value", "a60235872cf36cfe-extra", "a".repeat(128)])
+    expect(
+      edgeRayID(new Request("https://keepalive.test", { headers: { "CF-Ray": ray } })),
+    ).toBeNull();
+  expect(edgeRayID(request({ colo: "SJC" }))).toBeNull();
+});
 
 test("uses the worker's colo metadata without a CF-Ray header or suffix", () => {
   expect(edgeColo(request({ colo: "SJC" }))).toBe("SJC");

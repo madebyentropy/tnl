@@ -25,6 +25,7 @@ func TestPostQuantumHTTPBeforeCredentialsAndOnReconnect(t *testing.T) {
 	for _, variant := range []string{"hybrid", "classical", "tls12", "wrong_hostname", "untrusted"} {
 		t.Run(variant, func(t *testing.T) {
 			var admitted atomic.Int32
+			var resumed atomic.Int32
 			hostname := "control.example.test"
 			if variant == "wrong_hostname" {
 				hostname = "another.example.test"
@@ -33,8 +34,11 @@ func TestPostQuantumHTTPBeforeCredentialsAndOnReconnect(t *testing.T) {
 			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				admitted.Add(1)
 				if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 ||
-					r.TLS.CurveID != tls.X25519MLKEM768 || r.TLS.DidResume {
+					r.TLS.CurveID != tls.X25519MLKEM768 {
 					t.Error("request reached HTTP without fresh hybrid TLS")
+				}
+				if r.TLS != nil && r.TLS.DidResume {
+					resumed.Add(1)
 				}
 				if r.Header.Get("Authorization") != "Bearer fixture-access" ||
 					r.Header.Get("Cookie") != "fixture=private" {
@@ -100,6 +104,9 @@ func TestPostQuantumHTTPBeforeCredentialsAndOnReconnect(t *testing.T) {
 			}
 			if admitted.Load() != want {
 				t.Fatalf("credential-bearing requests admitted=%d, want %d", admitted.Load(), want)
+			}
+			if variant == "hybrid" && resumed.Load() != 1 {
+				t.Fatal("HTTP reconnect did not preserve caller-owned session resumption")
 			}
 			if original.TLSClientConfig.ClientSessionCache != cache ||
 				original.TLSClientConfig.SessionTicketsDisabled ||

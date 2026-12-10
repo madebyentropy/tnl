@@ -34,7 +34,7 @@ func Validate(r *controlv1.PublisherDeploymentReport) error {
 	if r == nil {
 		return nil
 	}
-	if !deploymentID.MatchString(r.DeploymentId) || r.Provider != "aws" || !naming.ValidServiceName(r.ReplicaKey) || !naming.ValidServiceName(r.Instance) || len(r.Image) > 512 || !image.MatchString(r.Image) || !version.MatchString(r.SoftwareVersion) || len(r.TemplateVersion) > 32 || !version.MatchString(r.TemplateVersion) || !hash.MatchString(r.TemplateSha256) {
+	if !deploymentID.MatchString(r.DeploymentId) || !r.Provider.Valid() || !naming.ValidServiceName(r.ReplicaKey) || !naming.ValidServiceName(r.Instance) || len(r.Image) > 512 || !image.MatchString(r.Image) || !version.MatchString(r.SoftwareVersion) || len(r.TemplateVersion) > 32 || !version.MatchString(r.TemplateVersion) || !hash.MatchString(r.TemplateSha256) {
 		return ErrInvalid
 	}
 	return nil

@@ -54,6 +54,36 @@ func TestPublisherDeploymentEnvironmentIsOptionalAndBounded(t *testing.T) {
 	}
 }
 
+func TestPublisherDeploymentProviderLabelsAreBoundedNotEnumerated(t *testing.T) {
+	for _, provider := range []string{"aws", "fly", "hetzner", "local", "private-cloud-2", "a", strings.Repeat("a", 32)} {
+		t.Run(provider, func(t *testing.T) {
+			expected := testReport()
+			expected.Provider = controlv1.PublisherDeploymentReportProvider(provider)
+			if err := Validate(&expected); err != nil {
+				t.Fatal("valid provider label rejected", err)
+			}
+			values := map[string]string{DeploymentIDEnv: expected.DeploymentId, ProviderEnv: provider, ReplicaKeyEnv: expected.ReplicaKey, ImageEnv: expected.Image, TemplateVersionEnv: expected.TemplateVersion, TemplateSHA256Env: expected.TemplateSha256}
+			got, err := ReadEnvironment(func(key string) (string, bool) { value, ok := values[key]; return value, ok }, expected.Instance, expected.SoftwareVersion)
+			if err != nil || got == nil || *got != expected {
+				t.Fatal("provider label changed across the environment boundary", err)
+			}
+		})
+	}
+	for _, provider := range []string{"", "AWS", "-aws", "aws-", "2cloud", "private cloud", "cloud/name", "cloud\nname", strings.Repeat("a", 33)} {
+		report := testReport()
+		report.Provider = controlv1.PublisherDeploymentReportProvider(provider)
+		if err := Validate(&report); !errors.Is(err, ErrInvalid) {
+			t.Fatal("invalid provider label was not classified", err)
+		}
+		values := map[string]string{DeploymentIDEnv: report.DeploymentId, ProviderEnv: provider, ReplicaKeyEnv: report.ReplicaKey, ImageEnv: report.Image, TemplateVersionEnv: report.TemplateVersion, TemplateSHA256Env: report.TemplateSha256}
+		_, err := ReadEnvironment(func(key string) (string, bool) { value, ok := values[key]; return value, ok }, report.Instance, report.SoftwareVersion)
+		reason, definition, ok := failure.Describe(err)
+		if !errors.Is(err, ErrInvalid) || !ok || reason != failure.PublisherDeploymentMetadataInvalid || definition.Class != failure.Invalid || definition.Retry != failure.RetryAfterChange || err.Error() != "read publisher deployment metadata: publisher deployment metadata is invalid" {
+			t.Fatal("provider failure lost its classification, cause, or safe output", err)
+		}
+	}
+}
+
 func TestPublisherDeploymentProofBindsEveryFieldAndPresence(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(nil)
 	if err != nil {

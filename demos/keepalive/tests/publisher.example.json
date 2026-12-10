@@ -4,6 +4,7 @@
     "publisherRevision": "REPLACE_WITH_APPROVED_PUBLISHER_WASM_COMMIT"
   },
   "publishers": 200,
+  "audience": 10000,
   "readerRate": 5,
   "minutes": 45,
   "holdMinutes": 5,

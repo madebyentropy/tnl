@@ -119,7 +119,7 @@ The worker owner supplies `KEEPALIVE_LOAD_WORKERS` and stops its exact EC2
 instances when the command exits. The runner creates a fixed set of browser
 contexts on `us-west-1` runners only. East and mixed-region inventories are
 rejected before startup. This does not move control, ingress, or relays.
-Each worker needs an explicit calibrated browser capacity, and the allocation
+Each worker needs an explicit declared browser limit, and the allocation
 must fit before any publisher starts. Each context retains its identity
 across failed and completed turns. Starts alternate workers, with
 `startIntervalSeconds` between each navigation attempt, including retries
@@ -138,9 +138,16 @@ Missing or failed rounds restart that hold. `startupVerified` counts current
 turns that have passed at least one check; `independentlyVerified` counts only the
 current round. Each check verifies the exact run, asset, and certificate fingerprint.
 
-The synthetic audience ramps on a fixed timetable, independent of publisher
-count. `audienceRampSeconds` defaults to 600. Each worker has 50 virtual tabs
-per configured publisher slot and visits each tab once every two minutes.
+Set `audience` to the campaign-wide number of virtual tab leases: for example,
+`"publishers": 200, "audience": 10000` keeps 10,000 leases even if runner limits
+change. The controller splits this total across workers without rounding it up.
+Raising a worker's declared limit does not start additional publisher contexts.
+The start record retains the audience, per-worker allocation, and declared limits.
+Omitting `audience` preserves the old allowance of 50 leases per publisher slot.
+
+The synthetic audience ramps on a fixed timetable, independent of the live
+publisher count. `audienceRampSeconds` defaults to 600. Each worker visits
+each of its virtual tabs once every two minutes.
 Tabs enabled during a pass begin on their next scheduled visit; there are no
 immediate retries or catch-up bursts. These are protocol leases, not browser tabs.
 Each UUID stays on one run until closure is confirmed or its old lease expires,

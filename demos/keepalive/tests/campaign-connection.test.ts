@@ -3,6 +3,7 @@ import { Socket } from "node:net";
 import { TLSSocket } from "node:tls";
 import { expect, test } from "vitest";
 import { clientHelloID, observeCampaignConnection } from "./campaign-connection.ts";
+import { networkAddressID } from "./connection-diagnostics.ts";
 
 const initiator = { requestID: crypto.randomUUID(), runID: `srun_${"a".repeat(22)}` };
 
@@ -118,5 +119,42 @@ test("bounds repeated socket observations and still identifies termination", () 
   observer.close();
   expect(rows[0]).toMatchObject({ termination: "observer_closed", suppressed: 86 });
   expect(observer.snapshot().events).toHaveLength(16);
+  socket.destroy();
+});
+
+test("retains the TCP tuple needed to match passive evidence before TLS emits a keylog event", () => {
+  const socket = new TLSSocket(new Socket());
+  const fields = {
+    localPort: 40000,
+    remotePort: 443,
+    remoteAddress: "2001:db8:0:0::1",
+  };
+  for (const key of ["localPort", "remotePort", "remoteAddress"] as const)
+    Object.defineProperty(socket, key, { configurable: true, get: () => fields[key] });
+  const observer = observeCampaignConnection(
+    socket,
+    initiator,
+    () => {},
+    () => {},
+    () => {},
+  );
+  socket.emit("connect");
+  socket.emit("close", true);
+  fields.localPort = 0;
+  fields.remotePort = 0;
+  fields.remoteAddress = "private.invalid";
+  expect(observer.snapshot()).toMatchObject({
+    clientHelloID: null,
+    tlsMs: null,
+    endpoint: {
+      localPort: 40000,
+      remotePort: 443,
+      family: 6,
+      remoteAddressID: networkAddressID("2001:db8::1"),
+    },
+  });
+  expect(JSON.stringify(observer.snapshot())).not.toMatch(/2001:|private/);
+  expect(networkAddressID("2001:db8:0:0::1")).toBe(networkAddressID("2001:db8::1"));
+  expect(networkAddressID("private.invalid")).toBeUndefined();
   socket.destroy();
 });

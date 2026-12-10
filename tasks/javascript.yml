@@ -102,6 +102,21 @@ tasks:
     cmds:
       - pnpm exec vitest run demos/keepalive/tests
 
+  keepalive:tcp-capture:
+    desc: Opt-in passive Linux TCP/ClientHello metadata capture for a reviewed peer allowlist
+    requires:
+      vars: [CONFIG, APPROVE_PASSIVE_CAPTURE]
+    preconditions:
+      - sh: 'test "{{.APPROVE_PASSIVE_CAPTURE}}" = 1'
+        msg: Set APPROVE_PASSIVE_CAPTURE=1 only for the reviewed capture scope and host access
+    cmds:
+      - node demos/keepalive/scripts/capture-connections.ts --config "{{.CONFIG}}" --approve-passive-capture
+
+  keepalive:tcp-capture:check:
+    desc: Verify early ClientHello capture on isolated Linux loopback (requires Docker)
+    cmds:
+      - node demos/keepalive/scripts/check-packet-capture.ts
+
   keepalive:test:browser:
     desc: Check the production Keepalive page in Chrome with local protocol fixtures
     cmds:

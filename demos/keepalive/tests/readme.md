@@ -217,6 +217,10 @@ not proof of which component caused a network reset.
 
 The observer does not replace fetch, retry requests, or change deadlines.
 
+For the failure hypotheses, deterministic TLS/cold-proxy reproductions, and the
+opt-in passive TCP witness that can correlate a ClientHello before a keylog event,
+see [failure investigation](failure-investigation.md).
+
 Browser terminal messages keep their existing fields. Optional diagnostics name
 the startup or serving stage, reason, status, and safe causes; independent cleanup
 failures are retained separately. `keepalive diagnostic` records that terminal

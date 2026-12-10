@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as z from "zod/mini";
 import { hostSchema } from "../src/peers/host.ts";
 import type { Host } from "../src/peers/host.ts";
+import { browserBuildExpectation } from "./browser-build.ts";
 
 export function retirePublisherSlot(
   slot: { host?: Host; retiringRunID?: string; startupVerified: boolean },
@@ -17,8 +18,11 @@ export function retirePublisherSlot(
 }
 
 const positive = () => z.number().check(z.positive());
+const audienceCount = z.int().check(z.nonnegative());
 export const publisherCampaignConfig = z.strictObject({
+  browserBuild: browserBuildExpectation,
   publishers: z.int().check(z.positive()),
+  audience: z.optional(audienceCount),
   readerRate: positive(),
   minutes: positive(),
   holdMinutes: positive(),
@@ -40,7 +44,7 @@ export const publisherWorkerJob = z.strictObject({
   region: z.string(),
   release: z.unknown(),
   readerRate: positive(),
-  audience: z.int().check(z.nonnegative()),
+  audience: audienceCount,
   audienceRampSeconds: positive(),
   startAt: z.number(),
   endsAt: z.number(),
@@ -57,6 +61,83 @@ export const publisherWorkerRound = z.object({
   participants: z.int().check(z.nonnegative()),
   verified: publisherWorkerHosts,
 });
+
+const workerPlanMessages = {
+  "keepalive.campaign_workers_invalid":
+    "publisher workers must run in us-west-1 with a declared browser capacity",
+  "keepalive.campaign_capacity_exceeded":
+    "publisher allocation exceeds a worker's declared browser capacity",
+  "keepalive.campaign_audience_invalid": "the campaign audience must be a nonnegative integer",
+} as const;
+type WorkerPlanCode = keyof typeof workerPlanMessages;
+
+export class PublisherWorkerPlanError extends Error {
+  readonly code: WorkerPlanCode;
+  readonly classification = "invalid";
+  readonly retryable = false;
+  constructor(code: WorkerPlanCode, options?: ErrorOptions) {
+    super(workerPlanMessages[code], options);
+    this.name = "PublisherWorkerPlanError";
+    this.code = code;
+  }
+}
+
+export function publisherWorkerPlanFailure(cause: unknown) {
+  const error =
+    cause instanceof PublisherWorkerPlanError
+      ? cause
+      : new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  return {
+    code: error.code,
+    classification: error.classification,
+    retryable: error.retryable,
+    message: error.message,
+  };
+}
+
+const workerPlanInput = z.strictObject({
+  publishers: z.int().check(z.positive()),
+  workers: z
+    .array(
+      z.object({
+        region: z.literal("us-west-1"),
+        capacity: z.int().check(z.positive()),
+      }),
+    )
+    .check(z.minLength(1)),
+});
+
+export function publisherWorkerPlan(
+  publishers: number,
+  workers: readonly { region: string; capacity?: number | undefined }[],
+  audience?: number,
+) {
+  const parsedAudience = z.optional(audienceCount).safeParse(audience);
+  if (!parsedAudience.success)
+    throw new PublisherWorkerPlanError("keepalive.campaign_audience_invalid", {
+      cause: parsedAudience.error,
+    });
+  let input: z.infer<typeof workerPlanInput>;
+  try {
+    input = workerPlanInput.parse({ publishers, workers });
+  } catch (cause) {
+    throw new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  }
+  const allocations = input.workers.map((worker, index) => {
+    const slots =
+      Math.floor(input.publishers / input.workers.length) +
+      (index < input.publishers % input.workers.length ? 1 : 0);
+    if (slots > worker.capacity)
+      throw new PublisherWorkerPlanError("keepalive.campaign_capacity_exceeded");
+    const workerAudience =
+      parsedAudience.data === undefined
+        ? slots * 50
+        : Math.floor(parsedAudience.data / input.workers.length) +
+          (index < parsedAudience.data % input.workers.length ? 1 : 0);
+    return { slots, audience: workerAudience, readerShare: 1 / input.workers.length };
+  });
+  return { allocations };
+}
 
 export function publisherStartPacer(
   intervalMs: number,

@@ -5,8 +5,143 @@ import {
   publisherCampaignConfig,
   publisherRoundRobin,
   publisherStartPacer,
+  publisherWorkerPlan,
+  publisherWorkerPlanFailure,
+  PublisherWorkerPlanError,
   recruitPublishers,
 } from "./publisher-campaign.ts";
+
+test("west-only publisher workers retain the full target and aggregate reader rate", () => {
+  const workers = Array.from({ length: 4 }, () => ({ region: "us-west-1", capacity: 50 }));
+  const plan = publisherWorkerPlan(200, workers);
+  expect(plan.allocations.map((worker) => worker.slots)).toEqual([50, 50, 50, 50]);
+  expect(plan.allocations.map((worker) => 5 * worker.readerShare)).toEqual([
+    1.25, 1.25, 1.25, 1.25,
+  ]);
+  expect(plan.allocations.reduce((total, worker) => total + worker.audience, 0)).toBe(10_000);
+});
+
+test("west-only allocation distributes an uneven total across workers", () => {
+  const plan = publisherWorkerPlan(101, [
+    { region: "us-west-1", capacity: 50 },
+    { region: "us-west-1", capacity: 50 },
+    { region: "us-west-1", capacity: 50 },
+  ]);
+  expect(plan.allocations).toEqual([
+    { slots: 34, audience: 1_700, readerShare: 1 / 3 },
+    { slots: 34, audience: 1_700, readerShare: 1 / 3 },
+    { slots: 33, audience: 1_650, readerShare: 1 / 3 },
+  ]);
+});
+
+test("150-slot limits leave the target at 200 and the explicit audience at 10,000", () => {
+  const workers = Array.from({ length: 4 }, () => ({ region: "us-west-1", capacity: 150 }));
+  const plan = publisherWorkerPlan(200, workers, 10_000);
+  expect(plan.allocations.map((worker) => worker.slots)).toEqual([50, 50, 50, 50]);
+  expect(plan.allocations.map((worker) => worker.audience)).toEqual([2_500, 2_500, 2_500, 2_500]);
+  expect(plan.allocations.reduce((total, worker) => total + 5 * worker.readerShare, 0)).toBe(5);
+  expect(publisherWorkerPlan(200, workers.slice(0, 2), 10_000).allocations).toEqual([
+    { slots: 100, audience: 5_000, readerShare: 0.5 },
+    { slots: 100, audience: 5_000, readerShare: 0.5 },
+  ]);
+  const changedSlots = publisherWorkerPlan(220, workers, 10_000);
+  expect(changedSlots.allocations.map((worker) => worker.slots)).toEqual([55, 55, 55, 55]);
+  expect(changedSlots.allocations.map((worker) => worker.audience)).toEqual([
+    2_500, 2_500, 2_500, 2_500,
+  ]);
+});
+
+test("an explicit audience splits exactly, including fewer leases than workers", () => {
+  const workers = Array.from({ length: 3 }, () => ({ region: "us-west-1", capacity: 150 }));
+  for (const [audience, expected] of [
+    [10_000, [3_334, 3_333, 3_333]],
+    [2, [1, 1, 0]],
+    [0, [0, 0, 0]],
+  ] as const) {
+    const plan = publisherWorkerPlan(200, workers, audience);
+    expect(plan.allocations.map((worker) => worker.audience)).toEqual(expected);
+    expect(plan.allocations.reduce((total, worker) => total + worker.audience, 0)).toBe(audience);
+  }
+});
+
+test("invalid explicit audiences retain the validation cause and a safe classification", () => {
+  const workers = [{ region: "us-west-1", capacity: 150 }];
+  for (const audience of [-1, 0.5, Infinity, NaN]) {
+    try {
+      publisherWorkerPlan(100, workers, audience);
+      throw new Error("expected audience failure");
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(PublisherWorkerPlanError);
+      expect(cause).toMatchObject({
+        code: "keepalive.campaign_audience_invalid",
+        classification: "invalid",
+        retryable: false,
+        cause: expect.any(Error),
+      });
+      expect(publisherWorkerPlanFailure(cause)).toEqual({
+        code: "keepalive.campaign_audience_invalid",
+        classification: "invalid",
+        retryable: false,
+        message: "the campaign audience must be a nonnegative integer",
+      });
+    }
+  }
+});
+
+test("a campaign rejects insufficient or missing declared worker capacity before startup", () => {
+  for (const [workers, code] of [
+    [[{ region: "us-west-1", capacity: 50 }], "keepalive.campaign_capacity_exceeded"],
+    [[{ region: "us-west-1", capacity: 150 }], "keepalive.campaign_capacity_exceeded"],
+    [[{ region: "us-west-1" }], "keepalive.campaign_workers_invalid"],
+    [[{ region: "us-east-1", capacity: 200 }], "keepalive.campaign_workers_invalid"],
+    [
+      [
+        { region: "us-west-1", capacity: 100 },
+        { region: "us-east-1", capacity: 100 },
+      ],
+      "keepalive.campaign_workers_invalid",
+    ],
+    [[{ region: "eu-central-1", capacity: 200 }], "keepalive.campaign_workers_invalid"],
+    [[], "keepalive.campaign_workers_invalid"],
+  ] as const) {
+    try {
+      publisherWorkerPlan(200, workers);
+      throw new Error("expected allocation failure");
+    } catch (cause) {
+      expect(cause).toBeInstanceOf(PublisherWorkerPlanError);
+      expect(cause).toMatchObject({ code, classification: "invalid", retryable: false });
+      expect(publisherWorkerPlanFailure(cause)).toMatchObject({
+        code,
+        classification: "invalid",
+        retryable: false,
+      });
+    }
+  }
+});
+
+test("worker plan error reporting keeps the original cause private and unchanged", () => {
+  const cause = new Error("fixture private worker data");
+  const error = new PublisherWorkerPlanError("keepalive.campaign_workers_invalid", { cause });
+  expect(error.cause).toBe(cause);
+  expect(publisherWorkerPlanFailure(error)).toEqual({
+    code: "keepalive.campaign_workers_invalid",
+    classification: "invalid",
+    retryable: false,
+    message: "publisher workers must run in us-west-1 with a declared browser capacity",
+  });
+  expect(JSON.stringify(publisherWorkerPlanFailure(cause))).not.toContain(cause.message);
+  const audienceError = new PublisherWorkerPlanError("keepalive.campaign_audience_invalid", {
+    cause,
+  });
+  expect(audienceError.cause).toBe(cause);
+  expect(publisherWorkerPlanFailure(audienceError)).toEqual({
+    code: "keepalive.campaign_audience_invalid",
+    classification: "invalid",
+    retryable: false,
+    message: "the campaign audience must be a nonnegative integer",
+  });
+  expect(JSON.stringify(publisherWorkerPlanFailure(audienceError))).not.toContain(cause.message);
+});
 
 test("initial starts and retries share one paced queue without catch-up bursts", async () => {
   let now = 0;
@@ -148,6 +283,7 @@ test("arrival owner failures retain their cause and stop further work", async ()
 
 test("publisher config accepts an exact HTTPS control origin and rejects URL credentials", () => {
   const config = {
+    browserBuild: { releaseID: "a".repeat(64), publisherRevision: "b".repeat(40) },
     publishers: 200,
     readerRate: 5,
     minutes: 45,
@@ -163,6 +299,12 @@ test("publisher config accepts an exact HTTPS control origin and rejects URL cre
     certificateFingerprint: "a".repeat(64),
   };
   expect(publisherCampaignConfig.parse(config)).toEqual(config);
+  expect(publisherCampaignConfig.parse({ ...config, audience: 10_000 })).toMatchObject({
+    audience: 10_000,
+  });
+  for (const audience of [-1, 0.5, Infinity])
+    expect(() => publisherCampaignConfig.parse({ ...config, audience })).toThrow();
+  expect(() => publisherCampaignConfig.parse({ ...config, browserBuild: undefined })).toThrow();
   for (const controlURL of [
     "http://control.fixture.test",
     "https://user:secret@control.fixture.test",

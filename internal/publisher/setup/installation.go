@@ -15,6 +15,7 @@ import (
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
@@ -92,6 +93,7 @@ func InstallPublication(ctx context.Context, selected Publication, presentation 
 		return err
 	}
 	job := selected.Job
+	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.Kind, job.Server, job.ServiceID = installedjobs.KindService, server, service.Id
 	job.PublisherIdentityID, job.GrantID = credential.PublisherIdentityID, credential.GrantID
 	job.TrustRevision, job.PublisherPool, job.Endpoint = service.TrustRevision, service.PublisherPool, service.Endpoint

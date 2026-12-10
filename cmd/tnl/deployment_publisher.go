@@ -15,6 +15,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -263,6 +264,7 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	}
 	job := installedjobs.Job{Kind: installedjobs.KindDeployment, Name: flags.Deployment + "-" + flags.Instance, Server: server, PublisherIdentityID: member.PublisherIdentityId, DeploymentMember: &member, DeploymentInstance: flags.Instance}
 	job.IdentityDir = profile.IdentityDirectory()
+	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.TelemetryDisabled = flags.telemetryDisabled
 	job.PathSelection = mode
 	if flags.Install {

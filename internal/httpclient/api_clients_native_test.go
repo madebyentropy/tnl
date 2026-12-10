@@ -14,23 +14,32 @@ import (
 
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/transport/controlauth"
 	processv1 "github.com/madebyentropy/tnl/pkg/api/control/private/process/v1"
 )
 
 func TestNativeAPIClientsRejectClassicalTLSBeforeCredentials(t *testing.T) {
 	for _, api := range []string{"control", "authority", "process_enrollment"} {
-		for _, hybrid := range []bool{false, true} {
+		for _, test := range []struct{ hybrid, allow bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
+			hybrid := test.hybrid
 			mode := "classical"
 			if hybrid {
 				mode = "hybrid"
+			}
+			if test.allow {
+				mode += "/allow_classical"
 			}
 			t.Run(api+"/"+mode, func(t *testing.T) {
 				var admitted atomic.Int32
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					admitted.Add(1)
-					if r.TLS == nil || r.TLS.CurveID != tls.X25519MLKEM768 || r.TLS.DidResume {
-						t.Error("API received credentials without fresh hybrid TLS")
+					wantGroup := tls.X25519MLKEM768
+					if !hybrid && test.allow && api != "process_enrollment" {
+						wantGroup = tls.X25519
+					}
+					if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || r.TLS.CurveID != wantGroup {
+						t.Error("API received credentials without the required TLS")
 					}
 					body, err := io.ReadAll(r.Body)
 					if err != nil {
@@ -61,6 +70,7 @@ func TestNativeAPIClientsRejectClassicalTLSBeforeCredentials(t *testing.T) {
 				}
 				server.StartTLS()
 				defer server.Close()
+				ctx := httpclient.WithClassicalControlTLS(t.Context(), test.allow)
 				var err error
 				switch api {
 				case "control":
@@ -68,25 +78,25 @@ func TestNativeAPIClientsRejectClassicalTLSBeforeCredentials(t *testing.T) {
 					if setupErr != nil {
 						t.Fatal(setupErr)
 					}
-					_, err = client.GetService(t.Context(), "svc_fixture")
+					_, err = client.GetService(ctx, "svc_fixture")
 				case "authority":
 					client, setupErr := clientauthority.New(server.URL, server.Client(), "")
 					if setupErr != nil {
 						t.Fatal(setupErr)
 					}
-					_, err = client.Refresh(t.Context(), "fixture-refresh")
+					_, err = client.Refresh(ctx, "fixture-refresh")
 				case "process_enrollment":
 					client, setupErr := controlauth.New(server.URL, "fixture-enrollment", server.Client())
 					if setupErr != nil {
 						t.Fatal(setupErr)
 					}
-					_, err = client.Enroll(t.Context(), processv1.ProcessEnrollmentRequest{})
+					_, err = client.Enroll(ctx, processv1.ProcessEnrollmentRequest{})
 				}
 				if err == nil {
 					t.Fatal("fixture unavailable response unexpectedly succeeded")
 				}
 				want := int32(0)
-				if hybrid {
+				if hybrid || test.allow && api != "process_enrollment" {
 					want = 1
 				}
 				if admitted.Load() != want {

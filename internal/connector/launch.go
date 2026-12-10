@@ -19,6 +19,7 @@ import (
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
 )
 
@@ -98,6 +99,7 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 		return err
 	}
 	args := []string{"runtime", "connections", "serve", "--directory", scope.Directory, "--owner-directory", directory}
+	args = append(args, "--allow-classical-control-tls="+strconv.FormatBool(httpclient.ClassicalControlTLSAllowed(ctx)))
 	if scope.PathSelection != "" {
 		args = append(args, "--path-selection", string(scope.PathSelection))
 	}

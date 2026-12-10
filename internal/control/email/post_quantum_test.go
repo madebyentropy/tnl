@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -48,7 +49,8 @@ func TestInvitationDeliveryRequiresHybridTLSBeforeSecrets(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer worker.client.CloseIdleConnections()
-			if _, err := worker.Process(t.Context()); err != nil {
+			ctx := httpclient.WithClassicalControlTLS(t.Context(), true)
+			if _, err := worker.Process(ctx); err != nil {
 				t.Fatal(err)
 			}
 			wantStatus, wantAdmitted := 0, int32(0)

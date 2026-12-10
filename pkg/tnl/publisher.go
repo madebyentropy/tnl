@@ -9,6 +9,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientserver "github.com/madebyentropy/tnl/internal/client/server"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 )
 
@@ -32,6 +33,7 @@ var ErrPublisherSelection = publisheridentity.ErrSelection
 // using protected local state. it closes the database before returning; Open
 // opens its own certificate state for the duration of each publication.
 func PreparePublisherIdentity(ctx context.Context, options Options) (*PublisherIdentity, error) {
+	ctx = httpclient.WithClassicalControlTLS(ctx, options.AllowClassicalControlTLS)
 	state, _, _, publisher, err := preparePublisher(ctx, options)
 	if err != nil {
 		return nil, err

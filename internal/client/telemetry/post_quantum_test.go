@@ -13,6 +13,7 @@ import (
 	"time"
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
@@ -51,7 +52,8 @@ func TestTelemetryRequiresHybridTLSBeforeInstallationData(t *testing.T) {
 			}
 			// use the actual constructor and socket, not collectorForTest's
 			// explicit response double. prepare state outside its setup budget.
-			collector, err := New(t.Context(), Config{
+			ctx := httpclient.WithClassicalControlTLS(t.Context(), true)
+			collector, err := New(ctx, Config{
 				Root: root, Protection: clientstate.ProtectionFile, Client: server.Client(),
 				Endpoint: server.URL, Interval: time.Hour, Notice: func(Notice) error { return nil },
 				Metadata: &api.Client{Version: "test", Os: "linux", Arch: "arm64"},

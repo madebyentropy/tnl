@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
 	"golang.org/x/oauth2"
 )
@@ -83,7 +84,8 @@ func TestOIDCTokenEndpointRequiresHybridTLSBeforeCodeAndSecret(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer server.verifier.httpClient.CloseIdleConnections()
-			_, err = server.Redeem(t.Context(), "fixture-one-use-code", strings.Repeat("n", 43), oauth2.GenerateVerifier())
+			ctx := httpclient.WithClassicalControlTLS(t.Context(), true)
+			_, err = server.Redeem(ctx, "fixture-one-use-code", strings.Repeat("n", 43), oauth2.GenerateVerifier())
 			wantError, wantRedeemed := ErrUnavailable, int32(0)
 			if hybrid {
 				wantError, wantRedeemed = ErrUnauthenticated, 1

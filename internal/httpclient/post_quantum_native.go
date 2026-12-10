@@ -4,6 +4,7 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"net/netip"
@@ -25,6 +26,9 @@ func PostQuantum(client *http.Client) (*http.Client, error) {
 		base = http.DefaultTransport
 	}
 	if owned, ok := base.(*policyTransport); ok {
+		if owned.strict != nil {
+			owned = owned.strict
+		}
 		result.Transport = owned
 		return result, nil
 	}
@@ -93,8 +97,73 @@ func PostQuantum(client *http.Client) (*http.Client, error) {
 			return address, nil
 		}
 	}
-	result.Transport = &policyTransport{next: transport, closeIdle: transport.CloseIdleConnections}
+	strict := &policyTransport{next: transport, closeIdle: transport.CloseIdleConnections}
+	strict.classical = func() *policyTransport {
+		compatible := transport.Clone()
+		compatible.TLSClientConfig = tlspolicy.AllowClassicalTLS(compatible.TLSClientConfig)
+		// net/http uses one config for the proxy and origin. keep the first
+		// HTTPS hop strict while permitting the selected control origin inside
+		// CONNECT. caller-owned TLS dialers remain forbidden above.
+		proxyTransport := &controlProxyTransport{transport: compatible, proxy: compatible.Proxy}
+		if compatible.Proxy != nil {
+			compatible.Proxy = func(request *http.Request) (*url.URL, error) {
+				proxy, _ := request.Context().Value(controlProxyKey{}).(*url.URL)
+				return proxy, nil
+			}
+		}
+		compatible.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			config := compatible.TLSClientConfig.Clone()
+			if proxy, _ := ctx.Value(controlProxyKey{}).(*url.URL); proxy != nil && proxy.Scheme == "https" {
+				config = tlspolicy.RequirePostQuantum(config)
+				config.NextProtos = nil
+			}
+			if config.ServerName == "" {
+				config.ServerName, _, _ = net.SplitHostPort(address)
+			}
+			connection, err := compatible.DialContext(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			if compatible.TLSHandshakeTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, compatible.TLSHandshakeTimeout)
+				defer cancel()
+			}
+			secure := tls.Client(connection, config)
+			if err := secure.HandshakeContext(ctx); err != nil {
+				_ = connection.Close()
+				return nil, err
+			}
+			return secure, nil
+		}
+		return &policyTransport{
+			next:      proxyTransport,
+			closeIdle: compatible.CloseIdleConnections,
+		}
+	}
+	result.Transport = strict
 	return result, nil
+}
+
+type controlProxyTransport struct {
+	transport *http.Transport
+	proxy     func(*http.Request) (*url.URL, error)
+}
+
+type controlProxyKey struct{}
+
+func (t *controlProxyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if t.proxy != nil {
+		proxy, err := t.proxy(request)
+		if err != nil {
+			if request.Body != nil {
+				_ = request.Body.Close()
+			}
+			return nil, err
+		}
+		request = request.Clone(context.WithValue(request.Context(), controlProxyKey{}, proxy))
+	}
+	return t.transport.RoundTrip(request)
 }
 
 func loopbackProxy(address *url.URL) bool {

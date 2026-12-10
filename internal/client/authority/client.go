@@ -54,7 +54,10 @@ func New(endpoint string, httpClient *http.Client, access credentials.AccessToke
 		}
 		return nil, failure.Wrap("validate authority endpoint", failure.InvalidAuthorityURL, err)
 	}
-	httpClient, err = httpclient.WithMiddleware(httpClient, observability.OwnedHTTPMiddleware("authority"))
+	httpClient, err = httpclient.Control(httpClient, canonical)
+	if err == nil {
+		httpClient, err = httpclient.WithMiddleware(httpClient, observability.OwnedHTTPMiddleware("authority"))
+	}
 	if err != nil {
 		return nil, failure.Wrap("configure authority HTTP transport", failure.InvalidAuthorityURL, err)
 	}

@@ -61,6 +61,8 @@ const (
 )
 
 type Job struct {
+	AllowClassicalControlTLS bool `json:"allow_classical_control_tls,omitempty"`
+
 	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
 	PreferredRegions    []string                               `json:"preferred_regions,omitempty"`
 	PathSelection       pathselection.Mode                     `json:"path_selection,omitempty"`

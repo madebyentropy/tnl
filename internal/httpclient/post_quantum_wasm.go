@@ -13,8 +13,11 @@ func PostQuantum(client *http.Client) (*http.Client, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	if _, ok := base.(*policyTransport); ok {
-		result.Transport = base
+	if owned, ok := base.(*policyTransport); ok {
+		if owned.strict != nil {
+			owned = owned.strict
+		}
+		result.Transport = owned
 		return result, nil
 	}
 	result.Transport = &policyTransport{next: base, closeIdle: func() {}}

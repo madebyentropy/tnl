@@ -211,7 +211,7 @@ func TestPostQuantumHTTPProtectsProxyCredentials(t *testing.T) {
 				address.Scheme = "http"
 			}
 			address.User = url.UserPassword("fixture", "private-proxy-password")
-			client, err := httpclient.PostQuantum(&http.Client{
+			client, err := httpclient.Control(&http.Client{
 				Transport: &http.Transport{
 					Proxy:           http.ProxyURL(address),
 					TLSClientConfig: &tls.Config{RootCAs: visitorfixture.Roots(t, certificate)},
@@ -220,12 +220,14 @@ func TestPostQuantumHTTPProtectsProxyCredentials(t *testing.T) {
 					},
 				},
 				Timeout: 3 * time.Second,
-			})
+			}, "https://control.example.test")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer client.CloseIdleConnections()
-			if _, err := client.Get("https://control.example.test/operation"); err == nil {
+			ctx := httpclient.WithClassicalControlTLS(t.Context(), true)
+			request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://control.example.test/operation", nil)
+			if _, err := client.Do(request); err == nil {
 				t.Fatal("fixture proxy unexpectedly forwarded the request")
 			}
 			want := int32(0)

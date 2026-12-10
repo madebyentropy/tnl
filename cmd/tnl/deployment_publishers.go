@@ -10,6 +10,7 @@ import (
 
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
@@ -135,6 +136,7 @@ func runFixedDeploymentRuntime(ctx context.Context, flags publisherServeCommand,
 			return err
 		}
 		input.job.IdentityDir = profile.IdentityDirectory()
+		input.job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 		input.job.TelemetryDisabled = flags.telemetryDisabled
 		jobs = append(jobs, installedjobs.DeploymentInstall{Job: input.job, Private: private})
 	}

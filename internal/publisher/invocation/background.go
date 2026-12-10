@@ -19,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/client/team"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/httpclient"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -162,6 +163,7 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 		return setup.Installation{}, err
 	}
 	job := installedjobs.Job{TelemetryDisabled: flags.TelemetryDisabled, Kind: installedjobs.KindService, Name: background.ServiceName, Server: flags.ServerURL, Target: flags.Target, Protocol: config.ProtocolName(flags.Protocol)}
+	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.ReadinessPath = flags.ReadinessPath
 	job.StreamCapacity, job.Traffic = flags.StreamCapacity, flags.Traffic
 	if flags.Service != "" {

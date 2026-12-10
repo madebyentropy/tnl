@@ -346,6 +346,7 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 		TrustRevision: approved.TrustRevision, PublisherPool: approved.PublisherPool, Endpoint: approved.Endpoint,
 		StreamCapacity: flags.StreamCapacity, Traffic: flags.Traffic}
 	job.PreferredRegions = flags.PreferredRegions
+	job.PathSelection = flags.PathSelection
 	if flags.Service != "" {
 		job.Project, job.ProjectService = &project.Project, flags.Service
 		effective, err := project.EffectiveService(flags.Service)
@@ -420,7 +421,8 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 		PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
 		ServiceID: job.ServiceID, Target: target, Metadata: publisheridentity.ServiceMetadata(approved), StreamCapacity: job.StreamCapacity,
 		PreferredRegions: job.PreferredRegions, InspectionMode: policy.Mode, ObserveSummary: SummaryObservation(recorder),
-		ProjectRoot: root, ProjectService: flags.Service}
+		PathSelection: job.PathSelection,
+		ProjectRoot:   root, ProjectService: flags.Service}
 	cfg.ShutdownDeadline = shutdownDeadline
 	if flags.TelemetryDisabled {
 		cfg.Telemetry = nil

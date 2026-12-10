@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -32,6 +33,7 @@ type StartOptions struct {
 	Foreground, Background, Install, System, Stdio                 bool
 	SystemStateDir, Output                                         string
 	Project                                                        clientproject.Project
+	PathSelection                                                  pathselection.Mode
 	project                                                        projectConfiguration
 	Ready                                                          func(io.Writer, Profile, string) error
 	Starting                                                       func(context.Context)
@@ -122,6 +124,10 @@ func (o Operations) Start(ctx context.Context, flags StartOptions, input *os.Fil
 }
 
 func (o Operations) start(ctx context.Context, flags StartOptions, input *os.File, output, diagnostics io.Writer) (result error) {
+	flags.PathSelection, result = clientproject.ResolvePathSelection(flags.PathSelection, flags.Project.Config)
+	if result != nil {
+		return result
+	}
 	flags.project = projectConfiguration{Project: flags.Project}
 	ctx, finishStartup := observability.ClientOperation(ctx, "client.connect.startup")
 	defer func() { finishStartup(result) }()
@@ -156,7 +162,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 	}
 	if flags.Stdio {
 		finishStartup(nil)
-		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry)
+		return runConnectStdio(observability.Independent(ctx), session, service, input, output, o.Telemetry, flags.PathSelection)
 	}
 	flags.Protocol = string(service.Protocol)
 	identity := session.identity.Identity.Id
@@ -199,6 +205,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		Protocol: config.ProtocolName(flags.Protocol), Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
 	job.TelemetryDisabled = flags.TelemetryDisabled
+	job.PathSelection = flags.PathSelection
 	writeReady := func(job installedjobs.Job, destination io.Writer) error {
 		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target)
 		if err != nil {
@@ -407,7 +414,7 @@ func connectConfiguration(ctx context.Context, session *Session, job installedjo
 		serviceTLS = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: job.Endpoint.Hostname}
 	}
 	return connectorstream.Config{Control: control, ControlURL: session.authenticated.ServerEndpoint, ServiceID: job.ServiceID,
-		IdentityID: job.IdentityID, Protocol: string(job.Protocol), TrustRevision: job.TrustRevision, Endpoint: job.Endpoint, ServiceTLS: serviceTLS}, nil
+		IdentityID: job.IdentityID, Protocol: string(job.Protocol), TrustRevision: job.TrustRevision, Endpoint: job.Endpoint, ServiceTLS: serviceTLS, PathSelection: job.PathSelection}, nil
 }
 
 func waitInstalledConnectorReady(ctx context.Context, registry *installedjobs.Registry, id string) error {

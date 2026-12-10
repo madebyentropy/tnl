@@ -111,7 +111,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	if peer.HostUDP && p.bound.peerSocket != nil {
 		direct = peer.NewCarrierSlot()
 	}
-	packets, err := peer.New(p.ctx, peer.Config{Key: binding.sessionKey, Role: 1, Binding: binding.revision(), Paths: [2]peer.Carrier{pathSlots[0], pathSlots[1]}, Direct: direct})
+	packets, err := peer.New(p.ctx, peer.Config{Key: binding.sessionKey, Role: 1, Binding: binding.revision(), Paths: [2]peer.Carrier{pathSlots[0], pathSlots[1]}, Direct: direct, PathSelection: p.bound.pathSelection})
 	if err != nil {
 		closePeerCarriers(paths)
 		return err

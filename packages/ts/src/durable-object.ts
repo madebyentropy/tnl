@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { TnlError } from "./errors.js";
+import { pathSelectionSchema, type PathSelection } from "./internal/path_selection.js";
 import type { TnlRatePeriod } from "./config.gen.js";
 import type { FetchHandler } from "./internal/publisher/fetch_types.js";
 import type {
@@ -44,6 +45,7 @@ export interface DurableObjectPublisherState {
 export interface DurablePublicationConfiguration {
   readonly project: string;
   readonly deployment: string;
+  readonly pathSelection?: PathSelection;
   readonly service?: string;
   // request signals and credentials are deliberately absent from durable intent.
   readonly options?: Omit<TemporaryPublicationOptions, "signal" | "certificate">;
@@ -122,6 +124,7 @@ const configurationSchema = z
   .strictObject({
     project: z.string().min(1).max(253),
     deployment: z.string().min(1).max(253),
+    pathSelection: pathSelectionSchema.exactOptional(),
     service: z.string().min(1).max(253).exactOptional(),
     options: publicationOptionsSchema.exactOptional(),
   })

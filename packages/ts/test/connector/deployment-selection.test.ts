@@ -216,6 +216,7 @@ test("malformed warm replies cannot retire an established owner or reveal privat
 test.each([
   ["TNL_CLIENT_AUTHENTICATION_REQUIRED", "sdk.authentication_required"],
   ["TNL_SERVER_RESPONSE_INVALID", "sdk.response_invalid"],
+  ["TNL_CLIENT_APP_CONFIGURATION_CONFLICT", "sdk.configuration_invalid"],
   ["TNL_CLIENT_CONNECTION_CLEANUP_FAILED", "sdk.cleanup_failed"],
 ])(
   "native IPC failure %s retains its classification without private data",

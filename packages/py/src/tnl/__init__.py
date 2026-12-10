@@ -30,6 +30,7 @@ from ._deployments import (
 from ._handler import handler
 from ._ingress import IngressMeasurement, ingress
 from ._management_client import ManagementError, SavedDeployment
+from ._path_selection import PathSelection
 from ._protocol import (
     InvalidResponse,
     NativeUnavailable,
@@ -72,6 +73,7 @@ __all__ = [
     "RegistrationLost",
     "TnlError",
     "Publication",
+    "PathSelection",
     "Publisher",
     "PublisherEnrollment",
     "Server",

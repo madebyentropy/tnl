@@ -16,33 +16,36 @@ import (
 
 	connectorsession "github.com/madebyentropy/tnl/internal/connector/session"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type deploymentOptions struct {
-	Resources tunnel.ConnectorResources `json:"resources,omitempty"`
+	PathSelection pathselection.Mode        `json:"pathSelection,omitempty"`
+	Resources     tunnel.ConnectorResources `json:"resources,omitempty"`
 	connectorsession.DeploymentOptions
 	Workload *connectorsession.WorkloadOptions `json:"workload,omitempty"`
 }
 
 type deploymentHandle struct {
-	resources   tunnel.ConnectorResources
-	deployment  *connectorsession.Deployment
-	ctx         context.Context
-	stop        func()
-	maintained  chan struct{}
-	trust       *tls.Config
-	mu          sync.Mutex
-	closed      bool
-	pending     sync.WaitGroup
-	connections map[*connectionHandle]struct{}
-	bindings    map[string]*connectionHandle
-	gates       map[string]chan struct{}
-	methods     methodSet
-	once        sync.Once
-	err         error
+	pathSelection pathselection.Mode
+	resources     tunnel.ConnectorResources
+	deployment    *connectorsession.Deployment
+	ctx           context.Context
+	stop          func()
+	maintained    chan struct{}
+	trust         *tls.Config
+	mu            sync.Mutex
+	closed        bool
+	pending       sync.WaitGroup
+	connections   map[*connectionHandle]struct{}
+	bindings      map[string]*connectionHandle
+	gates         map[string]chan struct{}
+	methods       methodSet
+	once          sync.Once
+	err           error
 }
 
 func registerConnector(api js.Value) {
@@ -63,6 +66,10 @@ func registerConnector(api js.Value) {
 		}
 		resources, resourceErr := options.Resources.Resolve(nil, "connector")
 		if resourceErr != nil {
+			return nil, errArguments
+		}
+		mode, selectionErr := pathselection.Resolve(options.PathSelection, "", "")
+		if selectionErr != nil {
 			return nil, errArguments
 		}
 		host := args[1]
@@ -97,6 +104,7 @@ func registerConnector(api js.Value) {
 		}
 		h := &deploymentHandle{deployment: deployment, ctx: ctx, stop: stop, trust: trust, connections: map[*connectionHandle]struct{}{}, bindings: map[string]*connectionHandle{}, gates: map[string]chan struct{}{}}
 		h.resources = resources
+		h.pathSelection = mode
 		if acquire != nil {
 			h.maintained = make(chan struct{})
 			go func() {
@@ -207,8 +215,9 @@ func (h *deploymentHandle) export() js.Value {
 		}
 		lifetime, cancel := context.WithCancel(h.ctx)
 		connection, err := h.deployment.Connect(lifetime, ctx, name, connectorstream.Config{
-			Resources:  h.resources,
-			ServiceTLS: h.trust, WebSocketOnly: true, RelayWebSocket: muxsession.WebSocketConnector{},
+			Resources:     h.resources,
+			PathSelection: h.pathSelection,
+			ServiceTLS:    h.trust, WebSocketOnly: true, RelayWebSocket: muxsession.WebSocketConnector{},
 		})
 		if err != nil {
 			cancel()

@@ -13,6 +13,7 @@ import (
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -76,9 +77,10 @@ func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 }
 
 type connectorDirectObservation struct {
-	mu      sync.Mutex
-	current peer.ConnectivityState
-	history []peer.ConnectivityState
+	mu        sync.Mutex
+	current   peer.ConnectivityState
+	history   []peer.ConnectivityState
+	succeeded int
 }
 
 func (o *connectorDirectObservation) observe(state peer.ConnectivityState) {
@@ -104,6 +106,20 @@ func (o *connectorDirectObservation) count(state peer.ConnectivityState) int {
 		}
 	}
 	return count
+}
+
+func (o *connectorDirectObservation) observeAttempt(attempt peer.ConnectivityAttempt) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if attempt.Outcome == "succeeded" {
+		o.succeeded++
+	}
+}
+
+func (o *connectorDirectObservation) directAvailable() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.succeeded > 0
 }
 
 func (o *connectorDirectObservation) relaying() bool {
@@ -281,7 +297,7 @@ func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *at
 	return sockets, packets
 }
 
-func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, service controlv1.Service, target string, socket *peer.Socket, connectivity peer.ConnectivityOptions) {
+func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, service controlv1.Service, target string, socket *peer.Socket, connectivity peer.ConnectivityOptions, mode pathselection.Mode) {
 	t.Helper()
 	enrollment, err := f.identity.routes.CreatePublisherEnrollment(t.Context(), controlv1.CreatePublisherEnrollmentRequest{TeamId: service.TeamId, ServiceId: &service.Id, Kind: controlv1.CreatePublisherEnrollmentRequestKindInstalled, Name: "connector-direct"})
 	if err != nil {
@@ -297,7 +313,8 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 		config := publisherservice.RunConfig{Control: f.identity.routes, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
 			Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
-			Ready: func() error { close(ready); return nil }}
+			PathSelection: mode,
+			Ready:         func() error { close(ready); return nil }}
 		if socket != nil {
 			// the physical UDP fence must cover every relay carrier in direct-only
 			// exchanges. default composition separately exercises both transports.
@@ -333,7 +350,7 @@ type connectorDirectRuntime struct {
 	stop     func()
 }
 
-func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, target string, sockets [2]*peer.Socket, options [2]peer.ConnectivityOptions) connectorDirectRuntime {
+func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, target string, sockets [2]*peer.Socket, options [2]peer.ConnectivityOptions, mode pathselection.Mode) connectorDirectRuntime {
 	t.Helper()
 	key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
 	if err != nil {
@@ -343,7 +360,7 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 	if err != nil {
 		t.Fatal(err)
 	}
-	startConnectorDirectPublisher(t, f, service, target, sockets[1], options[1])
+	startConnectorDirectPublisher(t, f, service, target, sockets[1], options[1], mode)
 	person, err := f.identity.authority.IdentityContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +370,7 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 		t.Fatal(err)
 	}
 	control := &rebindingControl{Control: production, t: t}
-	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: sockets[0], Connectivity: options[0]}
+	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: sockets[0], Connectivity: options[0], PathSelection: mode}
 	if sockets[0] != nil {
 		config.RelayWebSocket = privateDisabledConnector()
 	}
@@ -363,7 +380,7 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 
 func connectorDirectOptions(observations [2]*connectorDirectObservation) (options [2]peer.ConnectivityOptions) {
 	for side := range options {
-		options[side] = peer.ConnectivityOptions{IncludeLoopback: true, Observe: observations[side].observe}
+		options[side] = peer.ConnectivityOptions{IncludeLoopback: true, Observe: observations[side].observe, ObserveAttempt: observations[side].observeAttempt}
 	}
 	return options
 }

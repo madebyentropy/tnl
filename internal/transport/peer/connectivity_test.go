@@ -1,3 +1,5 @@
+//go:build !js || !wasm
+
 package peer
 
 import (
@@ -12,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
@@ -102,7 +105,7 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 	var sockets [2]*Socket
 	for side := range 2 {
 		f.endpoints[side], err = New(ctx, Config{Role: uint8(side), Key: [32]byte{3}, Binding: f.binding.Revision,
-			Paths: [2]Carrier{f.relays[side][0], f.relays[side][1]}, Direct: NewCarrierSlot(), ProbeInterval: 10 * time.Millisecond, PathTimeout: 60 * time.Millisecond})
+			Paths: [2]Carrier{f.relays[side][0], f.relays[side][1]}, Direct: NewCarrierSlot(), ProbeInterval: 10 * time.Millisecond, PathTimeout: 60 * time.Millisecond, PathSelection: pathselection.PreferDirect})
 		if err != nil {
 			t.Fatal(err)
 		}

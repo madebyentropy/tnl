@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import * as z from "zod";
 import module from "../../wasm/publisher.wasm";
 import { TnlError } from "../../errors.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import type { DurableObjectPublisherState } from "../../durable-object.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { Publication } from "../publisher/publication.js";
@@ -21,6 +22,7 @@ interface PublisherState extends DurableObjectPublisherState {
 }
 
 const intentKey = "managed-intent-v1";
+const pathSelectionKey = "managed-path-selection-v1";
 const alarmInterval = 60_000;
 const maximumServices = 32;
 const intentSchema = z.strictObject({
@@ -43,6 +45,7 @@ export class TnlPublisher extends DurableObject {
   readonly #env: unknown;
   readonly #storage: PublisherStorage;
   #identity: EnrolledPublisher | undefined;
+  #pathSelection: PathSelection | undefined;
   #queue: Promise<void> = Promise.resolve();
   #intent: Map<string, Intent> | undefined;
   readonly #running = new Map<string, Running>();
@@ -54,13 +57,15 @@ export class TnlPublisher extends DurableObject {
     this.#storage = createDurableObjectPublisherStorage(state.storage, "managed");
   }
 
-  open(controlUrl?: string, enrollment?: () => Promise<string>) {
+  open(controlUrl?: string, enrollment?: () => Promise<string>, pathSelection?: PathSelection) {
     return this.#serialize(async () => {
       if (controlUrl !== undefined && !httpsOriginSchema.safeParse(controlUrl).success)
         throw new TnlError("sdk.configuration_invalid");
       if (enrollment !== undefined && typeof enrollment !== "function")
         throw new TnlError("sdk.configuration_invalid");
-      const identity = await this.#open(controlUrl, enrollment);
+      if (pathSelection !== undefined && !pathSelectionSchema.safeParse(pathSelection).success)
+        throw new TnlError("sdk.configuration_invalid");
+      const identity = await this.#open(controlUrl, enrollment, pathSelection);
       return {
         publisherIdentityID: identity.publisherIdentityID,
         deploymentID: identity.deploymentID,
@@ -149,11 +154,35 @@ export class TnlPublisher extends DurableObject {
     return running;
   }
 
-  async #open(controlUrl?: string, enrollment?: () => Promise<string>): Promise<EnrolledPublisher> {
+  async #open(
+    controlUrl?: string,
+    enrollment?: () => Promise<string>,
+    pathSelection?: PathSelection,
+  ): Promise<EnrolledPublisher> {
+    if (this.#pathSelection === undefined) {
+      const saved = await this.#storage.get(pathSelectionKey);
+      try {
+        this.#pathSelection =
+          saved === undefined
+            ? "auto"
+            : pathSelectionSchema.parse(new TextDecoder("utf-8", { fatal: true }).decode(saved));
+      } catch {
+        throw new PublisherStorageError("sdk.publisher_storage_invalid");
+      }
+    }
+    if (pathSelection !== undefined && pathSelection !== this.#pathSelection) {
+      if (this.#identity !== undefined || (await this.#intents()).size > 0)
+        throw new TnlError("sdk.configuration_invalid");
+      this.#pathSelection = undefined;
+      await this.#storage.put(pathSelectionKey, new TextEncoder().encode(pathSelection));
+      await this.#storage.sync(pathSelectionKey);
+      this.#pathSelection = pathSelection;
+    }
     if (this.#identity === undefined) {
       this.#identity = await enrollPortablePublisher(
         {
           publisherStorage: this.#storage,
+          pathSelection: this.#pathSelection,
           ...(controlUrl === undefined ? {} : { controlUrl }),
           // abort signals are local to an event and are not RPC arguments.
           ...(enrollment === undefined ? {} : { enrollment: () => enrollment() }),

@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/connector/workload"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	credentialv1 "k8s.io/client-go/pkg/apis/clientauthentication/v1"
 )
 
@@ -31,6 +32,7 @@ type ContextOptions struct {
 	Directory, Workload, Manifest, TeamID, StateDir string
 	Service                                         []string
 	Deployment                                      *connectorruntime.DeploymentRequest
+	PathSelection                                   pathselection.Mode
 }
 
 type OwnerStartOptions struct {
@@ -49,7 +51,13 @@ type OwnerServeOptions struct {
 	OwnerDirectory string
 }
 
-func connectionProject(ctx context.Context, options ContextOptions) (projectConfiguration, connectorruntime.Context, error) {
+func connectionProject(ctx context.Context, options ContextOptions) (project projectConfiguration, scope connectorruntime.Context, result error) {
+	defer func() {
+		if result != nil {
+			return
+		}
+		scope.PathSelection, result = clientproject.ResolvePathSelection(options.PathSelection, project.Config)
+	}()
 	if options.Deployment != nil {
 		return connectionDeployment(options)
 	}
@@ -73,17 +81,18 @@ func connectionProject(ctx context.Context, options ContextOptions) (projectConf
 	}
 	// CI source/worktree scope does not depend on a local human state database.
 	selection.Workload = options.Workload
-	project, err := clientproject.Resolve(ctx, selection, directory, [32]byte{})
+	selectedProject, err := clientproject.Resolve(ctx, selection, directory, [32]byte{})
 	if err != nil {
 		return projectConfiguration{}, connectorruntime.Context{}, err
 	}
+	project = projectConfiguration{Project: selectedProject}
 	worktree := ""
 	if options.Workload == "" {
 		state, err := clientstate.Open(ctx, options.StateDir)
 		if err != nil {
 			return projectConfiguration{}, connectorruntime.Context{}, err
 		}
-		project, err = project.BindLocalIdentity(ctx, state)
+		project.Project, err = project.BindLocalIdentity(ctx, state)
 		closeErr := state.Close()
 		if err != nil || closeErr != nil {
 			return projectConfiguration{}, connectorruntime.Context{}, errors.Join(err, closeErr)
@@ -184,12 +193,12 @@ func connectionProject(ctx context.Context, options ContextOptions) (projectConf
 		return projectConfiguration{}, connectorruntime.Context{}, err
 	}
 	digest := sha256.Sum256(encoded)
-	scope := connectorruntime.Context{Schema: 1, Directory: project.Root, ConfigDigest: hex.EncodeToString(digest[:]), Server: server, Audience: server, TeamID: team, ProjectKey: source.Key, SourceID: source.Fingerprint, WorktreeKey: worktree, ProjectLabel: source.Label, Workload: options.Workload, Services: services}
+	scope = connectorruntime.Context{Schema: 1, Directory: project.Root, ConfigDigest: hex.EncodeToString(digest[:]), Server: server, Audience: server, TeamID: team, ProjectKey: source.Key, SourceID: source.Fingerprint, WorktreeKey: worktree, ProjectLabel: source.Label, Workload: options.Workload, Services: services}
 	scope.Deployment = project.Deployment
 	if project.Config.Team != nil {
 		scope.TeamName = *project.Config.Team
 	}
-	return projectConfiguration{Project: project}, scope, scope.Validate()
+	return project, scope, scope.Validate()
 }
 
 // deployed artifacts need neither Git nor a project config loader at runtime.
@@ -346,6 +355,8 @@ func Reason(err error) failure.Reason {
 		return reason
 	}
 	switch {
+	case errors.Is(err, connectorruntime.ErrConfigurationConflict):
+		return failure.AppConfigurationConflict
 	case errors.Is(err, workloadmanifest.ErrInvalid):
 		return failure.WorkloadManifestInvalid
 	case errors.Is(err, workloadmanifest.ErrRequired):

@@ -2,6 +2,7 @@ import type { ServiceProtocol } from "../project/runtime.js";
 import type { TnlFetch } from "../../project.js";
 import type { PublisherStorageHost } from "../portable/storage-host.js";
 import type { ServiceCertificate } from "../publication_certificate.js";
+import type { PathSelection } from "../path_selection.js";
 
 // this is a binding boundary, not a second tunnel or credential protocol. go
 // validates credentials and owns service selection, admission, tls, and renewal.
@@ -10,6 +11,7 @@ import type { ServiceCertificate } from "../publication_certificate.js";
 export const WASM_CHUNK_BYTES = 64 * 1024;
 
 export interface WasmDeploymentOptions {
+  readonly pathSelection?: PathSelection;
   readonly resources?: { readonly streams?: number; readonly receive_bytes?: number };
   readonly project: string;
   readonly name: string;

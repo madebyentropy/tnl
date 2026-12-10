@@ -11,12 +11,14 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/buildinfo"
 	"github.com/madebyentropy/tnl/internal/client/background"
+	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
@@ -30,6 +32,7 @@ import (
 type publisherServeCommand struct {
 	telemetry         *clienttelemetry.Collector
 	telemetryDisabled bool
+	PathSelection     string `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct."`
 	scopedTeamFlags   `embed:""`
 	Deployment        string           `name:"deployment" help:"Saved deployment name or ID; omit to use the identities bound in --identity-file."`
 	ProjectKey        string           `name:"project-key" help:"Applied project key; defaults to the current Git configuration source."`
@@ -97,8 +100,11 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	if err := validatePublisherServe(flags); err != nil {
 		return err
 	}
+	mode, err := clientproject.ResolvePathSelection(pathselection.Mode(flags.PathSelection), project.Config)
+	if err != nil {
+		return err
+	}
 	var options installedjobs.ServiceOptions
-	var err error
 	if flags.Install {
 		options, err = (systemStateFlags{SystemStateDir: flags.SystemStateDir}).options()
 		if err != nil {
@@ -258,6 +264,7 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	job := installedjobs.Job{Kind: installedjobs.KindDeployment, Name: flags.Deployment + "-" + flags.Instance, Server: server, PublisherIdentityID: member.PublisherIdentityId, DeploymentMember: &member, DeploymentInstance: flags.Instance}
 	job.IdentityDir = profile.IdentityDirectory()
 	job.TelemetryDisabled = flags.telemetryDisabled
+	job.PathSelection = mode
 	if flags.Install {
 		registry, err := installedjobs.Open(ctx, installedjobs.OpenOptions{Root: options.Root, User: true})
 		if err != nil {

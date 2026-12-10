@@ -9,7 +9,46 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
+
+func TestSnapshotCanonicalizesDefaultPathSelectionWithoutEnvironment(t *testing.T) {
+	t.Setenv("TNL_PATH_SELECTION", string(pathselection.PreferDirect))
+	project := Project{Root: t.TempDir()}
+	encoded, digest, err := project.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.Config.PathSelection != nil {
+		t.Fatal("snapshot changed the caller's configuration")
+	}
+	restored, err := ReadSnapshot(bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.Config.PathSelection == nil || *restored.Config.PathSelection != pathselection.Auto {
+		t.Fatal("snapshot did not capture auto independently of the environment")
+	}
+	explicit := project
+	explicit.Config.PathSelection = new(pathselection.Auto)
+	again, explicitDigest, err := explicit.Snapshot()
+	if err != nil || !bytes.Equal(encoded, again) || digest != explicitDigest {
+		t.Fatalf("omitted and explicit auto snapshots differ: %v", err)
+	}
+	explicit.Config.PathSelection = new(pathselection.PreferDirect)
+	preferred, preferredDigest, err := explicit.Snapshot()
+	if err != nil || bytes.Equal(encoded, preferred) || digest == preferredDigest {
+		t.Fatalf("prefer-direct did not change the snapshot identity: %v", err)
+	}
+	captured, err := ReadSnapshot(bytes.NewReader(preferred))
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundtrip, roundtripDigest, err := captured.Snapshot()
+	if err != nil || !bytes.Equal(preferred, roundtrip) || preferredDigest != roundtripDigest {
+		t.Fatalf("captured preference changed in transit: %v", err)
+	}
+}
 
 func TestSnapshotPreservesEvaluatedConfigurationAndPrimaryCheckout(t *testing.T) {
 	root := t.TempDir()

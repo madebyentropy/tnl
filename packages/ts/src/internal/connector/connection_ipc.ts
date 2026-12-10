@@ -7,6 +7,7 @@ import { TnlError } from "../../errors.js";
 import { connectionHandleSchema } from "./contract.js";
 import { operation, traceHeaders } from "../tracing.js";
 import type { SelectionOptions, WorkloadRequest } from "./workload/contract.js";
+import type { PathSelection } from "../path_selection.js";
 
 export interface OwnerIPC {
   readonly expiresAt: number;
@@ -15,6 +16,7 @@ export interface OwnerIPC {
     assertion?: string,
     selection?: SelectionOptions,
     expected?: ProjectDeploymentSelection,
+    pathSelection?: PathSelection,
   ): Promise<unknown>;
   workload(service: string, request: WorkloadRequest): Promise<unknown>;
   close(reason?: TnlError): void;
@@ -181,6 +183,10 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
                   reject(closed ? closeReason : new TnlError("sdk.connection_unavailable")),
                 );
                 response.on("end", () => {
+                  if (response.statusCode === 409 && operationName === "prepare") {
+                    reject(new TnlError("sdk.configuration_invalid"));
+                    return;
+                  }
                   if (
                     (response.statusCode !== 200 && operationName === "prepare") ||
                     response.headers["content-type"]?.split(";")[0] !== "application/json"
@@ -220,12 +226,13 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
         assertion?: string,
         selection?: SelectionOptions,
         expected?: ProjectDeploymentSelection,
+        pathSelection?: PathSelection,
       ) =>
         send(
           selection === undefined ? "prepare" : "sdk-prepare",
           service,
           assertion,
-          selection,
+          pathSelection === undefined ? selection : { ...selection, path_selection: pathSelection },
           expected,
         ),
       workload: (service: string, request: WorkloadRequest) =>

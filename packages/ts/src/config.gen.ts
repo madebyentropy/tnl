@@ -1585,6 +1585,10 @@ export interface TnlConfig {
       | undefined;
   };
   /**
+   * Outgoing packet delivery: auto uses sustained path quality; prefer-direct keeps healthy direct UDP ahead of relays. Both retain health checks and failure recovery. Defaults to auto.
+   */
+  pathSelection?: "auto" | "prefer-direct";
+  /**
    * Ordered relay provider:region preferences for local project publications, including SDK previews. Explicit preferences override automatic latency measurements. Nearby capacity is a fallback, not a provider restriction.
    *
    * @maxItems 512

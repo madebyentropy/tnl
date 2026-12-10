@@ -19,6 +19,7 @@ import { deploymentConnector } from "./connection.js";
 import { captureWorkload, usesWorkload } from "./workload/provider.js";
 import { boundManagement } from "./management.js";
 import type { DeploymentOptions, HTTPNames, ServiceNames as Names } from "./deployment_types.js";
+import { pathSelectionSchema } from "../path_selection.js";
 import type { LocalHTTPServer } from "../publisher/register.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type {
@@ -215,6 +216,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
 ) {
   const parsed = z
     .strictObject({
+      pathSelection: pathSelectionSchema.exactOptional(),
       project: z
         .string()
         .regex(/^[^/]+\/[^/]+$/)
@@ -262,6 +264,9 @@ export function createClient<const Services extends ServiceFacts = Record<never,
       const directory = process.cwd();
       let binary: string | undefined;
       const environment = { ...process.env };
+      if (parsed.data.pathSelection !== undefined) {
+        environment.TNL_PATH_SELECTION = parsed.data.pathSelection;
+      }
       const connector =
         name === "local"
           ? undefined
@@ -272,6 +277,9 @@ export function createClient<const Services extends ServiceFacts = Record<never,
               ...(workload === undefined ? {} : { workload }),
               name,
               services: [...protocols.keys()],
+              ...(parsed.data.pathSelection === undefined
+                ? {}
+                : { pathSelection: parsed.data.pathSelection }),
             });
       const closedError = new TnlError("sdk.client_closed");
       const pending = new Set<Promise<unknown>>();

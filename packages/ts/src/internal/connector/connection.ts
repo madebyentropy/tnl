@@ -21,6 +21,7 @@ import { parseValue } from "../validation.js";
 import { sdkPreparationSchema, preparedConnectionSchema } from "./contract.js";
 import { selectWorkload, type WorkloadSource } from "./workload/provider.js";
 import type { SelectionOptions, WorkloadRequest } from "./workload/contract.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment, operation, independent } from "../tracing.js";
 
@@ -45,6 +46,8 @@ function machineError(cause: unknown, operation?: string): TnlError {
       if (problem.reason === "TNL_SERVER_RESPONSE_INVALID")
         return new TnlError("sdk.response_invalid");
       switch (problem.reason) {
+        case "TNL_CLIENT_APP_CONFIGURATION_CONFLICT":
+          return new TnlError("sdk.configuration_invalid");
         case "TNL_CLIENT_WORKLOAD_REQUIRED":
           return new TnlError("sdk.workload_required");
         case "TNL_CLIENT_WORKLOAD_MANIFEST_INVALID":
@@ -633,6 +636,7 @@ export async function deploymentAccess(project: string, token: string) {
         TNL_STATE_DIR: undefined,
         TNL_SERVER: undefined,
         TNL_CONNECTION_HANDLE: undefined,
+        TNL_PATH_SELECTION: undefined,
       },
     },
     ["credential"],
@@ -649,8 +653,15 @@ export function deploymentConnector(
     readonly token?: string;
     readonly handle?: string;
     readonly workload?: WorkloadSource;
+    readonly pathSelection?: PathSelection;
   },
 ) {
+  const preference = selection.pathSelection ?? process.env.TNL_PATH_SELECTION;
+  const parsed = pathSelectionSchema
+    .optional()
+    .safeParse(preference === "" ? undefined : preference);
+  if (!parsed.success) throw new TnlError("sdk.configuration_invalid");
+  const pathSelection = parsed.data;
   const captured = {
     binary: selection.handle === undefined ? resolveNativeBinary() : "",
     directory: process.cwd(),
@@ -658,6 +669,7 @@ export function deploymentConnector(
       TNL_STATE_DIR: process.env.TNL_STATE_DIR,
       TNL_SERVER: process.env.TNL_SERVER,
       TNL_CONNECTION_HANDLE: undefined,
+      TNL_PATH_SELECTION: pathSelection,
     },
   };
   let loading: Promise<NativeScope> | undefined;
@@ -685,10 +697,16 @@ export function deploymentConnector(
       }
       const ipc = await borrowed;
       const prepared = parsePrepared(
-        await ipc.prepare(name, undefined, undefined, {
-          project: selection.project,
-          name: selection.name,
-        }),
+        await ipc.prepare(
+          name,
+          undefined,
+          undefined,
+          {
+            project: selection.project,
+            name: selection.name,
+          },
+          pathSelection,
+        ),
         name,
         file,
       );
@@ -721,6 +739,7 @@ export function deploymentConnector(
           )
         : { deployment }),
       requested_at,
+      ...(pathSelection === undefined ? {} : { path_selection: pathSelection }),
     };
     const args = [
       "sdk-prepare",

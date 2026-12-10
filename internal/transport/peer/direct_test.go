@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -33,7 +34,7 @@ func directEndpoints(t *testing.T, ctx context.Context) [2]*Endpoint {
 	for side := range ends {
 		e, err := New(ctx, Config{Key: [32]byte{7}, Role: uint8(side), Binding: testBinding(1),
 			Paths: [2]Carrier{NewCarrierSlot(), NewCarrierSlot()}, Direct: NewCarrierSlot(),
-			ProbeInterval: 5 * time.Millisecond, PathTimeout: time.Second})
+			ProbeInterval: 5 * time.Millisecond, PathTimeout: time.Second, PathSelection: pathselection.PreferDirect})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +146,12 @@ func TestPeerDirectUpgradeAndFallback(t *testing.T) {
 		left.mu.Lock()
 		defer left.mu.Unlock()
 		p := left.paths[Direct]
-		return p.challenge != [16]byte{} && p.challenge == p.nonce
+		for _, probe := range p.quality.probes {
+			if probe.sequence != 0 && probe.challenge == probe.nonce {
+				return true
+			}
+		}
+		return false
 	})
 	drop.Store(false)
 	awaitPath(t, ctx, left, right, Direct)
@@ -270,13 +276,14 @@ func TestPeerDirectRequiresTimelyOwnProbeReply(t *testing.T) {
 	for index := range pathCount {
 		e.paths[index] = new(path)
 	}
-	p := &path{carrier: slot, revision: slot.Generation(), challenge: [16]byte{1}, nonce: [16]byte{1}, sent: time.Now().Add(-2 * time.Second)}
+	p := &path{carrier: slot, revision: slot.Generation()}
+	p.quality.probes[0] = pathProbe{sequence: 1, challenge: [16]byte{1}, nonce: [16]byte{1}, sent: time.Now().Add(-2 * time.Second)}
 	e.paths[Direct] = p
 	// only the receiver runs, so no ticker can rotate the deliberately old nonce.
 	e.wait.Go(func() { e.receiveLoop(Direct, p) })
 	defer e.Close()
 	e.mu.Lock()
-	challenge := p.challenge
+	challenge := p.quality.probes[0].challenge
 	e.mu.Unlock()
 	old := directFrame(t, e, tunnelv1.PeerProbeReply, 1, challenge[:])
 	if err := remote.Send(ctx, old); err != nil {
@@ -288,7 +295,7 @@ func TestPeerDirectRequiresTimelyOwnProbeReply(t *testing.T) {
 	}
 	challenge = [16]byte{2}
 	e.mu.Lock()
-	p.challenge, p.nonce, p.sent = challenge, challenge, time.Now()
+	p.quality.probes[0] = pathProbe{sequence: 2, challenge: challenge, nonce: challenge, sent: time.Now()}
 	e.mu.Unlock()
 	if err := remote.Send(ctx, old); err != nil {
 		t.Fatal(err)

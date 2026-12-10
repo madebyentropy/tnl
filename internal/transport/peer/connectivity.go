@@ -359,7 +359,10 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 			}
 			next := ConnectivityRelay
 			if c.packets.PathHealthy(Direct) {
-				next, lastHealthy = ConnectivityDirect, now
+				lastHealthy = now
+				if c.packets.ActivePath() == Direct {
+					next = ConnectivityDirect
+				}
 				if !established {
 					established = true
 					if c.options.ObserveAttempt != nil {

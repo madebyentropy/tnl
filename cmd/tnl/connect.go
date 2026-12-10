@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -33,6 +34,7 @@ type connectStartCommand struct {
 	scopedTeamFlags   `embed:""`
 	Name              string `arg:"" name:"name" help:"Configured service name, exact service ID, or saved endpoint address."`
 	Deployment        string `name:"deployment" help:"Select this configured deployment; defaults to local."`
+	PathSelection     string `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
 	Listen            string `name:"listen" help:"Loopback IP and port; defaults to 127.0.0.1 and the allocated service port."`
 	Protocol          string `name:"protocol" help:"Require an exact match: http, tcp, mysql, postgres, or kubernetes."`
 	Kubeconfig        string `name:"kubeconfig" type:"path" help:"Kubeconfig to register the owned Kubernetes context; defaults to KUBECONFIG or ~/.kube/config."`
@@ -73,7 +75,7 @@ func connectorOperations() connector.Operations {
 func (flags connectStartCommand) options() connector.StartOptions {
 	remote := flags.selection()
 	return connector.StartOptions{SessionOptions: connector.SessionOptions{ServerURL: remote.ServerURL, StateDir: remote.StateDir, AccessToken: remote.AccessToken, ProjectTeam: remote.ProjectTeam, SelectedTeam: remote.SelectedTeam}, Team: flags.Team, Project: flags.project.Project,
-		Name: flags.Name, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile,
+		Name: flags.Name, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile, PathSelection: pathselection.Mode(flags.PathSelection),
 		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
 		Starting: background.Reconnecting,
 		Ready: func(destination io.Writer, profile connector.Profile, listen string) error {

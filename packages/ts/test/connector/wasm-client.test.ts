@@ -101,6 +101,39 @@ function deployment() {
 afterEach(() => loader.load.mockReset());
 
 describe("automatic browser/worker Go connector binding", () => {
+  test.each(["auto", "prefer-direct"] as const)(
+    "passes %s to the portable connector without native environment",
+    async (pathSelection) => {
+      const f = fixture();
+      const remote = createClient({
+        project: "acme/shop",
+        services,
+        token: "private",
+        pathSelection,
+      }).deployment("production");
+      await remote.connect("db");
+      expect(f.bridge.createDeployment).toHaveBeenCalledWith(
+        expect.objectContaining({ pathSelection }),
+        expect.any(Object),
+        expect.any(AbortSignal),
+      );
+      await remote.close();
+    },
+  );
+
+  test("rejects an invalid preference before loading WASM", () => {
+    expect(() =>
+      createClient({
+        project: "acme/shop",
+        services,
+        token: "private",
+        // @ts-expect-error invalid JavaScript options are rejected at runtime.
+        pathSelection: "direct-first",
+      }),
+    ).toThrow(expect.objectContaining({ code: "sdk.configuration_invalid" }));
+    expect(loader.load).not.toHaveBeenCalled();
+  });
+
   test("construction, native-only publication settings, and local rejection never load WASM", async () => {
     const app = createClient({ project: "acme/shop", services, token: "private-credential" });
     const remote = app.deployment("production");

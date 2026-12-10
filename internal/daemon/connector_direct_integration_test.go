@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 )
@@ -52,6 +53,17 @@ func TestIntegrationConnectorDirectResolverLifetime(t *testing.T) {
 
 func TestIntegrationConnectorDirectDefaultComposition(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	for _, mode := range []pathselection.Mode{"", pathselection.PreferDirect} {
+		name := string(mode)
+		if name == "" {
+			name = "default-auto"
+		}
+		t.Run(name, func(t *testing.T) { connectorDirectDefaultComposition(t, mode) })
+	}
+}
+
+func connectorDirectDefaultComposition(t *testing.T, mode pathselection.Mode) {
+	t.Helper()
 	f := newConnectorDirectFixture(t)
 	target := startPrivateEchoTarget(t, f.owner)
 	observations := connectorDirectObservations(t)
@@ -72,7 +84,7 @@ func TestIntegrationConnectorDirectDefaultComposition(t *testing.T) {
 	}
 	// no socket or relay connector override: both native owners create their own
 	// shared physical UDP socket, and the daemon's real relay socket serves STUN.
-	prepared := startConnectorDirectRuntime(t, f, target.address, [2]*peer.Socket{}, options)
+	prepared := startConnectorDirectRuntime(t, f, target.address, [2]*peer.Socket{}, options, mode)
 	defer func() { release(); prepared.stop() }()
 	waitConnectorDirectState(t, observations, peer.ConnectivityChecking)
 	connection, err := net.DialTimeout("tcp", prepared.listener.Addr().String(), time.Second)
@@ -86,7 +98,15 @@ func TestIntegrationConnectorDirectDefaultComposition(t *testing.T) {
 		t.Fatal("application startup waited for or bypassed the held ICE check")
 	}
 	release()
-	waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+	if mode == pathselection.PreferDirect {
+		waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+	} else {
+		// auto may retain an equally good relay. successful authenticated packet
+		// probes prove direct availability without requiring that preference.
+		privateWait(t, 25*time.Second, func(context.Context) (bool, error) {
+			return observations[0].directAvailable() && observations[1].directAvailable(), nil
+		})
+	}
 	connectorDirectExchange(t, connection, "after-default-ICE\n")
 	assertConnectorDirectTarget(t, target, []string{"before-default-ICE\n", "after-default-ICE\n"})
 	assertConnectorDirectOwner(t, f, prepared, before, false)
@@ -103,7 +123,7 @@ func TestIntegrationConnectorDirectRetriesAndRepeatedFallback(t *testing.T) {
 		// can complete. a later attempt must recover without another application.
 		packet.rejectThrough.Store(^uint64(0))
 	}
-	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations))
+	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations), pathselection.PreferDirect)
 	defer prepared.stop()
 	connection, err := net.DialTimeout("tcp", prepared.listener.Addr().String(), time.Second)
 	if err != nil {
@@ -164,7 +184,7 @@ func TestIntegrationConnectorDirectSourceRebinding(t *testing.T) {
 	source := new(atomic.Uint32)
 	source.Store(1)
 	sockets, packets := connectorDirectSockets(t, f, source)
-	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations))
+	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations), pathselection.PreferDirect)
 	defer prepared.stop()
 	connection, err := net.DialTimeout("tcp", prepared.listener.Addr().String(), time.Second)
 	if err != nil {
@@ -214,7 +234,7 @@ func TestIntegrationConnectorDirectFailedChecksAndConsentExpiry(t *testing.T) {
 	observations := connectorDirectObservations(t)
 	sockets, packets := connectorDirectSockets(t, f, nil)
 	packets[0].blockChecks.Store(true)
-	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations))
+	prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations), pathselection.PreferDirect)
 	defer prepared.stop()
 	connection, err := net.DialTimeout("tcp", prepared.listener.Addr().String(), time.Second)
 	if err != nil {

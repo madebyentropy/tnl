@@ -17,6 +17,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 type sdkTestOwner struct {
@@ -24,6 +25,48 @@ type sdkTestOwner struct {
 	lock     *filelock.Lock
 	status   connectorruntime.Status
 	closed   bool
+}
+
+func TestSDKPathSelectionConflictDoesNotReplaceSharedOwner(t *testing.T) {
+	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newSDKFixture(t, false)
+			resolve := f.operations.resolve
+			f.operations.resolve = func(ctx context.Context, options ContextOptions) (connectorruntime.Context, error) {
+				scope, err := resolve(ctx, options)
+				if err != nil {
+					return scope, err
+				}
+				scope.PathSelection, err = pathselection.Resolve(options.PathSelection, "", "")
+				return scope, err
+			}
+			options := f.options
+			options.PathSelection = mode
+			first, err := f.operations.selectSDK(t.Context(), options, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			options.PathSelection = pathselection.Auto
+			if mode == pathselection.Auto {
+				options.PathSelection = pathselection.PreferDirect
+			}
+			if _, err := f.operations.selectSDK(t.Context(), options, ""); err == nil {
+				t.Fatal("conflicting preference reused the live connector")
+			} else if reason, ok := failure.ReasonOf(err); !ok || reason != failure.AppConfigurationConflict {
+				t.Fatal("conflicting preference lost its configuration error", err)
+			}
+			options.PathSelection = mode
+			again, err := f.operations.selectSDK(t.Context(), options, "")
+			if err != nil || again.Owner.ConnectionHandle != first.Owner.ConnectionHandle {
+				t.Fatal("compatible preference did not retain the same connector", err)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.started != 1 || f.stopped != 0 {
+				t.Fatalf("conflict changed the live owner: starts=%d stops=%d", f.started, f.stopped)
+			}
+		})
+	}
 }
 
 type sdkFixture struct {

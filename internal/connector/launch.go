@@ -98,6 +98,9 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 		return err
 	}
 	args := []string{"runtime", "connections", "serve", "--directory", scope.Directory, "--owner-directory", directory}
+	if scope.PathSelection != "" {
+		args = append(args, "--path-selection", string(scope.PathSelection))
+	}
 	if options.TelemetryDisabled {
 		args = append([]string{"--no-telemetry"}, args...)
 	}

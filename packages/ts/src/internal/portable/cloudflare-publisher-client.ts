@@ -1,5 +1,6 @@
 import * as z from "zod";
 import { TnlError } from "../../errors.js";
+import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { serviceNameSchema, httpsOriginSchema } from "../values.js";
 import { publicationRunSchema, publisherURLSchema } from "../publication_run.js";
 import { exportedCertificateSchema, type ExportedCertificate } from "../publication_certificate.js";
@@ -34,7 +35,11 @@ export type WorkerPublication = Readonly<z.output<typeof resultSchema>> & {
 };
 
 export interface WorkerPublisherRPC {
-  open(controlUrl?: string, enrollment?: () => Promise<string>): Promise<unknown>;
+  open(
+    controlUrl?: string,
+    enrollment?: () => Promise<string>,
+    pathSelection?: PathSelection,
+  ): Promise<unknown>;
   start(service: string, target: WorkerPublicationTarget): Promise<unknown>;
   exportCertificate(service: string, id: string): Promise<unknown>;
   stop(service: string, id: string): Promise<void>;
@@ -46,12 +51,14 @@ export interface WorkerPublisher {
 }
 
 export interface WorkerPublisherOptions {
+  readonly pathSelection?: PathSelection;
   readonly controlUrl?: string;
   readonly instance?: string;
   readonly enrollment?: PublisherEnrollment;
 }
 
 const optionsSchema = z.strictObject({
+  pathSelection: pathSelectionSchema.exactOptional(),
   controlUrl: httpsOriginSchema.exactOptional(),
   instance: serviceNameSchema.exactOptional(),
   enrollment: enrollmentSourceSchema.exactOptional(),
@@ -85,6 +92,7 @@ export async function publisher(
       selected.data.enrollment === undefined
         ? undefined
         : bindEnrollment(selected.data.enrollment, lifetime.signal),
+      selected.data.pathSelection,
     );
     const identity = ownerSchema.safeParse(result);
     if (!identity.success) throw new TnlError("sdk.response_invalid");

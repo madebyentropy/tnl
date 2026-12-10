@@ -17,6 +17,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/authorization"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	targetsyntax "github.com/madebyentropy/tnl/internal/policy/target"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
@@ -29,6 +30,7 @@ type Options struct {
 	CertificateExport   *publisherservice.CertificateExport
 	Telemetry           *clienttelemetry.Collector
 	RequirePostQuantum  bool
+	PathSelection       pathselection.Mode
 	ControlURL          string
 	HTTPClient          *http.Client
 	State               *clientstate.Store

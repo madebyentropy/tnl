@@ -18,6 +18,7 @@ from starlette.types import ASGIApp
 from ._asgi import Publication, start_publication
 from ._certificate import ServiceCertificateSource
 from ._native import NativeRuntime, _join_cleanup, _shutdown_deadline, native_binary
+from ._path_selection import PathSelection, validate_path_selection
 from ._protocol import (
     Endpoint,
     InvalidResponse,
@@ -219,9 +220,11 @@ async def publisher(
     instance: str = "default",
     control_url: str | None = None,
     enrollment: PublisherEnrollment | None = None,
+    path_selection: PathSelection | None = None,
 ) -> Publisher:
     """open or enroll a protected native publisher slot; close the returned owner."""
     service_name(instance)
+    validate_path_selection(path_selection)
     if control_url is not None and not _valid_control_url(control_url):
         raise TnlError("sdk.configuration_invalid", "control_url must be a control origin")
     if (
@@ -233,6 +236,8 @@ async def publisher(
     args = [str(native_binary()), "runtime", "publisher", "--instance", instance]
     if control_url is not None:
         args.extend(["--control-url", control_url])
+    if path_selection is not None:
+        args.extend(["--path-selection", path_selection])
     environment = dict(os.environ)
     environment.pop("TNL_ENROLLMENT_KEY", None)
     try:

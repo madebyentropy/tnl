@@ -22,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/httpjson"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	targetsyntax "github.com/madebyentropy/tnl/internal/policy/target"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
@@ -62,6 +63,7 @@ const (
 type Job struct {
 	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
 	PreferredRegions    []string                               `json:"preferred_regions,omitempty"`
+	PathSelection       pathselection.Mode                     `json:"path_selection,omitempty"`
 	DeploymentMember    *controlv1.DeploymentPublisherIdentity `json:"deployment_member,omitempty"`
 	DeploymentInstance  string                                 `json:"deployment_instance,omitempty"`
 	IdentityDir         string                                 `json:"identity_dir,omitempty"`
@@ -625,6 +627,9 @@ func (r *Registry) WaitStopped(ctx context.Context, id string) error {
 // validateJob checks and normalizes definition fields. the caller verifies whether
 // the public ID must be absent (installation) or present (loading saved state).
 func validateJob(job *Job) error {
+	if job.PathSelection != "" && !job.PathSelection.Valid() {
+		return ErrScope
+	}
 	preferences, err := region.Preferences(job.PreferredRegions)
 	if err != nil || len(preferences) != 0 && job.Kind != KindService {
 		return ErrScope

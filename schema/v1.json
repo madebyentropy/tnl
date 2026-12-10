@@ -40,6 +40,11 @@
           "uniqueItems": true,
           "description": "Ordered relay provider:region preferences for local project publications, including SDK previews. Explicit preferences override automatic latency measurements. Nearby capacity is a fallback, not a provider restriction."
         },
+        "path_selection": {
+          "type": "string",
+          "enum": ["auto", "prefer-direct"],
+          "description": "Outgoing packet delivery: auto uses sustained path quality; prefer-direct keeps healthy direct UDP ahead of relays. Both retain health checks and failure recovery. Defaults to auto."
+        },
         "naming": {
           "type": "string",
           "enum": ["opaque"],

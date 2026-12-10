@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 )
 
 type fixtureBackend struct {
@@ -95,6 +96,54 @@ func TestConnectionOwnerRenewalOnlyShortensOriginalDeadline(t *testing.T) {
 		if _, err := renewedOwnerDeadline(deadline, deadline, previous, previous, false); !errors.Is(err, ErrExpired) {
 			t.Fatal("late renewal revived the expired owner", err)
 		}
+	}
+}
+
+func TestConnectionOwnerRejectsConflictingPathSelectionWithoutPreparing(t *testing.T) {
+	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
+		t.Run(string(mode), func(t *testing.T) {
+			scope := fixtureScope(t)
+			scope.PathSelection = mode
+			directory, err := NewDirectory(scope.Directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			backend := &fixtureBackend{deadline: time.Now().Add(time.Hour)}
+			reader, writer := io.Pipe()
+			defer reader.Close()
+			defer writer.Close()
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan error, 1)
+			go func() {
+				done <- Serve(ctx, scope, directory, "/test/tnl", OwnerConfig{Backend: backend}, writer)
+			}()
+			defer func() {
+				cancel()
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+			}()
+			var status Status
+			if err := json.NewDecoder(reader).Decode(&status); err != nil {
+				t.Fatal(err)
+			}
+			request := Request{Schema: Schema, Directory: scope.Directory, ConfigDigest: scope.ConfigDigest, Service: "database", PathSelection: pathselection.Auto}
+			if mode == pathselection.Auto {
+				request.PathSelection = pathselection.PreferDirect
+			}
+			if err := Call(ctx, status.ConnectionHandle, "prepare", request, new(Prepared)); !errors.Is(err, ErrConfigurationConflict) {
+				t.Fatal("conflicting preference lost its configuration error", err)
+			}
+			if backend.credential.Load() != 0 || backend.closed.Load() {
+				t.Fatal("conflict prepared work or stopped the live owner")
+			}
+			for _, preference := range []pathselection.Mode{"", mode} {
+				request.PathSelection = preference
+				if err := Call(ctx, status.ConnectionHandle, "prepare", request, new(Prepared)); err != nil {
+					t.Fatal("compatible preference did not reuse the owner", err)
+				}
+			}
+		})
 	}
 }
 

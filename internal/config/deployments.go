@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/region"
 )
 
@@ -17,6 +18,7 @@ type Project struct {
 	Server           *string                       `json:"server,omitempty" yaml:"server,omitempty"`
 	Team             *string                       `json:"team,omitempty" yaml:"team,omitempty"`
 	PreferredRegions []string                      `json:"preferred_regions,omitempty" yaml:"preferred_regions,omitempty" jsonschema:"maxItems=512,uniqueItems=true" jsonschema_description:"Ordered relay provider:region preferences for local project publications, including SDK previews. Explicit preferences override automatic latency measurements. Nearby capacity is a fallback, not a provider restriction."`
+	PathSelection    *pathselection.Mode           `json:"path_selection,omitempty" yaml:"path_selection,omitempty" jsonschema:"enum=auto,enum=prefer-direct" jsonschema_description:"Outgoing packet delivery: auto uses sustained path quality; prefer-direct keeps healthy direct UDP ahead of relays. Both retain health checks and failure recovery. Defaults to auto."`
 	Naming           string                        `json:"naming,omitempty" yaml:"naming,omitempty" jsonschema:"enum=opaque" jsonschema_description:"Use opaque hosted addresses for new public HTTP development services."`
 	Feedback         *bool                         `json:"feedback,omitempty" yaml:"feedback,omitempty"`
 	OAuth            bool                          `json:"oauth,omitempty" yaml:"oauth,omitempty"`
@@ -129,7 +131,7 @@ func ResolveDeployment(project Project, name string) (TNL, error) {
 
 func resolveProjectDeployment(project Project, name string) (TNL, error) {
 	deployment := project.Deployments[name]
-	resolved := TNL{Name: project.Name, Server: project.Server, Team: project.Team, Services: Services{}, Deployment: name, Workloads: map[string]Workload{}}
+	resolved := TNL{Name: project.Name, Server: project.Server, Team: project.Team, PathSelection: project.PathSelection, Services: Services{}, Deployment: name, Workloads: map[string]Workload{}}
 	if name == "local" {
 		selected := project.PreferredRegions
 		if len(deployment.PreferredRegions) != 0 {

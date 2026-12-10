@@ -38,7 +38,7 @@ func TestConnectorNATShardsCoverEveryCaseOnce(t *testing.T) {
 		loads = append(loads, load)
 		t.Logf("shard=%s scenarios=%d estimated-seconds=%d", value, len(cases), load)
 	}
-	if len(seen) != 36 || len(seen) != len(connectorNATCases()) {
+	if len(seen) != 44 || len(seen) != len(connectorNATCases()) {
 		t.Fatal("shards lost matrix coverage", len(seen))
 	}
 	if slices.Max(loads)-slices.Min(loads) > 30 {
@@ -55,7 +55,7 @@ func TestConnectorNATShardsCoverEveryCaseOnce(t *testing.T) {
 }
 
 func TestConnectorNATSelectionRejectsEmptyOrInvalidShards(t *testing.T) {
-	for _, input := range [][2]string{{"unknown", ""}, {"all", "0/4"}, {"all", "1/0"}, {"all", "5/4"}, {"all", "1/37"}, {"lan", "2/4"}} {
+	for _, input := range [][2]string{{"unknown", ""}, {"all", "0/4"}, {"all", "1/0"}, {"all", "5/4"}, {"all", "1/45"}, {"lan", "2/4"}} {
 		if _, err := selectConnectorNATCases(input[0], input[1]); err == nil {
 			t.Fatal("accepted empty or invalid selection", input)
 		}

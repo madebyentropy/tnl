@@ -18,6 +18,7 @@ import (
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -25,12 +26,13 @@ import (
 )
 
 type publisherOptions struct {
-	Resources  publisherservice.ResourceLimits `json:"resources,omitempty"`
-	Credential string                          `json:"credential"`
-	Project    string                          `json:"project"`
-	Deployment string                          `json:"deployment"`
-	Service    string                          `json:"service,omitempty"`
-	Temporary  *struct {
+	PathSelection pathselection.Mode              `json:"path_selection,omitempty"`
+	Resources     publisherservice.ResourceLimits `json:"resources,omitempty"`
+	Credential    string                          `json:"credential"`
+	Project       string                          `json:"project"`
+	Deployment    string                          `json:"deployment"`
+	Service       string                          `json:"service,omitempty"`
+	Temporary     *struct {
 		Public             *bool                                   `json:"public,omitempty"`
 		RequirePostQuantum bool                                    `json:"require_post_quantum,omitempty"`
 		AccessMode         controlv1.VisitorAccessMode             `json:"access_mode,omitempty"`
@@ -165,6 +167,16 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	if resourceErr != nil {
 		return js.Undefined(), errArguments
 	}
+	mode, selectionErr := pathselection.Resolve(options.PathSelection, "", "")
+	if selectionErr != nil {
+		return js.Undefined(), errArguments
+	}
+	if enrolled != nil {
+		if options.PathSelection != "" && mode != enrolled.pathSelection {
+			return js.Undefined(), errArguments
+		}
+		mode = enrolled.pathSelection
+	}
 	relayStreams, resourceErr := resources.RelayStreamCapacity()
 	if resourceErr != nil {
 		return js.Undefined(), errArguments
@@ -281,6 +293,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 	prepared.Config.CertificateStore = storage
 	prepared.Config.ShutdownDeadline = owner.deadline
 	prepared.Config.Resources = resources
+	prepared.Config.PathSelection = mode
 	prepared.Config.SuppliedCertificate = certificateSource
 	certificateExport := new(publisherservice.CertificateExport)
 	prepared.Config.CertificateExport = certificateExport

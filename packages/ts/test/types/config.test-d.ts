@@ -59,6 +59,13 @@ test("deployments select declared bindings and reject infrastructure settings", 
   defineConfig({ deployments: { production: { aws: {} } } });
 });
 
+test("path selection uses the two supported preferences", () => {
+  defineConfig({ pathSelection: "auto" });
+  defineConfig({ pathSelection: "prefer-direct" });
+  // @ts-expect-error path selection does not accept earlier proposal names.
+  defineConfig({ pathSelection: "direct-first" });
+});
+
 test("saved services select exposure independently of protocol and placement", () => {
   const project = defineConfig({
     services: { api: {}, db: { protocol: "postgres" } },

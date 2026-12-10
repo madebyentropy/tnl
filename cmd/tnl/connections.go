@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/connector"
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 )
 
@@ -49,13 +50,14 @@ type connectionsLocalOptions struct {
 	Protocol  string `name:"protocol" enum:"http,postgres,mysql,tcp,kubernetes" required:""`
 }
 type connectionsContextOptions struct {
-	Directory string   `name:"directory" required:"" type:"path"`
-	Workload  string   `name:"workload"`
-	Manifest  string   `name:"workload-manifest" type:"path"`
-	Service   []string `name:"service"`
-	TeamID    string   `name:"team-id"`
-	StateDir  string   `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
-	Output    string   `name:"output" enum:"json" default:"json"`
+	PathSelection string   `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto or prefer-direct."`
+	Directory     string   `name:"directory" required:"" type:"path"`
+	Workload      string   `name:"workload"`
+	Manifest      string   `name:"workload-manifest" type:"path"`
+	Service       []string `name:"service"`
+	TeamID        string   `name:"team-id"`
+	StateDir      string   `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
+	Output        string   `name:"output" enum:"json" default:"json"`
 }
 type connectionsStartOptions struct {
 	connectionsContextOptions `embed:""`
@@ -110,7 +112,7 @@ type connectionsSDKCloseOptions struct {
 }
 
 func (o connectionsContextOptions) options() connector.ContextOptions {
-	return connector.ContextOptions{Directory: o.Directory, Workload: o.Workload, Manifest: o.Manifest, Service: o.Service, TeamID: o.TeamID, StateDir: o.StateDir}
+	return connector.ContextOptions{Directory: o.Directory, Workload: o.Workload, Manifest: o.Manifest, Service: o.Service, TeamID: o.TeamID, StateDir: o.StateDir, PathSelection: pathselection.Mode(o.PathSelection)}
 }
 func (o connectionsStartOptions) options() connector.OwnerStartOptions {
 	return connector.OwnerStartOptions{ContextOptions: o.connectionsContextOptions.options(), RunnerTemp: o.RunnerTemp, ParentPID: o.ParentPID, SDKRegistry: o.SDKRegistry, RequestHandle: o.RequestHandle, KubeTokenFile: o.KubeTokenFile, KubeUserConfig: o.KubeUserConfig, KubeUser: o.KubeUser, Namespace: o.Namespace}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	"github.com/madebyentropy/tnl/internal/client/project/resolve"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/config"
@@ -127,6 +128,10 @@ func (a *ProjectRuntime) ServiceConfiguration(ctx context.Context, service publi
 		PublisherIdentityID: native.PublisherIdentityID(), PublisherGrantID: native.PublisherGrantID(), PublisherKeyID: native.PublisherKeyID(),
 		ServiceID: saved.Id, Target: plan.Target, Metadata: publisheridentity.ServiceMetadata(saved), InspectionMode: policy.Mode,
 		ProjectRoot: project.Root, ProjectService: service.Name, PreferredRegions: slices.Clone(project.Config.PreferredRegions)}
+	base.PathSelection, err = clientproject.ResolvePathSelection("", project.Config)
+	if err != nil {
+		return publisherapp.Configuration{}, err
+	}
 	base.ShutdownContext = a.manager.PublicationShutdownContext(service.RegistrationID)
 	if saved.Protocol == controlv1.ServiceProtocolHTTP {
 		base.ResolveHTTPTarget = func(request *http.Request) (string, string, error) {

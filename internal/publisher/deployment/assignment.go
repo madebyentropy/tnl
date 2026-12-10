@@ -11,6 +11,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
@@ -38,6 +39,7 @@ type AssignmentPublisher struct {
 	Discovery       *publisherdiscovery.Resolver
 	ServerDiscovery ServerDiscovery
 	ShutdownContext context.Context
+	PathSelection   pathselection.Mode
 }
 
 type ServerDiscovery interface {
@@ -97,6 +99,7 @@ func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.D
 		}
 	}}
 	run.Discovery = discovery
+	run.PathSelection = p.PathSelection
 	if p.Demo != nil {
 		if service.Protocol != controlv1.ServiceProtocolHTTP || service.TargetTls != nil || assignment.Configuration.TargetTls != nil || assignment.Configuration.TargetDiscovery != nil {
 			return ErrAssignment

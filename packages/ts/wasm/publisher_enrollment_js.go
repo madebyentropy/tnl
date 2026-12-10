@@ -12,27 +12,30 @@ import (
 
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 )
 
 type publisherEnrollmentOptions struct {
+	PathSelection pathselection.Mode `json:"path_selection,omitempty"`
 	publisheridentity.EnrollmentSelection
 }
 
 type enrolledPublisher struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	unwatch    func()
-	server     string
-	identity   *publisheridentity.EnrolledIdentity
-	deployment *publisheridentity.Deployment
-	apps       publisheridentity.DeploymentAppControl
-	methods    methodSet
-	mu         sync.Mutex
-	stopped    bool
-	work       sync.WaitGroup
-	once       sync.Once
-	err        error
+	pathSelection pathselection.Mode
+	ctx           context.Context
+	cancel        context.CancelFunc
+	unwatch       func()
+	server        string
+	identity      *publisheridentity.EnrolledIdentity
+	deployment    *publisheridentity.Deployment
+	apps          publisheridentity.DeploymentAppControl
+	methods       methodSet
+	mu            sync.Mutex
+	stopped       bool
+	work          sync.WaitGroup
+	once          sync.Once
+	err           error
 }
 
 func (p *enrolledPublisher) begin() bool {
@@ -65,6 +68,10 @@ func (p *enrolledPublisher) close() error {
 func openEnrolledPublisher(encoded string, host js.Value) (_ js.Value, result error) {
 	var options publisherEnrollmentOptions
 	if len(encoded) > 4096 || json.Unmarshal([]byte(encoded), &options, json.RejectUnknownMembers(true)) != nil {
+		return js.Undefined(), errArguments
+	}
+	mode, err := pathselection.Resolve(options.PathSelection, "", "")
+	if err != nil {
 		return js.Undefined(), errArguments
 	}
 	ctx, cancel := context.WithCancel(runtimeContext)
@@ -143,6 +150,7 @@ func openEnrolledPublisher(encoded string, host js.Value) (_ js.Value, result er
 		return js.Undefined(), err
 	}
 	owner := &enrolledPublisher{ctx: ctx, cancel: cancel, unwatch: unwatch, server: identity.Server, identity: identity, deployment: deployment, apps: control}
+	owner.pathSelection = mode
 	runtimeMu.Lock()
 	if runtimeClosed || len(runtimeResources) >= 32 {
 		runtimeMu.Unlock()

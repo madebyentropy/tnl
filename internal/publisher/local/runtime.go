@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisherapp "github.com/madebyentropy/tnl/internal/publisher/app"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/publisher/localapi"
@@ -40,10 +41,22 @@ type Options struct {
 	Snapshot          io.Reader
 	TargetResolver    target.TargetResolver
 	AttachPublication func(context.Context, publisherapp.Service, *publisherservice.RunConfig) error
+	PathSelection     pathselection.Mode
 	sdkPublisher      *sdkPublisher
 }
 
-func ResolveProject(ctx context.Context, options Options) (_ clientproject.Project, _ string, retErr error) {
+func ResolveProject(ctx context.Context, options Options) (selected clientproject.Project, stateRoot string, retErr error) {
+	defer func() {
+		if retErr != nil {
+			return
+		}
+		mode, err := clientproject.ResolvePathSelection(options.PathSelection, selected.Config)
+		if err != nil {
+			retErr = err
+			return
+		}
+		selected.Config.PathSelection = &mode
+	}()
 	root := options.StateDir
 	var err error
 	if root == "" {
@@ -187,7 +200,11 @@ func EnsureOwner(ctx context.Context, project clientproject.Project, root string
 	if err != nil {
 		return publisherprotocol.Endpoint{}, err
 	}
-	command := exec.Command(executable, "runtime", "serve", "--directory", project.Root, "--state-dir", root, "--snapshot-stdin")
+	args := []string{"runtime", "serve", "--directory", project.Root, "--state-dir", root, "--snapshot-stdin"}
+	if project.Config.PathSelection != nil {
+		args = append(args, "--path-selection", string(*project.Config.PathSelection))
+	}
+	command := exec.Command(executable, args...)
 	command.Env = observability.LaunchEnvironment(ctx, os.Environ())
 	command.Stdin = bytes.NewReader(snapshot)
 	command.Stderr = ownerDiagnostics(os.Stderr)
@@ -372,6 +389,7 @@ func Serve(ctx context.Context, options Options) (result error) {
 	a := &appRuntime{Telemetry: options.Telemetry, project: project, state: state, sdkPublisher: options.sdkPublisher, capabilities: capabilities, prepared: map[string]appPreparation{}, TargetResolver: options.TargetResolver}
 	watches := new(appPublisherWatches)
 	a.AttachPublication = func(ctx context.Context, service publisherapp.Service, cfg *publisherservice.RunConfig) error {
+		cfg.PathSelection = *project.Config.PathSelection
 		cfg.Control = appWatchControl{RunControl: cfg.Control, service: cfg.ServiceID, watches: watches}
 		if options.AttachPublication != nil {
 			return options.AttachPublication(ctx, service, cfg)

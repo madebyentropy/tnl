@@ -2,8 +2,6 @@ package peer
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
 	"errors"
 	"net"
 	"os"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -39,7 +38,8 @@ type Config struct {
 	Direct *CarrierSlot
 	// Binding is the initial active revision. zero defaults to revision one for
 	// fixed-carrier users; rebind-capable owners supply the control revision.
-	Binding BindingRevision
+	Binding       BindingRevision
+	PathSelection pathselection.Mode
 	// intervals are configurable for network-fault qualification.
 	ProbeInterval time.Duration
 	PathTimeout   time.Duration
@@ -59,11 +59,10 @@ type path struct {
 	revision  carrierRevision
 	closeOnce sync.Once
 	closeErr  error
-	// health, challenge, and counters are protected by Endpoint.mu.
+	// health, measurements, and counters are protected by Endpoint.mu.
 	alive, failed bool
-	ack, sent     time.Time
-	challenge     [16]byte
-	nonce         [16]byte
+	ack           time.Time
+	quality       pathQuality
 	proof         BindingPathProof
 	stats         PathStats
 	// reassembly and replay history survive binding changes under Endpoint.mu.
@@ -77,6 +76,7 @@ type queuedFrame struct {
 	data     []byte
 	epoch    uint64
 	kind     tunnelv1.PeerPacketKind
+	probe    uint64
 }
 
 type queuedPacket struct {
@@ -114,8 +114,8 @@ func (p *path) refreshRevisionLocked() {
 
 func (p *path) resetHealthLocked() {
 	p.alive = false
-	p.ack, p.sent = time.Time{}, time.Time{}
-	p.challenge, p.nonce = [16]byte{}, [16]byte{}
+	p.ack = time.Time{}
+	p.quality = pathQuality{}
 	p.proof = BindingPathProof{}
 	p.stats.RTT = 0
 }
@@ -126,33 +126,37 @@ func (p *path) close() error {
 }
 
 type PathStats struct {
-	SentFrames, ReceivedFrames, DroppedFrames uint64
-	PeakQueuedFrames                          int
-	RTT                                       time.Duration
+	SentFrames, ReceivedFrames, DroppedFrames  uint64
+	PeakQueuedFrames                           int
+	RTT                                        time.Duration
+	ProbeReplies, UnansweredProbes, QueueDrops uint64
 }
 
 // Endpoint implements net.PacketConn with stable logical addresses. path changes
 // only change encrypted packet delivery; QUIC retains every application stream.
 // key-bound round trips validate delivery, not target access.
 type Endpoint struct {
-	config         Config
-	ctx            context.Context
-	cancel         context.CancelFunc
-	mu             sync.Mutex
-	bindingMu      sync.Mutex
-	binding        BindingRevision
-	bindingEpoch   uint64
-	bindingActive  bool
-	bindingPending bool
-	paths          [deliveryPathCount]*path
-	active         int
-	seq            atomic.Uint64
-	input          chan queuedPacket
-	read           deadline
-	write          deadline
-	wait           sync.WaitGroup
-	once           sync.Once
-	err            error
+	config          Config
+	ctx             context.Context
+	cancel          context.CancelFunc
+	mu              sync.Mutex
+	bindingMu       sync.Mutex
+	binding         BindingRevision
+	bindingEpoch    uint64
+	bindingActive   bool
+	bindingPending  bool
+	paths           [deliveryPathCount]*path
+	active          int
+	selectedAt      time.Time
+	challenger      int
+	challengerSince time.Time
+	seq             atomic.Uint64
+	input           chan queuedPacket
+	read            deadline
+	write           deadline
+	wait            sync.WaitGroup
+	once            sync.Once
+	err             error
 }
 
 type logicalAddr struct {
@@ -169,6 +173,12 @@ func (a logicalAddr) String() string {
 
 func New(parent context.Context, config Config) (*Endpoint, error) {
 	if config.Role > 1 || config.Key == [32]byte{} || config.Paths[RelayA] == nil || config.Paths[RelayB] == nil {
+		return nil, ErrConfiguration
+	}
+	if config.PathSelection == "" {
+		config.PathSelection = pathselection.Auto
+	}
+	if !config.PathSelection.Valid() {
 		return nil, ErrConfiguration
 	}
 	if config.ProbeInterval == 0 {
@@ -188,7 +198,7 @@ func New(parent context.Context, config Config) (*Endpoint, error) {
 		cancel()
 		return nil, ErrConfiguration
 	}
-	e := &Endpoint{config: config, ctx: ctx, cancel: cancel, active: RelayA, input: make(chan queuedPacket, packetQueue), binding: config.Binding, bindingActive: true}
+	e := &Endpoint{config: config, ctx: ctx, cancel: cancel, active: RelayA, challenger: -1, input: make(chan queuedPacket, packetQueue), binding: config.Binding, bindingActive: true}
 	e.read.changed, e.write.changed = make(chan struct{}), make(chan struct{})
 	for index, carrier := range config.Paths {
 		if carrier == nil {
@@ -253,6 +263,7 @@ func (e *Endpoint) Stats(index int) PathStats {
 	if index < 0 || index >= deliveryPathCount || e.paths[index] == nil {
 		return PathStats{}
 	}
+	e.paths[index].refreshRevisionLocked()
 	return e.paths[index].stats
 }
 
@@ -313,33 +324,45 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 }
 
 func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carrierRevision) {
-	packet.Sender, packet.Path = e.config.Role, uint8(index)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.enqueueLocked(index, packet, revision)
+}
+
+func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision carrierRevision) bool {
+	packet.Sender, packet.Path = e.config.Role, uint8(index)
 	if packet.BindingGeneration == 0 {
 		packet.BindingGeneration = uint64(e.binding.Generation)
 	}
 	if packet.BindingGeneration != uint64(e.binding.Generation) || packet.Kind == tunnelv1.PeerData && !e.bindingActive {
-		return
+		return false
 	}
 	frame, err := tunnelv1.SignPeerPacketFrame(packet, e.config.Key)
 	if err != nil {
-		return
+		return false
 	}
 	p := e.paths[index]
 	if p == nil || p.failed {
-		return
+		return false
 	}
 	p.refreshRevisionLocked()
 	if p.revision != revision || index == Direct && (!e.bindingActive || packet.Kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
 		p.stats.DroppedFrames++
-		return
+		return false
+	}
+	var probe uint64
+	if packet.Kind == tunnelv1.PeerProbe {
+		probe = packet.Sequence
 	}
 	select {
-	case p.queue <- queuedFrame{revision: revision, data: frame, epoch: e.bindingEpoch, kind: packet.Kind}:
+	case p.queue <- queuedFrame{revision: revision, data: frame, epoch: e.bindingEpoch, kind: packet.Kind, probe: probe}:
 		p.stats.PeakQueuedFrames = max(p.stats.PeakQueuedFrames, len(p.queue))
+		return true
 	default:
 		p.stats.DroppedFrames++
+		p.stats.QueueDrops++
+		p.quality.queueDrop = time.Now()
+		return false
 	}
 }
 
@@ -352,7 +375,13 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
 			var err error
 			e.mu.Lock()
-			if frame.epoch != e.bindingEpoch || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
+			p.refreshRevisionLocked()
+			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
+				e.mu.Unlock()
+				cancel()
+				continue
+			}
+			if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
 				e.mu.Unlock()
 				cancel()
 				continue
@@ -400,43 +429,6 @@ func (e *Endpoint) fail(index int) {
 	_ = p.close()
 }
 
-func (e *Endpoint) chooseLocked() {
-	now := time.Now()
-	if e.directHealthyLocked(now) {
-		e.active = Direct
-		return
-	}
-	for _, index := range []int{RelayA, RelayB} {
-		p := e.paths[index]
-		if p == nil {
-			continue
-		}
-		p.refreshRevisionLocked()
-		if p.alive && !p.failed && now.Sub(p.ack) <= e.config.PathTimeout && p.revision.available() {
-			e.active = index
-			return
-		}
-	}
-	// installed relays can carry encrypted data while their probes recover.
-	// choosing a relay does not mark it healthy or change its binding.
-	for _, index := range []int{RelayA, RelayB} {
-		p := e.paths[index]
-		if p == nil || p.failed {
-			continue
-		}
-		p.refreshRevisionLocked()
-		if p.revision.available() {
-			e.active = index
-			return
-		}
-	}
-	// without an eligible relay, retain only the last index for observation.
-	// direct is never a speculative fallback; enqueue drops failed relays.
-	if e.active == Direct {
-		e.active = RelayA
-	}
-}
-
 func (e *Endpoint) probeLoop() {
 	ticker := time.NewTicker(e.config.ProbeInterval)
 	defer ticker.Stop()
@@ -448,32 +440,16 @@ func (e *Endpoint) probeLoop() {
 			}
 			e.mu.Lock()
 			p.refreshRevisionLocked()
-			if index == Direct && !e.bindingActive {
+			if p.failed || !p.revision.available() || index == Direct && !e.bindingActive {
 				e.mu.Unlock()
 				continue
 			}
 			if now.Sub(p.ack) > e.config.PathTimeout {
 				p.alive = false
 			}
-			// retain a challenge until answered or expired, so a slow path can
-			// still prove a round trip without matching only the newest tick.
-			if p.challenge == [16]byte{} || now.Sub(p.sent) >= e.config.PathTimeout {
-				if _, err := rand.Read(p.nonce[:]); err != nil {
-					e.mu.Unlock()
-					continue
-				}
-				p.challenge = p.nonce
-				if index < relayPathCount && e.binding.valid() {
-					p.challenge, _ = tunnelv1.ConnectorPeerBindingProbe(e.binding.PairID, e.binding.OperationID, e.binding.Generation, e.binding.Challenge, e.config.Role, uint8(index), p.nonce[:])
-				}
-				p.sent = now
-			}
-			challenge := p.challenge
-			revision := p.revision
-			generation := uint64(e.binding.Generation)
+			e.probeLocked(index, now)
 			e.chooseLocked()
 			e.mu.Unlock()
-			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerProbe, Sequence: e.seq.Add(1), Total: 16, Payload: challenge[:]}, revision)
 		}
 		select {
 		case <-e.ctx.Done():
@@ -515,17 +491,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		case tunnelv1.PeerProbeReply:
 			e.mu.Lock()
 			p.refreshRevisionLocked()
-			now := time.Now()
-			fresh := index != Direct || e.bindingActive && now.Sub(p.sent) <= e.config.PathTimeout
-			if fresh && packet.BindingGeneration == uint64(e.binding.Generation) && !p.failed && p.revision == revision && p.challenge != [16]byte{} && hmac.Equal(p.challenge[:], packet.Payload) {
-				p.ack, p.alive = now, true
-				p.stats.RTT = p.ack.Sub(p.sent)
-				p.challenge = [16]byte{}
-				if index < relayPathCount {
-					p.proof = bindingProof(index, p.nonce, frame)
-				}
-				e.chooseLocked()
-			}
+			e.probeReplyLocked(index, packet, revision, frame, time.Now())
 			e.mu.Unlock()
 		case tunnelv1.PeerData:
 			e.assemble(p, packet, revision)

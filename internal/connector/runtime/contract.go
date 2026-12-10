@@ -15,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/client/project/workloadmanifest"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	credentialv1 "k8s.io/client-go/pkg/apis/clientauthentication/v1"
 )
 
@@ -22,33 +23,35 @@ const Schema = 1
 const MaxBytes = 128 << 10
 
 var (
-	ErrInvalid      = errors.New("connection request is invalid")
-	ErrUnauthorized = errors.New("connection handle is not owned by this project or user")
-	ErrExpired      = errors.New("connection session expired; prepare it again")
-	ErrUnavailable  = errors.New("connector connection is unavailable")
-	ErrTransport    = errors.New("connector or verified preflight adapter is not installed")
-	ErrTeam         = errors.New("workload requires a configured team selector")
-	ErrCleanup      = errors.New("connection owner cleanup failed")
-	ErrUnprepared   = errors.New("service is not prepared; await its connection handle first")
+	ErrInvalid               = errors.New("connection request is invalid")
+	ErrUnauthorized          = errors.New("connection handle is not owned by this project or user")
+	ErrExpired               = errors.New("connection session expired; prepare it again")
+	ErrUnavailable           = errors.New("connector connection is unavailable")
+	ErrTransport             = errors.New("connector or verified preflight adapter is not installed")
+	ErrTeam                  = errors.New("workload requires a configured team selector")
+	ErrCleanup               = errors.New("connection owner cleanup failed")
+	ErrUnprepared            = errors.New("service is not prepared; await its connection handle first")
+	ErrConfigurationConflict = errors.New("path selection conflicts with the running connector owner")
 )
 
 // Context is nonsecret. the action requests an OIDC assertion for Audience only
 // after checking this version and the selected project/policy/service scope.
 type Context struct {
-	Schema       int      `json:"schema"`
-	Directory    string   `json:"directory"`
-	ConfigDigest string   `json:"config_digest"`
-	Server       string   `json:"server"`
-	Audience     string   `json:"audience"`
-	TeamID       string   `json:"team_id"`
-	TeamName     string   `json:"team_name,omitempty"`
-	ProjectKey   string   `json:"project_key"`
-	SourceID     string   `json:"source_id"`
-	WorktreeKey  string   `json:"worktree_key"`
-	ProjectLabel string   `json:"project_label"`
-	Workload     string   `json:"workload,omitempty"`
-	Deployment   string   `json:"deployment,omitempty"`
-	Services     []string `json:"services"`
+	Schema        int                `json:"schema"`
+	Directory     string             `json:"directory"`
+	ConfigDigest  string             `json:"config_digest"`
+	Server        string             `json:"server"`
+	Audience      string             `json:"audience"`
+	TeamID        string             `json:"team_id"`
+	TeamName      string             `json:"team_name,omitempty"`
+	ProjectKey    string             `json:"project_key"`
+	SourceID      string             `json:"source_id"`
+	WorktreeKey   string             `json:"worktree_key"`
+	ProjectLabel  string             `json:"project_label"`
+	Workload      string             `json:"workload,omitempty"`
+	Deployment    string             `json:"deployment,omitempty"`
+	Services      []string           `json:"services"`
+	PathSelection pathselection.Mode `json:"path_selection,omitempty"`
 }
 
 type StartRequest struct {
@@ -109,6 +112,7 @@ type Request struct {
 	Deployment        *DeploymentRequest          `json:"deployment,omitempty"`
 	Selection         *ProjectDeploymentSelection `json:"selection,omitempty"`
 	ShutdownDeadline  *time.Time                  `json:"shutdown_deadline,omitempty"`
+	PathSelection     pathselection.Mode          `json:"path_selection,omitempty"`
 }
 
 // selection narrows captured visitor intent; it never supplies authority.
@@ -350,6 +354,9 @@ func ReadJSON(reader io.Reader, destination any) error {
 }
 
 func (c Context) Validate() error {
+	if c.PathSelection != "" && !c.PathSelection.Valid() {
+		return ErrInvalid
+	}
 	if c.Schema != Schema || !filepath.IsAbs(c.Directory) || len(c.Directory) > 4096 || len(c.ConfigDigest) != 64 ||
 		c.Server == "" || c.Audience != c.Server || c.ProjectKey == "" || c.SourceID == "" || c.WorktreeKey == "" ||
 		len(c.Services) == 0 {

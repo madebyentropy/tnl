@@ -1,6 +1,6 @@
 # connector NAT lab
 
-Run all 36 cases:
+Run all 44 cases:
 
 ```sh
 mise exec -- task go:test:integration:connector-direct:nat
@@ -131,6 +131,10 @@ does not pass: application messages must still get through.
 Each TCP case sends numbered messages over one connection and checks every
 reply. It never reconnects after a fault.
 
+The original 36 traversal cases use `prefer-direct` to check their required
+direct path independently of quality. `continuity-block-auto` and
+`continuity-postgres-auto` repeat failure recovery with the default policy.
+
 | Case                    | Change                                                                | Required result                                           |
 | ----------------------- | --------------------------------------------------------------------- | --------------------------------------------------------- |
 | `continuity-block`      | Block peer UDP, then allow it again                                   | Relay carries messages during the block; direct returns   |
@@ -144,6 +148,30 @@ The PostgreSQL case starts a transaction and creates a temporary table. After
 each change it inserts a row and checks the backend PID, transaction ID, row
 count, and session settings. It commits at the end and reads the temporary
 table again.
+
+## select a reachable path by quality
+
+`quality-delay-auto`, `quality-loss-auto`, and `quality-postgres-auto` start
+direct, then impair only peer UDP. Relay UDP and control remain unshaped.
+Automatic selection must move traffic to a relay while the original TCP
+connection or PostgreSQL transaction keeps working.
+
+Each also runs with a `-prefer-direct` suffix. That mode must stay direct
+during the delay impairment. Under loss, it must resume healthy direct delivery
+while the impairment is still present. The delay cases require both modes to
+use the existing direct carrier when relays are withheld, without another
+connectivity attempt.
+
+Finally, the lab removes peer impairment and delays relay UDP instead.
+Automatic selection must return to direct on the same application session.
+These are small request/reply checks, not bandwidth measurements.
+The loss case leaves STUN consent checks unshaped so it tests a degraded
+packet path, not a consent timeout. The separate loss and consent suites keep
+their failure-recovery assertions.
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=quality-postgres-auto
+```
 
 ```sh
 mise exec -- task go:test:integration:connector-direct:nat SCENARIO=continuity-postgres

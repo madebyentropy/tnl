@@ -277,6 +277,7 @@ func PublishHTTP(ctx context.Context, flags PublicOptions, output *Presentation)
 	cfg.ServiceID, cfg.Metadata = saved.Id, publisheridentity.ServiceMetadata(saved)
 	cfg.Target, cfg.ProjectRoot, cfg.ProjectService = plan.Target, flags.ProjectRoot, flags.Service
 	cfg.Telemetry, cfg.PreferredRegions = flags.Telemetry, slices.Clone(flags.PreferredRegions)
+	cfg.PathSelection = flags.PathSelection
 	if flags.TelemetryDisabled {
 		cfg.Telemetry = nil
 	}

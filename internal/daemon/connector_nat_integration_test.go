@@ -112,8 +112,9 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 		Control: authenticated.Control, State: profile, Access: native.Access,
 		PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
 		ServiceID: service.Id, Target: target, TransportTLS: connectorNATTLS(t),
-		Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
-		Connectivity: observation.options(t, "publisher"),
+		PathSelection: scenario.PathSelection,
+		Metadata:      controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
+		Connectivity:  observation.options(t, "publisher"),
 		Prepared: func(run controlv1.ServiceRunPreparation) error {
 			names := []string{run.Hostname}
 			if run.RunHostname != nil {
@@ -216,7 +217,7 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	var observation connectorNATObservation
 	f := &privateSeparatedFixture{owner: newRuntimeTopology(t), roots: connectorNATTLS(t), visitorRoots: connectorNATTLS(t)}
 	listener, stop := startRuntimeConnector(t, f, service, connectorstream.Config{
-		Control: control, IdentityID: person.Identity.Id, Connectivity: observation.options(t, "connector")})
+		Control: control, IdentityID: person.Identity.Id, Connectivity: observation.options(t, "connector"), PathSelection: scenario.PathSelection})
 	defer stop()
 	if scenario.Fault == "postgres" {
 		runConnectorNATPostgres(t, ctx, scenario, listener.Addr().String(), &network)
@@ -305,6 +306,9 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		return
 	}
 	connectorNATDirectOnly(t, ctx, scenario, &network, exchange)
+	if scenario.Quality != "" {
+		connectorNATQuality(t, ctx, scenario, &network, exchange)
+	}
 	beforeFault := connectorNATDirectVisits(t)
 	switch scenario.Fault {
 	case "block":
@@ -339,9 +343,9 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	}
 	if scenario.Fault != "" {
 		if scenario.Fault == "mapping" {
-			connectorNATWaitPath(t, ctx, true, exchange, beforeFault)
+			connectorNATRestoreDirect(t, ctx, scenario, &network, exchange, beforeFault)
 		} else {
-			connectorNATWaitPath(t, ctx, true, exchange)
+			connectorNATRestoreDirect(t, ctx, scenario, &network, exchange)
 		}
 		connectorNATDirectOnly(t, ctx, scenario, &network, exchange)
 	}

@@ -257,6 +257,9 @@ func Call(ctx context.Context, path, operation string, request Request, result a
 		if response.StatusCode == 401 {
 			return ErrUnauthorized
 		}
+		if response.StatusCode == http.StatusConflict {
+			return ErrConfigurationConflict
+		}
 		if response.StatusCode == 410 {
 			return ErrExpired
 		}

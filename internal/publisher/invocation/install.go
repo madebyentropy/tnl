@@ -171,6 +171,7 @@ func InstallHTTP(ctx context.Context, flags InstallationOptions, presentation se
 	}
 	job := installedjobs.Job{TelemetryDisabled: flags.TelemetryDisabled, Name: name, Target: plan.Target, Protocol: config.ProtocolHTTP, Trust: trust,
 		ReadinessPath: flags.ReadinessPath, PreferredRegions: slices.Clone(flags.PreferredRegions), StreamCapacity: flags.StreamCapacity, Traffic: flags.Traffic}
+	job.PathSelection = flags.PathSelection
 	if flags.Service != "" {
 		project := flags.Project
 		job.Project, job.ProjectService = &project, flags.Service

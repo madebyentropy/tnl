@@ -1,5 +1,6 @@
 import type { ServiceFacts, TnlClientFactory, TnlClientOptions } from "../../project.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
+import type { PathSelection } from "../path_selection.js";
 import type {
   NamedPublicationOptions,
   Publication,
@@ -10,6 +11,7 @@ export interface DeploymentOptions<Services extends ServiceFacts> {
   readonly project?: string;
   readonly token?: string;
   readonly services?: Services;
+  readonly pathSelection?: PathSelection;
 }
 
 export type ServiceNames<Services extends ServiceFacts> = keyof Services & string;

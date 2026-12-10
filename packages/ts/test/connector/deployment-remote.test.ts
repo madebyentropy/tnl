@@ -40,6 +40,28 @@ afterEach(() => {
 const services = { db: { protocol: "postgres" } } as const;
 
 describe("project-bound deployment handles", () => {
+  it.each(["auto", "prefer-direct"] as const)(
+    "passes %s to the native connector owner",
+    async (pathSelection) => {
+      const owner = createClient({
+        project: "acme/shop",
+        token: "private",
+        services,
+        pathSelection,
+      }).deployment("production");
+      expect(native.selections[0]?.selection).toMatchObject({ pathSelection });
+      await owner.close();
+    },
+  );
+
+  it("rejects invalid path selection before native startup", () => {
+    expect(() =>
+      // @ts-expect-error invalid JavaScript options are rejected at runtime.
+      createClient({ project: "acme/shop", token: "private", pathSelection: "direct-first" }),
+    ).toThrow(expect.objectContaining({ code: "sdk.configuration_invalid" }));
+    expect(native.selections).toHaveLength(0);
+  });
+
   it("captures independent selections and closes only its own driver factories and native owner", async () => {
     const app = createClient({ project: "acme/shop", token: "portable-private", services });
     const production = app.deployment("production");

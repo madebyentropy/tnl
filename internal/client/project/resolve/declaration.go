@@ -122,7 +122,7 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 		if service.Access != nil {
 			entry.Access = &controlv1.ProjectServiceAccess{Team: controlv1.ProjectServiceAccessTeam(service.Access.Team)}
 		}
-		if !cloud && service.Target != nil && service.Target.TLS != nil {
+		if !cloud && service.Target != nil && service.Target.TLS.Enabled() {
 			discovered := ""
 			if config.TargetType(service) != "address" && config.TargetType(service) != "app" {
 				if discover == nil {

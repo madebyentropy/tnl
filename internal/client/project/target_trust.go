@@ -11,7 +11,7 @@ import (
 // the declaration never depends on a local file or a runtime bundle fetch.
 func (p Project) CaptureTargetTrust(ctx context.Context, name, discovered string) (*targettrust.Declaration, error) {
 	service := p.Config.Services[name]
-	if service.Target != nil && service.Target.TLS != nil && !(config.TargetType(service) == "app" && discovered == "") {
+	if service.Target != nil && service.Target.TLS.Enabled() && !(config.TargetType(service) == "app" && discovered == "") {
 		publication, err := p.ResolvePublish(name, discovered)
 		if err != nil {
 			return nil, err

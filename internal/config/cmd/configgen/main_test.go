@@ -196,14 +196,20 @@ func TestSchemaHasDisjointTargetsAndNoRetiredPublicFields(t *testing.T) {
 	}
 	for _, variant := range target.OneOf {
 		kind, _ := variant.Properties.Get("type")
-		security, found := variant.Properties.Get("target_security")
-		if !found || security == jsonschema.FalseSchema || security.AdditionalProperties != jsonschema.FalseSchema {
-			t.Fatal("target encryption exceptions must remain explicit and closed for every discovery variant")
+		if _, found := variant.Properties.Get("target_security"); found {
+			t.Fatal("project target policy must live under tls")
 		}
-		for _, field := range []string{"allow_plaintext", "allow_classical_tls"} {
-			property, found := security.Properties.Get(field)
-			if !found || property.Type != "boolean" {
-				t.Fatal("target encryption exceptions lost an independent boolean", field)
+		tls, found := variant.Properties.Get("tls")
+		if !found || len(tls.OneOf) != 2 || tls.OneOf[0].Type != "boolean" || tls.OneOf[1].AdditionalProperties != jsonschema.FalseSchema {
+			t.Fatal("target TLS lost its boolean or closed object forms")
+		}
+		compatibility, found := tls.OneOf[1].Properties.Get("allow_classical")
+		if !found || compatibility.Type != "boolean" {
+			t.Fatal("target TLS lost classical compatibility")
+		}
+		if kind.Const == "eks" || kind.Const == "rds" {
+			if tls.OneOf[0].Const != true || tls.OneOf[1].Properties.Len() != 1 {
+				t.Fatal("cloud targets must retain discovered trust and reject plaintext")
 			}
 		}
 		if kind.Const == "compose" && (slices.Contains(variant.Required, "project") || slices.Contains(variant.Required, "file") || !slices.Contains(variant.Required, "service") || !slices.Contains(variant.Required, "port")) {
@@ -258,8 +264,11 @@ func TestDeploymentSchemaRetainsTargetTLSAndDisjointDiscovery(t *testing.T) {
 			t.Fatal("target inference is not limited to app/address")
 		}
 		tls, _ := variant.Properties.Get("tls")
+		if tls == nil || len(tls.OneOf) != 2 || tls.OneOf[0].Type != "boolean" || tls.OneOf[1].AdditionalProperties != jsonschema.FalseSchema {
+			t.Fatal("target TLS must accept booleans and a closed object for every supported target")
+		}
 		if kind.Const == "eks" || kind.Const == "rds" {
-			if tls != jsonschema.FalseSchema {
+			if tls.OneOf[0].Const != true || tls.OneOf[1].Properties.Len() != 1 {
 				t.Fatal("cloud target must discover its own trust")
 			}
 			if kind.Const == "rds" && slices.Contains(variant.Required, "instance") == slices.Contains(variant.Required, "cluster") {
@@ -267,10 +276,7 @@ func TestDeploymentSchemaRetainsTargetTLSAndDisjointDiscovery(t *testing.T) {
 			}
 			continue
 		}
-		if tls == jsonschema.FalseSchema || tls.AdditionalProperties != jsonschema.FalseSchema {
-			t.Fatal("target TLS must be available for every supported target and protocol")
-		}
-		if _, found := tls.Properties.Get("mode"); found {
+		if _, found := tls.OneOf[1].Properties.Get("mode"); found {
 			t.Fatal("protocol must select negotiation without a second mode")
 		}
 		for _, field := range []string{"address", "project", "file", "service", "port", "container", "tls"} {

@@ -250,7 +250,7 @@ func (c projectConfiguration) applyInstalledService(flags *publishCommand) error
 }
 
 func validateConfiguredTargetTrust(flags publishCommand, local *config.Publish) error {
-	if local.TargetTLS == nil {
+	if local.TargetTLS == nil || !*local.TargetTLS {
 		if flags.TargetTLS != nil && *flags.TargetTLS || flags.TargetTLSName != "" || flags.TargetCAFile != "" {
 			return publisherCLIError("configure the named service's target trust under target.tls")
 		}

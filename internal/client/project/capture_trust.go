@@ -28,7 +28,7 @@ func (p Project) captureTrust(ctx context.Context, name, target string) (*target
 	if !found {
 		return nil, fmt.Errorf("service %q is not configured", name)
 	}
-	if service.Target == nil || service.Target.TLS == nil {
+	if service.Target == nil || !service.Target.TLS.Enabled() {
 		if strings.HasPrefix(target, "https://") {
 			return nil, fmt.Errorf("service %q HTTPS listener requires target.tls", name)
 		}

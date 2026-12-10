@@ -12,6 +12,62 @@ function local<const Services, const Targets>(services: Services, targets: Targe
   return { services, deployments: { local: { targets } } };
 }
 
+test("target encryption choices live under tls", () => {
+  defineConfig(
+    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: true } }),
+  );
+  defineConfig(
+    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: false } }),
+  );
+  defineConfig(
+    local({ db: { protocol: "postgres" } }, { db: { address: "db.internal:5432", tls: {} } }),
+  );
+  defineConfig(
+    local(
+      { db: { protocol: "postgres" } },
+      { db: { address: "db.internal:5432", tls: { ca: "aws-rds", allowClassical: true } } },
+    ),
+  );
+  defineConfig(
+    local(
+      { cluster: { protocol: "kubernetes" } },
+      { cluster: { address: "https://cluster.internal", tls: true } },
+    ),
+  );
+  defineConfig(
+    local(
+      { db: { protocol: "postgres" } },
+      {
+        db: { type: "rds", cluster: "orders", region: "us-east-1", tls: { allowClassical: true } },
+      },
+    ),
+  );
+  const plaintextCluster = local(
+    { cluster: { protocol: "kubernetes" } },
+    { cluster: { address: "https://cluster.internal", tls: false } },
+  );
+  // @ts-expect-error Kubernetes never selects plaintext.
+  defineConfig(plaintextCluster);
+  const cloudTrust = local(
+    { db: { protocol: "postgres" } },
+    { db: { type: "rds", cluster: "orders", region: "us-east-1", tls: { ca: "system" } } },
+  );
+  // @ts-expect-error cloud discovery owns certificate trust.
+  defineConfig(cloudTrust);
+  const plaintextCloud = local(
+    { db: { protocol: "postgres" } },
+    { db: { type: "rds", cluster: "orders", region: "us-east-1", tls: false } },
+  );
+  // @ts-expect-error cloud targets cannot select plaintext.
+  defineConfig(plaintextCloud);
+  const oldWrapper = local(
+    { db: { protocol: "postgres" } },
+    { db: { address: "db.internal:5432", targetSecurity: { allowPlaintext: true } } },
+  );
+  // @ts-expect-error the unreleased wrapper is not project configuration.
+  defineConfig(oldWrapper);
+});
+
 export const grouped = defineConfig({
   preferredRegions: ["aws:us-west-1", "aws:us-east-1"],
   services: { db: { protocol: "postgres" }, internal: {} },

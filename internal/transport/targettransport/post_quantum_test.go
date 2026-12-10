@@ -1,12 +1,14 @@
 package targettransport
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
@@ -14,6 +16,67 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 )
+
+func TestTargetTLSResumptionRetainsFreshPreferredAgreement(t *testing.T) {
+	t.Setenv("GODEBUG", "tlsmlkem=0,tlssecpmlkem=0")
+	for _, classical := range []bool{false, true} {
+		t.Run(map[bool]string{false: "strict", true: "classical allowed"}[classical], func(t *testing.T) {
+			observations := make(chan tls.ConnectionState, 2)
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				observations <- *r.TLS
+				_, _ = w.Write([]byte("ok"))
+			}))
+			target.TLS = &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}}
+			target.StartTLS()
+			defer target.Close()
+			cache := tls.NewLRUClientSessionCache(8)
+			verification := &tls.Config{
+				RootCAs:    target.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+				ServerName: "example.com", ClientSessionCache: cache,
+				// neither caller preferences nor process defaults may weaken policy.
+				CurvePreferences: []tls.CurveID{tls.X25519}, NextProtos: []string{"caller-owned"},
+			}
+			transport := Transport{Protocol: config.ProtocolHTTP, TLS: verification, Security: config.TargetSecurity{AllowClassicalTLS: classical}}
+			for round := range 2 {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				raw, err := (&net.Dialer{}).DialContext(ctx, "tcp", target.Listener.Addr().String())
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+				secured, err := transport.Handshake(ctx, raw)
+				if err != nil {
+					_ = raw.Close()
+					cancel()
+					t.Fatal(err)
+				}
+				_, err = io.WriteString(secured, "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+				if err == nil {
+					var response *http.Response
+					response, err = http.ReadResponse(bufio.NewReader(secured), nil)
+					if err == nil {
+						_, err = io.Copy(io.Discard, response.Body)
+						_ = response.Body.Close()
+					}
+				}
+				_ = secured.Close()
+				cancel()
+				if err != nil {
+					t.Fatal(err)
+				}
+				state := <-observations
+				if state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768 || state.DidResume != (round == 1) {
+					t.Fatalf("round=%d version=%x group=%s resumed=%t", round, state.Version, state.CurveID, state.DidResume)
+				}
+			}
+			if verification.ClientSessionCache != cache || !reflect.DeepEqual(verification.CurvePreferences, []tls.CurveID{tls.X25519}) ||
+				!reflect.DeepEqual(verification.NextProtos, []string{"caller-owned"}) || verification.SessionTicketsDisabled {
+				t.Fatal("target policy replaced caller-owned session settings")
+			}
+		})
+	}
+}
 
 func TestTargetTLSRequiresFreshHybridAgreementBeforeCredentials(t *testing.T) {
 	source := httptest.NewTLSServer(nil)
@@ -34,7 +97,9 @@ func TestTargetTLSRequiresFreshHybridAgreementBeforeCredentials(t *testing.T) {
 		{"classical refused", tls.X25519, tls.VersionTLS13, false, false, false, false},
 		{"tls12 refused", tls.X25519, tls.VersionTLS12, false, false, false, false},
 		{"classical exception", tls.X25519, tls.VersionTLS13, true, false, false, true},
-		{"tls12 exception", tls.X25519, tls.VersionTLS12, true, false, false, true},
+		{"tls12 exception refused", tls.X25519, tls.VersionTLS12, true, false, false, false},
+		{"strict wrong hostname", tls.X25519MLKEM768, tls.VersionTLS13, false, true, false, false},
+		{"strict untrusted certificate", tls.X25519MLKEM768, tls.VersionTLS13, false, false, true, false},
 		{"exception wrong hostname", tls.X25519, tls.VersionTLS13, true, true, false, false},
 		{"exception untrusted certificate", tls.X25519, tls.VersionTLS13, true, false, true, false},
 	} {
@@ -107,8 +172,7 @@ func TestTargetTLSRequiresFreshHybridAgreementBeforeCredentials(t *testing.T) {
 				result := <-observed
 				cancel()
 				if test.accepted {
-					if result.bytes != 1 || result.state.CurveID != test.group || result.state.Version != test.version ||
-						!test.exception && result.state.DidResume {
+					if result.bytes != 1 || result.state.CurveID != test.group || result.state.Version != test.version {
 						t.Fatal("target lost its negotiated facts or fresh agreement", result)
 					}
 				} else if result.bytes != 0 {

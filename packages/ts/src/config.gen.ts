@@ -41,18 +41,24 @@ export interface TnlConfig {
               | {
                   type?: "app";
                   /**
-                   * Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS.
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                    */
-                  tls?: {
-                    /**
-                     * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                     */
-                    hostname?: string;
-                    /**
-                     * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                     */
-                    ca?: string;
-                  };
+                  tls?:
+                    | boolean
+                    | {
+                        /**
+                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                         */
+                        hostname?: string;
+                        /**
+                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                         */
+                        ca?: string;
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   project?: never;
                   file?: never;
@@ -182,33 +188,29 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type?: "address";
                   address: string | number;
                   /**
-                   * Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS.
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                    */
-                  tls?: {
-                    /**
-                     * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                     */
-                    hostname?: string;
-                    /**
-                     * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                     */
-                    ca?: string;
-                  };
+                  tls?:
+                    | boolean
+                    | {
+                        /**
+                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                         */
+                        hostname?: string;
+                        /**
+                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                         */
+                        ca?: string;
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   project?: never;
                   file?: never;
                   service?: never;
@@ -337,16 +339,6 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type: "compose";
@@ -355,18 +347,24 @@ export interface TnlConfig {
                   service: string;
                   port: number;
                   /**
-                   * Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS.
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                    */
-                  tls?: {
-                    /**
-                     * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                     */
-                    hostname?: string;
-                    /**
-                     * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                     */
-                    ca?: string;
-                  };
+                  tls?:
+                    | boolean
+                    | {
+                        /**
+                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                         */
+                        hostname?: string;
+                        /**
+                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                         */
+                        ca?: string;
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   container?: never;
                   region?: never;
@@ -492,34 +490,30 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type: "docker";
                   container: string;
                   port: number;
                   /**
-                   * Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS.
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
                    */
-                  tls?: {
-                    /**
-                     * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
-                     */
-                    hostname?: string;
-                    /**
-                     * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
-                     */
-                    ca?: string;
-                  };
+                  tls?:
+                    | boolean
+                    | {
+                        /**
+                         * Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known.
+                         */
+                        hostname?: string;
+                        /**
+                         * system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname.
+                         */
+                        ca?: string;
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   project?: never;
                   file?: never;
@@ -647,22 +641,22 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type: "eks";
                   region: string;
                   cluster: string;
-                  tls?: never;
+                  /**
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                   */
+                  tls?:
+                    | true
+                    | {
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   project?: never;
                   file?: never;
@@ -790,16 +784,6 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type: "rds";
@@ -807,7 +791,17 @@ export interface TnlConfig {
                   cluster?: never;
                   instance: string;
                   endpoint?: "writer";
-                  tls?: never;
+                  /**
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                   */
+                  tls?:
+                    | true
+                    | {
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   project?: never;
                   file?: never;
@@ -933,16 +927,6 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | {
                   type: "rds";
@@ -950,7 +934,17 @@ export interface TnlConfig {
                   cluster: string;
                   instance?: never;
                   endpoint?: "writer" | "reader";
-                  tls?: never;
+                  /**
+                   * true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake.
+                   */
+                  tls?:
+                    | true
+                    | {
+                        /**
+                         * Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext.
+                         */
+                        allowClassical?: boolean;
+                      };
                   address?: never;
                   project?: never;
                   file?: never;
@@ -1076,16 +1070,6 @@ export interface TnlConfig {
                    * Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS.
                    */
                   requirePostQuantum?: boolean;
-                  targetSecurity?: {
-                    /**
-                     * Explicitly allow classical target TLS while keeping certificate and hostname verification. This does not permit plaintext or change visitor TLS.
-                     */
-                    allowClassicalTLS?: boolean;
-                    /**
-                     * Explicitly allow plaintext to a non-loopback target. This does not permit classical TLS or change visitor TLS.
-                     */
-                    allowPlaintext?: boolean;
-                  };
                 }
               | undefined;
           };

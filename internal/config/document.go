@@ -98,24 +98,18 @@ func ServiceName(serviceName string, service Service) string {
 // ServiceTarget describes one target discovery mechanism. an omitted
 // target means an app-reported HTTP listener.
 type ServiceTarget struct {
-	Type      string          `json:"type,omitempty" yaml:"type,omitempty" jsonschema:"enum=app,enum=address,enum=compose,enum=docker,enum=eks,enum=rds"`
-	Address   *Target         `json:"address,omitempty" yaml:"address,omitempty"`
-	Project   *string         `json:"project,omitempty" yaml:"project,omitempty"`
-	File      *string         `json:"file,omitempty" yaml:"file,omitempty"`
-	Service   *string         `json:"service,omitempty" yaml:"service,omitempty"`
-	Port      *int            `json:"port,omitempty" yaml:"port,omitempty"`
-	Container *string         `json:"container,omitempty" yaml:"container,omitempty"`
-	TLS       *TargetTLS      `json:"tls,omitempty" yaml:"tls,omitempty"`
-	Security  *TargetSecurity `json:"target_security,omitempty" yaml:"target_security,omitempty" jsonschema_description:"Explicit target encryption exceptions. Verified hybrid TLS is required by default outside loopback."`
-	Region    *string         `json:"region,omitempty" yaml:"region,omitempty"`
-	Cluster   *string         `json:"cluster,omitempty" yaml:"cluster,omitempty"`
-	Instance  *string         `json:"instance,omitempty" yaml:"instance,omitempty"`
-	Endpoint  *string         `json:"endpoint,omitempty" yaml:"endpoint,omitempty" jsonschema:"enum=writer,enum=reader"`
-}
-
-type TargetTLS struct {
-	Hostname *string `json:"hostname,omitempty" yaml:"hostname,omitempty" jsonschema_description:"Verified target certificate hostname or IP; defaults to the resolved target host. Independent of visitor TLS."`
-	CA       *string `json:"ca,omitempty" yaml:"ca,omitempty" jsonschema_description:"system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."`
+	Type      string     `json:"type,omitempty" yaml:"type,omitempty" jsonschema:"enum=app,enum=address,enum=compose,enum=docker,enum=eks,enum=rds"`
+	Address   *Target    `json:"address,omitempty" yaml:"address,omitempty"`
+	Project   *string    `json:"project,omitempty" yaml:"project,omitempty"`
+	File      *string    `json:"file,omitempty" yaml:"file,omitempty"`
+	Service   *string    `json:"service,omitempty" yaml:"service,omitempty"`
+	Port      *int       `json:"port,omitempty" yaml:"port,omitempty"`
+	Container *string    `json:"container,omitempty" yaml:"container,omitempty"`
+	TLS       *TargetTLS `json:"tls,omitempty" yaml:"tls,omitempty"`
+	Region    *string    `json:"region,omitempty" yaml:"region,omitempty"`
+	Cluster   *string    `json:"cluster,omitempty" yaml:"cluster,omitempty"`
+	Instance  *string    `json:"instance,omitempty" yaml:"instance,omitempty"`
+	Endpoint  *string    `json:"endpoint,omitempty" yaml:"endpoint,omitempty" jsonschema:"enum=writer,enum=reader"`
 }
 
 type HTTPService struct {
@@ -184,7 +178,7 @@ func ServicePublish(service Service) *Publish {
 	result.Target = service.Target.Address
 	if tls := service.Target.TLS; tls != nil {
 		result.TargetTLSName = tls.Hostname
-		enabled := true
+		enabled := tls.Enabled()
 		result.TargetTLS = &enabled
 	}
 	return result

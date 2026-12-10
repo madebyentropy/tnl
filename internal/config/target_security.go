@@ -9,8 +9,9 @@ type TargetSecurity struct {
 }
 
 func ServiceTargetSecurity(service Service) TargetSecurity {
-	if service.Target == nil || service.Target.Security == nil {
+	if service.Target == nil || service.Target.TLS == nil {
 		return TargetSecurity{}
 	}
-	return *service.Target.Security
+	tls := service.Target.TLS
+	return TargetSecurity{AllowPlaintext: tls.Disabled, AllowClassicalTLS: tls.AllowClassical}
 }

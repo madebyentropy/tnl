@@ -251,7 +251,6 @@ func deploymentBindingSchema() *jsonschema.Schema {
 	properties.Set("ephemeral", &jsonschema.Schema{Type: "boolean", Description: "Remove the service after its publication stops."})
 	properties.Set("require_post_quantum", &jsonschema.Schema{Type: "boolean", Default: config.VisitorPostQuantumRequired(nil), Description: "Require hybrid post-quantum key agreement for visitor TLS. Defaults to true; false explicitly permits classical visitor TLS. Independent of target TLS."})
 	properties.Set("traffic", trafficLimitsSchema())
-	properties.Set("target_security", (&jsonschema.Reflector{Anonymous: true, ExpandedStruct: true}).Reflect(config.TargetSecurity{}))
 	httpProperties := jsonschema.NewProperties()
 	httpProperties.Set("routing", &jsonschema.Schema{Type: "string", Enum: []any{"round-robin", "regional"}, Default: "regional",
 		Description: "Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."})
@@ -406,10 +405,19 @@ func targetSchema(protocol string) *jsonschema.Schema {
 		tls := jsonschema.NewProperties()
 		tls.Set("hostname", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(253), Description: "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."})
 		tls.Set("ca", &jsonschema.Schema{Type: "string", MinLength: integerPointer(1), MaxLength: integerPointer(1 << 20), Description: "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."})
-		properties.Set("tls", &jsonschema.Schema{Type: "object", Properties: tls, AdditionalProperties: jsonschema.FalseSchema, Description: "Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS."})
+		tls.Set("allow_classical", &jsonschema.Schema{Type: "boolean", Description: "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."})
+		enabled := &jsonschema.Schema{Type: "boolean"}
 		if kind == "eks" || kind == "rds" {
-			properties.Set("tls", jsonschema.FalseSchema)
+			// cloud discovery owns certificate trust; only key-agreement policy
+			// can be selected here, never plaintext or replacement trust.
+			tls.Delete("hostname")
+			tls.Delete("ca")
+			enabled.Const = true
 		}
+		properties.Set("tls", &jsonschema.Schema{OneOf: []*jsonschema.Schema{
+			enabled,
+			{Type: "object", Properties: tls, AdditionalProperties: jsonschema.FalseSchema},
+		}, Description: "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."})
 		// explicit forbidden fields also reject structurally inferred mixed targets
 		// in defineConfig, rather than relying on fresh-object excess checks.
 		for _, field := range []string{"address", "project", "file", "service", "port", "container", "tls", "region", "cluster", "instance", "endpoint"} {

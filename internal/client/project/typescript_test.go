@@ -454,7 +454,7 @@ func TestLoadPreservesParentDeadline(t *testing.T) {
 func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
 	value, err := unmarshalTypeScriptTNL([]byte(`{
   "team":"Team One",
-    "services":{"web":{}}, "deployments":{"local":{"targets":{"web":{"ephemeral":true,"requirePostQuantum":true,"targetSecurity":{"allowPlaintext":true,"allowClassicalTLS":true},"http":{"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}}}}}}
+    "services":{"web":{}}, "deployments":{"local":{"targets":{"web":{"ephemeral":true,"requirePostQuantum":true,"tls":{"allowClassical":true},"http":{"access":{"ip":["192.0.2.1"]},"readiness":{"path":"/health"}}}}}}
 }`))
 	if err != nil {
 		t.Fatal(err)
@@ -463,11 +463,11 @@ func TestTypeScriptServicesUseCamelCaseFields(t *testing.T) {
 	if service.RequirePostQuantum == nil || !*service.RequirePostQuantum {
 		t.Fatal("TypeScript lost the public HTTPS requirement")
 	}
-	if service.Security == nil || !service.Security.AllowPlaintext || !service.Security.AllowClassicalTLS {
-		t.Fatal("TypeScript lost the independent target exceptions")
+	if !service.TLS.Enabled() || !service.TLS.AllowClassical {
+		t.Fatal("TypeScript lost target TLS compatibility")
 	}
 	resolved, err := config.ResolveDeployment(value, "local")
-	if err != nil || config.ServiceTargetSecurity(resolved.Services["web"]) != (config.TargetSecurity{AllowPlaintext: true, AllowClassicalTLS: true}) {
+	if err != nil || config.ServiceTargetSecurity(resolved.Services["web"]) != (config.TargetSecurity{AllowClassicalTLS: true}) {
 		t.Fatal("deployment resolution lost the target exceptions", err)
 	}
 	if service.HTTP == nil || service.HTTP.Access == nil || len(service.HTTP.Access.IP) != 1 || service.Ephemeral == nil || !*service.Ephemeral ||
@@ -526,6 +526,44 @@ func TestTypeScriptDatabaseTargetTLSIsPublisherSide(t *testing.T) {
 	for _, field := range []string{"serverName", "caFile", "server_name", "ca_file"} {
 		if _, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":5432,"tls":{"` + field + `":"old"}}}}}}`)); err == nil {
 			t.Fatalf("TypeScript accepted removed target TLS field %q", field)
+		}
+	}
+}
+
+func TestTypeScriptTargetTLSBooleanAndObjectForms(t *testing.T) {
+	for _, test := range []struct {
+		fields   string
+		present  bool
+		enabled  bool
+		security config.TargetSecurity
+	}{
+		{"", false, false, config.TargetSecurity{}},
+		{`,"tls":false`, true, false, config.TargetSecurity{AllowPlaintext: true}},
+		{`,"tls":true`, true, true, config.TargetSecurity{}},
+		{`,"tls":{}`, true, true, config.TargetSecurity{}},
+		{`,"tls":{"allowClassical":true}`, true, true, config.TargetSecurity{AllowClassicalTLS: true}},
+	} {
+		project, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432"` + test.fields + `}}}}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := config.ResolveDeployment(project, "local")
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := resolved.Services["db"]
+		if (service.Target.TLS != nil) != test.present || service.Target.TLS.Enabled() != test.enabled || config.ServiceTargetSecurity(service) != test.security {
+			t.Fatal("TypeScript lost TLS presence or selected an independent exception", test.fields, service.Target.TLS)
+		}
+	}
+	for _, fields := range []string{
+		`"tls":null`, `"tls":"false"`, `"tls":[]`, `"tls":1`,
+		`"tls":{"allow_classical":true}`, `"tls":{"allowClassical":"true"}`,
+		`"tls":{"allowPlaintext":true}`, `"tls":{"Disabled":true}`,
+		`"targetSecurity":{}`, `"target_security":{}`,
+	} {
+		if _, err := unmarshalTypeScriptTNL([]byte(`{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432",` + fields + `}}}}}`)); err == nil {
+			t.Fatal("TypeScript accepted invalid TLS or removed project syntax", fields)
 		}
 	}
 }

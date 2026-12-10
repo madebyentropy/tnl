@@ -1,6 +1,5 @@
 {
-  "allow_classical_tls": "allowClassicalTLS",
-  "allow_plaintext": "allowPlaintext",
+  "allow_classical": "allowClassical",
   "certificate_scope": "certificateScope",
   "download_bytes": "downloadBytes",
   "expose_path": "exposePath",
@@ -22,7 +21,6 @@
   "service_account": "serviceAccount",
   "source_ips": "sourceIPs",
   "strip_prefix": "stripPrefix",
-  "target_security": "targetSecurity",
   "total_connections": "totalConnections",
   "total_download_bytes": "totalDownloadBytes",
   "total_upload_bytes": "totalUploadBytes",

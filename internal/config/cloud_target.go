@@ -64,7 +64,8 @@ func (t CloudTarget) Normalize(protocol string) (CloudTarget, error) {
 // NormalizeCloudTarget preserves presence rules from source configuration and
 // control descriptors before projecting them to the value-only selector.
 func NormalizeCloudTarget(protocol string, target ServiceTarget) (CloudTarget, error) {
-	if target.Region == nil || target.Address != nil || target.Project != nil || target.File != nil || target.Service != nil || target.Port != nil || target.Container != nil || target.TLS != nil {
+	if target.Region == nil || target.Address != nil || target.Project != nil || target.File != nil || target.Service != nil || target.Port != nil || target.Container != nil ||
+		target.TLS != nil && (target.TLS.Disabled || target.TLS.CA != nil || target.TLS.Hostname != nil) {
 		return CloudTarget{}, errors.New("cloud targets require region and an exact resource selector; discovered TLS and addresses belong to the publisher")
 	}
 	for _, value := range []*string{target.Cluster, target.Instance, target.Endpoint} {

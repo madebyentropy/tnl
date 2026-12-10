@@ -72,7 +72,7 @@ func ResolveServiceTarget(service Service, discovered string) (*Publish, error) 
 				return nil, err
 			}
 			scheme := "http://"
-			if service.Target.TLS != nil {
+			if service.Target.TLS.Enabled() {
 				scheme = "https://"
 			}
 			value = scheme + value
@@ -84,10 +84,10 @@ func ResolveServiceTarget(service Service, discovered string) (*Publish, error) 
 	if err != nil {
 		return nil, err
 	}
-	if protocol := Protocol(service); protocol == "http" && service.Target != nil && service.Target.TLS != nil && !strings.HasPrefix(normalized, "https://") {
+	if protocol := Protocol(service); protocol == "http" && service.Target != nil && service.Target.TLS.Enabled() && !strings.HasPrefix(normalized, "https://") {
 		return nil, errors.New("target.tls requires an HTTPS listener")
 	}
-	if Protocol(service) == "http" && strings.HasPrefix(normalized, "https://") && (service.Target == nil || service.Target.TLS == nil) {
+	if Protocol(service) == "http" && strings.HasPrefix(normalized, "https://") && (service.Target == nil || !service.Target.TLS.Enabled()) {
 		return nil, errors.New("HTTPS listeners require target.tls")
 	}
 	target := Target(normalized)
@@ -136,7 +136,7 @@ func validateTarget(service Service) error {
 			return nil
 		}
 	}
-	if protocol == "kubernetes" && (target.Type != "address" || target.TLS == nil) {
+	if protocol == "kubernetes" && (target.Type != "address" || !target.TLS.Enabled()) {
 		return errors.New("kubernetes requires an HTTPS address with target.tls, or an eks target")
 	}
 	switch target.Type {
@@ -154,10 +154,10 @@ func validateTarget(service Service) error {
 			if protocol == "kubernetes" && !strings.HasPrefix(normalized, "https://") {
 				return errors.New("kubernetes requires an HTTPS target address")
 			}
-			if target.TLS != nil && !strings.HasPrefix(normalized, "https://") {
+			if target.TLS.Enabled() && !strings.HasPrefix(normalized, "https://") {
 				return errors.New("target.tls requires an HTTPS address")
 			}
-			if target.TLS == nil && strings.HasPrefix(normalized, "https://") {
+			if !target.TLS.Enabled() && strings.HasPrefix(normalized, "https://") {
 				return errors.New("HTTPS addresses require target.tls")
 			}
 		} else if _, err := tcptarget.Normalize(value); err != nil {
@@ -183,6 +183,9 @@ func validateTarget(service Service) error {
 		return errors.New("target.port must be between 1 and 65535")
 	}
 	if tls := target.TLS; tls != nil {
+		if tls.Disabled && (tls.CA != nil || tls.Hostname != nil || tls.AllowClassical) {
+			return errors.New("tls: false cannot select certificate trust or classical TLS")
+		}
 		if tls.Hostname != nil {
 			value := *tls.Hostname
 			if value == "" || strings.TrimSpace(value) != value || strings.ContainsAny(value, "/\\@ \t\r\n\x00") {

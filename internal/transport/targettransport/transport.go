@@ -97,8 +97,9 @@ func (t Transport) Handshake(ctx context.Context, backend net.Conn) (_ net.Conn,
 		return backend, errors.Join(ErrTargetTLS, err)
 	}
 	verification := t.TLS.Clone()
-	verification.MinVersion = max(verification.MinVersion, tls.VersionTLS12)
-	if !t.Security.AllowClassicalTLS {
+	if t.Security.AllowClassicalTLS {
+		tlspolicy.ConfigureAllowClassicalTLS(verification)
+	} else {
 		tlspolicy.ConfigurePostQuantum(verification)
 	}
 	verification.NextProtos = nil

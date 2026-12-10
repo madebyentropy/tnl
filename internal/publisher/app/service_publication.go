@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
 	"github.com/madebyentropy/tnl/internal/transport/targettransport"
 )
@@ -89,16 +92,25 @@ func ProbeServiceTarget(ctx context.Context, service Service, target targettrans
 	if service.ServiceProtocol == "http" || service.ServiceProtocol == "" {
 		// a private target probe uses only the publisher's target trust. it
 		// must not use an ambient HTTP proxy or the control-plane transport.
-		transport := &http.Transport{TLSClientConfig: target.TLS, DisableKeepAlives: true}
+		dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+			connection, err := observability.DialTarget(ctx, network, address)
+			if err != nil {
+				return nil, err
+			}
+			secured, err := target.Secure(ctx, connection)
+			if err != nil {
+				return nil, errors.Join(err, connection.Close())
+			}
+			return secured, nil
+		}
+		transport := &http.Transport{TLSClientConfig: target.TLS, DisableKeepAlives: true, DialContext: dial, DialTLSContext: dial}
+		defer transport.CloseIdleConnections()
 		local := service
 		{
 			origin, err := url.Parse(local.Target)
-			if err != nil || origin.Host == "" {
+			if err != nil || origin.Host == "" || origin.Scheme != "http" && origin.Scheme != "https" ||
+				(origin.Scheme == "https") != (target.TLS != nil) {
 				return observation
-			}
-			origin.Scheme = "http"
-			if target.TLS != nil {
-				origin.Scheme = "https"
 			}
 			local.Target = origin.String()
 		}

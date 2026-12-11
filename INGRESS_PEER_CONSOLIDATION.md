@@ -792,6 +792,23 @@ and the evidence recorded below; an audit recommendation alone does not complete
   per invocation; all three passed in 193s, 197s and 201s. No test or repetition
   was removed. Latest-head peer/protocol race/shuffled suites passed three
   repetitions, and Chrome/workerd passed.
+- At `e7bf1885d`, #214's relay-kill CI completed 12,780 fault requests with
+  no request failures but missed 20 offers; maximum successful duration was
+  3,829ms. Retain job `150037727516`, run `48800730201`, and artifact
+  `16530920159`. This reproduces the load problem without #222's optimization.
+  No runtime tuning or deadline change is justified by the evidence collected
+  so far. #222 at `be01eeea1` also timed out its real Bun deployment publication
+  test at the existing ten-second limit; the unchanged focused local replay
+  passed. Neither passing local replay supersedes its corresponding CI failure.
+- #220 at `f42af22f7` failed the deployment lease-loss cleanup test waiting for
+  its first publication to start. The fixture seeds a forty-millisecond lease
+  before asynchronously starting the runtime, so runner scheduling can consume
+  that budget before the case under test begins. Use the test clock for this
+  deterministic lifecycle case, retaining the forty-millisecond expiry,
+  one-millisecond polling, exact assignment, independent cleanup failure,
+  owner-stop deadline and joined-worker assertions. The case passed 100
+  race/shuffled repetitions, the complete deployment suite passed three
+  race/shuffled repetitions, and formatting, generation and Go lint passed.
 
 ### implementation notes
 

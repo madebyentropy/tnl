@@ -573,80 +573,83 @@ func TestDeploymentRuntimeLeaseLossKeepsJoinedPublicationFailure(t *testing.T) {
 			name = "independent_cleanup_failure"
 		}
 		t.Run(name, func(t *testing.T) {
-			base, key := deploymentFixture(t)
-			control := &deploymentCleanupControl{deploymentControl: base, renewEvents: make(chan int32, 64)}
-			control.denyRenew.Store(true)
-			var cleanupFailure error
-			if fail {
-				cleanupFailure = errors.New("lease-expired publication cleanup failed")
-			}
-			expected := base.assignment.Services[0]
-			started := make(chan controlv1.DeploymentPublisherServiceAssignment, 2)
-			canceled, joined, releaseCleanup := make(chan struct{}), make(chan struct{}), make(chan struct{})
-			release := sync.OnceFunc(func() { close(releaseCleanup) })
-			var attempts atomic.Int32
-			var workerFinished atomic.Bool
-			control.joined = workerFinished.Load
-			// retain the existing lease-expiry fixture's actual forty-millisecond
-			// lease and one-millisecond polling, not a manufactured cancellation.
-			base.expires = time.Now().Add(40 * time.Millisecond)
-			until := base.expires
-			run := startDeploymentCleanupRun(t, Runtime{
-				Control: control, Member: base.assignment.Member, Private: key, PollInterval: time.Millisecond,
-				Publish: func(ctx context.Context, assignment controlv1.DeploymentPublisherServiceAssignment, healthy func(bool), _ func() time.Time) error {
-					if attempts.Add(1) != 1 {
-						return errors.New("expired lease restarted the exact fixture assignment")
-					}
-					defer workerFinished.Store(true)
-					started <- assignment
-					healthy(true)
-					<-ctx.Done()
-					close(canceled)
-					<-releaseCleanup
-					close(joined)
-					return errors.Join(context.Cause(ctx), cleanupFailure)
-				},
-			}, release)
-			if actual := awaitDeploymentCleanup(t, started); !reflect.DeepEqual(actual, expected) {
-				t.Fatal("lease test did not enter the existing exact assignment")
-			}
-			awaitDeploymentCleanup(t, canceled)
-			if run.ctx.Err() != nil || time.Now().Before(until) {
-				t.Error("caller cancellation or an early stop replaced actual lease expiry", run.ctx.Err())
-			}
-			select {
-			case <-run.finished:
-				t.Error("lease loss returned before held publication cleanup joined")
-			default:
-			}
-			release()
-			awaitDeploymentCleanup(t, joined)
-			// two later denied renewals prove the serving loop has passed its
-			// expired-lease stop/join path before caller cancellation. do not rely
-			// on a deduplicated healthy=false observation being emitted again.
-			afterJoin := control.renewDenials.Load()
-			progress := time.NewTimer(3 * time.Second)
-			defer progress.Stop()
-			stopped := false
-			for !stopped {
-				select {
-				case count := <-control.renewEvents:
-					stopped = count >= afterJoin+2
-				case <-run.finished:
-					if !fail {
-						t.Error("pure lease-loss cancellation stopped the deployment runtime", run.result)
-					}
-					stopped = true
-				case <-progress.C:
-					t.Fatal("runtime neither passed its expired-lease join nor returned its independent failure")
+			synctest.Test(t, func(t *testing.T) {
+				base, key := deploymentFixture(t)
+				control := &deploymentCleanupControl{deploymentControl: base, renewEvents: make(chan int32, 64)}
+				control.denyRenew.Store(true)
+				var cleanupFailure error
+				if fail {
+					cleanupFailure = errors.New("lease-expired publication cleanup failed")
 				}
-			}
-			run.cancel()
-			assertDeploymentCleanupResult(t, run, cleanupFailure, nil)
-			if attempts.Load() != 1 || control.renewDenials.Load() == 0 {
-				t.Error("expired lease was renewed or its publication restarted", attempts.Load(), control.renewDenials.Load())
-			}
-			control.assertOwnerStopped(t)
+				expected := base.assignment.Services[0]
+				started := make(chan controlv1.DeploymentPublisherServiceAssignment, 2)
+				canceled, joined, releaseCleanup := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				release := sync.OnceFunc(func() { close(releaseCleanup) })
+				var attempts atomic.Int32
+				var workerFinished atomic.Bool
+				control.joined = workerFinished.Load
+				// retain the forty-millisecond lease and one-millisecond polling,
+				// not a manufactured cancellation. runner scheduling must not spend
+				// the lease before the asynchronous fixture runtime can start.
+				base.expires = time.Now().Add(40 * time.Millisecond)
+				until := base.expires
+				run := startDeploymentCleanupRun(t, Runtime{
+					Control: control, Member: base.assignment.Member, Private: key, PollInterval: time.Millisecond,
+					Publish: func(ctx context.Context, assignment controlv1.DeploymentPublisherServiceAssignment, healthy func(bool), _ func() time.Time) error {
+						if attempts.Add(1) != 1 {
+							return errors.New("expired lease restarted the exact fixture assignment")
+						}
+						defer workerFinished.Store(true)
+						started <- assignment
+						healthy(true)
+						<-ctx.Done()
+						close(canceled)
+						<-releaseCleanup
+						close(joined)
+						return errors.Join(context.Cause(ctx), cleanupFailure)
+					},
+				}, release)
+				if actual := awaitDeploymentCleanup(t, started); !reflect.DeepEqual(actual, expected) {
+					t.Fatal("lease test did not enter the existing exact assignment")
+				}
+				awaitDeploymentCleanup(t, canceled)
+				if run.ctx.Err() != nil || time.Now().Before(until) {
+					t.Error("caller cancellation or an early stop replaced actual lease expiry", run.ctx.Err())
+				}
+				select {
+				case <-run.finished:
+					t.Error("lease loss returned before held publication cleanup joined")
+				default:
+				}
+				release()
+				awaitDeploymentCleanup(t, joined)
+				// two later denied renewals prove the serving loop has passed its
+				// expired-lease stop/join path before caller cancellation. do not rely
+				// on a deduplicated healthy=false observation being emitted again.
+				afterJoin := control.renewDenials.Load()
+				progress := time.NewTimer(3 * time.Second)
+				defer progress.Stop()
+				stopped := false
+				for !stopped {
+					select {
+					case count := <-control.renewEvents:
+						stopped = count >= afterJoin+2
+					case <-run.finished:
+						if !fail {
+							t.Error("pure lease-loss cancellation stopped the deployment runtime", run.result)
+						}
+						stopped = true
+					case <-progress.C:
+						t.Fatal("runtime neither passed its expired-lease join nor returned its independent failure")
+					}
+				}
+				run.cancel()
+				assertDeploymentCleanupResult(t, run, cleanupFailure, nil)
+				if attempts.Load() != 1 || control.renewDenials.Load() == 0 {
+					t.Error("expired lease was renewed or its publication restarted", attempts.Load(), control.renewDenials.Load())
+				}
+				control.assertOwnerStopped(t)
+			})
 		})
 	}
 }

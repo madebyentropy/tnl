@@ -241,6 +241,13 @@ func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
 				} else if closeErr != nil {
 					t.Fatal(closeErr)
 				}
+				if name == "local close" {
+					if err := errors.Join(stream.CloseWrite(), stream.Close()); err != nil {
+						t.Fatal("closing streams after joined local shutdown failed", err)
+					}
+				} else if err := stream.Close(); err == nil {
+					t.Fatal("stream close hid an independent session or socket failure")
+				}
 				if readErr == nil || JoinedLocalClose(stream, readErr) != (name == "local close") {
 					t.Fatal("wrong evidence for closed stream", readErr, closeErr)
 				}

@@ -269,6 +269,10 @@ func TestReportingOptOutCancelsActivityAndJoinsDelivery(t *testing.T) {
 }
 
 func TestReportingNoticePrecedesFirstSendAndFailedDisclosureCanRetry(t *testing.T) {
+	synctest.Test(t, testReportingNoticePrecedesFirstSendAndFailedDisclosureCanRetry)
+}
+
+func testReportingNoticePrecedesFirstSendAndFailedDisclosureCanRetry(t *testing.T) {
 	disclosed := false
 	deliveries := 0
 	c := collectorForTest(t, Config{ServerURL: "https://private.example",

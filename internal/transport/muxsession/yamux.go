@@ -334,5 +334,10 @@ func (s *yamuxStream) closeBounded(closeStream func() error) error {
 	if !timer.Stop() {
 		<-done
 	}
+	// successful local session shutdown already closed and joined this stream.
+	// yamux retains that shutdown as its write error, not a failed FIN.
+	if abortErr == nil && JoinedLocalClose(s, err) {
+		return nil
+	}
 	return errors.Join(normalizeYamuxError(err), abortErr)
 }

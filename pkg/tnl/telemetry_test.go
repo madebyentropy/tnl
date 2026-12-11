@@ -82,6 +82,23 @@ func (r *sdkTelemetryTransport) awaitActivity(t *testing.T, private ...string) {
 	}
 }
 
+func prepareSDKTelemetryState(t *testing.T, options Options) {
+	t.Helper()
+	state, err := clientstate.OpenWithOptions(t.Context(), options.StateDir, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	// reporting has a short, nonblocking budget. this fixture tests publication
+	// isolation, not first-use identity and disclosure setup.
+	if _, err := state.InstallationID(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.ShowTelemetryNotice(t.Context(), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (r *sdkTelemetryTransport) connections(t *testing.T, private ...string) int64 {
 	t.Helper()
 	r.mu.Lock()
@@ -201,6 +218,7 @@ func TestOpenDefaultsTelemetryOnAcrossPublicationRestarts(t *testing.T) {
 	}
 	fixture := publishingtest.New(t, testutil.PublishingHooks{})
 	options := preparedSDKOptions(t, fixture)
+	prepareSDKTelemetryState(t, options)
 	original := http.DefaultTransport
 	recorded := &sdkTelemetryTransport{next: original}
 	http.DefaultTransport = testutil.HTTPClient(t, recorded).Transport
@@ -275,6 +293,7 @@ func TestOpenTelemetryOptOutNeverChangesSiblingOrSavedPreference(t *testing.T) {
 	if recorded.batches() != 0 {
 		t.Fatal("per-publication opt-out sent the day's first activity")
 	}
+	prepareSDKTelemetryState(t, options)
 	enabled := open(options)
 	// optional telemetry drops writes when SQLite is busy. observe the enabled
 	// report before sibling publications start writing to the shared state.

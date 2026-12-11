@@ -22,6 +22,7 @@ const (
 	securityExitInteractionNotAllowed = -25308 & 0xff // errSecInteractionNotAllowed
 	securityExitAuthFailed            = -25293 & 0xff // errSecAuthFailed
 	securityExitUserCanceled          = -128 & 0xff   // errSecUserCanceled
+	securityExitAuthorizationInternal = -60008 & 0xff // errAuthorizationInternal
 )
 
 func runKeychainCommand(ctx context.Context, arguments []string, input string) ([]byte, error) {
@@ -65,7 +66,7 @@ func executeKeychainCommand(ctx context.Context, arguments []string, input strin
 			if input == "" {
 				return nil, keyring.ErrNotFound
 			}
-		case securityExitInteractionRequired, securityExitInteractionNotAllowed, securityExitAuthFailed, securityExitUserCanceled:
+		case securityExitInteractionRequired, securityExitInteractionNotAllowed, securityExitAuthFailed, securityExitUserCanceled, securityExitAuthorizationInternal:
 			kind = failure.KeychainAccess
 		}
 	}

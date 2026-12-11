@@ -43,6 +43,7 @@ type serviceRuntimeIdentity struct {
 }
 
 type privateSeparatedFixture struct {
+	relayHTTP                   func(string, *http.Client) *http.Client
 	owner                       *runtimeTopology
 	relayTransport              *muxsession.QUICTransport
 	publicControlAddress        string
@@ -96,6 +97,10 @@ func newServiceRuntimeFixtureContext(t *testing.T, standalone bool, opened chan<
 type fixtureRelayPlan func(*runtimeTopology, daemonconfig.Config, *testCertificateAuthority) []relayProcessSettings
 
 func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- privateObservation, defaults bool, processContext func(string) context.Context, plan fixtureRelayPlan, configure ...func(*daemonconfig.Config, *http.Transport, *testCertificateAuthority)) *privateSeparatedFixture {
+	return newServiceRuntimeFixtureRelayHTTP(t, standalone, opened, defaults, processContext, plan, nil, configure...)
+}
+
+func newServiceRuntimeFixtureRelayHTTP(t *testing.T, standalone bool, opened chan<- privateObservation, defaults bool, processContext func(string) context.Context, plan fixtureRelayPlan, relayHTTP func(string, *http.Client) *http.Client, configure ...func(*daemonconfig.Config, *http.Transport, *testCertificateAuthority)) *privateSeparatedFixture {
 	t.Helper()
 	databaseURL := testutil.NewDisposablePostgresDatabaseURL(t, "service-runtime")
 	owner := newRuntimeTopology(t)
@@ -251,6 +256,7 @@ func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- p
 		database: database, certificateAuthority: ca,
 		identity: serviceRuntimeIdentity{teamID: identity.PersonalTeamId, state: profile, routes: authenticated.Control, authority: authenticated.Authority}, tcpAddresses: make(map[string]string), quicAddresses: make(map[string]string)}
 	f.defaultTiming = defaults
+	f.relayHTTP = relayHTTP
 	f.processContext = processContext
 	f.visitorRoots = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: pebble.roots}
 	f.visitorRootPEM = pebble.rootPEM
@@ -327,7 +333,11 @@ func (f *privateSeparatedFixture) runFixtureRelay(t *testing.T, settings relayPr
 		t.Fatal(err)
 	}
 	settings.enrollmentCredential = relayservices.Credential(settings.relayServiceID)
-	relay := &daemon{serviceHTTP: f.serviceHTTP, clusterSecrets: secrets, cancel: cancel, componentDone: make(chan error, 1), startedAt: time.Now()}
+	client := f.serviceHTTP
+	if f.relayHTTP != nil {
+		client = f.relayHTTP(settings.relayID, client)
+	}
+	relay := &daemon{serviceHTTP: client, clusterSecrets: secrets, cancel: cancel, componentDone: make(chan error, 1), startedAt: time.Now()}
 	fixture := &privateRelayFixture{process: relay, settings: settings, stop: f.owner.ownDaemon(daemonconfig.RoleRelay, relay)}
 	if err := relay.startRelay(lifetime, settings, metrics); err != nil {
 		t.Fatal(err)

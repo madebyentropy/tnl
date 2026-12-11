@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"runtime"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -39,14 +41,38 @@ func TestBenchmarkReferenceRuntime(t *testing.T) {
 	results := &benchmark.Measurements{}
 	for _, transport := range []string{"quic", "wss"} {
 		t.Run(transport, func(t *testing.T) {
+			blockedControl := make(map[string]*atomic.Bool)
 			plan := func(owner *runtimeTopology, cfg daemonconfig.Config, ca *testCertificateAuthority) []relayProcessSettings {
 				var relays []relayProcessSettings
 				for index := range count + 2 {
-					relays = append(relays, planFixtureRelay(t, owner, cfg, ca, fmt.Sprintf("reference-relay-%d", index)))
+					id := fmt.Sprintf("reference-relay-%d", index)
+					blockedControl[id] = new(atomic.Bool)
+					relays = append(relays, planFixtureRelay(t, owner, cfg, ca, id))
 				}
 				return relays
 			}
-			f := newServiceRuntimeFixturePlan(t, false, nil, true, nil, plan,
+			relayHTTP := func(id string, original *http.Client) *http.Client {
+				client := *original
+				base, ok := original.Transport.(*http.Transport)
+				if !ok {
+					t.Fatal("reference relay requires a native HTTP transport")
+				}
+				transport := base.Clone()
+				// the proxy hook runs before every request, including pool reuse,
+				// without bypassing the native client's verified TLS transport.
+				transport.Proxy = func(request *http.Request) (*url.URL, error) {
+					if blockedControl[id].Load() {
+						return nil, net.ErrClosed
+					}
+					if base.Proxy != nil {
+						return base.Proxy(request)
+					}
+					return nil, nil
+				}
+				client.Transport = transport
+				return &client
+			}
+			f := newServiceRuntimeFixtureRelayHTTP(t, false, nil, true, nil, plan, relayHTTP,
 				func(cfg *daemonconfig.Config, _ *http.Transport, _ *testCertificateAuthority) {
 					cfg.RequireProxyHeader = true
 					cfg.IngressTrustedProxies = []string{"127.0.0.1/32"}
@@ -139,7 +165,7 @@ func TestBenchmarkReferenceRuntime(t *testing.T) {
 				referenceResources(t, results, transport, "active", visitor, address)
 			}
 			for sample := range count {
-				referenceRecovery(t, results, f, transport, sample, visitor, address, service.Id)
+				referenceRecovery(t, results, f, transport, sample, visitor, address, service.Id, blockedControl)
 			}
 		})
 	}
@@ -300,7 +326,7 @@ func referenceCPU(t *testing.T) time.Duration {
 	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
 }
 
-func referenceRecovery(t *testing.T, results *benchmark.Measurements, f *privateSeparatedFixture, transport string, sample int, visitor benchworkload.Visitor, address, serviceID string) {
+func referenceRecovery(t *testing.T, results *benchmark.Measurements, f *privateSeparatedFixture, transport string, sample int, visitor benchworkload.Visitor, address, serviceID string, blockedControl map[string]*atomic.Bool) {
 	t.Helper()
 	next := fmt.Sprintf("reference-relay-%d", sample+2)
 	f.startFixtureRelay(t, next)
@@ -312,7 +338,8 @@ func referenceRecovery(t *testing.T, results *benchmark.Measurements, f *private
 	}
 	failed := f.relayProcesses[lost].process
 	started := time.Now()
-	// interrupt sockets and workers without calling the graceful drain API.
+	// a killed process cannot send a release or graceful drain to control.
+	blockedControl[lost].Store(true)
 	failed.cancel()
 	for _, relay := range failed.relays {
 		for _, close := range []func() error{relay.tcpListener.Close, relay.internalListener.Close, relay.udpListener.Close, relay.serviceRegistry.Close} {

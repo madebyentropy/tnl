@@ -5,7 +5,8 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-Each run records five repetitions and their medians. The native runtime uses
+Each run records five repetitions and their medians, except failed probes,
+which are totaled across all repetitions. The native runtime uses
 the same control, ingress, relay, publisher, and connector owners as the
 integration tests. PostgreSQL is disposable and digest-pinned. Certificates come
 from a local CA. No public service or production server is measured.

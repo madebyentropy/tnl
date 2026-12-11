@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 
 import { benchmarkRunSchema } from "./schema.ts";
-import { median } from "./results.ts";
+import { summarizeSamples } from "./results.ts";
 
 const output = resolve(process.argv[2] ?? "bench-results/reference");
 const samples = 5;
@@ -56,7 +56,7 @@ for (const name of ["runtime", "control"]) {
   );
   for (const point of points) {
     if (point.id in metrics) throw new Error(`duplicate benchmark: ${point.id}`);
-    metrics[point.id] = median(point.values);
+    metrics[point.id] = summarizeSamples(point.id, point.values);
   }
 }
 const run = benchmarkRunSchema.parse({

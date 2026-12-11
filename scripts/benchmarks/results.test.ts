@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { appendBenchmark, compareBenchmarks, median } from "./results.ts";
+import { appendBenchmark, compareBenchmarks, median, summarizeSamples } from "./results.ts";
 import { run } from "./fixture.ts";
 import {
   benchmarkHistorySchema,
@@ -13,6 +13,12 @@ test("uses medians and rejects missing or invalid samples", () => {
   expect(median([100, 10, 11, 12, 1000])).toBe(12);
   expect(median([1, 4])).toBe(2.5);
   for (const values of [[], [NaN], [Infinity], [-1]]) expect(() => median(values)).toThrow();
+});
+
+test("retains every failed recovery probe instead of hiding an outlier", () => {
+  expect(summarizeSamples("recovery.failures.quic", [0, 0, 1, 0, 0])).toBe(1);
+  expect(summarizeSamples("recovery.failures.wss", [0, 1, 2, 0, 0])).toBe(3);
+  expect(summarizeSamples("http.new.p95.quic", [100, 10, 11, 12, 1000])).toBe(12);
 });
 
 test("requires every metric exactly once in a complete run", () => {

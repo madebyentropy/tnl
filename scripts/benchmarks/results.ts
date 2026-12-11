@@ -21,6 +21,14 @@ export function median(values: readonly number[]): number {
   return (lower + upper) / 2;
 }
 
+export function summarizeSamples(id: string, values: readonly number[]): number {
+  const middle = median(values);
+  // failures must not disappear into the median of otherwise healthy repetitions.
+  return id.startsWith("recovery.failures.")
+    ? values.reduce((sum, value) => sum + value, 0)
+    : middle;
+}
+
 export function compareBenchmarks(
   candidate: BenchmarkRun,
   history: BenchmarkHistory,

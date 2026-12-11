@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { HOST_PARENT, PEERS_PATH, SHARED_HOST } from "../src/peers/host.ts";
-import { createProxy, type ProxyRead } from "../src/edge/proxy.ts";
+import { createProxy, type ProxyAttemptStart, type ProxyRead } from "../src/edge/proxy.ts";
 import { WASM_PATH, WORKER_PATH, digest, parseRelease } from "../src/release.ts";
 import { NO_HOST_HEADER } from "../src/network.ts";
 import { PATH_CHECK, observePath } from "../src/path.ts";
@@ -13,7 +13,11 @@ const aliases = ["a", "b", "c"].map((letter) => `https://p-${letter.repeat(26)}.
 const request = (path: string, init?: RequestInit) =>
   new Request(`https://keepthisalive.com${path}`, init);
 
-async function setup(measure?: MeasureIngress, record?: (sample: ProxyRead) => void) {
+async function setup(
+  measure?: MeasureIngress,
+  record?: (sample: ProxyRead) => void,
+  start?: (sample: ProxyAttemptStart) => void,
+) {
   const files = {
     "/index.html": "<h1>keepalive</h1>",
     "/app.js": script,
@@ -48,7 +52,7 @@ async function setup(measure?: MeasureIngress, record?: (sample: ProxyRead) => v
     }));
     return Response.json({ releaseID: release.id, startedAt: now, from, changes });
   };
-  const proxy = createProxy(release, fetchHost, measure, record);
+  const proxy = createProxy(release, fetchHost, measure, record, start);
   const seed = async (response = report()) => {
     fetchHost.mockResolvedValueOnce(response);
     expect((await proxy.peers(request(PEERS_PATH))).status).toBe(200);
@@ -181,20 +185,20 @@ it("uses peers learned during a cold stalled script read before the reader's rem
     await vi.advanceTimersByTimeAsync(1_900);
     expect(
       fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
     const response = await result;
     expect(response.status).toBe(200);
     expect(await response.text()).toBe(script);
     expect(lifetime.aborted).toBe(false);
     expect(performance.now() - began).toBeLessThan(5_735);
     expect(firstSignal?.aborted).toBe(true);
-    expect(samples[0]?.attempts.map((attempt) => attempt.result).sort()).toEqual([
-      "canceled",
-      "verified",
-    ]);
+    expect(
+      samples[0]?.attempts.find((attempt) => attempt.requestedOrigin === SHARED_HOST)?.result,
+    ).toBe("canceled");
+    expect(samples[0]?.attempts.some((attempt) => attempt.result === "verified")).toBe(true);
     expect(
       fetchHost.mock.calls.filter(([url]) => new URL(String(url)).pathname === "/app.js"),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   } finally {
     await vi.advanceTimersByTimeAsync(20_000);
     await Promise.allSettled(retained);
@@ -206,6 +210,93 @@ it("uses peers learned during a cold stalled script read before the reader's rem
 function assertSignal(signal: AbortSignal | undefined): asserts signal is AbortSignal {
   if (!signal) throw new Error("fixture needs a measurement signal");
 }
+
+it.each(
+  [false, true].flatMap((reverse) =>
+    ["stall", "body", "failure"].map((first) => ({
+      reverse,
+      first,
+      origins: reverse ? aliases.slice(0, 2).reverse() : aliases.slice(0, 2),
+    })),
+  ),
+)(
+  "races distinct publishers within the remaining page budget: $first, reversed=$reverse",
+  async ({ origins, first }) => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    const html = await setup();
+    const { proxy, fetchHost, report, seed } = await setup();
+    await seed(report(origins));
+    const [awake, paused] = origins;
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const lifetime = new AbortController();
+      setTimeout(() => lifetime.abort(new DOMException("deadline", "TimeoutError")), ms);
+      return lifetime.signal;
+    });
+    let active = 0;
+    let peak = 0;
+    const requested: string[] = [];
+    try {
+      // HTML and script need not reach the same worker instance.
+      html.fetchHost.mockImplementation(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 2_395));
+        return new Response("<h1>keepalive</h1>");
+      });
+      const lifetime = AbortSignal.timeout(6_000);
+      const page = html.proxy.file(request("/", { signal: lifetime }));
+      await vi.advanceTimersByTimeAsync(2_395);
+      expect(await (await page).text()).toBe("<h1>keepalive</h1>");
+
+      fetchHost.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        requested.push(url.origin);
+        active++;
+        peak = Math.max(peak, active);
+        try {
+          if (url.origin === awake) {
+            await new Promise<void>((resolve) => setTimeout(resolve, 50));
+            init?.signal?.throwIfAborted();
+            return new Response(script);
+          }
+          // the shared address deliberately selects the paused publisher.
+          expect([SHARED_HOST, paused]).toContain(url.origin);
+          if (url.origin === SHARED_HOST && first === "failure")
+            throw new TypeError("shared publisher unavailable");
+          if (url.origin === SHARED_HOST && first === "body")
+            return new Response(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new TextEncoder().encode(script.slice(0, 5)));
+                },
+              }),
+            );
+          return await new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), {
+              once: true,
+            });
+          });
+        } finally {
+          active--;
+        }
+      });
+      const result = proxy.file(request("/app.js", { signal: lifetime }));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(requested[0]).toBe(SHARED_HOST);
+      expect(new Set(requested.slice(1))).toEqual(new Set(origins));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await (await result).text()).toBe(script);
+      expect(lifetime.aborted).toBe(false);
+      expect(requested).toHaveLength(3);
+      expect(peak).toBe(2);
+      expect(active).toBe(0);
+    } finally {
+      await vi.advanceTimersByTimeAsync(20_000);
+      timeout.mockRestore();
+      vi.useRealTimers();
+      random.mockRestore();
+    }
+  },
+);
 
 it("keeps a cold sole publisher's read budget when discovery finds no alternative", async () => {
   const { proxy, fetchHost } = await setup();
@@ -294,6 +385,64 @@ it("records bounded attempt results and correlates failures without logging remo
     { name: "Error" },
   ]);
   expect(JSON.stringify(samples)).not.toContain("private");
+});
+
+it("records attempt starts before a deadline without inventing a responding run", async () => {
+  const starts: ProxyAttemptStart[] = [];
+  const samples: ProxyRead[] = [];
+  const { proxy, fetchHost, report, release, seed } = await setup(
+    undefined,
+    (sample) => samples.push(sample),
+    (sample) => starts.push(sample),
+  );
+  await seed(report(aliases.slice(0, 1)));
+  const pending = Promise.withResolvers<void>();
+  fetchHost.mockImplementation(async (input, init) => {
+    if (new URL(String(input)).origin === SHARED_HOST) throw new TypeError("private failure");
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      pending.resolve();
+    });
+  });
+  const lifetime = new AbortController();
+  const requestID = crypto.randomUUID();
+  const response = proxy.file(
+    request("/app.js", {
+      signal: lifetime.signal,
+      headers: { "X-Keepalive-Request": requestID, Authorization: "Bearer private credential" },
+    }),
+  );
+  await pending.promise;
+  expect(samples).toHaveLength(0);
+  expect(starts).toMatchObject([
+    {
+      requestID,
+      releaseID: release.id,
+      attempt: 1,
+      requestedOrigin: SHARED_HOST,
+      requestedRunID: null,
+    },
+    {
+      requestID,
+      releaseID: release.id,
+      attempt: 2,
+      requestedOrigin: aliases[0],
+      requestedRunID: `srun_${"0".repeat(22)}`,
+    },
+  ]);
+  lifetime.abort(new DOMException("deadline", "TimeoutError"));
+  expect((await response).status).toBe(503);
+  expect(samples[0]?.attempts.at(-1)).toMatchObject({
+    attempt: 2,
+    requestedOrigin: aliases[0],
+    requestedRunID: `srun_${"0".repeat(22)}`,
+    runID: null,
+    visitorConnectionID: null,
+    ingressRunID: null,
+    stage: "headers",
+    result: "deadline",
+  });
+  expect(JSON.stringify({ starts, samples })).not.toContain("private");
 });
 
 it("records release, ray, colo and safe causes without copying headers or error text", async () => {
@@ -627,7 +776,10 @@ it("shows the name of the browser that served the HTML after another browser fai
     const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
     expect(diagram).toContain("hosting browser (silver-stone)");
     expect(diagram).not.toContain("quiet-pine");
-    expect(fetchHost.mock.calls.at(-1)?.[0]).toEqual(new URL("/index.html", aliases[1]));
+    expect(response.headers.get("X-Keepalive-Run")).toBe(`srun_${"1".repeat(22)}`);
+    expect(fetchHost.mock.calls.map(([url]) => String(url))).toContain(
+      String(new URL("/index.html", aliases[1])),
+    );
   } finally {
     random.mockRestore();
   }
@@ -640,7 +792,7 @@ it("does not contact a host for the old font URL", async () => {
 });
 
 it("checks the script before serving it and does not pass through credentials", async () => {
-  const { proxy, fetchHost, report, seed } = await setup();
+  const { proxy, fetchHost, seed } = await setup();
   await seed();
   fetchHost.mockResolvedValueOnce(new Response("export const version = 2;"));
   fetchHost.mockResolvedValueOnce(
@@ -649,7 +801,6 @@ it("checks the script before serving it and does not pass through credentials", 
       headers: { Location: "https://other.example/app.js" },
     }),
   );
-  fetchHost.mockResolvedValueOnce(report());
   fetchHost.mockResolvedValueOnce(new Response(script, { headers: { "Set-Cookie": "unsafe=1" } }));
 
   const response = await proxy.file(request("/app.js", { headers: { Cookie: "private=1" } }));
@@ -659,7 +810,6 @@ it("checks the script before serving it and does not pass through credentials", 
   const calls = fetchHost.mock.calls.map(([url]) => String(url));
   const files = calls.filter((url) => new URL(url).pathname === "/app.js");
   expect(calls.filter((url) => new URL(url).pathname === PEERS_PATH)).toEqual([
-    `${SHARED_HOST}${PEERS_PATH}`,
     `${SHARED_HOST}${PEERS_PATH}`,
   ]);
   expect(files[0]).toBe(`${SHARED_HOST}/app.js`);
@@ -781,7 +931,7 @@ it("serves one recent audience observation to many tabs and expires it if refres
 
 it("rediscovers a live publisher before spending the last asset attempt on stale aliases", async () => {
   const { proxy, fetchHost, report } = await setup();
-  fetchHost.mockResolvedValueOnce(report());
+  fetchHost.mockResolvedValueOnce(report(aliases.slice(0, 1)));
   expect((await proxy.peers(request(PEERS_PATH))).status).toBe(200);
   fetchHost.mockClear();
   const live = `https://p-${"d".repeat(26)}.${HOST_PARENT}`;
@@ -828,10 +978,10 @@ it("gives a publisher more than one second for headers even when there are alter
 });
 
 it("switches away from a host silent before headers and lets the next body finish", async () => {
-  const { proxy, fetchHost, seed } = await setup();
+  const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   try {
-    await seed();
+    await seed(report(aliases.slice(0, 1)));
     let headerSignal: AbortSignal | null | undefined;
     fetchHost.mockImplementationOnce((_input, init) => {
       headerSignal = init?.signal;
@@ -897,8 +1047,8 @@ it("returns an empty 503 without copying request or upstream error data", async 
 });
 
 it("recovers from a body transport failure with a complete alternate copy", async () => {
-  const { proxy, fetchHost, seed } = await setup();
-  await seed();
+  const { proxy, fetchHost, report, seed } = await setup();
+  await seed(report(aliases.slice(0, 1)));
   fetchHost.mockResolvedValueOnce(
     new Response(
       new ReadableStream({
@@ -929,6 +1079,7 @@ it("uses an awake host when another stops partway through a file", async () => {
           },
           cancel: canceled,
         }),
+        { headers: { "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}` } },
       ),
     );
     fetchHost.mockResolvedValueOnce(new Response(script));
@@ -937,6 +1088,10 @@ it("uses an awake host when another stops partway through a file", async () => {
     expect(fetchHost).toHaveBeenCalledTimes(3);
     expect(await (await result).text()).toBe(script);
     expect(canceled).toHaveBeenCalledOnce();
+    expect(fetchHost.mock.calls.slice(1).map(([url]) => new URL(String(url)).origin)).toEqual([
+      SHARED_HOST,
+      aliases[1],
+    ]);
   } finally {
     vi.useRealTimers();
   }
@@ -960,6 +1115,7 @@ it("keeps a slow complete copy if the alternate host fails", async () => {
             }, 3_000);
           },
         }),
+        { headers: { "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}` } },
       );
     });
     fetchHost.mockRejectedValueOnce(new Error("alternate suspended"));
@@ -996,6 +1152,7 @@ it("joins a suspended host's canceled body before returning the alternate copy",
     await canceling.promise;
     expect(canceled).toHaveBeenCalledOnce();
     expect(finished).toBe(false);
+    expect(fetchHost).toHaveBeenCalledTimes(2);
     cleanup.resolve();
     expect(await (await result).text()).toBe(script);
   } finally {
@@ -1011,7 +1168,15 @@ it("cancels both reads when the visitor leaves without starting another host", a
     await seed();
     const canceled = vi.fn();
     fetchHost.mockImplementation(
-      async () => new Response(new ReadableStream({ cancel: canceled })),
+      async (input) =>
+        new Response(new ReadableStream({ cancel: canceled }), {
+          headers: {
+            "Tnl-Service-Run-Id":
+              new URL(String(input)).origin === SHARED_HOST
+                ? `srun_${"0".repeat(22)}`
+                : `srun_${"1".repeat(22)}`,
+          },
+        }),
     );
     const lifetime = new AbortController();
     const result = proxy.file(request("/app.js", { signal: lifetime.signal }));
@@ -1100,20 +1265,26 @@ it("keeps at most two file reads active and the original attempt and search limi
   }
 });
 
-it("keeps the original header budget for a sole publisher", async () => {
+it("keeps a known sole publisher's slow read when its alias fails", async () => {
   const { proxy, fetchHost, report, seed } = await setup();
   vi.useFakeTimers();
   try {
     await seed(report(aliases.slice(0, 1)));
-    fetchHost.mockImplementationOnce(async (_input, init) => {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
+    let original: AbortSignal | null | undefined;
+    fetchHost.mockImplementation(async (input, init) => {
+      if (new URL(String(input)).origin !== SHARED_HOST)
+        throw new TypeError("exact alias unavailable");
+      original = init?.signal;
+      await new Promise((resolve) => setTimeout(resolve, 4_500));
       init?.signal?.throwIfAborted();
       return new Response(script);
     });
     const result = proxy.file(request("/app.js"));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(original?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_500);
     expect(await (await result).text()).toBe(script);
-    expect(fetchHost).toHaveBeenCalledTimes(2);
+    expect(fetchHost).toHaveBeenCalledTimes(3);
   } finally {
     vi.useRealTimers();
   }

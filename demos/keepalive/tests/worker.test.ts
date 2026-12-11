@@ -94,8 +94,17 @@ test("emits an indexable read object without copying private request fields", as
   await Promise.all(retained);
   expect(response.status).toBe(200);
   expect(await response.text()).toBe("export {};");
-  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledTimes(2);
   expect(log.mock.calls[0]?.[0]).toMatchObject({
+    event: "keepalive_attempt_start",
+    requestID,
+    releaseID: release.id,
+    attempt: 1,
+    requestedOrigin: "https://site.prod.hosts.keepthisalive.com",
+    requestedRunID: null,
+    path: "/app.js",
+  });
+  expect(log.mock.calls[1]?.[0]).toMatchObject({
     event: "keepalive_read",
     requestID,
     releaseID: release.id,

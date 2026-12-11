@@ -80,7 +80,8 @@ export async function verifyPublisherSuspension(
       );
       check(
         warm.attempts.filter((a) => a.path === "/app.js").length === 1 &&
-          warm.attempts.find((a) => a.path === "/app.js")?.origin === host.origin,
+          warm.attempts.find((a) => a.path === "/app.js")?.targetOrigin === host.origin &&
+          warm.attempts[0]?.origin !== host.origin,
         "warm proxy did not serve from its first selected host",
       );
       return selected;
@@ -93,16 +94,23 @@ export async function verifyPublisherSuspension(
     phase = "frozen-headers";
     await suspend(firstSession);
     const beforeHeaders = await visitor.evaluate(
-      (origin) => publisherSuspensionFixture.suspensionSample(origin),
+      (origin) => publisherSuspensionFixture.suspensionSample(origin, 3_605),
       firstHost.origin,
     );
     check(
-      beforeHeaders.attempts[0]?.origin === hosts[first]?.origin,
+      beforeHeaders.attempts[0]?.targetOrigin === hosts[first]?.origin &&
+        beforeHeaders.attempts[0]?.origin !== hosts[first]?.origin,
       "proxy did not first try the frozen host",
     );
     check(
       beforeHeaders.attempts.some((a) => a.path === "/app.js" && a.origin !== hosts[first]?.origin),
       "frozen-host response did not come from the awake publisher",
+    );
+    check(
+      hosts.every((host) =>
+        beforeHeaders.attempts.some((attempt) => attempt.origin === host.origin),
+      ),
+      "unidentified shared read did not recover through both exact publishers",
     );
     await resume(firstSession);
 
@@ -123,15 +131,23 @@ export async function verifyPublisherSuspension(
       (origin) =>
         publisherSuspensionFixture
           .suspensionAttempts()
-          .some((a) => a.path === "/app.js" && a.origin === origin && a.status === 200),
+          .attempts.some(
+            (a) => a.path === "/app.js" && a.targetOrigin === origin && a.status === 200,
+          ),
       hosts[second]?.origin,
     );
     await suspend(session);
     const duringBody = await sample;
     check(
-      duringBody.attempts[0]?.origin === hosts[second]?.origin &&
-        duringBody.attempts.some((a) => a.path === "/app.js" && a.origin !== hosts[second]?.origin),
+      duringBody.attempts[0]?.targetOrigin === hosts[second]?.origin &&
+        duringBody.attempts.some(
+          (a) => a.path === "/app.js" && a.origin === hosts[1 - second]?.origin,
+        ),
       "partial-file fallback did not use the other publisher",
+    );
+    check(
+      !duringBody.attempts.some((attempt) => attempt.origin === secondHost.origin),
+      "identified shared read retried the same publisher through its exact alias",
     );
     await resume(session);
     await hostPage.evaluate(() => publisherSuspensionFixture.holdSuspensionBody(false));
@@ -141,6 +157,19 @@ export async function verifyPublisherSuspension(
   } catch (error) {
     failures.push(error);
   } finally {
+    const visitor = pages[2];
+    if (visitor) {
+      try {
+        const evidence = await visitor.evaluate(() =>
+          publisherSuspensionFixture.suspensionAttempts(),
+        );
+        console.info(
+          JSON.stringify({ event: "keepalive_suspension_attempts", phase, ...evidence }),
+        );
+      } catch (error) {
+        failures.push(error);
+      }
+    }
     // thaw before asking a suspended publisher to stop; cancellation alone
     // cannot run its JavaScript or join its Go/WASM owner.
     for (const outcome of await Promise.allSettled(sessions.map(resume)))

@@ -1,9 +1,11 @@
 # failure hypotheses
 
-These checks follow the rc.10 failures. The working baseline is `origin/main`
-at `77236b025`. Production remains pinned rc.10; these changes are not deployed.
-Ingress, relay, stream-copy and publisher stream implementations are unchanged
-between those revisions. Main has later TLS-policy changes in their callers.
+These checks follow the rc.10 failures. The first diagnostic baseline was
+`origin/main` at `77236b025`. Native serving and browser assets remain pinned
+rc.10. The cold-read Worker fix below was subsequently deployed alone; the
+bounded recovery change is not deployed. The initial comparison found unchanged
+ingress, relay, stream-copy and publisher stream implementations, with later
+TLS-policy changes in their callers.
 
 ## cold reads overlook newly learned peers
 
@@ -38,6 +40,52 @@ does not make a new request when no alternative exists.
 This is a tested defect and focused fix, not proof of the historical cause:
 that Worker could have had a warm roster, and the initiating network fault
 remains unexplained.
+
+## a shared address is not a distinct publisher
+
+A later two-publisher check deliberately paused the seed while its service run
+remained routable. HTML verified from the volunteer in about 2.4 seconds, but the
+following script exhausted the rest of the unchanged six-second page budget.
+Its recovered Worker trace shows:
+
+```text
+reader                 Worker             shared address    exact seed    volunteer
+  |-- app.js ------------>|                      |                |           |
+  |                       |-- fetch ------------>| stalled        |           |
+  |                       |  two seconds         |                |           |
+  |                       |-- fallback -------------------------->| paused    |
+  |-- page deadline ------|                      |                |           |
+```
+
+The shared fetch's selected publisher is unknown; the exact fallback target is
+the paused seed. No volunteer fetch appears in the supplied trace. Dashboard
+`fetch OK` labels have unset status and no HTTP response status; they are not
+successful responses. This establishes an unsuccessful fallback choice in this
+check, not the cause of the historical reader failure or its initiating stall.
+
+Recovery now has one path for immediate failure and the two-second stall:
+
+- recheck peers learned since the read started;
+- if the shared read is unidentified and two exact publishers are available,
+  cancel and join it, then race both exact publishers;
+- if headers identify a publisher, retain that viable read and exclude its exact
+  alias from recovery;
+- without an alternative, keep the sole publisher's original read allowance.
+
+Only a complete, size-and-hash-verified copy wins. The three-attempt ceiling,
+two-active-read ceiling, original read/search budgets, request cancellation and
+joined cleanup remain. A deterministic whole-page regression spends 2,395 ms on
+HTML in one proxy instance, then checks the script in another instance with only
+3,605 ms left. It covers both candidate orders, immediate failure, silent
+headers, and a stalled partial body without publisher identity.
+
+The Worker also emits bounded `keepalive_attempt_start` records before fetching,
+correlated by request ID and attempt number. Final attempts distinguish the
+requested origin/run from the responding run; missing response identity stays
+null. Starts remain useful if invocation cancellation prevents the final
+`keepalive_read` record. They contain no request headers, bodies, or credentials.
+Collectors must save records as they arrive, including on failed verification,
+and report missing completions rather than discarding them during cleanup.
 
 ## client TLS readiness does not prove server admission
 

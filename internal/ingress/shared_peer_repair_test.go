@@ -334,6 +334,53 @@ func TestSharedPeerRepairExpiryDuringActivationCannotInstall(t *testing.T) {
 	})
 }
 
+func TestSharedPeerBootstrapOffersOnlyItsSetupLifetime(t *testing.T) {
+	for _, change := range []string{"routing estimate", "relay estimate", "routing expiry", "relay expiry"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPeerRepairFixture(t, 0)
+				// the fixture already owns the peer session; exercise initial
+				// carrier admission without dialing another inner connection.
+				f.p.transport = peer.NewSessionTransport(f.p.packets)
+				defer f.p.transport.Close()
+				setup, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+				defer cancel()
+				until, _ := setup.Deadline()
+				current := f.state
+				current.Relays = slices.Clone(current.Relays)
+				switch change {
+				case "routing estimate":
+					current.Until = current.Until.Add(-time.Millisecond)
+				case "relay estimate":
+					current.Relays[1].ServingUntil = current.Relays[1].ServingUntil.Add(-time.Millisecond)
+				case "routing expiry":
+					current.Until = until.Add(-time.Millisecond)
+				case "relay expiry":
+					current.Relays[1].ServingUntil = until.Add(-time.Millisecond)
+				}
+				f.p.owner.peerState = func(context.Context, string, string) (ServicePeerState, error) { return current, nil }
+				err := f.p.openCarrier(setup, f.state, f.state.Relays[1], nil)
+				if strings.HasSuffix(change, "expiry") {
+					if !errors.Is(err, ErrServiceAdmission) || f.p.carriers[1] != nil || f.activations.Load() != 0 {
+						t.Fatal("bootstrap outran the current routing or relay deadline", err)
+					}
+				} else {
+					if err != nil {
+						t.Fatal("current authority rejected within the complete setup lifetime", err)
+					}
+					h := f.p.carriers[1].header
+					if !h.ExpiresAt.Equal(until) || !h.ServingUntil.Equal(until) ||
+						h.Peer.Authority.ValidUntil != f.state.Authority.ValidUntil {
+						t.Fatal("bootstrap extended setup or rewrote signed authority")
+					}
+					f.assertInstalled(t, 0)
+				}
+				f.assertSurvivor(t)
+			})
+		})
+	}
+}
+
 func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.T) {
 	for _, change := range []string{"endpoint", "unavailable", "renewal"} {
 		t.Run(change, func(t *testing.T) {

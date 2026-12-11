@@ -620,6 +620,27 @@ and the evidence recorded below; an audit recommendation alone does not complete
   cancellation/revocation tests passed ten race/shuffled repetitions (29.365s).
   Physical relay joins and exact-run close checks remain asserted. Q10 remains
   open pending repeated integration and CI; its fixture assertion is unchanged.
+- At `f0f1a0c89`, the exact Linux relay-kill replay passed 1,600/1,600 steady,
+  12,800/12,800 fault, and 1,600/1,600 shutdown requests with zero failures or
+  missed offers. All eight held streams survived. Full muxsession, peer,
+  publisher/service, ingress, daemon, and tunnel protocol race/shuffled suites
+  passed, as did formatting, generation, and complete Go lint. Three repeated
+  runtime compositions passed all sibling cases, both direct-outage endings,
+  and retained QUIC-to-WSS continuation with their strict cleanup checks.
+- CI at `f0f1a0c89` reproduced early smoke failure on two initial held requests.
+  The new diagnostic records `routing_lifetime_shortened` for both. Preserve
+  its job log and workload artifacts separately from the passing local replay.
+  Refreshed conservative local clock estimates can shorten routing and relay
+  deadlines while bootstrap is in flight, without changing the signed grant.
+- Bootstrap offered the entire routing and relay lifetimes despite its shorter
+  existing setup deadline. Bound both offered deadlines to that setup deadline;
+  do not alter the signed authority, extend any lifetime, add retries, or relax
+  a fence. A deterministic regression first reproduced routing and relay
+  estimate rejection, then passed with the bounded offer. Current routing or
+  relay expiry before the offered deadline still rejects activation. The new
+  regression, restoration, and unsupported-fallback suites passed ten
+  race/shuffled repetitions (3.432s). CI and exact workload qualification of
+  this correction remain pending; no earlier blocker is closed by this unit run.
 
 ### implementation notes
 

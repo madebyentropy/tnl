@@ -180,6 +180,12 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 	}
 	p.revisions[slot]++
 	h := p.header(state, relay, tunnelv1.ServicePeerCarrier, p.revisions[slot], "")
+	// bootstrap cannot outlive this attempt. offer only that bounded lifetime,
+	// not the unused tail of the routing and relay grants. refreshed local clock
+	// estimates must still cover the whole offer at every activation fence.
+	until, _ := ctx.Deadline()
+	h.ExpiresAt = privateMinTime(h.ExpiresAt, until)
+	h.ServingUntil = privateMinTime(h.ServingUntil, until)
 	<-p.gate
 	outer, err := p.owner.openServiceRelay(ctx, relay, h, nil)
 	if err != nil {

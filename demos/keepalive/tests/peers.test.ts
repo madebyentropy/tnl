@@ -39,6 +39,7 @@ it("bounds a full exchange and rejects unrelated or unsafe messages", () => {
     report(n, {
       seq: max,
       reportedAt: max,
+      joinedAt: max,
       runNumber: "9223372036854775807",
       name: "silver-stone",
       startingUntil: max,
@@ -54,7 +55,8 @@ it("bounds a full exchange and rejects unrelated or unsafe messages", () => {
     ...view.message(max),
     audience: { tabs: 16_779_264, hosts: MAX_PEERS + 1, saturated: false, sampling: true },
   };
-  expect(batch.changes).toHaveLength(MAX_CHANGES);
+  expect(batch.changes.length).toBeGreaterThan(0);
+  expect(batch.changes.length).toBeLessThanOrEqual(MAX_CHANGES);
   expect(
     new TextEncoder().encode(JSON.stringify({ target: report(2), message: batch })).length,
   ).toBeLessThanOrEqual(MAX_MESSAGE_BYTES);
@@ -66,6 +68,37 @@ it("bounds a full exchange and rejects unrelated or unsafe messages", () => {
   expect(
     parseMessage({ ...batch, changes: Array(MAX_CHANGES + 1).fill(batch.from) }, release, max),
   ).toBeUndefined();
+  const seen = new Set(batch.changes.map(({ publisherID }) => publisherID));
+  for (let i = 0; i < 10; i++)
+    for (const { publisherID } of view.message(max).changes) seen.add(publisherID);
+  expect(seen.size).toBe(MAX_CHANGES);
+});
+
+it("still sends forty ordinary changes when they fit the byte budget", () => {
+  const view = new Gossip(release, report(1), now);
+  fill(view, MAX_CHANGES);
+  expect(view.message(now).changes).toHaveLength(MAX_CHANGES);
+});
+
+it("reports the local join time without adopting the fleet's earlier start time", () => {
+  const view = new Gossip(release, report(1), now);
+  const older = new Gossip(release, report(2), now - 60_000);
+  view.receive(older.message(now), now);
+  const message = view.message(now);
+  expect(message.startedAt).toBe(now - 60_000);
+  expect(message.from.joinedAt).toBe(now);
+  expect(message.changes[0]?.joinedAt).toBe(now - 60_000);
+  expect(parseMessage(message, release, now)).toEqual(message);
+});
+
+it("bounds optional join times while accepting reports from before that field existed", () => {
+  const from = report(1);
+  expect(parseMessage(message(from), release, now)).toBeDefined();
+  for (const joinedAt of [0, -1, now + 30_001, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(parseMessage(message({ ...from, joinedAt }), release, now)).toBeUndefined();
+    expect(parseMessage(message(from, { ...report(2), joinedAt }), release, now)).toBeUndefined();
+  }
+  expect(parseMessage(message({ ...from, joinedAt: now + 30_000 }), release, now)).toBeDefined();
 });
 
 it("bounds membership and reclaims expired records before admitting new hosts", () => {

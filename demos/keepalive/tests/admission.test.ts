@@ -6,7 +6,11 @@ import {
   ADMISSION_WINDOW_MS,
   HOST_TURN_MS,
   REPLACE_BEFORE_MS,
+  STARTUP_MARGIN_MS,
+  STARTUP_MS,
   admissionBudget,
+  admissionPriority,
+  canInvite,
 } from "../src/policy.ts";
 
 const now = Date.UTC(2026, 11, 8);
@@ -14,7 +18,7 @@ const release = "a".repeat(64);
 function host(index: number, details: Partial<Change> = {}): Change {
   const id = String(index).padStart(22, "0");
   return {
-    origin: `https://p-${"a".repeat(25)}b.${HOST_PARENT}`,
+    origin: `https://p-${index.toString(2).replaceAll("0", "a").replaceAll("1", "b").padStart(26, "a")}.${HOST_PARENT}`,
     publisherID: `pub_${id}`,
     runID: `srun_${id}`,
     runNumber: String(index),
@@ -26,16 +30,18 @@ function host(index: number, details: Partial<Change> = {}): Change {
     ...details,
   };
 }
-function roster(records: Change[]) {
-  return records.map((record) => {
-    const view = new Gossip(release, record, now - ADMISSION_WINDOW_MS, record);
-    for (const from of records)
-      view.receive(
-        { releaseID: release, startedAt: now - ADMISSION_WINDOW_MS, from, changes: [] },
-        now,
-      );
+function roster(
+  records: Change[],
+  joinedAt: (record: Change) => number = () => now - ADMISSION_WINDOW_MS,
+) {
+  const views = records.map((record) => {
+    const view = new Gossip(release, record, joinedAt(record), record);
+    view.confirmStart(record.startingUntil);
     return view;
   });
+  const reports = views.map((view) => view.message(now));
+  for (const view of views) for (const report of reports) view.receive(report, now);
+  return views;
 }
 
 test("the budget reserves steady turnover and bounds concurrent three-minute starts", () => {
@@ -117,4 +123,113 @@ test("an expiring donor gets priority without waiting for a new growth-demand wi
   ]);
   if (!view) throw new Error("missing fixture");
   expect(view.maybeStart(now, 200, () => true)).toBe(true);
+});
+
+test.each(["too new", "too late"] as const)(
+  "donors that are %s do not occupy every invitation position",
+  (reason) => {
+    const records = Array.from({ length: 100 }, (_, index) => host(index + 1));
+    const budget = admissionBudget(records.length);
+    const window = Math.floor(now / ADMISSION_WINDOW_MS);
+    const blocked = new Set(
+      [...records]
+        .sort(
+          (left, right) =>
+            admissionPriority(left.publisherID, window) -
+            admissionPriority(right.publisherID, window),
+        )
+        .slice(0, budget.starts)
+        .map((record) => record.publisherID),
+    );
+    const mixed = records.map((record) =>
+      reason === "too late" && blocked.has(record.publisherID)
+        ? { ...record, endsAt: now + 170_000 }
+        : record,
+    );
+    const views = roster(mixed, (record) =>
+      reason === "too new" && blocked.has(record.publisherID) ? now : now - ADMISSION_WINDOW_MS,
+    );
+    const offered: string[] = [];
+    for (let elapsed = 0; elapsed < ADMISSION_WINDOW_MS; elapsed += 1_000)
+      for (const [index, view] of views.entries()) {
+        const record = mixed[index];
+        if (record === undefined) throw new Error("missing record");
+        const at = now + elapsed;
+        if (!canInvite(at, record.endsAt ?? Infinity)) continue;
+        if (
+          view.maybeStart(at, 200, () => {
+            offered.push(record.publisherID);
+            return true;
+          })
+        )
+          view.cancelStart();
+      }
+    expect(offered).toHaveLength(budget.starts);
+    expect(new Set(offered).size).toBe(budget.starts);
+    expect(offered.some((id) => blocked.has(id))).toBe(false);
+  },
+);
+
+test("crossing the replacement warning does not rotate a second set of permits mid-window", () => {
+  const records = Array.from({ length: 100 }, (_, index) =>
+    host(index + 1, {
+      endsAt: now + REPLACE_BEFORE_MS + (index < 50 ? 45_000 : HOST_TURN_MS),
+    }),
+  );
+  const views = roster(records);
+  let starts = 0;
+  for (let elapsed = 0; elapsed < ADMISSION_WINDOW_MS; elapsed += 1_000)
+    for (const view of views)
+      if (view.maybeStart(now + elapsed, 200, () => true)) {
+        starts++;
+        view.cancelStart();
+      }
+  expect(starts).toBe(admissionBudget(records.length).starts);
+});
+
+test("the selected donor must still have enough time when a late poll arrives", () => {
+  const [view] = roster([host(1, { endsAt: now + STARTUP_MS + STARTUP_MARGIN_MS })]);
+  if (!view) throw new Error("missing fixture");
+  const offer = () => {
+    throw new Error("expired donor must not offer");
+  };
+  expect(view.maybeStart(now + 1, 3, offer)).toBe(false);
+});
+
+test("a donor can use the exact startup bound at its scheduled slot", () => {
+  const [view] = roster([host(1, { endsAt: now + STARTUP_MS + STARTUP_MARGIN_MS })]);
+  if (!view) throw new Error("missing fixture");
+  expect(view.maybeStart(now, 3, () => true)).toBe(true);
+});
+
+test("newly eligible donors do not take positions already spent earlier in the minute", () => {
+  const records = Array.from({ length: 100 }, (_, index) => host(index + 1));
+  const views = roster(records, (record) =>
+    Number(record.runNumber) <= 50 ? now - 15_000 : now - ADMISSION_WINDOW_MS,
+  );
+  let starts = 0;
+  for (let elapsed = 0; elapsed < ADMISSION_WINDOW_MS; elapsed += 1_000)
+    for (const view of views)
+      if (view.maybeStart(now + elapsed, 200, () => true)) {
+        starts++;
+        view.cancelStart();
+      }
+  expect(starts).toBe(admissionBudget(records.length).starts);
+});
+
+test("donors losing their startup margin mid-window do not reassign spent positions", () => {
+  const records = Array.from({ length: 100 }, (_, index) =>
+    host(index + 1, {
+      endsAt: now + (index < 50 ? STARTUP_MS + STARTUP_MARGIN_MS + 45_000 : HOST_TURN_MS),
+    }),
+  );
+  const views = roster(records);
+  let starts = 0;
+  for (let elapsed = 0; elapsed < ADMISSION_WINDOW_MS; elapsed += 1_000)
+    for (const view of views)
+      if (view.maybeStart(now + elapsed, 200, () => true)) {
+        starts++;
+        view.cancelStart();
+      }
+  expect(starts).toBe(admissionBudget(records.length).starts);
 });

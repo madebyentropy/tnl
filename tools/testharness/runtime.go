@@ -180,8 +180,11 @@ func runRuntime(ctx context.Context, root string) (retErr error) {
 		containers: make(map[string]*testcontainers.DockerContainer), faultDone: make(chan error, 1)}
 	defer func() { retErr = errors.Join(retErr, h.close()) }()
 	// refresh the fixture even when an older local tag already exists.
-	// build-cache hits are cheap; a stale tc must not invalidate a later profile.
-	if _, err := h.compose(ctx, "build", "setup"); err != nil {
+	// build outside compose so random project labels and provenance timestamps
+	// do not change the identity of otherwise identical fixture contents.
+	if _, err := h.docker(ctx, "build", "--provenance=false",
+		"--file", filepath.Join(root, "tests/integration/fixtures/separated-stack/runtime-load.Dockerfile"),
+		"--tag", "tnl-runtime-load:local", root); err != nil {
 		return fmt.Errorf("build runtime fixture image: %w", err)
 	}
 	image, err := h.docker(ctx, "image", "inspect", "tnl-runtime-load:local", "--format", "{{.Id}}")

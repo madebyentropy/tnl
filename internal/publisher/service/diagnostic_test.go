@@ -9,6 +9,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/security/credentials"
 )
 
 func TestDiagnosticObserverIsBoundedSafeAndCannotReplaceFailure(t *testing.T) {
@@ -94,5 +97,81 @@ func TestServiceDiagnosticPhasesRetainRunAndJoinedCleanup(t *testing.T) {
 	}
 	if values[len(values)-1].Phase != "completed" {
 		t.Fatal("terminal observation preceded cleanup")
+	}
+}
+
+func TestAuditDiagnosticFitsPortableWireLimit(t *testing.T) {
+	const maxSafeInteger = 1<<53 - 1
+	report := &serviceaudit.ReportDiagnostic{
+		Number: maxSafeInteger, BatchAttempt: 32, Events: 256, BodyBytes: maxSafeInteger,
+		HTTPStatus: 599, HostFetchInvoked: new(true), Stage: "host_fetch", Result: "invalid_ack", ElapsedMS: maxSafeInteger,
+	}
+	value := Diagnostic{
+		Kind: "lifecycle", Phase: "audit", Result: "deadline", NativeCode: "deadline",
+		RunID: "srun_0123456789ABCDEFGHIJKL", Sequence: maxSafeInteger, AtUnixMS: maxSafeInteger, ElapsedMS: maxSafeInteger,
+		Audit: &serviceaudit.DeliveryDiagnostic{
+			Attempts: maxSafeInteger, Retries: maxSafeInteger, Delivered: maxSafeInteger, Dropped: maxSafeInteger,
+			PendingEvents: maxSafeInteger, PendingBytes: maxSafeInteger, FirstFailure: report, LastFailure: report, Last: report,
+		},
+	}
+	wire, err := json.Marshal(value)
+	if err != nil || len(wire) > 4096 {
+		t.Fatal("audit summary exceeded portable receiver limit", len(wire), err)
+	}
+}
+
+type diagnosticAuditControl struct {
+	*lifecycleControl
+	attempts int
+}
+
+func (c *diagnosticAuditControl) ReportServiceRunObservations(context.Context, string, string, int64, credentials.ServiceRunToken, serviceaudit.Batch) error {
+	c.attempts++
+	return serviceaudit.ErrRejected
+}
+
+func TestAuditDiagnosticReportsLocallyOutsideTheFailedQueue(t *testing.T) {
+	config, control := lifecycleFixture(t)
+	failed := &diagnosticAuditControl{lifecycleControl: control}
+	config.Control = failed
+	var once sync.Once
+	config.Connect = func(_ context.Context, bound *Bound, _ uint8, _ ConnectOptions) (SlotSession, error) {
+		once.Do(func() {
+			bound.audit.Observe(serviceaudit.Observation{
+				EventID: serviceaudit.NewID(), EventType: "http.decision", OccurredAt: time.Now(), ServiceKind: "service",
+				ServiceID: control.prep.ServiceId, RunID: control.prep.ServiceRunId, RunNumber: control.prep.RunNumber,
+				VisitorConnectionID: "vc_0123456789ABCDEFGHIJKL", SourceIP: "192.0.2.1", Outcome: "allowed",
+			})
+		})
+		return &heldSlot{stopped: make(chan struct{})}, nil
+	}
+	ready := make(chan struct{})
+	config.Ready = func() error { close(ready); return nil }
+	var values []Diagnostic
+	config.ObserveDiagnostic = func(value Diagnostic) { values = append(values, value) }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Publish(ctx, config) }()
+	serviceHTTPAwait(t, ready)
+	cancel()
+	_ = serviceHTTPAwait(t, done)
+	first, final := 0, 0
+	for _, value := range values {
+		if value.Phase == "audit_report" {
+			first++
+			if value.Audit == nil || value.Audit.FirstFailure.Result != "rejected" || value.RunID != control.prep.ServiceRunId {
+				t.Fatal("local failure event lost its run or cause", value)
+			}
+		}
+		if value.Phase == "audit" && value.Audit != nil {
+			final++
+			if value.Audit.Attempts != 1 || value.Audit.Dropped != 1 || value.Audit.Delivered != 0 || value.Audit.PendingEvents != 0 {
+				t.Fatal("final event did not retain the failed report", value)
+			}
+		}
+	}
+	if first != 1 || final != 1 || failed.attempts != 1 {
+		t.Fatal("failure diagnostics reentered the audit queue or disappeared", first, final, failed.attempts)
 	}
 }

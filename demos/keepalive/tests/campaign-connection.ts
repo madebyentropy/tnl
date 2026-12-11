@@ -85,6 +85,8 @@ export function observeCampaignConnection(
     tcpMs: tcpMs ?? null,
     tlsMs: tlsMs ?? null,
     clientHelloID: hello ?? null,
+    clientHelloIDSource: hello === undefined ? "unavailable" : "keylog",
+    preTLSCorrelationAvailable: false,
     endpoint: endpoint ?? null,
     socketBytesRead: socket.bytesRead,
     socketBytesWritten: socket.bytesWritten,

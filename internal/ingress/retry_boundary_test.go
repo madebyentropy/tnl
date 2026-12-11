@@ -143,8 +143,10 @@ func TestIngressCorrelatesPublisherConnectionLossAfterAck(t *testing.T) {
 
 func TestIngressCountsEarlyClosesWithoutAClientHelloID(t *testing.T) {
 	early := make(chan string, 2)
+	details := make(chan EarlyClose, 2)
 	config := serviceIngressConfig(t, nil)
 	config.ObserveEarlyClose = func(reason string) { early <- reason }
+	config.ObserveEarlyCloseDetail = func(value EarlyClose) { details <- value }
 	_, address := startIngress(t, config)
 	bad, err := net.DialTimeout("tcp", address, fixtureTimeout)
 	if err != nil {
@@ -154,10 +156,17 @@ func TestIngressCountsEarlyClosesWithoutAClientHelloID(t *testing.T) {
 	if got := ingressAwait(t, early); got != "invalid_forwarding_metadata" {
 		t.Fatal(got)
 	}
+	if got := ingressAwait(t, details); got.Reason != "invalid_forwarding_metadata" || got.Inspection != nil {
+		t.Fatal("non-TLS failure acquired inspection facts", got)
+	}
 	noTLS := ingressClient(t, address, "route.example", "192.0.2.4:42000")
 	_ = noTLS.NetConn().Close()
 	if got := ingressAwait(t, early); got != "incomplete_client_hello" {
 		t.Fatal(got)
+	}
+	if got := ingressAwait(t, details); got.Reason != "incomplete_client_hello" || got.Result != "eof" ||
+		got.Inspection.Stage != "record_header" || got.Inspection.Bytes != 0 || got.Inspection.Records != 0 || got.Inspection.ClientHelloID != [16]byte{} {
+		t.Fatal("inspection did not preserve callback compatibility and unknown correlation", got)
 	}
 }
 

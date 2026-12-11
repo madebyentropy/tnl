@@ -128,6 +128,8 @@ It includes the regional reader program's aggregate scheduling and cancellation;
 no AWS resources or production requests are needed.
 See [Keepalive checks](demos/keepalive/tests/readme.md) for workload settings and
 the separate production-load approval requirements.
+`task js:keepalive:worker-evidence` reconciles saved, sanitized Worker records
+against measured request IDs offline; it starts no traffic or log subscription.
 `task js:keepalive:tcp-capture:check` checks early ClientHello correlation in
 isolated Linux loopback with Docker. It starts no production traffic; live
 capture has its own explicit approval and peer allowlist.

@@ -144,6 +144,20 @@ tasks:
     cmds:
       - node demos/keepalive/tests/measurement-browser.ts
 
+  keepalive:worker-evidence:
+    desc: Reconcile saved Worker observations with measured requests offline (no network)
+    requires:
+      vars: [MANIFEST, CAMPAIGN, TAIL, REPORT]
+    cmds:
+      - node demos/keepalive/scripts/reconcile-worker-evidence.ts --manifest "{{.MANIFEST}}" --campaign "{{.CAMPAIGN}}" --tail "{{.TAIL}}" --report "{{.REPORT}}"
+
+  keepalive:worker-tail:
+    desc: Observe existing Worker logs for a bounded interval; emit only allowlisted campaign evidence
+    requires:
+      vars: [MANIFEST, SCRIPT, SECONDS]
+    cmds:
+      - node demos/keepalive/scripts/observe-worker-evidence.ts --manifest "{{.MANIFEST}}" --script "{{.SCRIPT}}" --seconds "{{.SECONDS}}"
+
   keepalive:smoke-guards:
     desc: Check bounded smoke HTTP and dedicated-worker issuance blocking on loopback
     cmds:

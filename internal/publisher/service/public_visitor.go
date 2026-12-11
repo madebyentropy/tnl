@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -20,6 +21,7 @@ type publicVisitorDelivery struct {
 	closeWrite      func(context.Context) error
 	reserveCapacity func(context.Context) error
 	transport       tunnel.Transport
+	packets         *peer.Endpoint
 }
 
 // public stream resets, including local admission resets, affect one visitor.
@@ -36,7 +38,7 @@ func publicVisitorRoutineError(err error) bool {
 // outlive that assignment under the peer's existing run authority.
 func (b *Bound) admitPublicVisitor(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, header tunnelv1.ServiceForwardingHeader, delivery publicVisitorDelivery) (func() error, error) {
 	if b.prepared.managedProtocol == config.ProtocolHTTP && header.PublicService != nil {
-		diagnostic := &publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: header, transport: delivery.transport, summaryBudget: b.diagnosticBudget}
+		diagnostic := &publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: header, transport: delivery.transport, packets: delivery.packets, summaryBudget: b.diagnosticBudget}
 		ctx = context.WithValue(ctx, publicVisitorDiagnosticKey{}, diagnostic)
 		visitor, code := b.reserveHTTP(ctx, ref, delivery.connection, header)
 		if visitor == nil {

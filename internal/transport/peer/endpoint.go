@@ -243,6 +243,14 @@ func (e *Endpoint) ActivePath() int {
 	return e.active
 }
 
+// LastSelectedPath samples the last selection without running path selection.
+// diagnostics must report health separately; the last path can be unavailable.
+func (e *Endpoint) LastSelectedPath() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.active
+}
+
 // DeliveryObservation samples selection and its exact carrier under one lock.
 // it is not a per-packet trace. an unavailable or unproven path stays unknown.
 type DeliveryObservation struct {

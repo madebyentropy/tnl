@@ -615,7 +615,7 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 	}
 	ctx := withPeerPathSource(life, func() observability.NetworkPath { return p.networkPath(life, h) })
 	serve, cleanup := p.bound.admitPublicVisitor(ctx, ref, h, publicVisitorDelivery{
-		connection: connection, accept: func() error { return acceptPublicPeerVisitor(v) }, reject: reject,
+		connection: connection, packets: p.packets, accept: func() error { return acceptPublicPeerVisitor(v) }, reject: reject,
 		closeWrite: func(context.Context) error { return connection.CloseWrite() }, reserveCapacity: reserve,
 	})
 	p.recordVisitorCleanup(cleanup)

@@ -711,13 +711,59 @@ and the evidence recorded below; an audit recommendation alone does not complete
   Keep one resolver for the test process and switch only an atomic, owned DNS
   target; retain the local DNS server until runtime cleanup joins. The updated
   lifetime regression failed before the fix and passed three times afterward.
-  Complete daemon race/shuffled tests and static checks passed. Exact shard 7
-  is pending. No serving code, timeout, cleanup assertion, or test selector
+  Complete daemon race/shuffled tests, exact shard 7, and static checks passed.
+  No serving code, timeout, cleanup assertion, or test selector
   changed. The unmodified #222 Chrome/workerd replay also passed; its retained
   CI shutdown failure is not explained or suppressed by that pass.
 - The owner requests all three native PRs green, then ready for review. Keep
   their existing performance caveats visible; do not merge or change deployment
   pins. The companion docs PR is outside this follow-up's scope.
+- At `a37bd8bc5`, #214 passed all current-head CI. The restacked #220
+  (`671a84362`) and #222 (`d4e1cefc9`) exposed further failures. First-attempt
+  #222 relay-kill and #220 DNS jobs failed before tests on HTTP/2 errors from
+  `proxy.golang.org` and `sum.golang.org`; checksum verification and workloads
+  were unchanged. #222's same-head relay-kill retry then reached the test and
+  failed one of 12,800 fault requests, with no missed offers. The visitor got
+  3,251 of 32,768 response bytes; publisher and ingress diagnostics correlate
+  `vc_p3nOcwTUXei4eZjxyvXkrz` with a one-second delivery-close deadline and
+  a remote stream reset. Other requests on that same peer stalled for that
+  second and recovered. #220's relay-kill run completed 12,760 fault requests
+  with no request failures but missed 40 offers, following a roughly 3.4-second
+  same-service TLS stall on one ingress. Neither stall is explained.
+  All eight held streams survived both runs. Full logs and attempt-specific
+  artifacts are retained under the session's approved temporary directory.
+- The unchanged #222 Chrome/workerd target passed twice locally, including the
+  restacked head. The exact `SCENARIO=relay-kill RPS=160` Linux workload also
+  passed locally at `d4e1cefc9`: 12,800/12,800 fault requests, no failures or
+  missed offers, and eight retained streams. These passes do not supersede
+  the CI failures. Add bounded cumulative peer packet counters to publisher
+  failure diagnostics to distinguish local queue drops, lost probes and path
+  availability on the next observation; never log packets or keys.
+- #220 state shard 16's expiry test waited on wall time while the operation's
+  authorization clock starts from its supplied entry timestamp. Signing and
+  scheduling before entry could therefore release the lock before expiry.
+  An offset-clock case reproduced acceptance before the fixture correction.
+  Spend the same signed credential budget after proving the row wait, on the
+  operation's elapsed clock instead; retain the exact denial, rollback, sibling
+  progress and zero-partial-write assertions. All four cases passed three times
+  after the correction. No serving authorization or credential deadline changed.
+- #222's Go race suite found five instead of six telemetry facts in the
+  immutable-scope test. Its real SQLite collector is best-effort with a 500ms
+  storage budget; the count failure does not identify which event was lost.
+  Keep that budget and all six fact/copy/deduplication assertions, but use the
+  existing telemetry tests' controlled-time pattern so runner scheduling cannot
+  spend the storage budget. The complete telemetry race/shuffled suite passed
+  ten repetitions. This does not claim a production telemetry-delivery guarantee.
+- `1b564ace8` contains only the two clock-sensitive test corrections.
+  Exact state shard 16 and final formatting, generation and Go lint passed.
+  Packet-counter and read-only selection-sampling regressions passed ten times
+  under the race detector and shuffled order. The diagnostic Linux relay-kill
+  run also passed all 12,800 fault requests with no missed offers and retained
+  all eight held streams. Some successful peers recorded local queue drops;
+  that alone does not establish the CI stalls' cause. The first complete
+  publisher race/shuffled invocation was terminated by its outer 300-second
+  command budget; the same three repetitions are running with more outer
+  command headroom and the unchanged five-minute Go test deadline.
 
 ### implementation notes
 

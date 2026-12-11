@@ -1,11 +1,13 @@
 -- name: ListLiveIngressRuns :many
 -- heartbeat deadlines and signing input always come from the current snapshot.
-SELECT run.id,run.run_token_digest,LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
+SELECT run.id,run.run_token_digest,run.state='ready' AS routable,
+    LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
     recovery.id AS recovery_episode_id
 FROM control.service_runs run JOIN control.services service ON service.id=run.service_id
 LEFT JOIN control.service_recovery_episodes recovery ON recovery.service_run_id=run.id AND recovery.state='open'
 WHERE service.ingress_pool_id=sqlc.arg(ingress_pool_id) AND service.public AND service.enabled AND service.deleted_at IS NULL
-    AND (service.expires_at IS NULL OR service.expires_at>sqlc.arg(now)) AND run.state='ready' AND run.healthy AND run.closed_at IS NULL
+    AND (service.expires_at IS NULL OR service.expires_at>sqlc.arg(now))
+    AND run.state IN ('ready','starting') AND run.ready_at IS NOT NULL AND run.healthy AND run.closed_at IS NULL
     AND run.serving_until>sqlc.arg(now) AND run.certificate_expires_at>sqlc.arg(now)
 ORDER BY service.id,run.run_number;
 

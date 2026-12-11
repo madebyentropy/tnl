@@ -19,10 +19,29 @@ schemas:
         type: array
         items:
           $ref: "../openapi.yaml#/components/schemas/IngressServiceRun"
-        description: Service runs included in this request or response.
+        description: Service runs with at least one connected relay available for new visitors.
+      unavailable_runs:
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/IngressServiceRunState"
+        description: Authorized runs with no available relay. Existing peer visitors may continue or await recovery until valid_until. These runs cannot admit new visitors. Omission means no such authority was supplied.
     description: Service routing information valid until the stated deadline.
     title: Ingress Services
   IngressServiceRun:
+    allOf:
+      - $ref: "../openapi.yaml#/components/schemas/IngressServiceRunState"
+      - type: object
+        properties:
+          connected_relays:
+            type: array
+            minItems: 1
+            maxItems: 2
+            items:
+              $ref: "../openapi.yaml#/components/schemas/ServiceRelay"
+            description: Live relay connections available to admit visitors to this service run.
+    description: One authorized service run with at least one relay available to ingress.
+    title: Ingress Service Run
+  IngressServiceRunState:
     type: object
     additionalProperties: false
     required:
@@ -97,11 +116,10 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/IngressTrafficLimits"
       connected_relays:
         type: array
-        minItems: 1
         maxItems: 2
         items:
           $ref: "../openapi.yaml#/components/schemas/ServiceRelay"
-        description: Live relay connections available to carry this service run's traffic.
+        description: Live relay connections available to carry this service run's traffic. An empty list preserves run authority but grants no new visitor admission.
       source_authority:
         type: string
         format: byte
@@ -114,5 +132,5 @@ schemas:
         minLength: 44
         maxLength: 44
         description: The key used to verify visitor source metadata.
-    description: One service run and the relay connections available to ingress.
-    title: Ingress Service Run
+    description: Current run authority, endpoint policy, and relay availability. Relay loss alone does not revoke this authority.
+    title: Ingress Service Run State

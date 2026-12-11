@@ -68,6 +68,8 @@ components:
       $ref: "./schemas/services.yaml#/schemas/IngressServices"
     IngressServiceRun:
       $ref: "./schemas/services.yaml#/schemas/IngressServiceRun"
+    IngressServiceRunState:
+      $ref: "./schemas/services.yaml#/schemas/IngressServiceRunState"
     ServiceID:
       $ref: "./schemas/public-services.yaml#/schemas/ServiceID"
     ServiceRunID:

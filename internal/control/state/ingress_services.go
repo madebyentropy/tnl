@@ -36,9 +36,10 @@ type IngressServiceRun struct {
 }
 
 type IngressServices struct {
-	ObservedAt time.Time
-	ValidUntil time.Time
-	Runs       []IngressServiceRun
+	ObservedAt      time.Time
+	ValidUntil      time.Time
+	Runs            []IngressServiceRun
+	UnavailableRuns []IngressServiceRun
 }
 
 // ReadIngressServices reads current serving facts without locking publication
@@ -125,8 +126,10 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			continue
 		}
 		connected := relays[run.ID]
-		if len(connected) == 0 {
-			continue
+		// loss of the last relay demotes a previously ready run to starting.
+		// its publisher heartbeat still authorizes existing peer visitors.
+		if !run.Routable {
+			connected = nil
 		}
 		until := minTime(result.ValidUntil, run.ValidUntil.Time)
 		if row.PermissionUntil.Valid {
@@ -203,7 +206,11 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			return result, err
 		}
 		entry.SourceKey = key[:]
-		result.Runs = append(result.Runs, entry)
+		if len(connected) == 0 {
+			result.UnavailableRuns = append(result.UnavailableRuns, entry)
+		} else {
+			result.Runs = append(result.Runs, entry)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, err

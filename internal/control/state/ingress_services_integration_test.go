@@ -148,23 +148,26 @@ func TestIntegrationIngressServicesDoesNotWaitForPublicationLocks(t *testing.T) 
 
 func TestIntegrationIngressServicesDropsUnavailableRuns(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		query string
+		name        string
+		query       string
+		unavailable bool
 	}{
-		{"private", `UPDATE control.services SET public=false WHERE id=$1`},
-		{"disabled", `UPDATE control.services SET enabled=false WHERE id=$1`},
-		{"retired endpoint", `UPDATE control.service_endpoints SET retired_at=clock_timestamp(),reusable_after=clock_timestamp()+interval '1 minute' WHERE service_id=$1`},
-		{"unhealthy", `UPDATE control.service_runs SET healthy=false WHERE service_id=$1`},
-		{"expired publisher", `UPDATE control.service_runs SET serving_until=serving_observed_at+interval '1 microsecond' WHERE service_id=$1`},
-		{"expired certificate", `UPDATE control.service_runs SET certificate_expires_at='2000-01-01' WHERE service_id=$1`},
-		{"old certificate", `UPDATE control.service_runs SET certificate_hostname='old.example' WHERE service_id=$1`},
-		{"closed run", `UPDATE control.service_runs SET state='closed',closed_at=clock_timestamp() WHERE service_id=$1`},
-		{"closed connections", `UPDATE control.service_connection_slots SET state='closed' WHERE service_id=$1`},
-		{"old relay process", `UPDATE control.relay_leases SET relay_lease_revision=relay_lease_revision+1 WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"expired relays", `UPDATE control.relay_leases SET serving_until=renewed_at+interval '1 microsecond' WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"draining relays", `UPDATE control.relay_leases SET draining=true WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"revoked grant", `UPDATE control.publisher_grants SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_grant_id FROM control.service_runs WHERE service_id=$1)`},
-		{"revoked publisher", `UPDATE control.publisher_identities SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_identity_id FROM control.service_runs WHERE service_id=$1)`},
+		{"private", `UPDATE control.services SET public=false WHERE id=$1`, false},
+		{"disabled", `UPDATE control.services SET enabled=false WHERE id=$1`, false},
+		{"retired endpoint", `UPDATE control.service_endpoints SET retired_at=clock_timestamp(),reusable_after=clock_timestamp()+interval '1 minute' WHERE service_id=$1`, false},
+		{"unhealthy", `UPDATE control.service_runs SET healthy=false WHERE service_id=$1`, false},
+		{"expired publisher", `UPDATE control.service_runs SET serving_until=serving_observed_at+interval '1 microsecond' WHERE service_id=$1`, false},
+		{"expired certificate", `UPDATE control.service_runs SET certificate_expires_at='2000-01-01' WHERE service_id=$1`, false},
+		{"old certificate", `UPDATE control.service_runs SET certificate_hostname='old.example' WHERE service_id=$1`, false},
+		{"closed run", `UPDATE control.service_runs SET state='closed',closed_at=clock_timestamp() WHERE service_id=$1`, false},
+		{"recovering run", `UPDATE control.service_runs SET state='starting' WHERE service_id=$1`, true},
+		{"never ready", `UPDATE control.service_runs SET state='starting',ready_at=NULL WHERE service_id=$1`, false},
+		{"closed connections", `UPDATE control.service_connection_slots SET state='closed' WHERE service_id=$1`, true},
+		{"old relay process", `UPDATE control.relay_leases SET relay_lease_revision=relay_lease_revision+1 WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"expired relays", `UPDATE control.relay_leases SET serving_until=renewed_at+interval '1 microsecond' WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"draining relays", `UPDATE control.relay_leases SET draining=true WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"revoked grant", `UPDATE control.publisher_grants SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_grant_id FROM control.service_runs WHERE service_id=$1)`, false},
+		{"revoked publisher", `UPDATE control.publisher_identities SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_identity_id FROM control.service_runs WHERE service_id=$1)`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPublicServiceHTTPAdmissionFixture(t)
@@ -179,6 +182,19 @@ func TestIntegrationIngressServicesDropsUnavailableRuns(t *testing.T) {
 			after, err := f.database.ReadIngressServices(t.Context(), lease.IngressLeaseIdentity, f.now.Add(time.Second))
 			if err != nil || len(after.Runs) != 0 {
 				t.Fatal("routing retained an unavailable run", err, len(after.Runs))
+			}
+			if test.unavailable {
+				if len(after.UnavailableRuns) != 1 {
+					t.Fatal("relay loss revoked current run authority")
+				}
+				run := after.UnavailableRuns[0]
+				if run.RunID != before.Runs[0].RunID || run.RunNumber != before.Runs[0].RunNumber ||
+					run.EndpointRevision != before.Runs[0].EndpointRevision || len(run.Relays) != 0 ||
+					len(run.SourceAuthority) == 0 || len(run.SourceKey) != 32 || !run.ValidUntil.After(after.ObservedAt) {
+					t.Fatal("relay loss changed run identity or lost bounded source authority")
+				}
+			} else if len(after.UnavailableRuns) != 0 {
+				t.Fatal("withdrawn authority survived as an unavailable run")
 			}
 		})
 	}

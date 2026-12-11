@@ -1,0 +1,39 @@
+version: "3"
+
+tasks:
+  bench:
+    desc: Measure the reference workloads locally with disposable PostgreSQL
+    vars:
+      RESULTS: '{{default (printf "bench-results/reference-%s" (now | date "20060102-150405")) .RESULTS}}'
+    cmds:
+      - mkdir -p bench-results
+      - node scripts/benchmarks/run.ts "{{.RESULTS}}"
+
+  bench:test:
+    desc: Check benchmark history, regression rules, and publication safety
+    cmds:
+      - pnpm exec vitest run scripts/benchmarks
+      - go test ./internal/testutil/benchmark
+
+  bench:runtime:
+    desc: Measure native publication, HTTP, connector, transfer, resource, and recovery workloads
+    requires:
+      vars: [RESULTS]
+    vars:
+      RUN: '{{default "^TestBenchmarkReferenceRuntime$" .RUN}}'
+      SAMPLES: '{{default "5" .SAMPLES}}'
+      OUTPUT: '{{if hasPrefix "/" .RESULTS}}{{.RESULTS}}{{else}}{{.ROOT_DIR}}/{{.RESULTS}}{{end}}'
+    cmds:
+      - mkdir -p "{{.OUTPUT}}"
+      - go -C tools/testharness run . postgres -- go test -v ./internal/daemon -run='{{.RUN}}' -count=1 -timeout=15m -args -tnl-test-tier=runtime-load -tnl-benchmark-output='{{.OUTPUT}}' -tnl-benchmark-samples={{.SAMPLES}}
+
+  bench:control:
+    desc: Measure control startup, renewal, and watch workloads at one and 32 services
+    requires:
+      vars: [RESULTS]
+    vars:
+      SAMPLES: '{{default "5" .SAMPLES}}'
+      OUTPUT: '{{if hasPrefix "/" .RESULTS}}{{.RESULTS}}{{else}}{{.ROOT_DIR}}/{{.RESULTS}}{{end}}'
+    cmds:
+      - mkdir -p "{{.OUTPUT}}"
+      - go -C tools/testharness run . postgres -- go test -v ./internal/control/state -run='^TestBenchmarkReferenceControl$' -count=1 -timeout=15m -args -tnl-test-tier=database-load -tnl-benchmark-output='{{.OUTPUT}}' -tnl-benchmark-samples={{.SAMPLES}} -tnl-load-public-urls=32

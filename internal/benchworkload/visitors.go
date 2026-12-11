@@ -54,6 +54,34 @@ func (v Visitor) httpClient(disableKeepAlives bool) (*http.Client, *http.Transpo
 }
 
 func (v Visitor) Request(parent context.Context, url string, scheduled time.Time) (result RequestResult) {
+	return v.request(parent, url, scheduled, nil)
+}
+
+// HTTPSession retains verified visitor connections across measured requests.
+type HTTPSession struct {
+	visitor   Visitor
+	client    *http.Client
+	transport *http.Transport
+}
+
+func (v Visitor) PrepareHTTP(ctx context.Context, urls []string) (*HTTPSession, error) {
+	client, transport := v.httpClient(false)
+	for _, url := range urls {
+		if err := prepareBandwidthConnection(ctx, client, url); err != nil {
+			transport.CloseIdleConnections()
+			return nil, err
+		}
+	}
+	return &HTTPSession{visitor: v, client: client, transport: transport}, nil
+}
+
+func (s *HTTPSession) Close() { s.transport.CloseIdleConnections() }
+
+func (s *HTTPSession) Request(ctx context.Context, url string, scheduled time.Time) RequestResult {
+	return s.visitor.request(ctx, url, scheduled, s.client)
+}
+
+func (v Visitor) request(parent context.Context, url string, scheduled time.Time, client *http.Client) (result RequestResult) {
 	result.URL = url
 	result.Started = time.Now()
 	scheduled = localSchedule(result.Started, scheduled)
@@ -69,8 +97,11 @@ func (v Visitor) Request(parent context.Context, url string, scheduled time.Time
 	}
 	ctx, cancel := context.WithDeadline(parent, scheduled.Add(RequestTimeout))
 	defer cancel()
-	client, transport := v.client()
-	defer transport.CloseIdleConnections()
+	if client == nil {
+		var transport *http.Transport
+		client, transport = v.client()
+		defer transport.CloseIdleConnections()
+	}
 	var mu sync.Mutex
 	var dnsStarted, tlsStarted time.Time
 	connectStarted := make(map[string]time.Time)

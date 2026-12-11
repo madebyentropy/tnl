@@ -1,0 +1,86 @@
+name: Benchmarks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  measure:
+    name: Performance
+    if: vars.BENCHMARK_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, tnl-benchmark]
+    environment: benchmarks
+    timeout-minutes: 45
+    outputs:
+      measured: ${{ steps.measured.outputs.complete }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: go node pnpm task go:github.com/letsencrypt/pebble/v2/cmd/pebble
+          go-cache: build
+          pnpm: true
+
+      - name: Measure reference workloads
+        run: task bench RESULTS=bench-results/ci
+
+      - name: Record complete measurement
+        id: measured
+        run: echo 'complete=true' >> "$GITHUB_OUTPUT"
+
+      - name: Check for regressions
+        run: node scripts/benchmarks/check.ts bench-results/ci/run.json
+
+      - name: Retain measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-results
+          path: bench-results/ci
+          if-no-files-found: ignore
+          retention-days: 30
+
+  publish:
+    name: Publish benchmark history
+    needs: measure
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.measure.outputs.measured == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: node pnpm
+          pnpm: true
+
+      - name: Download complete measurement
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: benchmark-results
+          path: benchmark-results
+
+      - name: Publish reference history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/benchmarks/publish.ts benchmark-results/run.json

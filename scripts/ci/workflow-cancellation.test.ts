@@ -66,6 +66,12 @@ describe("superseded pull request runs", () => {
           );
           continue;
         }
+        if (path === "benchmarks.yml" && id === "publish") {
+          expect(job.if).toBe(
+            "${{ !cancelled() && github.ref == 'refs/heads/main' && needs.measure.outputs.measured == 'true' }}",
+          );
+          continue;
+        }
         gates.push(`${path}:${id}`);
         expect(job.if, `${path}:${id}`).toBe(
           path === "fuzz.yml" && id === "gate"

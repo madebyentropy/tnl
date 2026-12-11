@@ -2,6 +2,10 @@ version: "3"
 
 # included tasks inherit the repository root as their working directory.
 includes:
+  benchmarks:
+    taskfile: ./tasks/benchmarks.yml
+    dir: "{{.ROOT_DIR}}"
+    flatten: true
   local:
     taskfile: ./tasks/local.yml
     dir: "{{.ROOT_DIR}}"

@@ -256,6 +256,32 @@ The state shard and pooler tasks default to `TIMEOUT=20m` for the complete
 workflow matrix. Override `TIMEOUT` for repeated runs; individual request and
 workflow deadlines stay fixed.
 
+## reference benchmarks
+
+```sh
+mise exec -- task bench
+mise exec -- task bench:test
+```
+
+`bench` needs Docker and the pinned Pebble binary. It runs native control,
+ingress, relay, publisher, and connector owners against disposable PostgreSQL
+and a local CA, without the race detector. Results appear under `bench-results/`;
+the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
+
+For the dedicated Mac, install the pinned tools and Docker, keep its Docker
+CPU/memory settings fixed, and register one GitHub runner with the
+`tnl-benchmark` label. Protect the `benchmarks` GitHub environment with a required
+maintainer approval, isolate the runner from your home network, and keep secrets
+off it. Fork PRs never run there automatically.
+
+Set the repository variable `BENCHMARK_RUNNER_ENABLED=true`, run the Benchmarks
+workflow on `main` once, then require its `Performance` check in branch protection.
+PRs compare with the latest passing main measurement from the same environment;
+regressions above 10% fail. Failed main measurements remain visible but never
+become a passing baseline. A changed machine or toolchain needs a new main run.
+The Mac has read-only GitHub access; a separate hosted main job publishes
+`results.json` on `0xcadams/benchmark-results`.
+
 ## edit generated sources
 
 Edit the source, then regenerate and format:

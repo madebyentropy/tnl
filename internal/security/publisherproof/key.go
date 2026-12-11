@@ -18,8 +18,8 @@ const (
 	MaxAssertionBytes = 16384
 )
 
-// every key and proof in this package is ML-DSA-65. stored classical keys require
-// explicit replacement; their bytes are never imported as a new algorithm.
+// every key and proof in this package is ML-DSA-65. classical credentials are
+// rejected, not converted.
 
 type Code string
 

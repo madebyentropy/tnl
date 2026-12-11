@@ -317,8 +317,6 @@ paths:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher-identities"
   /v1/publisher-identities/{publisher_identity_id}:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher-identities~1{publisher_identity_id}"
-  /v1/publisher-identities/{publisher_identity_id}/signing-key:
-    $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher-identities~1{publisher_identity_id}~1signing-key"
   /v1/publisher-identities/{publisher_identity_id}/grants:
     $ref: "./paths/publishers.yaml#/paths/~1v1~1publisher-identities~1{publisher_identity_id}~1grants"
   /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id}:
@@ -605,8 +603,6 @@ components:
       $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherStatus"
     PublisherRuntimeRequest:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherRuntimeRequest"
-    ReplacePublisherSigningKeyRequest:
-      $ref: "./schemas/publishers.yaml#/schemas/ReplacePublisherSigningKeyRequest"
     ConnectorProofSignature:
       $ref: "./schemas/connectors.yaml#/schemas/ConnectorProofSignature"
     PublisherDeploymentReport:

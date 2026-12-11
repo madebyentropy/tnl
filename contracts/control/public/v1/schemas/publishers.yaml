@@ -1,31 +1,4 @@
 schemas:
-  ReplacePublisherSigningKeyRequest:
-    type: object
-    additionalProperties: false
-    required:
-      - expected_key_id
-      - key_id
-      - public_key
-      - proof
-    properties:
-      expected_key_id:
-        type: string
-        pattern: "^pkey_[A-Za-z0-9]{22}$"
-        description: The exact current key being replaced. A different current key rejects the request.
-      key_id:
-        type: string
-        pattern: "^pkey_[A-Za-z0-9]{22}$"
-        description: A new key ID. Keep it and the public key unchanged when recovering a lost response.
-      public_key:
-        type: string
-        pattern: "^[A-Za-z0-9_-]{2603}$"
-        description: The replacement 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
-      proof:
-        type: string
-        maxLength: 16384
-        description: An ML-DSA-65 publisher assertion from the replacement key. Set iss and sub to the publisher identity ID, kid to key_id, grant_id to expected_key_id, and aud to this exact endpoint URL. Normal publisher assertion time and nonce bounds apply. A retry may use a fresh assertion for the same replacement.
-    description: Owner-authorized replacement of a publisher signing key without changing its identity, grants, or deployment membership. No proof from the old key is accepted.
-    title: Replace Publisher Signing Key Request
   PublisherRuntimeRequest:
     type: object
     additionalProperties: false

@@ -34,27 +34,11 @@ WHERE server_origin = sqlc.arg(server_origin) AND enrollment_id = sqlc.arg(enrol
 -- name: GetPublisherIdentity :one
 SELECT * FROM publisher_identities WHERE server_origin = sqlc.arg(server_origin) AND identity_id = sqlc.arg(identity_id);
 
--- name: GetPendingPublisherIdentityMetadata :one
-SELECT * FROM pending_publisher_enrollments
-WHERE server_origin = sqlc.arg(server_origin) AND result_json IS NOT NULL
-    AND (json_extract(result_json, '$.client_id') = sqlc.arg(identity_id)
-        OR json_extract(result_json, '$.publisher_identity_id') = sqlc.arg(identity_id))
-LIMIT 1;
-
 -- name: SavePublisherIdentity :exec
 INSERT INTO publisher_identities (server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at, signing_algorithm)
 VALUES (sqlc.arg(server_origin), sqlc.arg(identity_id), sqlc.arg(public_document_json),
     sqlc.arg(signing_key_ciphertext), sqlc.arg(updated_at), 'ML-DSA-65')
 ON CONFLICT (server_origin, identity_id) DO NOTHING;
-
--- name: ReplacePublisherIdentitySigningKey :execrows
-UPDATE publisher_identities
-SET public_document_json = sqlc.arg(public_document_json),
-    signing_key_ciphertext = sqlc.arg(signing_key_ciphertext),
-    signing_algorithm = 'ML-DSA-65', updated_at = sqlc.arg(updated_at)
-WHERE server_origin = sqlc.arg(server_origin) AND identity_id = sqlc.arg(identity_id)
-    AND public_document_json = sqlc.arg(expected_document)
-    AND signing_algorithm = sqlc.arg(expected_algorithm);
 
 -- name: SelectPublisherIdentity :exec
 INSERT INTO publisher_selections (server_origin, selection_kind, selection_key, identity_id, updated_at, expires_at)

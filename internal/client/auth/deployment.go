@@ -60,17 +60,6 @@ func (c DeploymentCredential) validateMetadata() error {
 	return nil
 }
 
-// ClassicalDeploymentCredentialMetadata is explicit upgrade input, not a
-// usable credential. it discards old private material and grants no permission.
-func ClassicalDeploymentCredentialMetadata(token string) (DeploymentCredential, error) {
-	c, err := decodeDeploymentCredential(token)
-	if err != nil || c.Version != 1 || c.Algorithm != "" && c.Algorithm != "Ed25519" || c.validateMetadata() != nil {
-		return DeploymentCredential{}, ErrDeploymentCredential
-	}
-	c.PrivateKey = ""
-	return c, nil
-}
-
 func (c DeploymentCredential) Encode() (string, error) {
 	if _, err := c.key(); err != nil {
 		return "", err

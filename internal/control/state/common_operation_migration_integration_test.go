@@ -198,8 +198,7 @@ func checkCommonOperationMigrationRuntimeOverlap(t *testing.T, prior int64) {
 			}
 		}
 	}
-	// the migration preserves the classical key but cannot authenticate it.
-	// only explicit owner-authorized replacement restores the same exact grant.
+	// old credentials remain rejected. new publications require fresh enrollment.
 	if _, err := publisherproof.Sign(seed.publisher.ID, seed.publisher.KeyID, seed.publisher.GrantID,
 		publisherTestAudience, seed.private, now); !errors.Is(err, publisherproof.ErrProof) {
 		t.Fatal("classical signing key was accepted", err)
@@ -217,42 +216,38 @@ func checkCommonOperationMigrationRuntimeOverlap(t *testing.T, prior int64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replacement := ReplacePublisherSigningKeyRequest{
-		TeamID: seed.team, EditorID: seed.actor, PublisherIdentityID: seed.publisher.ID,
-		ExpectedKeyID: seed.publisher.KeyID, KeyID: mustOpaqueID(t, opaqueid.PublisherIdentityKeyPrefix),
-		PublicKey: public, Audience: "https://control.example/v1/publisher-identities/" + seed.publisher.ID + "/signing-key", Now: now,
-	}
-	replacement.Proof, err = publisherproof.Sign(seed.publisher.ID, replacement.KeyID, replacement.ExpectedKeyID,
-		replacement.Audience, private, now)
+	enrollment, err := database.IssuePublisherEnrollment(ctx, CreatePublisherEnrollmentRequest{
+		Scope: PublisherScope{TeamID: seed.team, Kind: "namespace", DomainID: seed.domain,
+			MembershipID: seed.membership, NamespaceScope: NamespaceScopeMember},
+		Name: "runtime-publisher", Kind: "automation", EditorID: seed.actor, EditorMembershipID: seed.membership,
+		PolicyRevision: 1, Now: now,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	authorityBefore := publisherReplacementAuthoritySnapshot(t, database, seed.publisher.ID)
-	if err := database.ReplacePublisherSigningKey(ctx, replacement); err != nil {
-		t.Fatal("runtime could not replace the retained classical key", err)
+	publisher, err := database.RedeemPublisherEnrollment(ctx, enrollment.Key, public, now)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if after := publisherReplacementAuthoritySnapshot(t, database, seed.publisher.ID); after != authorityBefore {
-		t.Fatal("replacement changed pre-migration identities, grants, or services")
+	if publisher.ID == seed.publisher.ID || publisher.KeyID == seed.publisher.KeyID || publisher.GrantID == seed.publisher.GrantID {
+		t.Fatal("fresh enrollment reused the classical credential")
 	}
-	// the original row now records its explicit retirement. retain every field
-	// in subsequent snapshots so unrelated runtime work cannot change it.
-	before = commonOperationMigrationSnapshot(t, ctx, previous, seed)
-	assertion, err = publisherproof.Sign(seed.publisher.ID, replacement.KeyID, seed.publisher.GrantID,
+	assertion, err = publisherproof.Sign(publisher.ID, publisher.KeyID, publisher.GrantID,
 		publisherTestAudience, private, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := database.ExchangePublisherAssertion(ctx, seed.publisher.ID, seed.publisher.GrantID,
+	access, err := database.ExchangePublisherAssertion(ctx, publisher.ID, publisher.GrantID,
 		publisherTestAudience, assertion, "", now)
 	if err != nil {
-		t.Fatal("saved pre-migration publisher credential is unusable", err)
+		t.Fatal("fresh publisher credential is unusable", err)
 	}
 	until := now.Add(10 * time.Minute)
 	request := AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), ExpiresAt: &until,
 		Configuration: ProjectServiceConfiguration{Target: "http://localhost:3000", Public: new(false)}}
 	allocated, err := database.AllocatePublisherService(ctx, access.PublisherIdentity, request, now)
 	if err != nil || allocated.ExpiresAt == nil || !allocated.ExpiresAt.Equal(until) {
-		t.Fatal("runtime cannot allocate with the retained namespace credential", allocated.ID, err)
+		t.Fatal("runtime cannot allocate with the new namespace credential", allocated.ID, err)
 	}
 	recovered, err := database.AllocatePublisherService(ctx, access.PublisherIdentity, request, now)
 	if err != nil || recovered.ID != allocated.ID || recovered.ExpiresAt == nil || !recovered.ExpiresAt.Equal(until) {

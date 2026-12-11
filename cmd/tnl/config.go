@@ -489,8 +489,6 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Publisher.Enroll.remoteFlags, true)
 	case "publisher provision":
 		apply(&flags.Publisher.Provision.remoteFlags, true)
-	case "publisher upgrade-key <id>":
-		apply(&flags.Publisher.UpgradeKey.remoteFlags, true)
 	case "publisher setup":
 		apply(&flags.Publisher.Setup.remoteFlags, true)
 	case "publisher list":

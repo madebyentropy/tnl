@@ -26,15 +26,14 @@ import (
 )
 
 type publisherCommand struct {
-	Serve      publisherServeCommand
-	Current    publisherCurrentCommand
-	Setup      publisherSetupCommand
-	Provision  publisherProvisionCommand
-	UpgradeKey publisherUpgradeKeyCommand
-	Enroll     publisherEnrollCommand
-	List       publisherListCommand
-	Revoke     publisherRevokeCommand
-	Grant      grantSubcommands
+	Serve     publisherServeCommand
+	Current   publisherCurrentCommand
+	Setup     publisherSetupCommand
+	Provision publisherProvisionCommand
+	Enroll    publisherEnrollCommand
+	List      publisherListCommand
+	Revoke    publisherRevokeCommand
+	Grant     grantSubcommands
 }
 type publisherSetupCommand struct {
 	scopedTeamFlags `embed:""`
@@ -50,16 +49,6 @@ type publisherSetupCommand struct {
 	Domain          string           `help:"Ready team domain; defaults to the team's default domain."`
 }
 
-type publisherUpgradeKeyCommand struct {
-	scopedTeamFlags `embed:""`
-	ID              string `arg:"" required:"" help:"Saved publisher identity whose classical signing key will be replaced."`
-	CredentialFile  string `name:"credential-file" type:"path" help:"Old portable publisher or deployment identity; read only for its public binding."`
-	OutputFile      string `name:"output-file" type:"path" help:"New private file for the replacement; never overwrites the old credential."`
-	JobID           string `name:"job" help:"Stopped installed publisher job whose private state will be upgraded."`
-	SDKInstance     string `name:"sdk-instance" help:"Stopped native SDK publisher slot in the selected --state-dir."`
-	System          bool   `name:"system" help:"With --job, select the installed system supervisor."`
-	SystemStateDir  string `name:"system-state-dir" type:"path" help:"With --job, private supervisor state directory."`
-}
 type publisherProvisionCommand struct {
 	scopedTeamFlags `embed:""`
 	Deployment      string   `name:"deployment" help:"Configured deployment for one replica's portable signing identity."`
@@ -572,11 +561,6 @@ func (a *commandApp) newPublisherCommand() *cobra.Command {
 		return f.Publisher.Provision.Validate()
 	}
 	cPublisher.AddCommand(cPublisherProvision)
-	cPublisherUpgradeKey := &cobra.Command{Use: "upgrade-key", Short: "Replace a saved publisher's classical signing key without changing its grants."}
-	a.leaf(cPublisherUpgradeKey, &f.Publisher.UpgradeKey, func(call commandCall) error {
-		return runPublisherUpgradeKey(call.ctx, f.Publisher.UpgradeKey, a.out, a.errOut)
-	})
-	cPublisher.AddCommand(cPublisherUpgradeKey)
 	cPublisherEnroll := &cobra.Command{Use: "enroll", Short: "Issue one-use enrollment for an exact service or HTTP namespace."}
 	a.leaf(cPublisherEnroll, &f.Publisher.Enroll, func(call commandCall) error {
 		return runPublisherEnroll(call.ctx, f.Publisher.Enroll, a.out, a.errOut)

@@ -44,7 +44,7 @@ type PublisherSelection struct {
 }
 
 var ErrPublisherStateConflict = certificatestore.ErrPublisherStateConflict
-var ErrPublisherKeyReplacementRequired = errors.New("publisher signing key requires owner-authorized replacement with ML-DSA-65")
+var ErrPublisherCredentialUnsupported = errors.New("publisher credential is unsupported; enroll a new ML-DSA-65 publisher")
 
 func pendingKeyContext(id string) string    { return "publisher-enrollment:" + id + ":key" }
 func pendingSecretContext(id string) string { return "publisher-enrollment:" + id + ":secret" }
@@ -122,7 +122,7 @@ func (s *Store) PendingPublisherEnrollment(ctx context.Context, id string) (Pend
 		return PendingPublisherEnrollment{}, false, err
 	}
 	if row.SigningAlgorithm != publisherproof.Algorithm {
-		return PendingPublisherEnrollment{}, true, ErrPublisherKeyReplacementRequired
+		return PendingPublisherEnrollment{}, true, ErrPublisherCredentialUnsupported
 	}
 	key, err := s.secrets.Open(ctx, pendingKeyContext(id), row.SigningKeyCiphertext)
 	if err != nil {
@@ -293,7 +293,7 @@ func (s *Store) openPublisherIdentity(ctx context.Context, row clientstatedb.Pub
 		return PublisherIdentity{}, false, err
 	}
 	if row.SigningAlgorithm != publisherproof.Algorithm {
-		return PublisherIdentity{}, true, ErrPublisherKeyReplacementRequired
+		return PublisherIdentity{}, true, ErrPublisherCredentialUnsupported
 	}
 	document := []byte(row.PublicDocumentJson)
 	key, err := s.secrets.Open(ctx, publisherKeyContext(row.IdentityID, document), row.SigningKeyCiphertext)

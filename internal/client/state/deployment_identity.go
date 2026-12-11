@@ -32,7 +32,7 @@ func (s *Store) ImportDeploymentIdentity(ctx context.Context, member controlv1.D
 	old, err := q.GetPublisherIdentity(ctx, clientstatedb.GetPublisherIdentityParams{ServerOrigin: s.controlEndpoint, IdentityID: member.PublisherIdentityId})
 	if err == nil {
 		if old.SigningAlgorithm != publisherproof.Algorithm {
-			return ErrPublisherKeyReplacementRequired
+			return ErrPublisherCredentialUnsupported
 		}
 		var previous controlv1.DeploymentPublisherIdentity
 		if json.Unmarshal([]byte(old.PublicDocumentJson), &previous) != nil {

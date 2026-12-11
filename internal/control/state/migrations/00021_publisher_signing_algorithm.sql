@@ -1,8 +1,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '2s';
 
--- previous writers still install Ed25519 keys. the new serving path requires
--- ML-DSA-65; migration preserves every identity, grant, and historical key.
+-- label existing keys so authentication rejects classical credentials.
 ALTER TABLE control.publisher_identity_keys
     ADD COLUMN signing_algorithm text NOT NULL DEFAULT 'Ed25519';
 ALTER TABLE control.publisher_identity_keys
@@ -12,8 +11,7 @@ ALTER TABLE control.publisher_identity_keys
     CHECK ((signing_algorithm = 'Ed25519' AND octet_length(public_key) = 32)
         OR (signing_algorithm = 'ML-DSA-65' AND octet_length(public_key) = 1952)) NOT VALID;
 
--- membership retains its original enrollment key for exact redemption retries;
--- key_id selects the current signing key after an explicit owner replacement.
+-- membership records the enrollment key's algorithm.
 ALTER TABLE control.deployment_publisher_members
     ADD COLUMN signing_algorithm text NOT NULL DEFAULT 'Ed25519';
 ALTER TABLE control.deployment_publisher_members

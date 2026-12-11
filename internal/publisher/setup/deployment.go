@@ -86,45 +86,7 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 			return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 		}
 		if j.Algorithm != publisherproof.Algorithm {
-			if j.Algorithm != "" && j.Algorithm != "Ed25519" || j.Member == nil {
-				return credentialfile.DeploymentFile{}, clientstate.ErrPublisherKeyReplacementRequired
-			}
-			// only an explicitly completed owner replacement may advance an old
-			// journal. its key bytes are never reinterpreted or re-enrolled.
-			saved, found, err := store.PublisherIdentity(ctx, j.Member.PublisherIdentityId)
-			if err != nil || !found {
-				return credentialfile.DeploymentFile{}, errors.Join(clientstate.ErrPublisherKeyReplacementRequired, err)
-			}
-			var member controlv1.DeploymentPublisherIdentity
-			if json.Unmarshal(saved.PublicDocument, &member, json.RejectUnknownMembers(true)) != nil {
-				clear(saved.SigningKey)
-				return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
-			}
-			expected := *j.Member
-			expected.KeyId = member.KeyId
-			if member.KeyId == j.Member.KeyId || !credentialfile.SameDeploymentIdentity(expected, member) {
-				clear(saved.SigningKey)
-				return credentialfile.DeploymentFile{}, clientstate.ErrPublisherKeyReplacementRequired
-			}
-			value, err := credentialfile.NewDeployment(scope.Server, scope.Instance, member, publisherproof.PrivateKey(saved.SigningKey))
-			if err != nil {
-				clear(saved.SigningKey)
-				return credentialfile.DeploymentFile{}, err
-			}
-			if err := credentialfile.VerifyDeployment(ctx, client, value, scope.Server, scope.Project, scope.DeploymentID, scope.Instance); err != nil {
-				clear(saved.SigningKey)
-				return credentialfile.DeploymentFile{}, err
-			}
-			if err := credentialfile.ReplaceRetainedDeploymentKey(ctx, store, *j.Member, value); err != nil {
-				clear(saved.SigningKey)
-				return credentialfile.DeploymentFile{}, err
-			}
-			clear(j.Key)
-			j.Algorithm, j.Key, j.Member, j.Enrollment = publisherproof.Algorithm, saved.SigningKey, &member, ""
-			if err := save(ctx, store, selection, &revision, j); err != nil {
-				clear(j.Key)
-				return credentialfile.DeploymentFile{}, err
-			}
+			return credentialfile.DeploymentFile{}, clientstate.ErrPublisherCredentialUnsupported
 		}
 	} else {
 		// reuse the established local identity owner, including portable imports.

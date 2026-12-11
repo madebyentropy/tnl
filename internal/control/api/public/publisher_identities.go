@@ -26,7 +26,6 @@ type PublisherIdentityStore interface {
 	PublisherIdentityRecord(context.Context, string, string) (controlstate.PublisherRecord, error)
 	AuthorizePublisherManagement(context.Context, string, string, string) error
 	RevokePublisherIdentity(context.Context, string, string, string, time.Time) error
-	ReplacePublisherSigningKey(context.Context, controlstate.ReplacePublisherSigningKeyRequest) error
 	RevokePublisherGrant(context.Context, string, string, string, string, time.Time) error
 	AuthenticatePublisherAccess(context.Context, string, string, time.Time) (controlstate.PublisherIdentity, error)
 	AllocatePublisherService(context.Context, controlstate.PublisherIdentity, controlstate.AllocateServiceRequest, time.Time) (controlstate.ServiceRecord, error)

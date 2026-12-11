@@ -1,6 +1,5 @@
 -- +goose Up
--- retain old keys as old keys. only an explicit replacement may change their
--- algorithm; opening upgraded state must never reinterpret an Ed25519 seed.
+-- label existing keys so reads reject them without opening their secrets.
 ALTER TABLE publisher_identities ADD COLUMN signing_algorithm TEXT NOT NULL DEFAULT 'Ed25519'
     CHECK (signing_algorithm IN ('Ed25519', 'ML-DSA-65'));
 
@@ -29,18 +28,3 @@ SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key,
 FROM pending_publisher_enrollments;
 DROP TABLE pending_publisher_enrollments;
 ALTER TABLE pending_publisher_enrollments_new RENAME TO pending_publisher_enrollments;
-
--- key replacement uses the same protected append-only journal as provisioning.
--- retain every prior entry, including operations interrupted before upgrade.
-CREATE TABLE publisher_provision_journal_new (
-    server_origin TEXT NOT NULL REFERENCES server_profiles(origin) ON DELETE CASCADE,
-    kind TEXT NOT NULL CHECK (kind IN ('deployment', 'aws', 'signing_key')),
-    binding_key TEXT NOT NULL CHECK (length(binding_key) BETWEEN 1 AND 1024),
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    document_ciphertext BLOB NOT NULL,
-    created_at INTEGER NOT NULL,
-    PRIMARY KEY (server_origin, kind, binding_key, revision)
-) STRICT;
-INSERT INTO publisher_provision_journal_new SELECT * FROM publisher_provision_journal;
-DROP TABLE publisher_provision_journal;
-ALTER TABLE publisher_provision_journal_new RENAME TO publisher_provision_journal;

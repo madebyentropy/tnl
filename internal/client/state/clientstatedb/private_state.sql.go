@@ -121,38 +121,6 @@ func (q *Queries) GetPendingPublisherEnrollmentForSelection(ctx context.Context,
 	return i, err
 }
 
-const getPendingPublisherIdentityMetadata = `-- name: GetPendingPublisherIdentityMetadata :one
-SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext, enrollment_secret_ciphertext, result_json, expires_at, updated_at, signing_algorithm FROM pending_publisher_enrollments
-WHERE server_origin = ?1 AND result_json IS NOT NULL
-    AND (json_extract(result_json, '$.client_id') = ?2
-        OR json_extract(result_json, '$.publisher_identity_id') = ?2)
-LIMIT 1
-`
-
-type GetPendingPublisherIdentityMetadataParams struct {
-	ServerOrigin string
-	IdentityID   sql.NullString
-}
-
-func (q *Queries) GetPendingPublisherIdentityMetadata(ctx context.Context, arg GetPendingPublisherIdentityMetadataParams) (PendingPublisherEnrollment, error) {
-	row := q.db.QueryRowContext(ctx, getPendingPublisherIdentityMetadata, arg.ServerOrigin, arg.IdentityID)
-	var i PendingPublisherEnrollment
-	err := row.Scan(
-		&i.ServerOrigin,
-		&i.EnrollmentID,
-		&i.SelectionKind,
-		&i.SelectionKey,
-		&i.PublicKey,
-		&i.SigningKeyCiphertext,
-		&i.EnrollmentSecretCiphertext,
-		&i.ResultJson,
-		&i.ExpiresAt,
-		&i.UpdatedAt,
-		&i.SigningAlgorithm,
-	)
-	return i, err
-}
-
 const getPublisherIdentity = `-- name: GetPublisherIdentity :one
 SELECT server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at, signing_algorithm FROM publisher_identities WHERE server_origin = ?1 AND identity_id = ?2
 `
@@ -269,42 +237,6 @@ func (q *Queries) RecordPublisherEnrollmentResult(ctx context.Context, arg Recor
 		arg.UpdatedAt,
 		arg.ServerOrigin,
 		arg.EnrollmentID,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const replacePublisherIdentitySigningKey = `-- name: ReplacePublisherIdentitySigningKey :execrows
-UPDATE publisher_identities
-SET public_document_json = ?1,
-    signing_key_ciphertext = ?2,
-    signing_algorithm = 'ML-DSA-65', updated_at = ?3
-WHERE server_origin = ?4 AND identity_id = ?5
-    AND public_document_json = ?6
-    AND signing_algorithm = ?7
-`
-
-type ReplacePublisherIdentitySigningKeyParams struct {
-	PublicDocumentJson   string
-	SigningKeyCiphertext []byte
-	UpdatedAt            int64
-	ServerOrigin         string
-	IdentityID           string
-	ExpectedDocument     string
-	ExpectedAlgorithm    string
-}
-
-func (q *Queries) ReplacePublisherIdentitySigningKey(ctx context.Context, arg ReplacePublisherIdentitySigningKeyParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, replacePublisherIdentitySigningKey,
-		arg.PublicDocumentJson,
-		arg.SigningKeyCiphertext,
-		arg.UpdatedAt,
-		arg.ServerOrigin,
-		arg.IdentityID,
-		arg.ExpectedDocument,
-		arg.ExpectedAlgorithm,
 	)
 	if err != nil {
 		return 0, err

@@ -239,29 +239,6 @@ paths:
           description: Revoked
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher-identities/{publisher_identity_id}/signing-key:
-    post:
-      operationId: replacePublisherSigningKey
-      tags:
-        - publisher-identities
-      summary: Replace a publisher signing key
-      description: Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-      security:
-        - bearerAuth: []
-      parameters:
-        - $ref: "../openapi.yaml#/components/parameters/PublisherIdentityID"
-        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "../openapi.yaml#/components/schemas/ReplacePublisherSigningKeyRequest"
-      responses:
-        "204":
-          description: The exact replacement key is current.
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/publisher-identities/{publisher_identity_id}/grants:
     post:
       operationId: createPublisherGrant

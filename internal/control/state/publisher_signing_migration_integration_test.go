@@ -76,48 +76,7 @@ func TestIntegrationPublisherSigningMigrationPreservesPreviousRuntime(t *testing
 			if _, err := d.ExchangePublisherAssertion(ctx, seed.publisher.ID, seed.publisher.GrantID, publisherTestAudience, assertion, "", now); err == nil {
 				t.Fatal("classical row authenticated as ML-DSA")
 			}
-			public, private, err := publisherproof.GenerateKey()
-			if err != nil {
-				t.Fatal(err)
-			}
-			request := ReplacePublisherSigningKeyRequest{
-				TeamID: seed.team, EditorID: seed.actor, PublisherIdentityID: seed.publisher.ID,
-				ExpectedKeyID: seed.publisher.KeyID, KeyID: mustOpaqueID(t, opaqueid.PublisherIdentityKeyPrefix),
-				PublicKey: public, Audience: "https://control.example/v1/publisher-identities/" + seed.publisher.ID + "/signing-key", Now: now,
-			}
-			request.Proof, err = publisherproof.Sign(seed.publisher.ID, request.KeyID, request.ExpectedKeyID, request.Audience, private, now)
-			if err != nil {
-				t.Fatal(err)
-			}
-			before := publisherReplacementAuthoritySnapshot(t, d, seed.publisher.ID)
-			for range 2 {
-				if err := d.ReplacePublisherSigningKey(ctx, request); err != nil {
-					t.Fatal("runtime role could not replace or recover the signing key", err)
-				}
-			}
-			if after := publisherReplacementAuthoritySnapshot(t, d, seed.publisher.ID); after != before {
-				t.Fatal("replacement changed identities, grants, or services")
-			}
-			seed.publisher.KeyID = request.KeyID
-			publisherAccess(t, d, seed.publisher, private, "", now)
 			check()
-			if _, err := connection.Exec(ctx, "previous_signing_insert", mustOpaqueID(t, opaqueid.PublisherIdentityKeyPrefix),
-				seed.publisher.ID, seed.private.Public().(ed25519.PublicKey), 11, now); err != nil {
-				t.Fatal("replacement broke the previous writer", err)
-			}
 		})
 	}
-}
-
-func publisherReplacementAuthoritySnapshot(t *testing.T, d *Database, publisher string) string {
-	t.Helper()
-	var snapshot string
-	if err := d.pool.QueryRow(t.Context(), `SELECT jsonb_build_array(
-		(SELECT to_jsonb(p) FROM control.publisher_identities p WHERE id=$1),
-		(SELECT jsonb_agg(g ORDER BY id) FROM control.publisher_grants g WHERE publisher_identity_id=$1),
-		(SELECT jsonb_agg(s ORDER BY id) FROM control.services s WHERE team_id=
-			(SELECT team_id FROM control.publisher_identities WHERE id=$1)))::text`, publisher).Scan(&snapshot); err != nil {
-		t.Fatal(err)
-	}
-	return snapshot
 }

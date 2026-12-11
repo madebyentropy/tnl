@@ -185,28 +185,6 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if _, err := d.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, server.URL+"/v1/publisher-token", assertion, "", time.Now()); !errors.Is(err, controlstate.ErrPublisherIdentity) {
 		t.Fatalf("assertion changed grant during exchange: %v", err)
 	}
-	_, recoveredPrivate, err := publisherproof.GenerateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	recoveredID, err := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := client.ReplacePublisherSigningKey(t.Context(), m.TeamID, p.ClientId, replacement, recoveredID, recoveredPrivate); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
-		t.Fatal("replacement proof replaced current human authorization", err)
-	}
-	for range 2 {
-		if err := owner.ReplacePublisherSigningKey(t.Context(), m.TeamID, p.ClientId, replacement, recoveredID, recoveredPrivate); err != nil {
-			t.Fatal("HTTP replacement or exact retry failed", err)
-		}
-	}
-	if _, err := authority.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, recoveredID, recoveredPrivate); err != nil {
-		t.Fatal("replacement failed to preserve the original publisher and grant", err)
-	}
-	if _, err := authority.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, replacement, newPrivate); !errors.Is(err, clientauthority.ErrUnauthenticated) {
-		t.Fatal("owner replacement left the previous key usable", err)
-	}
 	if err := owner.RevokePublisherGrant(t.Context(), m.TeamID, p.ClientId, p.GrantId); err != nil {
 		t.Fatal(err)
 	}

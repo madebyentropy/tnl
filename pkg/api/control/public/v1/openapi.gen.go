@@ -5395,21 +5395,6 @@ type RenameDeploymentRequest struct {
 	TeamId string `json:"team_id"`
 }
 
-// ReplacePublisherSigningKeyRequest Owner-authorized replacement of a publisher signing key without changing its identity, grants, or deployment membership. No proof from the old key is accepted.
-type ReplacePublisherSigningKeyRequest struct {
-	// ExpectedKeyId The exact current key being replaced. A different current key rejects the request.
-	ExpectedKeyId string `json:"expected_key_id"`
-
-	// KeyId A new key ID. Keep it and the public key unchanged when recovering a lost response.
-	KeyId string `json:"key_id"`
-
-	// Proof An ML-DSA-65 publisher assertion from the replacement key. Set iss and sub to the publisher identity ID, kid to key_id, grant_id to expected_key_id, and aud to this exact endpoint URL. Normal publisher assertion time and nonce bounds apply. A retry may use a fresh assertion for the same replacement.
-	Proof string `json:"proof"`
-
-	// PublicKey The replacement 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
-	PublicKey string `json:"public_key"`
-}
-
 // ResourceID An opaque resource identifier. Pass it unchanged between requests.
 type ResourceID = string
 
@@ -7384,12 +7369,6 @@ type RevokePublisherGrantParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
-// ReplacePublisherSigningKeyParams defines parameters for ReplacePublisherSigningKey.
-type ReplacePublisherSigningKeyParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
 // GetDeploymentPublisherAssignmentsParams defines parameters for GetDeploymentPublisherAssignments.
 type GetDeploymentPublisherAssignmentsParams struct {
 	// AppOwned Set to true to return app-owned service bindings instead of socket targets.
@@ -7612,9 +7591,6 @@ type CreatePublisherEnrollmentJSONRequestBody = CreatePublisherEnrollmentRequest
 
 // CreatePublisherGrantJSONRequestBody defines body for CreatePublisherGrant for application/json ContentType.
 type CreatePublisherGrantJSONRequestBody = CreatePublisherGrantRequest
-
-// ReplacePublisherSigningKeyJSONRequestBody defines body for ReplacePublisherSigningKey for application/json ContentType.
-type ReplacePublisherSigningKeyJSONRequestBody = ReplacePublisherSigningKeyRequest
 
 // AcknowledgeDeploymentPublisherConfigurationJSONRequestBody defines body for AcknowledgeDeploymentPublisherConfiguration for application/json ContentType.
 type AcknowledgeDeploymentPublisherConfigurationJSONRequestBody = DeploymentPublisherAcknowledgement
@@ -8817,24 +8793,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrant(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ReplacePublisherSigningKeyWithBody Replace a publisher signing key
-	//
-	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-	ReplacePublisherSigningKeyWithBody(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ReplacePublisherSigningKey Replace a publisher signing key
-	//
-	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-	ReplacePublisherSigningKey(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	//
@@ -11510,44 +11468,6 @@ func (c *Client) CreatePublisherGrant(ctx context.Context, publisherIdentityId P
 // Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 func (c *Client) RevokePublisherGrant(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRevokePublisherGrantRequest(c.Server, publisherIdentityId, grantId, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ReplacePublisherSigningKeyWithBody Replace a publisher signing key
-//
-// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-func (c *Client) ReplacePublisherSigningKeyWithBody(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewReplacePublisherSigningKeyRequestWithBody(c.Server, publisherIdentityId, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ReplacePublisherSigningKey Replace a publisher signing key
-//
-// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-func (c *Client) ReplacePublisherSigningKey(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewReplacePublisherSigningKeyRequest(c.Server, publisherIdentityId, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16873,76 +16793,6 @@ func NewRevokePublisherGrantRequest(server string, publisherIdentityId Publisher
 	return req, nil
 }
 
-// NewReplacePublisherSigningKeyRequest calls the generic ReplacePublisherSigningKey builder with application/json body
-func NewReplacePublisherSigningKeyRequest(server string, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewReplacePublisherSigningKeyRequestWithBody(server, publisherIdentityId, params, "application/json", bodyReader)
-}
-
-// NewReplacePublisherSigningKeyRequestWithBody constructs an http.Request for the ReplacePublisherSigningKey method, with any body, and a specified content type
-func NewReplacePublisherSigningKeyRequestWithBody(server string, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "publisher_identity_id", publisherIdentityId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher-identities/%s/signing-key", pathParam0)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewGetDeploymentPublisherAssignmentsRequest constructs an http.Request for the GetDeploymentPublisherAssignments method
 func NewGetDeploymentPublisherAssignmentsRequest(server string, params *GetDeploymentPublisherAssignmentsParams) (*http.Request, error) {
 	var err error
@@ -21377,24 +21227,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrantWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*RevokePublisherGrantResponse, error)
 
-	// ReplacePublisherSigningKeyWithBodyWithResponse Replace a publisher signing key
-	//
-	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-	ReplacePublisherSigningKeyWithBodyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error)
-
-	// ReplacePublisherSigningKeyWithResponse Replace a publisher signing key
-	//
-	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-	ReplacePublisherSigningKeyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error)
-
 	// GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 	//
 	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -25047,47 +24879,6 @@ func (r RevokePublisherGrantResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokePublisherGrantResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ReplacePublisherSigningKeyResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r ReplacePublisherSigningKeyResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r ReplacePublisherSigningKeyResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ReplacePublisherSigningKeyResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ReplacePublisherSigningKeyResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ReplacePublisherSigningKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -29900,36 +29691,6 @@ func (c *ClientWithResponses) RevokePublisherGrantWithResponse(ctx context.Conte
 	return ParseRevokePublisherGrantResponse(rsp)
 }
 
-// ReplacePublisherSigningKeyWithBodyWithResponse Replace a publisher signing key
-//
-// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-func (c *ClientWithResponses) ReplacePublisherSigningKeyWithBodyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error) {
-	rsp, err := c.ReplacePublisherSigningKeyWithBody(ctx, publisherIdentityId, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseReplacePublisherSigningKeyResponse(rsp)
-}
-
-// ReplacePublisherSigningKeyWithResponse Replace a publisher signing key
-//
-// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
-func (c *ClientWithResponses) ReplacePublisherSigningKeyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error) {
-	rsp, err := c.ReplacePublisherSigningKey(ctx, publisherIdentityId, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseReplacePublisherSigningKeyResponse(rsp)
-}
-
 // GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 //
 // Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -33566,35 +33327,6 @@ func ParseRevokePublisherGrantResponse(rsp *http.Response) (*RevokePublisherGran
 	return response, nil
 }
 
-// ParseReplacePublisherSigningKeyResponse parses an HTTP response from a ReplacePublisherSigningKeyWithResponse call
-func ParseReplacePublisherSigningKeyResponse(rsp *http.Response) (*ReplacePublisherSigningKeyResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ReplacePublisherSigningKeyResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseGetDeploymentPublisherAssignmentsResponse parses an HTTP response from a GetDeploymentPublisherAssignmentsWithResponse call
 func ParseGetDeploymentPublisherAssignmentsResponse(rsp *http.Response) (*GetDeploymentPublisherAssignmentsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36320,9 +36052,6 @@ type ServerInterface interface {
 	// RevokePublisherGrant Revoke a publisher grant
 	// (DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id})
 	RevokePublisherGrant(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, grantId ResourceID, params RevokePublisherGrantParams)
-	// ReplacePublisherSigningKey Replace a publisher signing key
-	// (POST /v1/publisher-identities/{publisher_identity_id}/signing-key)
-	ReplacePublisherSigningKey(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, params ReplacePublisherSigningKeyParams)
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	// (GET /v1/publisher/deployments/assignments)
 	GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request, params GetDeploymentPublisherAssignmentsParams)
@@ -38725,48 +38454,6 @@ func (siw *ServerInterfaceWrapper) RevokePublisherGrant(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokePublisherGrant(w, r, publisherIdentityId, grantId, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ReplacePublisherSigningKey operation middleware
-func (siw *ServerInterfaceWrapper) ReplacePublisherSigningKey(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "publisher_identity_id" -------------
-	var publisherIdentityId PublisherIdentityID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "publisher_identity_id", r.PathValue("publisher_identity_id"), &publisherIdentityId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "publisher_identity_id", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ReplacePublisherSigningKeyParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ReplacePublisherSigningKey(w, r, publisherIdentityId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -41385,7 +41072,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-enrollments", wrapper.CreatePublisherEnrollment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher-identities", wrapper.ListPublisherIdentities)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}", wrapper.RevokePublisherIdentity)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/signing-key", wrapper.ReplacePublisherSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/grants", wrapper.CreatePublisherGrant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/grants/{grant_id}", wrapper.RevokePublisherGrant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/services", wrapper.AllocatePublisherService)

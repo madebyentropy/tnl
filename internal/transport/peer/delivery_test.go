@@ -3,8 +3,12 @@ package peer
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"net"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -129,5 +133,194 @@ func TestPeerDeliveryCancellationUnblocksOnlyItsVisitor(t *testing.T) {
 	var b [2]byte
 	if _, err := io.ReadFull(sibling[1], b[:]); err != nil || string(b[:]) != "ok" {
 		t.Fatal("cancelled sibling damaged peer", err)
+	}
+}
+
+type deliveryReadObserver struct {
+	muxsession.Stream
+	entered, returned chan struct{}
+	once              sync.Once
+}
+
+func (s *deliveryReadObserver) Read(b []byte) (int, error) {
+	first := false
+	s.once.Do(func() { first = true; close(s.entered) })
+	if first {
+		defer close(s.returned)
+	}
+	return s.Stream.Read(b)
+}
+
+func TestPeerDeliveryCloseJoinsBlockedReaderWithLiveParent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := newSessionTestPair(t, ctx, 8)
+	data, finish := deliveryTestStreams(t, ctx, p), deliveryTestStreams(t, ctx, p)
+	reader := &deliveryReadObserver{Stream: data[0], entered: make(chan struct{}), returned: make(chan struct{})}
+	first, err := NewDeliveryConn(ctx, reader, finish[0], false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	sibling := deliveryTestConns(t, ctx, p)
+	readDone := make(chan error, 1)
+	go func() { var b [1]byte; _, err := first.Read(b[:]); readDone <- err }()
+	<-reader.entered
+	closed := make(chan error, 1)
+	go func() { closed <- first.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil {
+			t.Error("idle publisher completed delivery without its final bytes")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("close waited for parent cancellation behind the reader")
+		cancel()
+		<-closed
+	}
+	if ctx.Err() != nil {
+		t.Fatal("close required parent cancellation", ctx.Err())
+	}
+	select {
+	case <-reader.returned:
+	default:
+		t.Error("close did not join the blocked stream read")
+	}
+	select {
+	case <-first.ackDone:
+	default:
+		t.Error("close did not join the acknowledgment worker")
+	}
+	if err := <-readDone; err == nil || errors.Is(err, io.EOF) {
+		t.Fatal("idle reader was not interrupted", err)
+	}
+	for side := range 2 {
+		if _, err := io.WriteString(sibling[side], "still live"); err != nil {
+			t.Fatal(err)
+		}
+		var got [10]byte
+		if _, err := io.ReadFull(sibling[1-side], got[:]); err != nil || string(got[:]) != "still live" {
+			t.Fatal("close interrupted sibling on the same QUIC session", err)
+		}
+		select {
+		case <-p.sessions[side].Done():
+			t.Fatal("visitor close retired shared peer")
+		default:
+		}
+	}
+}
+
+type deliveryCleanupStream struct {
+	net.Conn
+	resetErr, closeErr, readErr error
+	resetEntered, readEntered   chan struct{}
+	resetRelease, readRelease   <-chan struct{}
+	resetOnce                   sync.Once
+}
+
+func (s *deliveryCleanupStream) CloseWrite() error { return nil }
+func (s *deliveryCleanupStream) Close() error      { return errors.Join(s.Conn.Close(), s.closeErr) }
+
+// let the owned interruption win the deadline race so its join is observable.
+func (s *deliveryCleanupStream) SetReadDeadline(time.Time) error { return nil }
+
+func (s *deliveryCleanupStream) Reset(uint32) error {
+	err := s.Conn.Close()
+	s.resetOnce.Do(func() {
+		if s.resetEntered != nil {
+			close(s.resetEntered)
+			<-s.resetRelease
+		}
+	})
+	return errors.Join(err, s.resetErr)
+}
+func (s *deliveryCleanupStream) Read(b []byte) (int, error) {
+	n, err := s.Conn.Read(b)
+	if s.readEntered != nil {
+		close(s.readEntered)
+		<-s.readRelease
+	}
+	if s.readErr == nil {
+		return n, err
+	}
+	return n, errors.Join(err, s.readErr)
+}
+
+func testDeliveryCloseJoinsInterruption(t *testing.T, newConn func(context.Context, muxsession.Stream, muxsession.Stream) (io.Closer, error)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		data, otherData := net.Pipe()
+		defer otherData.Close()
+		finish, otherFinish := net.Pipe()
+		defer otherFinish.Close()
+		dataErr, finishErr, ackErr := errors.New("data reset failed"), errors.New("finish reset failed"), errors.New("acknowledgment read failed")
+		resetEntered, resetRelease := make(chan struct{}), make(chan struct{})
+		ackEntered, ackRelease := make(chan struct{}), make(chan struct{})
+		connection, err := newConn(ctx,
+			&deliveryCleanupStream{Conn: data, resetErr: errors.Join(context.Canceled, dataErr), resetEntered: resetEntered, resetRelease: resetRelease},
+			&deliveryCleanupStream{Conn: finish, resetErr: errors.Join(context.Canceled, finishErr), readErr: errors.Join(context.Canceled, ackErr), readEntered: ackEntered, readRelease: ackRelease})
+		if err != nil {
+			t.Fatal(err)
+		}
+		closed := make(chan struct{})
+		var closeErr error
+		start := time.Now()
+		go func() { closeErr = connection.Close(); close(closed) }()
+		<-resetEntered
+		synctest.Wait()
+		if elapsed := time.Since(start); elapsed != time.Second {
+			t.Error("close did not interrupt at its drain deadline", elapsed)
+		}
+		select {
+		case <-closed:
+			t.Error("close returned before its interruption joined", closeErr)
+		default:
+		}
+		close(resetRelease)
+		<-ackEntered
+		synctest.Wait()
+		select {
+		case <-closed:
+			t.Error("close returned before its acknowledgment worker joined", closeErr)
+		default:
+		}
+		close(ackRelease)
+		<-closed
+		for _, want := range []error{context.DeadlineExceeded, dataErr, finishErr, ackErr} {
+			if !errors.Is(closeErr, want) {
+				t.Errorf("close lost %v: %v", want, closeErr)
+			}
+		}
+		if ctx.Err() != nil {
+			t.Error("close canceled its parent", ctx.Err())
+		}
+		if repeated := connection.Close(); repeated != closeErr {
+			t.Error("repeated close changed its result", repeated)
+		}
+	})
+}
+
+func TestPeerDeliveryCloseJoinsDeadlineInterruptionAndAcknowledgment(t *testing.T) {
+	testDeliveryCloseJoinsInterruption(t, func(ctx context.Context, data, finish muxsession.Stream) (io.Closer, error) {
+		return NewDeliveryConn(ctx, data, finish, false)
+	})
+}
+
+func TestPeerDeliveryGracefulCloseRetainsIndependentCleanupFailures(t *testing.T) {
+	data, otherData := net.Pipe()
+	defer otherData.Close()
+	finish, otherFinish := net.Pipe()
+	_ = otherFinish.Close()
+	dataErr, finishErr := errors.New("data close failed"), errors.New("finish close failed")
+	connection, err := NewDeliveryConn(t.Context(),
+		&deliveryCleanupStream{Conn: data, closeErr: errors.Join(context.Canceled, dataErr)},
+		&deliveryCleanupStream{Conn: finish, closeErr: errors.Join(context.Canceled, finishErr)}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connection.Close(); !errors.Is(err, dataErr) || !errors.Is(err, finishErr) {
+		t.Fatal("graceful close lost independent cleanup failures", err)
 	}
 }

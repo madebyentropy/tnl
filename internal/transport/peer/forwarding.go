@@ -398,6 +398,10 @@ func (c *ForwardingConn) Close() error {
 			c.closeErr = errors.Join(c.closeErr, forwardingCleanup("packet transport", c.transport.Close()))
 		}
 		c.closeErr = errors.Join(c.closeErr, forwardingCleanup("relay carrier", c.closeRelay()))
+		c.readMu.Lock()
+		c.readMu.Unlock()
+		c.writeMu.Lock()
+		c.writeMu.Unlock()
 		c.workers.Wait()
 		if c.finishErr != nil && !muxsession.NormalSessionCloseOnly(c.finishErr) && !failure.Only(c.finishErr, context.Cause(c.ctx)) {
 			c.closeErr = errors.Join(c.closeErr, forwardingCleanup("delivery acknowledgment", c.finishErr))
@@ -412,7 +416,9 @@ func (c *ForwardingConn) Close() error {
 // QUIC Close only queues FIN. the publisher signals full close separately from
 // half-close; ingress acknowledges only after consuming every publisher byte.
 // visitor TLS close-notify need not close the visitor's underlying TCP socket.
-func (c *ForwardingConn) finishDelivery(ctx context.Context) error {
+func (c *ForwardingConn) finishDelivery(ctx context.Context) (result error) {
+	join := interruptDelivery(ctx, c.stream, c.finish)
+	defer func() { result = errors.Join(result, join()) }()
 	until, _ := ctx.Deadline()
 	if err := c.stream.SetWriteDeadline(time.Now()); err != nil {
 		return err
@@ -426,11 +432,11 @@ func (c *ForwardingConn) finishDelivery(ctx context.Context) error {
 		}
 		return c.readDeliveryEnd(ctx)
 	}
-	c.readMu.Lock()
-	defer c.readMu.Unlock()
 	if err := c.stream.SetReadDeadline(until); err != nil {
 		return err
 	}
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
 	if _, err := io.Copy(io.Discard, c.stream); err != nil {
 		if muxsession.NormalSessionCloseOnly(err) {
 			return nil

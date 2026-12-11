@@ -115,7 +115,27 @@ func (c *DeliveryConn) acknowledge() error {
 		return context.Cause(c.ctx)
 	}
 }
-func (c *DeliveryConn) complete(ctx context.Context) error {
+
+// interruptDelivery bounds lock acquisition as well as stream i/o. stopping it
+// joins any reset already in progress and retains its independent failures.
+func interruptDelivery(ctx context.Context, data, finish muxsession.Stream) func() error {
+	done := make(chan struct{})
+	var err error
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		err = errors.Join(data.Reset(0), finish.Reset(0))
+	})
+	return func() error {
+		if !stop() {
+			<-done
+		}
+		return errors.Join(context.Cause(ctx), err)
+	}
+}
+
+func (c *DeliveryConn) complete(ctx context.Context) (result error) {
+	join := interruptDelivery(ctx, c.data, c.finish)
+	defer func() { result = errors.Join(result, join()) }()
 	if err := c.data.SetWriteDeadline(time.Now()); err != nil {
 		return err
 	}
@@ -128,12 +148,12 @@ func (c *DeliveryConn) complete(ctx context.Context) error {
 		}
 		return c.readEnd(ctx)
 	}
-	c.readMu.Lock()
-	defer c.readMu.Unlock()
 	until, _ := ctx.Deadline()
 	if err := c.data.SetReadDeadline(until); err != nil {
 		return err
 	}
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
 	if _, err := io.Copy(io.Discard, c.data); err != nil && !muxsession.NormalSessionCloseOnly(err) {
 		return err
 	}
@@ -165,6 +185,10 @@ func (c *DeliveryConn) Close() error {
 		} else {
 			c.err = errors.Join(c.err, c.data.Reset(0), c.finish.Reset(0))
 		}
+		c.readMu.Lock()
+		c.readMu.Unlock()
+		c.writeMu.Lock()
+		c.writeMu.Unlock()
 		<-c.ackDone
 		if c.ackErr != nil && !failure.Only(c.ackErr, context.Cause(c.ctx)) && !muxsession.NormalSessionCloseOnly(c.ackErr) {
 			c.err = errors.Join(c.err, c.ackErr)

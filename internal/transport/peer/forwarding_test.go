@@ -15,6 +15,7 @@ import (
 
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -306,4 +307,56 @@ func TestForwardingPeerRelayCloseDrainsWithoutAnotherPacketRead(t *testing.T) {
 	if err := <-result; err != nil {
 		t.Fatal("close waited for a future packet read instead of draining", err)
 	}
+}
+
+func TestForwardingPeerCloseJoinsBlockedReaderWithLiveParent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	connections := forwardingTestPair(t, ctx, [2]*Socket{}, [2]pathselection.Mode{})
+	first := connections[0]
+	reader := &deliveryReadObserver{Stream: first.stream, entered: make(chan struct{}), returned: make(chan struct{})}
+	first.stream = reader
+	readDone := make(chan error, 1)
+	go func() { var b [1]byte; _, err := first.Read(b[:]); readDone <- err }()
+	<-reader.entered
+	closed := make(chan error, 1)
+	go func() { closed <- first.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil {
+			t.Error("idle publisher completed delivery without its final bytes")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("close waited for parent cancellation behind the reader")
+		cancel()
+		<-closed
+	}
+	if ctx.Err() != nil {
+		t.Fatal("close required parent cancellation", ctx.Err())
+	}
+	select {
+	case <-reader.returned:
+	default:
+		t.Error("close did not join the blocked stream read")
+	}
+	select {
+	case <-first.finishDone:
+	default:
+		t.Error("close did not join the acknowledgment worker")
+	}
+	if err := <-readDone; err == nil || errors.Is(err, io.EOF) {
+		t.Fatal("idle reader was not interrupted", err)
+	}
+}
+
+func TestForwardingPeerCloseJoinsDeadlineInterruptionAndAcknowledgment(t *testing.T) {
+	testDeliveryCloseJoinsInterruption(t, func(ctx context.Context, data, finish muxsession.Stream) (io.Closer, error) {
+		connection := NewForwardingConn(ctx, data, ForwardingOptions{})
+		connection.stream, connection.finish = data, finish
+		connection.workers.Go(func() {
+			defer close(connection.finishDone)
+			connection.finishErr = connection.acknowledgeDelivery()
+		})
+		return connection, nil
+	})
 }

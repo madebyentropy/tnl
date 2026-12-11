@@ -455,6 +455,8 @@ func TestSeparatedResourceFilesCaptureMemoryAttribution(t *testing.T) {
 		"/sys/fs/cgroup/cpu.max":        "100000 100000",
 		"/sys/fs/cgroup/memory.max":     "536870912",
 		"/sys/fs/cgroup/cpu.stat":       "usage_usec 11\nnr_periods 12\nnr_throttled 13\nthrottled_usec 14\n",
+		"/sys/fs/cgroup/cpu.pressure":   "some avg10=0.00 avg60=0.00 avg300=0.00 total=35\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0",
+		"/proc/pressure/cpu":            "some avg10=0.00 avg60=0.00 avg300=0.00 total=36",
 		"/sys/fs/cgroup/memory.current": "15",
 		"/sys/fs/cgroup/memory.peak":    "16",
 		"/sys/fs/cgroup/memory.events":  "low 17\nhigh 18\nmax 19\noom 20\noom_kill 21\noom_group_kill 22\n",
@@ -480,6 +482,10 @@ func TestSeparatedResourceFilesCaptureMemoryAttribution(t *testing.T) {
 		resources.MemoryFileDirty != 31 || resources.MemoryFileWriteback != 32 || resources.ReceiveBytes != 33 || resources.SendBytes != 34 {
 		t.Fatalf("resource evidence = %+v", resources)
 	}
+	if resources.CPUSomePressureUsec == nil || *resources.CPUSomePressureUsec != 35 ||
+		resources.HostCPUSomePressureUsec == nil || *resources.HostCPUSomePressureUsec != 36 {
+		t.Fatal("resource evidence lost CPU scheduling pressure", resources)
+	}
 	for _, component := range []string{"postgres", "postgres-target"} {
 		postgres := separatedPostgresResource(t, component, func(query string, args ...any) pgx.Row {
 			return separatedPostgresTestRow(func(dest ...any) error {
@@ -503,6 +509,10 @@ func TestSeparatedResourceFilesCaptureMemoryAttribution(t *testing.T) {
 		})
 		if postgres.NetworkNamespace != component || postgres.ProcessRunID != component+"-started" || postgres.ThrottledUsec != resources.ThrottledUsec || postgres.MemoryMaxEvents != resources.MemoryMaxEvents || *postgres.Postgres != (separatedPostgresResources{SharedMemoryBytes: 1, SharedBuffersBytes: 2, Backends: 3, BlocksRead: 4, BlocksHit: 5, TempBytes: 6}) {
 			t.Fatalf("%s resource attribution: %+v", component, postgres)
+		}
+		if postgres.CPUSomePressureUsec == nil || *postgres.CPUSomePressureUsec != 35 ||
+			postgres.HostCPUSomePressureUsec == nil || *postgres.HostCPUSomePressureUsec != 36 {
+			t.Fatal("PostgreSQL resource evidence lost CPU scheduling pressure", postgres)
 		}
 	}
 }

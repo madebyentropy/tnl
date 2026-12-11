@@ -284,6 +284,8 @@ type separatedResources struct {
 	At                                                 time.Time
 	CPUQuota, MemoryLimit                              string
 	CPUUsec, ThrottledUsec                             uint64
+	CPUSomePressureUsec, HostCPUSomePressureUsec       *uint64 `json:",omitempty"`
+	VisibleCPUs                                        int
 	Periods, ThrottledPeriods                          uint64
 	Memory, Peak                                       uint64
 	MemoryAnon, MemoryFile, MemoryKernel               uint64
@@ -314,6 +316,7 @@ func readSeparatedResources() (separatedResources, error) {
 		return strings.TrimSpace(string(data)), err
 	})
 	r.GOMAXPROCS = runtime.GOMAXPROCS(0)
+	r.VisibleCPUs = runtime.NumCPU()
 	r.ProcessRunID = separatedObserverRunID
 	if err == nil {
 		var files []os.DirEntry
@@ -332,6 +335,12 @@ func readSeparatedResourceFiles(read func(string) (string, error)) (separatedRes
 		return r, err
 	}
 	if r.MemoryLimit, err = read("/sys/fs/cgroup/memory.max"); err != nil {
+		return r, err
+	}
+	if r.CPUSomePressureUsec, err = separatedCPUPressure(read, "/sys/fs/cgroup/cpu.pressure"); err != nil {
+		return r, err
+	}
+	if r.HostCPUSomePressureUsec, err = separatedCPUPressure(read, "/proc/pressure/cpu"); err != nil {
 		return r, err
 	}
 	for file, values := range map[string]map[string]*uint64{

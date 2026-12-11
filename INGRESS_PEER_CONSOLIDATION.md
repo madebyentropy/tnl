@@ -1060,6 +1060,26 @@ and the evidence recorded below; an audit recommendation alone does not complete
   Ingress CPU-pressure totals advanced 14.319/14.496 seconds and host pressure
   40.943 seconds over that window. Host pressure alone is not sufficient to
   reproduce the CI failure.
+- #220 `9c48bbab0` failed relay-kill again with 18 missed fault offers, no
+  request failures or timeouts, and all eight held streams surviving. Steady
+  and shutdown phases had no missed offers; the fault maximum successful
+  duration was 2011.394ms. Preserve run `48827741360`, job `150133494259`,
+  exact artifact `16546417041`, and `native220-9c48-relay-kill-*`.
+- Add bounded numeric cgroup and host CPU-pressure totals to the existing
+  runtime resource snapshots and five-second samples, alongside visible CPU
+  count. Quota throttling cannot measure runnable work waiting for host CPU.
+  Missing pressure files stay unknown rather than reporting zero, and host
+  totals must never be summed across containers. Focused parser/attribution
+  checks passed 100 race/shuffled repetitions and the full daemon suite
+  passed three. Preserve `native-cpu-pressure-*`; this is diagnosis, not a
+  serving, workload, capacity, queue, or deadline change.
+  The exact local 160-RPS relay-kill workload passed with the idle fix and
+  pressure snapshots: all 12800 fault requests, zero failures/misses, and
+  eight held streams. Ingress reported 14 visible CPUs and about 0.119 seconds
+  of cgroup pressure over the fault window; host pressure was about 1.016
+  seconds. PostgreSQL observations also retained their own cgroup and host
+  totals. Preserve `native-peer-idle-cpu-pressure-relay-kill*`. These local
+  results do not explain or waive the failed CI run.
 
 ### implementation notes
 

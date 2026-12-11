@@ -108,9 +108,9 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q6: run formatting, generation, lint, type checks, and remaining required CI checks.
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
 - [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
-- [ ] Q9: diagnose the two-control TCP sibling-preparation reset from CI.
+- [ ] Q9: diagnose the two-control HTTP/TCP sibling-preparation resets from CI.
 - [ ] Q10: qualify direct-publisher cleanup with native control-call deadlines.
-- [ ] Q11: diagnose the post-QUIC-failure fallback test's shutdown deadline.
+- [ ] Q11: diagnose the post-QUIC-failure fallback test's cleanup failures.
 - [ ] Q12: compare pre-PR connector UDP performance with the final implementation.
 
 ## execution record
@@ -610,6 +610,16 @@ and the evidence recorded below; an audit recommendation alone does not complete
   typed category accessor and `peer_carrier_rejection` fields per relay attempt,
   preserving private causes and every admission check. Focused fence and
   operational-report race/shuffled tests passed five repetitions.
+- Q10's retained shard-10 failure contains the invalid-stream sentinel joined
+  with control's exact 404. The publication loop added that sentinel
+  unconditionally when `ServeConnectorPeers` returned; worker failures were not
+  being suppressed by visitor classification. A new deterministic lifecycle
+  test reproduced the same invented error, both with and without an independent
+  cleanup failure. Preserve a worker's actual error unchanged; use the sentinel
+  only when it exits unexpectedly without an error. The regression and affected
+  cancellation/revocation tests passed ten race/shuffled repetitions (29.365s).
+  Physical relay joins and exact-run close checks remain asserted. Q10 remains
+  open pending repeated integration and CI; its fixture assertion is unchanged.
 
 ### implementation notes
 

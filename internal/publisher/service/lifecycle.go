@@ -929,7 +929,10 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		case err := <-peersDone:
 			expires.Stop()
 			peersDone = nil
-			return errors.Join(ErrPrivateStream, err)
+			if err == nil {
+				return ErrPrivateStream
+			}
+			return err
 		case err := <-certificateDone:
 			expires.Stop()
 			certificateDone = nil

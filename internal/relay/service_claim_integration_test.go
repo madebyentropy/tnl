@@ -3,6 +3,7 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -129,8 +130,12 @@ func newPrivateClaimFixture(t *testing.T) privateClaimFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
+		peerPublic, _, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
 		lease, err := d.RegisterRelay(ctx, controlstate.RelayRegistration{RelayID: id, RelayServiceID: id, RelayRunID: runID, RelayAddress: id + ".example.test:443", TLSServerName: id + ".example.test",
-			ConnectorAddress: id + ".example.test:443", ConnectorTLSServerName: id + ".example.test", PeerSigningPublicKey: public,
+			ConnectorAddress: id + ".example.test:443", ConnectorTLSServerName: id + ".example.test", PeerSigningPublicKey: peerPublic,
 			InternalRelayAddress: id + ":9443", ProtocolVersion: 1, ConnectionCapacity: 1, StreamCapacity: 8}, now, time.Minute)
 		if err != nil {
 			t.Fatal(err)

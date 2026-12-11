@@ -158,8 +158,8 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrongKeyID := newID(opaqueid.PublisherIdentityKeyPrefix)
-	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at, retired_at)
-		VALUES ($1, $2, $3, 2, $4, $4)`, wrongKeyID, publisherIdentityID, wrongEnrolledKey, now)
+	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, signing_algorithm, revision, created_at, retired_at)
+		VALUES ($1, $2, $3, 'ML-DSA-65', 2, $4, $4)`, wrongKeyID, publisherIdentityID, wrongEnrolledKey, now)
 	otherPublisherKey := p
 	otherPublisherKey.KeyID = wrongKeyID
 	if _, err = d.StartServiceRun(ctx, service.ID, prepared.RunID, prepared.RunNumber, otherPublisherKey, now); !errors.Is(err, controlstate.ErrServiceAccess) {
@@ -268,8 +268,8 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 	}
 	newKeyID := newID(opaqueid.PublisherIdentityKeyPrefix)
 	exec(`UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, keyID, now)
-	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at)
-		VALUES ($1, $2, $3, 3, $4)`, newKeyID, publisherIdentityID, newIdentityKey, now)
+	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, signing_algorithm, revision, created_at)
+		VALUES ($1, $2, $3, 'ML-DSA-65', 3, $4)`, newKeyID, publisherIdentityID, newIdentityKey, now)
 	if _, err = d.PrepareServiceRun(ctx, service.ID, p, "retired-key", now, controlstate.ServiceRunRequest{Metadata: controlstate.ServiceMetadata{Protocol: "tcp", TrustRevision: 1}}); !errors.Is(err, controlstate.ErrServiceAccess) {
 		t.Fatalf("retired key prepared another run: %v", err)
 	}

@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"net/netip"
 	"time"
@@ -10,7 +11,9 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 // FeedbackVisitProof is publisher-supplied evidence of the selected admission.
@@ -137,7 +140,11 @@ func (d *Database) verifyFeedbackVisitProof(ctx context.Context, tx pgx.Tx, auth
 			!binding.preparedUntil.After(clock.current()) || binding.source != source.Unmap() {
 			return visitortoken.Permission{}, ErrFeedbackAccess
 		}
-		digest, err := visitortoken.KeyDigest(binding.publicKey)
+		var public any = ed25519.PublicKey(binding.publicKey)
+		if binding.subject.Kind == tunnelv1.VisitorRegisteredKey {
+			public = publisherproof.PublicKey(binding.publicKey)
+		}
+		digest, err := visitortoken.KeyDigest(public)
 		if err != nil {
 			return visitortoken.Permission{}, err
 		}

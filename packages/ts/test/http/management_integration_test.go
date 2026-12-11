@@ -3,7 +3,6 @@ package http_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -129,13 +128,16 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		return result
 	}
 	created := run("create")
-	publisherKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publisherKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	enrolled, err := api.RedeemDeploymentPublisherEnrollmentWithResponse(ctx, controlv1.RedeemDeploymentPublisherEnrollmentRequest{EnrollmentKey: created["enrollment_key"], PublicKey: base64.RawURLEncoding.EncodeToString(publisherKey)})
-	if err != nil || enrolled.JSON200 == nil {
+	if err != nil {
 		t.Fatal("redeem scoped SDK setup", err)
+	}
+	if enrolled.JSON200 == nil {
+		t.Fatalf("redeem scoped SDK setup: HTTP %d, %v", enrolled.StatusCode(), err)
 	}
 	input["deployment_id"], input["publisher_id"] = created["deployment_id"], enrolled.JSON200.PublisherIdentityId
 	run("publishers")

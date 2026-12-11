@@ -198,10 +198,47 @@ func checkCommonOperationMigrationRuntimeOverlap(t *testing.T, prior int64) {
 			}
 		}
 	}
-	// the pre-migration signing key and exact namespace grant must still work,
-	// not merely retain their stored bytes or pass a readiness query.
+	// the migration preserves the classical key but cannot authenticate it.
+	// only explicit owner-authorized replacement restores the same exact grant.
+	if _, err := publisherproof.Sign(seed.publisher.ID, seed.publisher.KeyID, seed.publisher.GrantID,
+		publisherTestAudience, seed.private, now); !errors.Is(err, publisherproof.ErrProof) {
+		t.Fatal("classical signing key was accepted", err)
+	}
 	assertion, err := publisherproof.Sign(seed.publisher.ID, seed.publisher.KeyID, seed.publisher.GrantID,
-		publisherTestAudience, seed.private, now)
+		publisherTestAudience, publisherproof.PrivateKey(seed.private.Seed()), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExchangePublisherAssertion(ctx, seed.publisher.ID, seed.publisher.GrantID,
+		publisherTestAudience, assertion, "", now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("classical row accepted a reinterpreted seed", err)
+	}
+	public, private, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := ReplacePublisherSigningKeyRequest{
+		TeamID: seed.team, EditorID: seed.actor, PublisherIdentityID: seed.publisher.ID,
+		ExpectedKeyID: seed.publisher.KeyID, KeyID: mustOpaqueID(t, opaqueid.PublisherIdentityKeyPrefix),
+		PublicKey: public, Audience: "https://control.example/v1/publisher-identities/" + seed.publisher.ID + "/signing-key", Now: now,
+	}
+	replacement.Proof, err = publisherproof.Sign(seed.publisher.ID, replacement.KeyID, replacement.ExpectedKeyID,
+		replacement.Audience, private, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorityBefore := publisherReplacementAuthoritySnapshot(t, database, seed.publisher.ID)
+	if err := database.ReplacePublisherSigningKey(ctx, replacement); err != nil {
+		t.Fatal("runtime could not replace the retained classical key", err)
+	}
+	if after := publisherReplacementAuthoritySnapshot(t, database, seed.publisher.ID); after != authorityBefore {
+		t.Fatal("replacement changed pre-migration identities, grants, or services")
+	}
+	// the original row now records its explicit retirement. retain every field
+	// in subsequent snapshots so unrelated runtime work cannot change it.
+	before = commonOperationMigrationSnapshot(t, ctx, previous, seed)
+	assertion, err = publisherproof.Sign(seed.publisher.ID, replacement.KeyID, seed.publisher.GrantID,
+		publisherTestAudience, private, now)
 	if err != nil {
 		t.Fatal(err)
 	}

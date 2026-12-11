@@ -1,5 +1,6 @@
 import {
   PATH_BYTES,
+  INGRESS_MAX_AGE_MS,
   freshPathFacts,
   freshPathTime,
   parsePathFacts,
@@ -12,11 +13,24 @@ import {
 export type EdgeRTTs = {
   clientRTTMs?: number | null;
   ingressRTTMs?: number | null;
+  ingressRTTObservedAt?: string | null;
+  ingressRTTExpiresAt?: string | null;
 };
 const edgeName = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Z]{3}$/.test(value);
 const hostName = (value: unknown): value is string =>
   typeof value === "string" && /^[a-z0-9-]{1,64}$/.test(value);
+
+function freshIngressTiming(timings: EdgeRTTs, now = Date.now()) {
+  const at = Date.parse(timings.ingressRTTObservedAt ?? "");
+  const expires = Date.parse(timings.ingressRTTExpiresAt ?? "");
+  return (
+    pathRTT(timings.ingressRTTMs) &&
+    at <= now + 5_000 &&
+    now < expires &&
+    expires === at + INGRESS_MAX_AGE_MS
+  );
+}
 
 export function pagePathTiming(
   path: PathFacts,
@@ -24,13 +38,16 @@ export function pagePathTiming(
   name?: string,
   timings: EdgeRTTs = {},
 ) {
+  const ingressKnown = freshIngressTiming(timings);
   const observation = {
     path: parsePathFacts(path),
     edge: edgeName(edge) ? edge : null,
     name: hostName(name) ? name : null,
     renderedAt: new Date().toISOString(),
     clientRTTMs: pathRTT(timings.clientRTTMs) ? timings.clientRTTMs : null,
-    ingressRTTMs: pathRTT(timings.ingressRTTMs) ? timings.ingressRTTMs : null,
+    ingressRTTMs: ingressKnown ? timings.ingressRTTMs : null,
+    ingressRTTObservedAt: ingressKnown ? timings.ingressRTTObservedAt : null,
+    ingressRTTExpiresAt: ingressKnown ? timings.ingressRTTExpiresAt : null,
   };
   return `keepalive;desc="${encodeURIComponent(JSON.stringify(observation, (_key, value: unknown) => (value === null ? undefined : value)))}"`;
 }
@@ -44,21 +61,24 @@ export function navigationObservation(timings: readonly { name: string; descript
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return;
     const value: Record<string, unknown> = Object.fromEntries(Object.entries(parsed));
     const path = parsePathFacts(value.path);
-    if (
-      !path ||
-      !pathTimestamp(value.renderedAt) ||
-      (value.edge != null && !edgeName(value.edge)) ||
-      (value.name != null && !hostName(value.name)) ||
-      (value.clientRTTMs != null && !pathRTT(value.clientRTTMs)) ||
-      (value.ingressRTTMs != null && !pathRTT(value.ingressRTTMs))
-    )
-      return;
+    if (!path || !pathTimestamp(value.renderedAt)) return;
+    const timings = {
+      ingressRTTMs: pathRTT(value.ingressRTTMs) ? value.ingressRTTMs : null,
+      ingressRTTObservedAt: pathTimestamp(value.ingressRTTObservedAt)
+        ? value.ingressRTTObservedAt
+        : null,
+      ingressRTTExpiresAt: pathTimestamp(value.ingressRTTExpiresAt)
+        ? value.ingressRTTExpiresAt
+        : null,
+    };
     return {
       path,
-      edge: value.edge ?? null,
-      name: value.name ?? null,
-      clientRTTMs: freshPathTime(value.renderedAt) ? (value.clientRTTMs ?? null) : null,
-      ingressRTTMs: freshPathTime(value.renderedAt) ? (value.ingressRTTMs ?? null) : null,
+      edge: edgeName(value.edge) ? value.edge : null,
+      name: hostName(value.name) ? value.name : null,
+      clientRTTMs:
+        freshPathTime(value.renderedAt) && pathRTT(value.clientRTTMs) ? value.clientRTTMs : null,
+      ...timings,
+      ingressRTTMs: freshIngressTiming(timings) ? timings.ingressRTTMs : null,
     };
   } catch {
     // a missing or malformed header leaves the observation unknown.
@@ -109,7 +129,7 @@ export function pathDiagram(
     ` | https · RTT ${timing(timings.clientRTTMs)} ms`,
     " v",
     `edge (${edge == null ? "unknown" : `cloudflare:${edge.toLowerCase()}`})`,
-    ` | https · RTT ${timing(timings.ingressRTTMs)} ms`,
+    ` | https · RTT ${timing(freshIngressTiming(timings) ? timings.ingressRTTMs : null)} ms`,
     " v",
     path?.accessPath === "connector"
       ? "connector"

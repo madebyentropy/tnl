@@ -24,6 +24,15 @@ const workflow = z
               .object({
                 group: z.array(z.string()).optional(),
                 shard: z.array(z.string()).optional(),
+                include: z
+                  .array(
+                    z.object({
+                      kind: z.string().optional(),
+                      suite: z.string(),
+                      shard: z.string(),
+                    }),
+                  )
+                  .optional(),
               })
               .passthrough(),
           })
@@ -68,7 +77,17 @@ test("compiles four native groups and one complete SDK, not one build per shard"
 test("NAT shards reuse the checked daemon build and retain separate evidence", () => {
   const job = workflow.jobs["connector-nat"];
   expect(job?.needs).toEqual(["go-build"]);
-  expect(job?.strategy?.matrix.shard).toEqual(["1/4", "2/4", "3/4", "4/4"]);
+  const cases = job?.strategy?.matrix.include;
+  expect(cases?.filter((entry) => entry.kind === "connector")).toEqual(
+    ["1/4", "2/4", "3/4", "4/4"].map((shard) => ({
+      kind: "connector",
+      suite: "connector-direct:nat",
+      shard,
+    })),
+  );
+  expect(cases?.filter((entry) => entry.kind === "ingress")).toEqual(
+    ["1/2", "2/2"].map((shard) => ({ kind: "ingress", suite: "ingress-peer:nat", shard })),
+  );
   expect(job?.strategy?.["fail-fast"]).toBe(false);
   const download = job?.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"));
   expect(download?.with?.name).toBe("integration-go-daemon-${{ github.sha }}");
@@ -81,7 +100,16 @@ test("NAT shards reuse the checked daemon build and retain separate evidence", (
     ),
   ).toBe(true);
   const upload = job?.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
-  expect(upload?.with?.name).toBe("connector-nat-${{ strategy.job-index }}-${{ github.sha }}");
+  expect(upload?.with?.name).toBe(
+    "${{ matrix.kind }}-nat-${{ strategy.job-index }}-${{ github.sha }}",
+  );
+  expect(upload?.with?.path).toBe("bench-results/${{ matrix.kind }}-nat");
+  expect(tasks["ingress-peer:nat"]?.cmds).toEqual([
+    expect.objectContaining({
+      task: "connector-direct:nat",
+      vars: expect.objectContaining({ SCENARIO: '{{default "ingress" .SCENARIO}}' }),
+    }),
+  ]);
   expect(tasks["connector-direct:nat"]?.cmds.join("\n")).toContain("{{.HARNESS}}");
   expect(tasks["connector-direct:nat"]?.cmds.join("\n")).toContain("--tnl-test-shard='{{.SHARD}}'");
 });

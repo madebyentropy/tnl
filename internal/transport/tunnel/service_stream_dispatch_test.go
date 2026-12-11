@@ -1,16 +1,178 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"io"
 	"net"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+func TestServiceDispatcherMalformedHeaderClosesWithoutRejection(t *testing.T) {
+	for _, repeatedProbe := range []bool{false, true} {
+		t.Run(map[bool]string{false: "malformed header", true: "second zero header"}[repeatedProbe], func(t *testing.T) {
+			client, server := newMemoryPair(t)
+			header := maximumServiceHeader("relay-one")
+			ref := ServiceForwardingRef(header)
+			owner := &Session{transport: server, role: tunnelv1.Publisher, serviceConnection: &ref}
+			d, err := NewServiceStreamDispatcher(t.Context(), owner, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			stream, err := client.OpenStream(tunnelContext(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			wire := append(binary.BigEndian.AppendUint32(nil, 2), []byte("{}")...)
+			if repeatedProbe {
+				wrote := tunnelWorker(t, func() { _ = stream.Close() }, func() error {
+					return tunnelv1.WriteServicePeerProbe(stream)
+				})
+				frame, err := tunnelv1.ReadReturnFrame(stream)
+				if err != nil || frame.Kind != tunnelv1.ReturnPeerAccepted {
+					t.Fatal("first zero header was not acknowledged", frame, err)
+				}
+				if err := await(t, wrote); err != nil {
+					t.Fatal(err)
+				}
+				wire = make([]byte, 4)
+			}
+			wrote := tunnelWorker(t, func() { _ = stream.Close() }, func() error {
+				_, err := stream.Write(wire)
+				return err
+			})
+			got, err := io.ReadAll(stream)
+			if err != nil || len(got) != 0 {
+				t.Fatal("dispatcher changed its silent malformed-header contract", got, err)
+			}
+			if err := await(t, wrote); err != nil {
+				t.Fatal(err)
+			}
+			if len(d.queue) != 0 || owner.Err() != nil {
+				t.Fatal("malformed header entered the forwarding queue or closed its session")
+			}
+		})
+	}
+}
+
+func TestServiceDispatcherRetainsInitialByteAcceptanceBoundary(t *testing.T) {
+	client, server := newMemoryPair(t)
+	header := maximumServiceHeader("relay-one")
+	ref := ServiceForwardingRef(header)
+	owner := &Session{transport: server, role: tunnelv1.Publisher, serviceConnection: &ref}
+	d, err := NewServiceStreamDispatcher(t.Context(), owner, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	stream, err := client.OpenStream(tunnelContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var wire bytes.Buffer
+	if err := tunnelv1.WriteServiceForwardingHeader(&wire, header); err != nil {
+		t.Fatal(err)
+	}
+	wire.Write(binary.BigEndian.AppendUint32(nil, 1))
+	wire.WriteByte('x')
+	wrote := tunnelWorker(t, func() { _ = stream.Close() }, func() error {
+		_, err := stream.Write(wire.Bytes())
+		return err
+	})
+	accepted := tunnelWorker(t, func() { _ = stream.Close() }, func() error {
+		_, err := owner.AcceptDispatchedServiceForwardingStream(tunnelContext(t), d)
+		return err
+	})
+	frame, err := tunnelv1.ReadReturnFrame(stream)
+	if err != nil || frame.Kind != tunnelv1.ReturnRejected || frame.Code != tunnelv1.InvalidMessage {
+		t.Fatal("visitor bytes preceded acceptance", frame, err)
+	}
+	var invalid *StreamHeaderError
+	if err := await(t, accepted); !errors.As(err, &invalid) {
+		t.Fatal("initial bytes bypassed the session acceptance boundary", err)
+	}
+	if err := await(t, wrote); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServiceDispatcherBoundsDecodedQueueAndHeaderReaders(t *testing.T) {
+	for _, queued := range []bool{false, true} {
+		t.Run(map[bool]string{false: "header readers", true: "decoded queue"}[queued], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				client, server := newMemoryPair(t)
+				header := maximumServiceHeader("relay-one")
+				header.ExpiresAt, header.ServingUntil = header.ExpiresAt.UTC(), header.ServingUntil.UTC()
+				ref := ServiceForwardingRef(header)
+				owner := &Session{transport: server, role: tunnelv1.Publisher, serviceConnection: &ref}
+				d, err := NewServiceStreamDispatcher(t.Context(), owner, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer d.Close()
+				var wire bytes.Buffer
+				if err := tunnelv1.WriteServiceForwardingHeader(&wire, header); err != nil {
+					t.Fatal(err)
+				}
+				input := wire.Bytes()[:4]
+				limit := serviceDispatchForwards
+				if queued {
+					input, limit = wire.Bytes(), serviceDispatchQueue
+				}
+				for range limit {
+					stream, err := client.OpenStream(tunnelContext(t))
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer stream.Close()
+					if _, err := stream.Write(input); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+				}
+				if queued && len(d.queue) != limit || !queued && len(d.forwards) != limit {
+					t.Fatal("dispatcher did not retain its bounded admitted workload")
+				}
+				excess, err := client.OpenStream(tunnelContext(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer excess.Close()
+				if _, err := excess.Write(input); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if body, err := io.ReadAll(excess); err != nil || len(body) != 0 {
+					t.Fatal("over-capacity header was not closed locally", body, err)
+				}
+				if queued {
+					q := <-d.queue
+					if !q.stop() || !reflect.DeepEqual(q.header, header) {
+						t.Fatal("queued decoded header changed or expired early")
+					}
+					_ = q.stream.Close()
+				}
+				if err := d.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if len(d.queue) != 0 || len(d.forwards) != 0 || len(d.reads) != 0 || client.Err() != nil {
+					t.Fatal("dispatcher retirement lost its bounds, joins, or borrowed session")
+				}
+			})
+		})
+	}
+}
 
 func expiredForwardingFixture(t *testing.T) (*ServiceStreamDispatcher, *Session, *Session, tunnelv1.ServiceForwardingHeader) {
 	t.Helper()

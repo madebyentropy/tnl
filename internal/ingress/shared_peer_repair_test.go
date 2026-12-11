@@ -123,6 +123,44 @@ func TestSharedPeerRepairCapacityFailurePreservesSurvivor(t *testing.T) {
 	})
 }
 
+func TestSharedPeerSelectedRelayReservationLeavesSurvivorBudget(t *testing.T) {
+	for _, stalled := range []uint8{0, 1} {
+		t.Run(fmt.Sprint(stalled), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPeerRepairFixture(t, 1)
+				<-f.start(t).done
+				f.assertInstalled(t, 1)
+				f.stalledReservation = &stalled
+				header := func(slot uint8) tunnelv1.ServiceForwardingHeader {
+					h := f.p.carriers[slot].header
+					h.Kind, h.SourceIP, h.VisitorConnectionID = tunnelv1.ServiceForwardingStream, "192.0.2.1", publicServiceTestID(t, "vc_")
+					admission := *h.PublicService
+					admission.DestinationPort = 443
+					h.PublicService = &admission
+					h.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.state.Hostname}
+					return h
+				}
+				call, cancel := context.WithTimeout(f.ctx, 10*time.Second)
+				defer cancel()
+				started := time.Now()
+				connection, err := f.p.openVisitor(call, header(stalled), func(context.Context) error { return nil })
+				if connection != nil || err == nil || call.Err() != nil || time.Since(started) > alternateAttemptTimeout {
+					t.Fatal("selected relay spent the survivor's admission budget", time.Since(started), err)
+				}
+				if f.p.carriers[stalled] != nil || f.p.carriers[1-stalled] == nil || f.p.session.Err() != nil {
+					t.Fatal("failed reservation retained the dead carrier or closed the peer")
+				}
+				connection, err = f.p.openVisitor(call, header(1-stalled), func(context.Context) error { return nil })
+				if err != nil {
+					t.Fatal("survivor could not admit after selected relay stopped replying", err)
+				}
+				f.cancel()
+				_ = connection.Close()
+			})
+		})
+	}
+}
+
 func TestSharedPeerRepairCancelsStaleAndExpiredAttempts(t *testing.T) {
 	for _, cause := range []string{"assignment", "relay absent", "authority", "relay deadline", "run deadline", "owner"} {
 		t.Run(cause, func(t *testing.T) {
@@ -223,7 +261,7 @@ func TestSharedPeerRepairExpiryDuringActivationCannotInstall(t *testing.T) {
 }
 
 func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.T) {
-	for _, change := range []string{"endpoint", "policy", "assignment", "relay absent", "ingress lease", "shorter authority", "unavailable", "renewal"} {
+	for _, change := range []string{"endpoint", "unavailable", "renewal"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newPeerRepairFixture(t, 4)
@@ -246,30 +284,7 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 					t.Fatal("activation did not hold the refresh gate")
 				default:
 				}
-				next := f.state
-				next.Relays = slices.Clone(next.Relays)
-				switch change {
-				case "endpoint":
-					next.Authority.EndpointRevision++
-				case "policy":
-					next.Authority.VisitorPolicyRevision++
-				case "assignment":
-					next.Relays[1].ConnectionAssignmentRevision++
-				case "relay absent":
-					next.Relays = next.Relays[:1]
-				case "ingress lease":
-					next.Ingress.IngressLeaseRevision++
-				case "shorter authority":
-					next.Authority.ValidUntil--
-				case "renewal":
-					next.Until = next.Until.Add(time.Second)
-					next.Authority.ValidUntil++
-					next.Relays[1].ServingUntil = next.Relays[1].ServingUntil.Add(time.Second)
-				}
-				current.Store(&next)
-				if change == "unavailable" {
-					current.Store(nil)
-				}
+				current.Store(repairRoutingChange(f.state, change))
 				// the routing owner has changed, but refreshCarriers cannot cancel
 				// this worker while activation owns its gate.
 				if repair.ctx.Err() != nil {
@@ -293,6 +308,57 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 			})
 		})
 	}
+}
+
+func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
+	for _, change := range []string{"endpoint", "policy", "assignment", "relay absent", "ingress lease", "shorter authority", "unavailable", "renewal"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				state := peerRepairState(t, "app.example")
+				current := repairRoutingChange(state, change)
+				owner := &Forwarder{peerState: func(ctx context.Context, _, _ string) (ServicePeerState, error) {
+					if current == nil {
+						<-ctx.Done()
+						return ServicePeerState{}, context.Cause(ctx)
+					}
+					return *current, nil
+				}}
+				p := &ingressPeer{ctx: t.Context(), owner: owner, id: "ipp_" + strings.Repeat("a", 22)}
+				repair := &ingressPeerRepair{ctx: t.Context(), state: state, relay: state.Relays[1]}
+				p.repairs[1], p.revisions[1] = repair, 1
+				header := p.header(state, state.Relays[1], tunnelv1.ServicePeerCarrier, 1, "")
+				err := p.carrierRepairFence(header, repair)
+				if (err == nil) != (change == "renewal") {
+					t.Fatal("repair fence accepted changed authority or rejected its renewal", err)
+				}
+			})
+		})
+	}
+}
+
+func repairRoutingChange(state ServicePeerState, change string) *ServicePeerState {
+	state.Relays = slices.Clone(state.Relays)
+	switch change {
+	case "endpoint":
+		state.Authority.EndpointRevision++
+	case "policy":
+		state.Authority.VisitorPolicyRevision++
+	case "assignment":
+		state.Relays[1].ConnectionAssignmentRevision++
+	case "relay absent":
+		state.Relays = state.Relays[:1]
+	case "ingress lease":
+		state.Ingress.IngressLeaseRevision++
+	case "shorter authority":
+		state.Authority.ValidUntil--
+	case "unavailable":
+		return nil
+	case "renewal":
+		state.Until = state.Until.Add(time.Second)
+		state.Authority.ValidUntil++
+		state.Relays[1].ServingUntil = state.Relays[1].ServingUntil.Add(time.Second)
+	}
+	return &state
 }
 
 func TestSharedPeerRepairKeepsNewCarrierBeforeFirstProbe(t *testing.T) {
@@ -320,27 +386,26 @@ func TestSharedPeerRepairKeepsNewCarrierBeforeFirstProbe(t *testing.T) {
 }
 
 func TestSharedPeerRepairBatchShrinksForEscapedMetadata(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newPeerRepairFixture(t, 0)
-		h := f.p.header(f.state, f.state.Relays[1], tunnelv1.ServicePeerCarrier, 1, "")
-		maximum := strings.Repeat("\x01", 256)
-		h.PublicService.IngressID, h.Peer.Authority.IngressID = maximum, maximum
-		h.RelayID, h.RelayServiceID = maximum, maximum
-		ids := make([]string, 128)
-		for i := range ids {
-			ids[i] = repairVisitorID(i)
-		}
-		batch, count, err := peerReservationBatch(f.ctx, h, ids)
-		if err != nil || count < 1 || count >= len(ids) {
-			t.Fatal("escaped metadata was not bounded before sending", count, err)
-		}
-		if !slices.Equal(batch.Peer.VisitorConnectionIDs, ids[:count]) {
-			t.Fatal("shrinking changed visitor identity or order")
-		}
-		if err := tunnelv1.WriteServiceForwardingHeader(io.Discard, batch); err != nil {
-			t.Fatal("shrunk batch exceeded the frame bound", err)
-		}
-	})
+	state := peerRepairState(t, "app.example")
+	p := &ingressPeer{owner: &Forwarder{}, id: "ipp_" + strings.Repeat("a", 22)}
+	h := p.header(state, state.Relays[1], tunnelv1.ServicePeerCarrier, 1, "")
+	maximum := strings.Repeat("\x01", 256)
+	h.PublicService.IngressID, h.Peer.Authority.IngressID = maximum, maximum
+	h.RelayID, h.RelayServiceID = maximum, maximum
+	ids := make([]string, 128)
+	for i := range ids {
+		ids[i] = repairVisitorID(i)
+	}
+	batch, count, err := peerReservationBatch(t.Context(), h, ids)
+	if err != nil || count < 1 || count >= len(ids) {
+		t.Fatal("escaped metadata was not bounded before sending", count, err)
+	}
+	if !slices.Equal(batch.Peer.VisitorConnectionIDs, ids[:count]) {
+		t.Fatal("shrinking changed visitor identity or order")
+	}
+	if err := tunnelv1.WriteServiceForwardingHeader(io.Discard, batch); err != nil {
+		t.Fatal("shrunk batch exceeded the frame bound", err)
+	}
 }
 
 func TestSharedPeerSetupFallbackRequiresEveryAttemptUnsupported(t *testing.T) {
@@ -419,16 +484,27 @@ func TestSharedPeerPoolSaturationKeepsExistingPeerAdmission(t *testing.T) {
 
 func TestSharedPeerSnapshotSeparatesServiceRunHealth(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		current, previous := newPeerRepairFixture(t, 1), newPeerRepairFixture(t, 3)
-		run, oldRun := current.state.RunID, "srun_"+strings.Repeat("b", 22)
-		owner := current.p.owner
-		owner.sharedPeers = map[servicePeerKey]*ingressPeer{
-			{run: run}: current.p, {run: oldRun}: previous.p,
-		}
-		for _, p := range owner.sharedPeers {
-			p.ready = make(chan struct{})
+		run, oldRun := "srun_"+strings.Repeat("a", 22), "srun_"+strings.Repeat("b", 22)
+		owner := &Forwarder{sharedPeers: make(map[servicePeerKey]*ingressPeer)}
+		for id, count := range map[string]int{run: 1, oldRun: 3} {
+			local, remote := net.Pipe()
+			packets, err := peer.New(t.Context(), peer.Config{Key: [32]byte{1}, Role: 0, Paths: [2]peer.Carrier{&peer.StreamCarrier{Conn: local}, peer.NewCarrierSlot()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := peer.New(t.Context(), peer.Config{Key: [32]byte{1}, Role: 1, Paths: [2]peer.Carrier{&peer.StreamCarrier{Conn: remote}, peer.NewCarrierSlot()}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = packets.Close(); _ = other.Close() })
+			p := &ingressPeer{packets: packets, ready: make(chan struct{}), visitors: make(map[string]*ingressPeerVisitor)}
+			for i := range count {
+				p.visitors[repairVisitorID(i)] = &ingressPeerVisitor{}
+			}
 			close(p.ready)
+			owner.sharedPeers[servicePeerKey{run: id}] = p
 		}
+		synctest.Wait()
 		all := owner.PeerSnapshot()
 		if all.Peers != 2 || all.Visitors != 4 || all.HealthyCarriers != 2 {
 			t.Fatal("aggregate snapshot lost an owned peer", all)
@@ -514,16 +590,14 @@ type peerRepairFixture struct {
 	attempts                   [2]atomic.Int32
 	activationReject           bool
 	activated, activationHold  chan struct{}
+	stalledReservation         *uint8
 }
 
 func repairVisitorID(i int) string { return fmt.Sprintf("vc_%022d", i) }
 
-func newPeerRepairFixture(t *testing.T, visitors int) *peerRepairFixture {
+func peerRepairState(t *testing.T, hostname string) ServicePeerState {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	f := &peerRepairFixture{ctx: ctx, cancel: cancel, capacity: 512, entered: make(chan struct{}), retired: make(chan struct{}), activated: make(chan struct{})}
-	material := newForwardingTestMaterial(t)
-	relay, h := restorationPoolTuple(t, "127.0.0.1:1234", material.serverName)
+	relay, h := restorationPoolTuple(t, "127.0.0.1:1234", hostname)
 	relay.ServingUntil = time.Now().Add(30 * time.Second)
 	sibling := relay
 	sibling.ConnectionSlot = 1
@@ -531,16 +605,27 @@ func newPeerRepairFixture(t *testing.T, visitors int) *peerRepairFixture {
 	sibling.RelayId, sibling.RelayServiceId = "relay-b", "relay-service-b"
 	ingress := *h.PublicService
 	ingress.DestinationPort = 0
-	f.state = ServicePeerState{ServiceID: h.ServiceID, RunID: h.ServiceRunID, Hostname: material.serverName, RunNumber: h.RunNumber,
+	state := ServicePeerState{ServiceID: h.ServiceID, RunID: h.ServiceRunID, Hostname: hostname, RunNumber: h.RunNumber,
 		Ingress: ingress, Until: relay.ServingUntil, Relays: []ingressv1.ServiceRelay{relay, sibling}}
 	authority := tunnelv1.VisitorSourceAuthority{ServiceID: h.ServiceID, ServiceRunID: h.ServiceRunID, RunNumber: h.RunNumber,
 		EndpointRevision: 1, IngressID: ingress.IngressID, IngressRunID: ingress.IngressRunID, IngressLeaseRevision: ingress.IngressLeaseRevision,
 		VisitorPolicyRevision: 1, ValidUntil: relay.ServingUntil.Unix()}
 	var err error
-	f.state.Authority, f.state.Key, err = visitortoken.IssueVisitorSourceAuthority([32]byte{1}, authority, time.Now())
+	state.Authority, state.Key, err = visitortoken.IssueVisitorSourceAuthority([32]byte{1}, authority, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return state
+}
+
+func newPeerRepairFixture(t *testing.T, visitors int) *peerRepairFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	f := &peerRepairFixture{ctx: ctx, cancel: cancel, capacity: 512, entered: make(chan struct{}), retired: make(chan struct{}), activated: make(chan struct{})}
+	material := newForwardingTestMaterial(t)
+	f.state = peerRepairState(t, material.serverName)
+	relay := f.state.Relays[0]
+	var err error
 	owner := &Forwarder{context: ctx, connector: &restorationGateConnector{}, peerTLS: &tls.Config{RootCAs: material.roots}, peerLimit: 128, sessions: make(map[relaySessionKey]*relaySession)}
 	owner.peerState = func(context.Context, string, string) (ServicePeerState, error) { return f.state, nil }
 	p := &ingressPeer{owner: owner, ctx: ctx, cancel: cancel, id: "ipp_" + strings.Repeat("a", 22), secret: [32]byte{2},
@@ -772,6 +857,10 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 		return
 	}
 	reply := tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted}
+	if h.Peer.Mode == tunnelv1.ServicePeerReserve && f.stalledReservation != nil && h.ConnectionSlot == *f.stalledReservation {
+		_, _ = io.Copy(io.Discard, stream)
+		return
+	}
 	if h.Peer.Mode == tunnelv1.ServicePeerReserveBatch {
 		f.batches.Add(1)
 		f.enteredOnce.Do(func() { close(f.entered) })
@@ -788,9 +877,15 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 	charged := f.charged[h.ConnectionSlot]
 	switch h.Peer.Mode {
 	case tunnelv1.ServicePeerReserveBatch:
+		additional := 0
+		for _, id := range h.Peer.VisitorConnectionIDs {
+			if _, exists := charged[id]; !exists {
+				additional++
+			}
+		}
 		if !f.active || f.ctx.Err() != nil {
 			reply = tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: tunnelv1.StaleConnectionAssignment}
-		} else if len(charged)+len(h.Peer.VisitorConnectionIDs) > f.capacity {
+		} else if len(charged)+additional > f.capacity {
 			reply = tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: tunnelv1.CapacityExceeded}
 		} else {
 			for _, id := range h.Peer.VisitorConnectionIDs {

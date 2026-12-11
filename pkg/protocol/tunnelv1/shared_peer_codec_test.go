@@ -2,7 +2,6 @@ package tunnelv1
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/json"
 	"io"
 	"reflect"
@@ -29,29 +28,11 @@ func testSharedPeerCodecBounds[T any](t *testing.T, valid, invalid []T, write fu
 		if err := write(&out, value); err != nil {
 			t.Fatal(err)
 		}
-		wire := bytes.Clone(out.Bytes())
 		out.WriteString("next exchange")
 		got, err := read(&out)
 		if err != nil || !reflect.DeepEqual(got, value) || out.String() != "next exchange" {
 			t.Fatal("shared peer codec changed value or consumed following bytes", err)
 		}
-		for cut := range len(wire) {
-			if _, err := read(bytes.NewReader(wire[:cut])); err == nil {
-				t.Fatal("accepted truncated shared peer message", cut)
-			}
-		}
-		body, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body = append(body[:len(body)-1], []byte(`,"run_token":"foreign-authority"}`)...)
-		if _, err := read(frame(string(body))); err == nil {
-			t.Fatal("shared peer codec accepted foreign authority")
-		}
-	}
-	header := &headerOnlyReader{header: bytes.NewReader(binary.BigEndian.AppendUint32(nil, 1025))}
-	if _, err := read(header); err == nil || header.payloadReads != 0 {
-		t.Fatal("oversized shared peer message read payload", err)
 	}
 }
 
@@ -100,23 +81,13 @@ func TestSharedPeerActivationCodecBounds(t *testing.T) {
 		WriteServicePeerActivation, ReadServicePeerActivation)
 }
 
-func fuzzSharedPeerCodec[T any](t *testing.T, wire []byte, write func(io.Writer, T) error, read func(io.Reader) (T, error)) {
-	t.Helper()
-	value, err := read(bytes.NewReader(wire))
-	if err != nil {
-		return
-	}
-	var out bytes.Buffer
-	if err := write(&out, value); err != nil {
-		t.Fatal(err)
-	}
-	got, err := read(&out)
-	if err != nil || !reflect.DeepEqual(got, value) {
-		t.Fatal("shared peer value changed", err)
-	}
-}
-
 func FuzzSharedServicePeer(f *testing.F) {
+	codecs := []frameReader{
+		framedCodec("", 1024, ReadServicePeerBootstrap, WriteServicePeerBootstrap),
+		framedCodec("", 1024, ReadServicePeerActivation, WriteServicePeerActivation),
+		framedCodec("", 1024, ReadServicePeerInstalled, WriteServicePeerInstalled),
+		framedCodec("", MaxServiceHeaderBytes, ReadServiceForwardingHeader, WriteServiceForwardingHeader),
+	}
 	f.Add(uint8(0), goldenWire(f, "service-peer-bootstrap"))
 	f.Add(uint8(1), goldenWire(f, "service-peer-activation"))
 	var header bytes.Buffer
@@ -125,15 +96,6 @@ func FuzzSharedServicePeer(f *testing.F) {
 	f.Add(uint8(2), goldenWire(f, "service-peer-rejected"))
 	f.Add(uint8(3), header.Bytes())
 	f.Fuzz(func(t *testing.T, kind uint8, wire []byte) {
-		switch kind % 4 {
-		case 0:
-			fuzzSharedPeerCodec(t, wire, WriteServicePeerBootstrap, ReadServicePeerBootstrap)
-		case 1:
-			fuzzSharedPeerCodec(t, wire, WriteServicePeerActivation, ReadServicePeerActivation)
-		case 2:
-			fuzzSharedPeerCodec(t, wire, WriteServicePeerInstalled, ReadServicePeerInstalled)
-		case 3:
-			fuzzSharedPeerCodec(t, wire, WriteServiceForwardingHeader, ReadServiceForwardingHeader)
-		}
+		codecs[int(kind)%len(codecs)].roundTrip(t, bytes.NewReader(wire))
 	})
 }

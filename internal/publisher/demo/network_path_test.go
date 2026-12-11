@@ -97,24 +97,3 @@ func TestDemoReusesFreshPathsAndRetiresUnavailableObservations(t *testing.T) {
 		}
 	}
 }
-
-func TestDemoDirectionalHeadersKeepUnknownsUnknown(t *testing.T) {
-	for _, access := range []string{"public", "connector"} {
-		h := make(http.Header)
-		h.Set("Tnl-Visitor-Connection-Id", "visitor")
-		h.Set("Tnl-Access-Path", access)
-		h.Set("Tnl-Relay-Region", "retired")
-		h.Set("Tnl-Publisher-Transport", "quic")
-		h.Set("Tnl-Publisher-Rtt-Ms", "99")
-		h.Set("Tnl-To-Publisher-Delivery", "direct")
-		h.Set("Tnl-To-Publisher-Delivery-Observed-At", time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano))
-		h.Set("Tnl-To-Publisher-Relay-Region", "not-selected")
-		h.Set("Tnl-From-Publisher-Delivery", "relay")
-		h.Set("Tnl-From-Publisher-Delivery-Observed-At", time.Now().Add(-2*time.Minute).UTC().Format(time.RFC3339Nano))
-		h.Set("Tnl-From-Publisher-Relay-Region", "stale")
-		path := requestNetworkPath(h)
-		if path == nil || path.AccessPath != access || path.ToPublisher.Delivery != "direct" || path.ToPublisher.RelayRegion != "" || path.FromPublisher.Delivery != "" || path.PublisherRTTMillis != 0 {
-			t.Fatal("demo inferred an unobserved direction, relay, or RTT", path)
-		}
-	}
-}

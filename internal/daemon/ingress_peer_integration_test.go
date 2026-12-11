@@ -1,17 +1,10 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"crypto/tls"
-	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"strconv"
-	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,51 +88,20 @@ func TestIntegrationIngressPeerRetainsHTTPUpgrade(t *testing.T) {
 			name = "default-auto"
 		}
 		t.Run(name, func(t *testing.T) {
-			var requests atomic.Int32
-			targetClosed := make(chan struct{}, 1)
-			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				connection, buffer, err := w.(http.Hijacker).Hijack()
-				if err != nil {
-					return
-				}
-				defer connection.Close()
-				defer func() { targetClosed <- struct{}{} }()
-				_, _ = io.WriteString(buffer, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-				if buffer.Flush() != nil {
-					return
-				}
-				_, _ = io.Copy(connection, buffer)
-			}))
-			defer target.Close()
-			f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, strings.TrimPrefix(target.URL, "http://"))
+			target := newPublicUpgradeTarget(t)
+			f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, target.address())
 			server := runtime.server
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
-			raw, err := workloadPublicEndpointDialer(t, server, 443)(ctx, "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
+			visitor, err := openPublicUpgrade(ctx, workloadPublicEndpointDialer(t, server, 443), f.visitorRoots, service.Endpoint.Hostname, "/0")
 			if err != nil {
 				t.Fatal(err)
 			}
-			visitor := tls.Client(raw, &tls.Config{RootCAs: f.visitorRoots.RootCAs, ServerName: service.Endpoint.Hostname, MinVersion: tls.VersionTLS13})
-			defer visitor.Close()
-			_ = visitor.SetDeadline(time.Now().Add(15 * time.Second))
-			if _, err := fmt.Fprintf(visitor, "GET /upgrade HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", service.Endpoint.Hostname); err != nil {
-				t.Fatal(err)
-			}
-			reader := bufio.NewReader(visitor)
-			response, err := http.ReadResponse(reader, nil)
-			if err != nil || response.StatusCode != http.StatusSwitchingProtocols {
-				t.Fatalf("public upgrade: %v %v", response, err)
-			}
+			defer visitor.connection.Close()
 			check := func(message string) {
 				t.Helper()
-				_ = visitor.SetDeadline(time.Now().Add(10 * time.Second))
-				if _, err := io.WriteString(visitor, message); err != nil {
+				if err := visitor.echo(message); err != nil {
 					t.Fatal(err)
-				}
-				got := make([]byte, len(message))
-				if _, err := io.ReadFull(reader, got); err != nil || string(got) != message {
-					t.Fatalf("retained upgrade: %q %v", got, err)
 				}
 			}
 			check("relay\n")
@@ -156,15 +118,11 @@ func TestIntegrationIngressPeerRetainsHTTPUpgrade(t *testing.T) {
 			check("still the original upgrade\n")
 			recoverIngressPeerUDP(t, packets, observations)
 			check("same upgrade after UDP recovers\n")
-			if requests.Load() != 1 {
-				t.Fatal("path switching reopened or replayed the HTTP upgrade", requests.Load())
+			if target.requests.Load() != 1 {
+				t.Fatal("path switching reopened or replayed the HTTP upgrade", target.requests.Load())
 			}
-			_ = visitor.Close()
-			select {
-			case <-targetClosed:
-			case <-time.After(5 * time.Second):
-				t.Fatal("closing the visitor did not close its original target connection")
-			}
+			_ = visitor.connection.Close()
+			target.requireClosed(t, 1, time.Now().Add(5*time.Second), time.Time{})
 		})
 	}
 }
@@ -220,36 +178,8 @@ func TestIntegrationIngressPeerRetainsPostgresTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer connection.Close(context.Background())
-			transaction, err := connection.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := transaction.Exec(ctx, "CREATE TEMP TABLE ingress_peer_proof(value integer); SET LOCAL tnl.ingress_peer_marker='retained'"); err != nil {
-				t.Fatal(err)
-			}
-			var pid int32
-			var txid int64
-			if err := transaction.QueryRow(ctx, "SELECT pg_backend_pid(),txid_current()").Scan(&pid, &txid); err != nil {
-				t.Fatal(err)
-			}
-			step := 0
-			check := func() {
-				t.Helper()
-				step++
-				if _, err := transaction.Exec(ctx, "INSERT INTO ingress_peer_proof VALUES($1)", step); err != nil {
-					t.Fatal(err)
-				}
-				var currentPID int32
-				var currentTX int64
-				var count int
-				var marker string
-				if err := transaction.QueryRow(ctx, "SELECT pg_backend_pid(),txid_current(),count(*),current_setting('tnl.ingress_peer_marker') FROM ingress_peer_proof").Scan(&currentPID, &currentTX, &count, &marker); err != nil {
-					t.Fatal(err)
-				}
-				if currentPID != pid || currentTX != txid || count != step || marker != "retained" {
-					t.Fatal("path switching replaced the PostgreSQL backend, transaction, temporary table, or setting")
-				}
-			}
+			probe := newPostgresContinuityProbe(t, ctx, connection)
+			check := func() { t.Helper(); probe.check(t, ctx) }
 			check()
 			packets[0].blockDirect.Store(false)
 			waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
@@ -263,9 +193,7 @@ func TestIntegrationIngressPeerRetainsPostgresTransaction(t *testing.T) {
 			check()
 			recoverIngressPeerUDP(t, packets, observations)
 			check()
-			if err := transaction.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+			probe.commit(t, ctx)
 			if mode == pathselection.PreferDirect {
 				waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
 			}

@@ -346,6 +346,10 @@ func (a *httpAdmission) retire() error {
 // normal denial/transport termination stays stream-local. inspect every joined
 // cause so cancellation cannot hide an independent physical cleanup failure.
 func httpAdmissionRoutineError(err error) bool {
+	return visitorRoutineError(err, false)
+}
+
+func visitorRoutineError(err error, localReset bool) bool {
 	if err == nil {
 		return true
 	}
@@ -356,12 +360,14 @@ func httpAdmissionRoutineError(err error) bool {
 		return true
 	}
 	switch cause := err.(type) {
+	case *muxsession.QUICTransportCloseError:
+		return false
 	case *tunnel.ProtocolError:
 		return true
 	case *yamux.StreamError:
-		return cause != nil && (cause.Remote || cause.ErrorCode == 0)
+		return cause != nil && (localReset || cause.Remote || cause.ErrorCode == 0)
 	case *quic.StreamError:
-		return cause != nil && (cause.Remote || cause.ErrorCode == 0)
+		return cause != nil && (localReset || cause.Remote || cause.ErrorCode == 0)
 	case *quic.ApplicationError:
 		return cause != nil && cause.Remote && cause.ErrorCode == 0
 	case interface{ Unwrap() []error }:
@@ -370,14 +376,14 @@ func httpAdmissionRoutineError(err error) bool {
 			return false
 		}
 		for _, child := range children {
-			if !httpAdmissionRoutineError(child) {
+			if !visitorRoutineError(child, localReset) {
 				return false
 			}
 		}
 		return true
 	case interface{ Unwrap() error }:
 		child := cause.Unwrap()
-		return child != nil && httpAdmissionRoutineError(child)
+		return child != nil && visitorRoutineError(child, localReset)
 	default:
 		return false
 	}

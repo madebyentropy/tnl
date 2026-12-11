@@ -2,100 +2,155 @@ package relay
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func TestPublicPeerCarrierReserveBatchIsAtomicAndIdempotent(t *testing.T) {
-	f := newServicePeerBatchFixture(t, 3)
+	f := newPeerReservationsFixture(3)
 	ids := relayBatchVisitorIDs(5)
-	single := f.request.Header
-	offer := *single.Peer
-	offer.Mode = tunnelv1.ServicePeerReserve
-	single.Peer, single.VisitorConnectionID = &offer, ids[0]
-	f.command(t, single, "")
-	f.command(t, f.batch(ids[:3]...), "")
-	f.assertReservations(t, ids[:3]...)
+	f.reserve(t, true, ids[0])
+	f.reserve(t, true, ids[:3]...)
+	f.assert(t, ids[:3]...)
 	// a full relay still accepts a replay of its current reservations.
-	f.command(t, f.batch(ids[2], ids[0], ids[1]), "")
-	f.assertReservations(t, ids[:3]...)
-	offer.Mode = tunnelv1.ServicePeerRelease
-	single.VisitorConnectionID = ids[1]
-	f.command(t, single, "")
-	f.assertReservations(t, ids[0], ids[2])
+	f.reserve(t, true, ids[2], ids[0], ids[1])
+	f.assert(t, ids[:3]...)
+	f.release(ids[1])
+	f.release(ids[1])
+	f.assert(t, ids[0], ids[2])
 
 	// the first new ID fits, the second does not. rollback must preserve both
 	// the earlier single reservation and the earlier successful batch.
-	f.command(t, f.batch(ids[0], ids[3], ids[4]), tunnelv1.CapacityExceeded)
-	f.assertReservations(t, ids[0], ids[2])
-	f.command(t, f.batch(ids[0], ids[3]), "")
-	f.assertReservations(t, ids[0], ids[2], ids[3])
+	f.reserve(t, false, ids[0], ids[3], ids[4])
+	f.assert(t, ids[0], ids[2])
+	f.reserve(t, true, ids[0], ids[3])
+	f.assert(t, ids[0], ids[2], ids[3])
 	for _, id := range []string{ids[0], ids[2], ids[3]} {
-		single.VisitorConnectionID = id
-		f.command(t, single, "")
+		f.release(id)
 	}
-	f.assertReservations(t)
+	f.assert(t)
 }
 
 func TestPublicPeerCarrierReserveBatchBoundIsNotVisitorCapacity(t *testing.T) {
 	ids := relayBatchVisitorIDs(tunnelv1.MaxServicePeerReserveBatchIDs + 1)
 	f := newServicePeerBatchFixture(t, len(ids))
+	metrics := observability.New("relay")
+	defer metrics.Shutdown(t.Context())
+	f.acceptor.observer = metrics
 	f.command(t, f.batch(ids[:tunnelv1.MaxServicePeerReserveBatchIDs]...), "")
 	f.command(t, f.batch(ids[tunnelv1.MaxServicePeerReserveBatchIDs:]...), "")
 	f.assertReservations(t, ids...)
 	f.command(t, f.batch(ids[:tunnelv1.MaxServicePeerReserveBatchIDs]...), "")
 	f.assertReservations(t, ids...)
+	assertRelayOperation(t, metrics, "RelayReservePeerVisitors", "success", 3)
+	assertRelayOperation(t, metrics, "RelayPeerCommand", "success", 0)
 }
 
 func TestPublicPeerCarrierReserveBatchesCannotPartiallyInterleave(t *testing.T) {
-	f := newServicePeerBatchFixture(t, 3)
+	f := newPeerReservationsFixture(3)
 	ids := relayBatchVisitorIDs(5)
-	f.command(t, f.batch(ids[0]), "")
-	headers := []tunnelv1.ServiceForwardingHeader{f.batch(ids[0], ids[1], ids[2]), f.batch(ids[0], ids[3], ids[4])}
-	incoming := make([]*tunnel.IncomingServiceForwardingStream, len(headers))
-	streams := make([]*servicePeerCommandStream, len(headers))
-	for i, h := range headers {
-		incoming[i], streams[i] = decodeServicePeerCommand(t, f.servicePeerCleanupFixture, h)
-	}
+	f.reserve(t, true, ids[0])
+	batches := [][]string{{ids[0], ids[1], ids[2]}, {ids[0], ids[3], ids[4]}}
 	start := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(start) })
-	var workers []<-chan error
-	for _, request := range incoming {
-		workers = append(workers, relayWorker(t, unblock, func() error {
+	var workers sync.WaitGroup
+	accepted := make([]bool, len(batches))
+	for i, batch := range batches {
+		workers.Go(func() {
 			<-start
-			return f.acceptor.forwardPeerCarrier(t.Context(), request)
-		}))
+			accepted[i] = f.carrier.applyCommand(f.acceptor, f.command(tunnelv1.ServicePeerReserveBatch, batch)) == ""
+		})
 	}
-	unblock()
+	close(start)
+	workers.Wait()
 	winner := -1
-	for i, done := range workers {
-		if err := relayAwait(t, done); err != nil {
-			t.Fatal(err)
-		}
-		reply, err := tunnelv1.ReadReturnFrame(&streams[i].response)
-		if err != nil {
-			t.Fatal(err)
-		}
-		switch {
-		case reply.Kind == tunnelv1.ReturnAccepted:
+	for i, ok := range accepted {
+		if ok {
 			if winner != -1 {
 				t.Fatal("both competing batches exceeded process capacity")
 			}
 			winner = i
-		case reply.Kind == tunnelv1.ReturnRejected && reply.Code == tunnelv1.CapacityExceeded:
-		default:
-			t.Fatal("unexpected batch response", reply)
 		}
 	}
 	if winner == -1 {
 		t.Fatal("neither complete batch acquired the available capacity")
 	}
-	f.assertReservations(t, headers[winner].Peer.VisitorConnectionIDs...)
+	f.assert(t, batches[winner]...)
+}
+
+type peerReservationsFixture struct {
+	acceptor *ForwardingAcceptor
+	carrier  *servicePeerCarrier
+	charged  int
+	header   tunnelv1.ServiceForwardingHeader
+}
+
+func newPeerReservationsFixture(capacity int) *peerReservationsFixture {
+	f := &peerReservationsFixture{}
+	now := time.Now()
+	f.header = servicePeerTestHeader(now)
+	lease := relayv1.RelayLease{RelayServiceId: f.header.RelayServiceID, RelayId: f.header.RelayID, RelayRunId: f.header.RelayRunID,
+		RelayLeaseRevision: int64(f.header.RelayLeaseRevision), ServingUntil: f.header.ServingUntil}
+	f.acceptor = &ForwardingAcceptor{streams: make(chan struct{}, capacity),
+		now: func() time.Time { return now }, currentLease: func() relayv1.RelayLease { return lease },
+		streamsDelta: func(delta int) { f.charged += delta }, capacityRejected: func() {}}
+	connection := &serviceConnection{paths: newStreamLifetime(nil), ref: tunnel.ServiceForwardingRef(f.header), lease: lease}
+	f.carrier = &servicePeerCarrier{connection: connection, visitors: make(map[string]struct{}), header: f.header, revision: f.header.Peer.Revision}
+	f.acceptor.registry = &ServiceRegistry{connections: map[string]*serviceConnection{connection.ref.PublisherConnectionID: connection}}
+	return f
+}
+
+func (f *peerReservationsFixture) command(mode tunnelv1.ServicePeerMode, ids []string) tunnelv1.ServiceForwardingHeader {
+	h := f.header
+	offer := *h.Peer
+	offer.Mode = mode
+	if mode == tunnelv1.ServicePeerReserveBatch {
+		offer.VisitorConnectionIDs = ids
+	} else {
+		h.VisitorConnectionID = ids[0]
+	}
+	h.Peer = &offer
+	return h
+}
+
+func (f *peerReservationsFixture) reserve(t *testing.T, want bool, ids ...string) {
+	t.Helper()
+	mode := tunnelv1.ServicePeerReserve
+	if len(ids) > 1 {
+		mode = tunnelv1.ServicePeerReserveBatch
+	}
+	code := f.carrier.applyCommand(f.acceptor, f.command(mode, ids))
+	if got := code == ""; got != want || !want && code != tunnelv1.CapacityExceeded {
+		t.Fatalf("reservation accepted=%t want=%t", got, want)
+	}
+}
+
+func (f *peerReservationsFixture) release(id string) {
+	f.carrier.applyCommand(f.acceptor, f.command(tunnelv1.ServicePeerRelease, []string{id}))
+}
+
+func (f *peerReservationsFixture) assert(t *testing.T, ids ...string) {
+	t.Helper()
+	f.carrier.mu.Lock()
+	defer f.carrier.mu.Unlock()
+	if len(f.carrier.visitors) != len(ids) || len(f.acceptor.streams) != len(ids) ||
+		f.carrier.connection.peerReserved.Load() != int64(len(ids)) || f.charged != len(ids) {
+		t.Fatal("reservation map, process capacity, publisher load, and metric charges differ")
+	}
+	for id := range f.carrier.visitors {
+		if !slices.Contains(ids, id) {
+			t.Fatal("reservation set changed")
+		}
+	}
+	if _, load := f.acceptor.registry.Load(); load != int64(len(ids)) {
+		t.Fatal("registry load differs from charged reservations", load)
+	}
 }
 
 func TestPublicPeerCarrierReserveBatchRequiresCurrentCarrierAndLease(t *testing.T) {

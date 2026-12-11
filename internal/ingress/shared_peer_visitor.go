@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -33,6 +34,7 @@ func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Sessi
 	if !bounded || ctx.Err() != nil {
 		return nil, errors.Join(ErrServiceAdmission, context.Cause(ctx))
 	}
+	h.TraceContext = observability.WireTrace(ctx)
 	var streams []muxsession.Stream
 	var joins []func() error
 	joined := false

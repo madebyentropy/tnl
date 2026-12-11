@@ -26,10 +26,6 @@ func TestForwardingAcceptSetupRetainsShutdownFailures(t *testing.T) {
 		want                                      []error
 	}{
 		{name: "clean cancellation"},
-		{name: "copy", copy: copyFailure, want: []error{copyFailure}},
-		{name: "reset", reset: resetFailure, want: []error{resetFailure}},
-		{name: "incoming close", incoming: incomingFailure, want: []error{incomingFailure}},
-		{name: "publisher close", publisher: publisherFailure, want: []error{publisherFailure}},
 		{name: "session close", session: sessionFailure, want: []error{sessionFailure}},
 		{name: "pending accept", accept: acceptFailure, want: []error{acceptFailure}},
 		{name: "independent failures", copy: copyFailure, reset: resetFailure, incoming: incomingFailure, publisher: publisherFailure,

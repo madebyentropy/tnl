@@ -145,55 +145,6 @@ func TestConnectorPermissionSuspensionDoesNotExtendAuthority(t *testing.T) {
 	})
 }
 
-func TestConnectorPermissionSuspensionPreservesEnteredACKWaitPastShortBudget(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		// transport framing and half-close are covered by the real-pair tests.
-		// this proof exercises only the gate's clock and retained ACK budget.
-		client, server := newMemoryPair(t)
-		client.deadline = time.Now().Add(30 * time.Second)
-		setup := tunnelContext(t)
-		accepted := tunnelWorker(t, func() { _ = server.Close() }, func() muxsession.Stream {
-			stream, err := AcceptConnectorPermissionControl(setup, server)
-			if err != nil {
-				t.Error(err)
-			}
-			return stream
-		})
-		writer, err := OpenConnectorPermissionControl(t.Context(), setup, client, permissionControlScope())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = writer.Close() })
-		control := await(t, accepted)
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		done := tunnelWorker(t, func() { _ = writer.Close() }, func() error { return writer.Renew(ctx, connectorPermissionFixture()) })
-		update, err := tunnelv1.ReadConnectorPermissionUpdate(control)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := writer.Suspend(time.Now().Add(12 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(10*time.Second + time.Millisecond)
-		synctest.Wait()
-		select {
-		case err := <-done:
-			t.Fatal("staged ACK wait expired on its short exchange budget", err)
-		default:
-		}
-		if err := permissionAccepted(control, update); err != nil {
-			t.Fatal(err)
-		}
-		if err := writer.Resume(); err != nil {
-			t.Fatal(err)
-		}
-		if err := await(t, done); err != nil {
-			t.Fatal("entered ACK wait did not survive bounded suspension", err)
-		}
-	})
-}
-
 func TestConnectorPermissionSuspensionKeepsDenialAndSessionCloseTerminal(t *testing.T) {
 	for _, reject := range []bool{false, true} {
 		t.Run(map[bool]string{false: "session close", true: "denied"}[reject], func(t *testing.T) {

@@ -14,13 +14,8 @@ import (
 // serviceCapacity lives only as long as its physical visitor stream. repeated
 // requests share its one result; they never reserve capacity twice.
 type serviceCapacity struct {
-	header  tunnelv1.ServiceForwardingHeader
-	ctx     context.Context
-	reserve func(context.Context) error
-	mu      sync.Mutex
-	closed  bool
-	done    chan struct{}
-	result  error
+	header tunnelv1.ServiceForwardingHeader
+	call   *RetainedCapacity
 }
 
 // RegisterServiceCapacity binds a capacity reservation to this authenticated
@@ -29,21 +24,20 @@ func (s *Session) RegisterServiceCapacity(ctx context.Context, header tunnelv1.S
 	if !s.serviceCapacityAllowed(header) || ctx == nil || reserve == nil || ctx.Err() != nil || s.Err() != nil {
 		return nil, &ProtocolError{Code: tunnelv1.Unavailable}
 	}
-	life, cancel := context.WithCancel(ctx)
 	ingress := *header.PublicService
 	header.PublicService = &ingress
 	if header.Peer != nil {
 		offer := *header.Peer
 		header.Peer = &offer
 	}
-	entry := &serviceCapacity{header: header, ctx: life, reserve: reserve}
+	entry := &serviceCapacity{header: header, call: NewRetainedCapacity(ctx, reserve)}
 	s.capacityMu.Lock()
 	if s.capacityRequests == nil {
 		s.capacityRequests = make(map[string]*serviceCapacity)
 	}
 	if s.capacityRequests[header.VisitorConnectionID] != nil {
 		s.capacityMu.Unlock()
-		cancel()
+		entry.call.Close()
 		return nil, &ProtocolError{Code: tunnelv1.InvalidMessage}
 	}
 	s.capacityRequests[header.VisitorConnectionID] = entry
@@ -52,14 +46,7 @@ func (s *Session) RegisterServiceCapacity(ctx context.Context, header tunnelv1.S
 		s.capacityMu.Lock()
 		delete(s.capacityRequests, header.VisitorConnectionID)
 		s.capacityMu.Unlock()
-		entry.mu.Lock()
-		entry.closed = true
-		cancel()
-		done := entry.done
-		entry.mu.Unlock()
-		if done != nil {
-			<-done
-		}
+		entry.call.Close()
 	}), nil
 }
 
@@ -201,14 +188,7 @@ func (s *Session) answerServiceCapacity(ctx context.Context, stream muxsession.S
 	until := minTime(request.Deadline, time.Now().Add(handshakeTimeout))
 	call, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
-	stopped := make(chan struct{})
-	stop := context.AfterFunc(entry.ctx, func() { defer close(stopped); cancel() })
-	defer func() {
-		if !stop() {
-			<-stopped
-		}
-	}()
-	err = entry.reserveOnce(call)
+	err = entry.call.Reserve(call)
 	code := tunnelv1.Unavailable
 	var rejection *ProtocolError
 	if errors.As(err, &rejection) {
@@ -220,31 +200,4 @@ func (s *Session) answerServiceCapacity(ctx context.Context, stream muxsession.S
 	}
 	_ = tunnelv1.WriteReturnFrame(stream, frame)
 	return
-}
-
-func (e *serviceCapacity) reserveOnce(ctx context.Context) error {
-	e.mu.Lock()
-	if e.closed || e.ctx.Err() != nil || ctx.Err() != nil {
-		e.mu.Unlock()
-		return &ProtocolError{Code: tunnelv1.Unavailable}
-	}
-	first := e.done == nil
-	if first {
-		e.done = make(chan struct{})
-	}
-	done := e.done
-	e.mu.Unlock()
-	if first {
-		e.result = errors.Join(e.reserve(ctx), context.Cause(ctx), context.Cause(e.ctx))
-		if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-			e.result = errors.Join(e.result, context.DeadlineExceeded)
-		}
-		close(done)
-	}
-	select {
-	case <-ctx.Done():
-		return context.Cause(ctx)
-	case <-done:
-		return errors.Join(e.result, context.Cause(e.ctx))
-	}
 }

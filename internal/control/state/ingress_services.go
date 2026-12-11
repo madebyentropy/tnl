@@ -3,13 +3,11 @@ package state
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
-	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -167,25 +165,9 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 		entry.RegionalRouting = row.Protocol == "http" && (settings == nil || settings.Routing == nil || *settings.Routing != "round-robin")
 		if settings != nil && settings.Access != nil {
 			entry.Anonymous = row.Protocol == "http" && settings.Access.VisitorMode() == "anonymous"
-			if len(settings.Access.IP) != 0 {
-				key, err := d.storageKey.IPPolicyKey(d.storageKey.CurrentID(), "visitor-policy:service:"+row.ServiceID)
-				if err != nil {
-					return result, err
-				}
-				entry.IP = &controlv1.VisitorPolicyIP{Key: key[:], Prefixes: []controlv1.HashedIPPrefix{}}
-				for _, raw := range settings.Access.IP {
-					prefix, err := netip.ParsePrefix(raw)
-					if err != nil {
-						return result, err
-					}
-					hashed, err := ippolicy.Hash(key, prefix)
-					if err != nil {
-						return result, err
-					}
-					entry.IP.Prefixes = append(entry.IP.Prefixes, controlv1.HashedIPPrefix{
-						Family: controlv1.HashedIPPrefixFamily(hashed.Family), PrefixLength: hashed.Bits, Digest: hashed.Digest,
-					})
-				}
+			entry.IP, err = d.serviceIPPolicy(row.ServiceID, settings.Access.IP)
+			if err != nil {
+				return result, err
 			}
 		}
 		master, err := visitortoken.ServiceVisitorSourceKey(run.RunTokenDigest, run.ID, uint64(row.RunNumber))

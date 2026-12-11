@@ -15,7 +15,7 @@ func FuzzReadFrames(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, kind uint8, input []byte, readSize uint8) {
 		reader := &limitedReader{Reader: bytes.NewReader(input), Size: int(readSize%32) + 1}
-		_ = frameReaders[int(kind)%len(frameReaders)].read(reader)
+		frameReaders[int(kind)%len(frameReaders)].roundTrip(t, reader)
 		initial, err := ReadInitialBytes(bytes.NewReader(input))
 		if err == nil && (len(initial) > MaxInitialBytes || len(input) < 4+len(initial)) {
 			t.Fatal("unbounded opening")

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -142,6 +141,7 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		}
 		if p.carriers[renewal.relay.ConnectionSlot] == renewal.carrier {
 			renewal.carrier.header = renewal.header
+			renewal.carrier.relay = renewal.relay
 		}
 		<-p.gate
 	}
@@ -165,10 +165,7 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 	<-p.gate
 	outer, err := p.owner.openServiceRelay(ctx, relay, h, nil)
 	if err != nil {
-		var rejected *tunnel.ProtocolError
-		var cleanup *tunnel.SessionCleanupError
-		if ctx.Err() == nil && errors.As(err, &rejected) && rejected.Code == tunnelv1.ServicePeerUnsupported &&
-			!errors.As(err, &cleanup) && failure.Only(err, rejected) {
+		if ctx.Err() == nil && tunnel.ServicePeerUnsupportedOnly(err) {
 			return &unsupportedPeerCarrierError{err}
 		}
 		return err

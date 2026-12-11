@@ -67,7 +67,7 @@ func TestIntegrationStandalonePublishAndVisit(t *testing.T) {
 	// publishers and the reusable visitor connection are still open: admission
 	// and stream-open metrics must already be complete, not lifetime timers.
 	assertRuntimeOperations(t, []*integrationProcess{fixture.process}, map[string]uint64{
-		"RelayRegister": 2, "RelayRenewLease": 1, "RelayAdmitPublisherConnection": 2, "RelayOpenVisitorStream": 1,
+		"RelayRegister": 2, "RelayRenewLease": 1, "RelayAdmitPublisherConnection": 2, "RelayOpenPeerConnection": 1, "RelayReservePeerVisitors": 1,
 	})
 
 	select {

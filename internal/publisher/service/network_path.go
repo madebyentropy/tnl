@@ -54,7 +54,6 @@ func withNetworkPath(ctx context.Context, h tunnelv1.ServiceForwardingHeader) co
 	}
 	return observability.WithNetworkPathSource(ctx, func() observability.NetworkPath {
 		snapshot := path
-		now := time.Now()
 		// a peer header names bootstrap provenance, not current selection.
 		if h.Peer == nil && ctx.Err() == nil {
 			relay := tunnelv1.NetworkPathRelay{
@@ -62,7 +61,14 @@ func withNetworkPath(ctx context.Context, h tunnelv1.ServiceForwardingHeader) co
 				RelayLeaseRevision: h.RelayLeaseRevision, Region: regions.RelayRegion,
 				Hop: tunnelv1.NetworkPathHop{Transport: regions.IngressRelayTransport, RTTMillis: regions.IngressRelayRTTMillis, ObservedAt: regions.IngressRelayRTTObservedAt},
 			}
-			direction := relayNetworkDirection(relay, now, "public", samplePathHop(source))
+			hop := samplePathHop(source)
+			if ctx.Err() != nil {
+				return snapshot
+			}
+			now := time.Now()
+			direction := observability.ProjectNetworkDirection("public", observability.NetworkDirectionSample{
+				Delivery: "relay", ObservedAt: now, Relay: relay, PublisherHop: hop,
+			}, now)
 			snapshot.ToPublisher, snapshot.FromPublisher = direction, direction
 		}
 		return snapshot
@@ -76,23 +82,6 @@ func samplePathHop(source publisherPathSource) tunnelv1.NetworkPathHop {
 		hop.RTTMillis, hop.ObservedAt = float64(sample.Duration)/float64(time.Millisecond), sample.ObservedAt
 	}
 	return hop
-}
-
-func relayNetworkDirection(relay tunnelv1.NetworkPathRelay, observed time.Time, access string, publisher tunnelv1.NetworkPathHop) observability.NetworkDirection {
-	first, last := relay.Hop.Fresh(time.Now()), publisher.Fresh(time.Now())
-	c := relay.Connection
-	d := observability.NetworkDirection{
-		Delivery: "relay", ObservedAt: observed, RelayServiceID: c.RelayServiceID, RelayID: relay.RelayID,
-		RelayRunID: relay.RelayRunID, RelayRegion: relay.Region, PublisherConnectionID: c.PublisherConnectionID,
-		ConnectionSlot: c.ConnectionSlot, ConnectionAssignmentRevision: c.ConnectionAssignmentRevision,
-		RelayPublisherTransport: last.Transport, RelayPublisherRTTMillis: last.RTTMillis, RelayPublisherRTTObservedAt: last.ObservedAt,
-	}
-	if access == "public" {
-		d.IngressRelayTransport, d.IngressRelayRTTMillis, d.IngressRelayRTTObservedAt = first.Transport, first.RTTMillis, first.ObservedAt
-	} else {
-		d.ConnectorRelayTransport, d.ConnectorRelayRTTMillis, d.ConnectorRelayRTTObservedAt = first.Transport, first.RTTMillis, first.ObservedAt
-	}
-	return d
 }
 
 type remotePathObservation struct {

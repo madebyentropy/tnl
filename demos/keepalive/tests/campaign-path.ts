@@ -25,6 +25,21 @@ export const campaignPathSchema = z.strictObject({
   fromPublisher: direction,
 });
 export type CampaignPath = z.infer<typeof campaignPathSchema>;
+
+// portable browser publishers require complete relay evidence in both directions.
+export function completeBrowserPath(path: PathFacts) {
+  return (
+    path.accessPath === "public" &&
+    path.ingressRegion !== null &&
+    [path.toPublisher, path.fromPublisher].every(
+      (direction) =>
+        direction.delivery === "relay" &&
+        direction.relayRegion !== null &&
+        direction.ingressRelayTransport !== null &&
+        direction.relayPublisherTransport === "wss",
+    )
+  );
+}
 const unknownDirection = () => ({
   delivery: null,
   relayRegion: null,

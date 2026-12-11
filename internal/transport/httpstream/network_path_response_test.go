@@ -59,7 +59,7 @@ func assertPathResponse(t *testing.T, header http.Header, details bool) {
 	if header.Get("Tnl-Traceparent") != pathTestParent {
 		t.Fatal("missing trusted trace correlation", header)
 	}
-	for name, value := range pathHeaders(responseTestPath()) {
+	for name, value := range pathHeadersAt(responseTestPath(), time.Now()) {
 		if name == "Tnl-Traceparent" {
 			continue
 		}

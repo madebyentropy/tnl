@@ -340,7 +340,7 @@ func TestPeerBindingRetainsInnerQUICAndOpenStreams(t *testing.T) {
 		}
 	}
 	install(initial, false)
-	client, server := &quic.Transport{Conn: ends[0]}, &quic.Transport{Conn: ends[1]}
+	client, server := NewSessionTransport(ends[0]), NewSessionTransport(ends[1])
 	defer client.Close()
 	defer server.Close()
 	serverTLS, clientTLS := peerTLS(t)
@@ -350,16 +350,16 @@ func TestPeerBindingRetainsInnerQUICAndOpenStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	connection, err := client.Dial(ctx, ends[0].RemoteAddr(), clientTLS, config)
+	session, connection, err := client.Dial(ctx, clientTLS, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer connection.CloseWithError(0, "")
-	publisher, err := listener.Accept(ctx)
+	defer session.Close()
+	remote, publisher, err := listener.Accept(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer publisher.CloseWithError(0, "")
+	defer remote.Close()
 	var streams [2]*quic.Stream
 	var incomingStreams [2]*quic.Stream
 	var workers sync.WaitGroup

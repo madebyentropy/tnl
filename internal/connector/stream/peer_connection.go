@@ -1078,6 +1078,7 @@ func (p *connectorConnection) maintainLeg(slot int) {
 func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot int, leg *connectorRelayLeg, changed <-chan struct{}) (reconnectDisposition, error) {
 	p.mu.Lock()
 	inspected, probeAfter := p.paths[slot].inspected, p.paths[slot].probeAfter
+	legUntil := leg.until
 	p.mu.Unlock()
 	if leg.session.Err() != nil || !p.endpoint.PathHealthy(slot) && !probeAfter.After(time.Now()) {
 		if !inspected {
@@ -1089,7 +1090,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 		}
 		return p.reconnectLeg(binding, slot, leg)
 	}
-	delay := min(2*time.Second, max(100*time.Millisecond, time.Until(leg.until)/4))
+	delay := min(2*time.Second, max(100*time.Millisecond, time.Until(legUntil)/4))
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -1104,6 +1105,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 	}
 	p.mu.Lock()
 	pair, until := p.pair, p.until
+	previousReceipt, legUntil := leg.receipt, leg.until
 	p.mu.Unlock()
 	if cause := context.Cause(p.ctx); cause != nil {
 		return retirePath, p.idleLegStop()
@@ -1111,10 +1113,10 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 	// if the receipt covers the rest of the pair's life, a renewal in
 	// its final maintenance interval buys no time. the watch still fences
 	// expiry, and a new pair deadline wakes maintenance through changed.
-	if pair.Relays[slot] == leg.relay && !leg.until.Before(until) && time.Until(until) <= delay {
+	if pair.Relays[slot] == leg.relay && !legUntil.Before(until) && time.Until(until) <= delay {
 		return retryAttempt, nil
 	}
-	call, stop := context.WithDeadline(binding, minConnectorCall(earliestConnectorDeadline(until, leg.until)))
+	call, stop := context.WithDeadline(binding, minConnectorCall(earliestConnectorDeadline(until, legUntil)))
 	defer stop()
 	var proof tunnelv1.ConnectorPairLegProof
 	err := ErrServiceConnection
@@ -1130,7 +1132,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 			if cause := context.Cause(p.ctx); cause != nil {
 				return retirePath, p.idleLegStop()
 			}
-			receipt, err = leg.session.RenewConnectorLeg(call, request, proof, leg.receipt)
+			receipt, err = leg.session.RenewConnectorLeg(call, request, proof, previousReceipt)
 			if leg.session.ConnectorLegRenewalDenied(err) {
 				p.denyTerminalAuthority(err)
 				if leg.session.ConnectorLegRenewalDeniedOnly(err) {
@@ -1150,15 +1152,21 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 		}
 		return retirePath, errors.Join(err, cause)
 	}
+	// observations share the installed receipt deadline. publish both fields
+	// together, after the exchange and its original local fence are checked.
+	p.mu.Lock()
 	if err == nil && call.Err() == nil && leg.until.After(time.Now()) {
 		nextUntil := started.Add(receipt.ExpiresAt.Sub(receipt.ObservedAt))
 		if !receipt.ExpiresAt.After(leg.receipt.ExpiresAt) {
 			nextUntil = earliestConnectorDeadline(nextUntil, leg.until)
 		}
 		leg.receipt, leg.until = receipt, nextUntil
+		p.mu.Unlock()
 		return retryAttempt, nil
 	}
-	if !leg.until.After(time.Now()) || leg.session.Err() != nil {
+	expired := !leg.until.After(time.Now())
+	p.mu.Unlock()
+	if expired || leg.session.Err() != nil {
 		return p.reconnectLeg(binding, slot, leg)
 	}
 	return connectorReconnectError(err), err

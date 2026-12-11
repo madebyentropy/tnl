@@ -10,24 +10,13 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/testutil"
+	"github.com/madebyentropy/tnl/internal/testutil/runtimeprobe"
 )
 
 var (
 	resourcePeers    = flag.Int("tnl-peer-resource-peers", 1, "independent peer pairs to measure")
 	resourceVisitors = flag.Int("tnl-peer-resource-visitors", 96, "visitor streams per peer pair")
 )
-
-type peerResourceSample struct {
-	heap, stack, allocated uint64
-	goroutines             int
-}
-
-func samplePeerResources() peerResourceSample {
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return peerResourceSample{stats.HeapAlloc, stats.StackInuse, stats.TotalAlloc, runtime.NumGoroutine()}
-}
 
 // measure both endpoints in one process, without target sockets or outer relay
 // transports. the production stream-credit policy and delivery workers are real.
@@ -47,7 +36,7 @@ func TestLoadPeerResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	baseline := samplePeerResources()
+	baseline := runtimeprobe.Read()
 	started := time.Now()
 	pairs := make([]*sessionTestPair, *resourcePeers)
 	visitors := make([][2]*DeliveryConn, 0, *resourcePeers**resourceVisitors)
@@ -69,13 +58,13 @@ func TestLoadPeerResources(t *testing.T) {
 		}
 		pairs[index] = p
 	}
-	peers := samplePeerResources()
+	peers := runtimeprobe.Read()
 	for _, p := range pairs {
 		for range *resourceVisitors {
 			visitors = append(visitors, deliveryTestConns(t, ctx, p))
 		}
 	}
-	idle := samplePeerResources()
+	idle := runtimeprobe.Read()
 	setup := time.Since(started)
 	payload := bytes.Repeat([]byte{0x42}, int(serverConfig.MaxStreamReceiveWindow))
 	for _, visitor := range visitors {
@@ -85,7 +74,7 @@ func TestLoadPeerResources(t *testing.T) {
 			}
 		}
 	}
-	buffered := samplePeerResources()
+	buffered := runtimeprobe.Read()
 	for _, visitor := range visitors {
 		for side := range 2 {
 			if _, err := io.CopyN(io.Discard, visitor[side], int64(len(payload))); err != nil {
@@ -93,11 +82,11 @@ func TestLoadPeerResources(t *testing.T) {
 			}
 		}
 	}
-	report := func(stage string, sample peerResourceSample) {
+	report := func(stage string, sample runtimeprobe.Sample) {
 		t.Logf("runtime=%s/%s endpoints=%d visitors=%d stage=%s live_heap_bytes=%d stack_bytes=%d allocated_bytes=%d goroutines=%d",
 			runtime.GOOS, runtime.GOARCH, 2*len(pairs), len(visitors), stage,
-			int64(sample.heap)-int64(baseline.heap), int64(sample.stack)-int64(baseline.stack),
-			sample.allocated-baseline.allocated, sample.goroutines-baseline.goroutines)
+			int64(sample.Heap)-int64(baseline.Heap), int64(sample.Stack)-int64(baseline.Stack),
+			sample.Allocated-baseline.Allocated, sample.Goroutines-baseline.Goroutines)
 	}
 	report("peers", peers)
 	report("idle-visitors", idle)

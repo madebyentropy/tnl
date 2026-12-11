@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,32 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+func TestServicePeerUnsupportedOnly(t *testing.T) {
+	unsupported := &ProtocolError{Code: tunnelv1.ServicePeerUnsupported}
+	for _, test := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"unsupported", unsupported, true},
+		{"wrapped", fmt.Errorf("opening: %w", unsupported), true},
+		{"joined same rejection", errors.Join(unsupported, unsupported), true},
+		{"invalid message", &ProtocolError{Code: tunnelv1.InvalidMessage}, false},
+		{"canceled", errors.Join(unsupported, context.Canceled), false},
+		{"EOF", errors.Join(unsupported, io.EOF), false},
+		{"transport", errors.Join(unsupported, errors.New("transport failed")), false},
+		{"cleanup wrapper", &SessionCleanupError{Err: unsupported}, false},
+		{"cleanup joined", errors.Join(unsupported, &SessionCleanupError{Err: io.ErrClosedPipe}), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := ServicePeerUnsupportedOnly(test.err); got != test.want {
+				t.Fatal("capability fallback classification changed", got, test.err)
+			}
+		})
+	}
+}
 
 func TestServicePeerCapabilityRealTransports(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {

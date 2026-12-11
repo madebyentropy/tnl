@@ -17,7 +17,7 @@ import {
   edgeColo,
   edgeRayID,
   ingressObserver,
-  matchingIngressRTT,
+  matchingIngressTiming,
   type MeasureIngress,
 } from "./path.ts";
 
@@ -617,7 +617,7 @@ export function createProxy(
                     : undefined,
                   {
                     clientRTTMs: clientRTT(request),
-                    ingressRTTMs: matchingIngressRTT(path, measurement),
+                    ...matchingIngressTiming(path, measurement),
                   },
                 ),
               );

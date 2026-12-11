@@ -7,6 +7,7 @@ import {
   campaignPathTotals,
   captureCampaignPath,
   unknownCampaignPath,
+  completeBrowserPath,
 } from "./campaign-path.ts";
 
 const run = `srun_${"a".repeat(22)}`;
@@ -16,6 +17,30 @@ const headers = () =>
     "Tnl-Ingress-Region": "aws:us-west-1",
     "Tnl-To-Publisher-Relay-Region": "aws:us-east-1",
   });
+
+test("campaign acceptance requires both fresh browser publisher directions", () => {
+  const h = headers();
+  h.set("Tnl-From-Publisher-Delivery", "relay");
+  h.set("Tnl-From-Publisher-Relay-Region", "aws:us-west-1");
+  h.set("Tnl-From-Publisher-Ingress-Relay-Transport", "wss");
+  h.set("Tnl-From-Publisher-Relay-Publisher-Transport", "wss");
+  const path = () => observePath(h, "a".repeat(64), run, crypto.randomUUID());
+  expect(completeBrowserPath(path())).toBe(true);
+  for (const direction of ["To", "From"]) {
+    for (const suffix of [
+      "Delivery-Observed-At",
+      "Relay-Region",
+      "Ingress-Relay-Transport",
+      "Relay-Publisher-Transport",
+    ]) {
+      const field = `Tnl-${direction}-Publisher-${suffix}`;
+      const value = h.get(field);
+      h.delete(field);
+      expect(completeBrowserPath(path()), field).toBe(false);
+      if (value !== null) h.set(field, value);
+    }
+  }
+});
 
 test("native response metadata preserves cross-region paths and both transports", () => {
   expect(campaignPath(headers())).toEqual({

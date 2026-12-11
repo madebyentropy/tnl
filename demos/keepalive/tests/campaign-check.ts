@@ -60,7 +60,10 @@ const result = await build({
        accessPath: "public", ingressRegion: "aws:us-east-1",
        toPublisher: { delivery: "relay", observedAt: new Date().toISOString(),
          relayRegion: "aws:us-west-1", ingressRelayTransport: "quic",
-         relayPublisherTransport: "wss", slot: 0 } },
+          relayPublisherTransport: "wss", slot: 0 },
+        fromPublisher: { delivery: "relay", observedAt: new Date().toISOString(),
+          relayRegion: "aws:us-east-1", ingressRelayTransport: "wss",
+          relayPublisherTransport: "wss", slot: 1 } },
     host: "fixture.test", edge: null, attempts: 1, elapsedMs: 1
   });`,
   },

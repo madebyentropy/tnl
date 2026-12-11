@@ -44,3 +44,36 @@ func TestIngressPathSelectionDefaultOverridesAndOwnership(t *testing.T) {
 		}
 	}
 }
+
+func TestIngressBudgetExplicitSourcesAndResolvedDefaults(t *testing.T) {
+	base := []string{"--role=ingress", "--control-hostname=control.example.test", "--enrollment-credential", testClusterSecret, "--forwarding-credential", testForwarding, "--ingress-id=ingress-1"}
+	for _, setting := range []struct {
+		name, environment string
+		set               func(*Config, int)
+	}{
+		{"ingress_peer_limit", "TNLD_INGRESS_PEER_LIMIT", func(c *Config, n int) { c.IngressPeerLimit = n }},
+		{"ingress_relay_connection_limit", "TNLD_INGRESS_RELAY_CONNECTION_LIMIT", func(c *Config, n int) { c.IngressRelayConnectionLimit = n }},
+	} {
+		t.Run(setting.name, func(t *testing.T) {
+			c, err := Parse(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := Inspect(c, nil)[setting.name].Source; got != "default" {
+				t.Fatal("default source", got)
+			}
+			setting.set(&c, 0)
+			if _, err := ResolveExplicit(c, map[string]bool{setting.name: true}); err == nil {
+				t.Fatal("explicit file zero accepted")
+			}
+			setting.set(&c, 1)
+			if _, err := ResolveExplicit(c, map[string]bool{setting.name: true}); err != nil {
+				t.Fatal("minimum positive file value rejected", err)
+			}
+			t.Setenv(setting.environment, "0")
+			if _, err := Parse(base); err == nil {
+				t.Fatal("explicit environment zero accepted")
+			}
+		})
+	}
+}

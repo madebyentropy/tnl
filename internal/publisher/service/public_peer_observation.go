@@ -12,8 +12,6 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-type publisherClaimKey struct{}
-
 type publicPathCarrier struct {
 	relay       tunnelv1.NetworkPathRelay
 	observation peer.DeliveryObservation
@@ -58,9 +56,9 @@ func (p *publicPeer) networkPath(ctx context.Context, h tunnelv1.ServiceForwardi
 }
 
 // install follows successful physical installation while the caller still owns
-// that slot's installation gate. setup carries the exact Claimed from run.go.
-func (p *publicPeerObservations) install(setup context.Context, h tunnelv1.ServiceForwardingHeader, slot *peer.CarrierSlot) {
-	claimed, _ := setup.Value(publisherClaimKey{}).(*Claimed)
+// that slot's installation gate. claimed is the exact authenticated outer session.
+// absent optional diagnostics never invent transport or relay facts.
+func (p *publicPeerObservations) install(claimed *Claimed, h tunnelv1.ServiceForwardingHeader, slot *peer.CarrierSlot) {
 	if claimed == nil || claimed.session == nil || slot == nil || h.Peer == nil || h.ConnectionSlot > 1 ||
 		claimed.ref != tunnel.ServiceForwardingRef(h) {
 		return
@@ -118,8 +116,8 @@ func (p *publicPeerObservations) snapshot(h tunnelv1.ServiceForwardingHeader, se
 	if h.NetworkPath != nil {
 		path.IngressRegion = h.NetworkPath.IngressRegion
 	}
-	hop := samplePathHop(publisherPathSource{rtt: rtt}).Fresh(time.Now())
-	path.PublisherRTTMillis, path.PublisherRTTObservedAt = hop.RTTMillis, hop.ObservedAt
+	sample := observability.NetworkPathSample{PublisherRTT: samplePathHop(publisherPathSource{rtt: rtt})}
+	project := func() observability.NetworkPath { return observability.ProjectNetworkPath(path, sample, time.Now()) }
 	remote, fresh := p.remote.value.Fresh(time.Now())
 	var first [2]*tunnelv1.NetworkPathRelay
 	if fresh {
@@ -130,23 +128,23 @@ func (p *publicPeerObservations) snapshot(h tunnelv1.ServiceForwardingHeader, se
 			}
 		}
 		if remote.Delivery == "direct" {
-			path.ToPublisher = observability.NetworkDirection{Delivery: "direct", ObservedAt: remote.ObservedAt}
+			sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: remote.ObservedAt}
 		} else if remote.ConnectionSlot != nil && first[*remote.ConnectionSlot] != nil {
 			c := p.carriers[*remote.ConnectionSlot]
 			r := c.relay
 			r.Hop = first[*remote.ConnectionSlot].Hop
 			hop := samplePathHop(c.source)
 			if c.current() {
-				path.ToPublisher = relayNetworkDirection(r, remote.ObservedAt, "public", hop)
+				sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: remote.ObservedAt, Relay: r, PublisherHop: hop}
 			}
 		}
 	}
 	if !available || selected.Binding != (peer.BindingRevision{PairID: p.peerID, Generation: 1}) ||
 		!tunnelv1.NetworkPathTimeFresh(selected.ObservedAt, time.Now()) {
-		return path
+		return project()
 	}
 	if selected.Path == peer.Direct {
-		path.FromPublisher = observability.NetworkDirection{Delivery: "direct", ObservedAt: selected.ObservedAt}
+		sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: selected.ObservedAt}
 	} else if selected.Path >= 0 && selected.Path < 2 {
 		c := p.carriers[selected.Path]
 		if c.current != nil && c.current() && selected.Carrier == c.observation.Carrier {
@@ -156,9 +154,9 @@ func (p *publicPeerObservations) snapshot(h tunnelv1.ServiceForwardingHeader, se
 			}
 			hop := samplePathHop(c.source)
 			if c.current() {
-				path.FromPublisher = relayNetworkDirection(r, selected.ObservedAt, "public", hop)
+				sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: selected.ObservedAt, Relay: r, PublisherHop: hop}
 			}
 		}
 	}
-	return path
+	return project()
 }

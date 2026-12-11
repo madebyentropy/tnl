@@ -89,6 +89,7 @@ type diagnosticCopyOperation interface {
 }
 
 type forwardingDiagnosticObserver struct {
+	*observability.Metrics
 	transfers chan forwardingDiagnosticTransfer
 }
 

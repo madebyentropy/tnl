@@ -80,7 +80,12 @@ beforeAll(async () => {
 });
 
 async function fixture(
-  options: { bootstrap?: boolean; javaScriptEnabled?: boolean; clock?: boolean } = {},
+  options: {
+    bootstrap?: boolean;
+    javaScriptEnabled?: boolean;
+    clock?: boolean;
+    ingressAgeMs?: number;
+  } = {},
 ) {
   const built = site;
   if (!built) throw new Error("Missing built fixture.");
@@ -138,6 +143,7 @@ async function fixture(
         ? startPage(index.toString(), "keepalive.example.test")
         : index;
       const headers: Record<string, string> = siteHeaders("text/html");
+      const measuredAt = Date.now() - (options.ingressAgeMs ?? 0);
       if (state.pagePath && !options.bootstrap)
         headers["Server-Timing"] = pagePathTiming(
           observePath(
@@ -152,7 +158,16 @@ async function fixture(
           ),
           "SJC",
           "quiet-pine",
-          { clientRTTMs: 8.25 },
+          {
+            clientRTTMs: 8.25,
+            ...(options.ingressAgeMs === undefined
+              ? {}
+              : {
+                  ingressRTTMs: 21.25,
+                  ingressRTTObservedAt: new Date(measuredAt).toISOString(),
+                  ingressRTTExpiresAt: new Date(measuredAt + 15_000).toISOString(),
+                }),
+          },
         );
       response.writeHead(200, headers);
       response.end(body);
@@ -476,6 +491,26 @@ test("the navigation display clears expired samples without making a path reques
     expect(await diagram.textContent()).not.toContain("relay (");
     expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
     expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
+    expect(f.state.pathReads).toBe(0);
+    expect(f.errors).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a cached edge ingress sample expires on its measurement clock without a path request", async () => {
+  const f = await fixture({ clock: false, ingressAgeMs: 10_000 });
+  try {
+    await f.open();
+    const diagram = f.page.getByLabel("network path", { exact: true });
+    await expect.poll(() => diagram.textContent()).toContain("https · RTT 21.3 ms");
+    await f.page.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 6_000;
+    });
+    await expect.poll(() => diagram.textContent(), { timeout: 3_000 }).not.toContain("RTT 21.3 ms");
+    expect(await diagram.textContent()).toContain("RTT 8.3 ms");
+    expect(await diagram.textContent()).toContain("to publisher: relay");
     expect(f.state.pathReads).toBe(0);
     expect(f.errors).toEqual([]);
   } finally {

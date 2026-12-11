@@ -96,7 +96,7 @@ func TestSharedPeerIntroductionDoesNotReadVisitorBytes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := wire.Len()
+		encoded := bytes.Clone(wire.Bytes())
 		wire.WriteString("visitor TLS")
 		got, end, err := ReadServicePeerIntroduction(&wire)
 		if err != nil {
@@ -112,17 +112,10 @@ func TestSharedPeerIntroductionDoesNotReadVisitorBytes(t *testing.T) {
 		if rest, _ := io.ReadAll(&wire); string(rest) != "visitor TLS" {
 			t.Fatal("decoder consumed visitor bytes", string(rest))
 		}
-		var encoded bytes.Buffer
-		if completion {
-			_ = WriteServicePeerFinish(&encoded, finish)
-		} else {
-			_ = WriteServiceForwardingHeader(&encoded, h)
-		}
-		for cut := range n {
-			if _, _, err := ReadServicePeerIntroduction(bytes.NewReader(encoded.Bytes()[:cut])); err == nil {
-				t.Fatal("accepted truncated introduction", cut)
-			}
-		}
+		assertFrameTruncations(t, encoded, func(r io.Reader) error {
+			_, _, err := ReadServicePeerIntroduction(r)
+			return err
+		})
 	}
 }
 
@@ -140,17 +133,12 @@ func TestSharedPeerControlRejectsForeignPayloads(t *testing.T) {
 		if err := WritePeerControl(&wire, m); err != nil {
 			t.Fatal(err)
 		}
-		n := wire.Len()
 		encoded := bytes.Clone(wire.Bytes())
 		got, err := ReadPeerControl(&wire)
 		if err != nil || !reflect.DeepEqual(got, m) {
 			t.Fatal("lost control exchange", err)
 		}
-		for cut := range n {
-			if _, err := ReadPeerControl(bytes.NewReader(encoded[:cut])); err == nil {
-				t.Fatal("accepted truncated control", cut)
-			}
-		}
+		assertFrameTruncations(t, encoded, func(r io.Reader) error { _, err := ReadPeerControl(r); return err })
 	}
 	for _, m := range []PeerControlMessage{
 		{Number: 1, Kind: PeerControlCapacity, Deadline: h.ExpiresAt, VisitorConnectionID: capacity.VisitorConnectionID, Header: &h},
@@ -172,16 +160,10 @@ func TestSharedPeerActivationBounds(t *testing.T) {
 	if err := WriteServicePeerActivation(&encoded, want); err != nil {
 		t.Fatal(err)
 	}
-	wire := bytes.Clone(encoded.Bytes())
 	encoded.WriteString("peer packets")
 	got, err := ReadServicePeerActivation(&encoded)
 	if err != nil || got != want || encoded.String() != "peer packets" {
 		t.Fatal("activation consumed packets or changed its binding", got, err)
-	}
-	for cut := range len(wire) {
-		if _, err := ReadServicePeerActivation(bytes.NewReader(wire[:cut])); err == nil {
-			t.Fatal("accepted truncated activation", cut)
-		}
 	}
 	for _, body := range []string{
 		`{}`, `{"peer_id":"foreign","revision":2}`,

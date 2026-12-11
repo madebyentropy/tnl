@@ -71,6 +71,7 @@ type connectorFixture struct {
 	drainRejections       bool
 	rejectionClosing      chan struct{}
 	visitorReadResult     func(context.Context, error)
+	observe               func(context.Context, tunnelv1.NetworkPathObservation)
 }
 
 func connectorID(t *testing.T, prefix string) string {
@@ -450,6 +451,7 @@ func (f *connectorFixture) accept(ctx context.Context, transport muxsession.Sess
 	}, func(ctx context.Context, _ tunnelv1.ConnectorPairLegProof) (tunnelv1.ConnectorPairLegAccepted, error) {
 		f.mu.Lock()
 		gate := native.renewalGate[slot]
+		receipt := native.renewalReceipt[slot]
 		f.mu.Unlock()
 		if gate != nil {
 			gate.once.Do(func() { close(gate.entered) })
@@ -458,6 +460,9 @@ func (f *connectorFixture) accept(ctx context.Context, transport muxsession.Sess
 			case <-ctx.Done():
 				return tunnelv1.ConnectorPairLegAccepted{}, context.Cause(ctx)
 			}
+		}
+		if receipt != nil {
+			return *receipt, nil
 		}
 		return native.receipt(int(slot)), nil
 	})

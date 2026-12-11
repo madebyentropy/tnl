@@ -77,20 +77,44 @@ func testInspectionPolicy() inspection.Policy {
 }
 
 func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.T) {
-	state, err := Open(t.Context(), filepath.Join(t.TempDir(), "state"))
+	directory := filepath.Join(t.TempDir(), "state")
+	state, err := Open(t.Context(), directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer state.Close()
+	defer func() { _ = state.Close() }()
 	project := t.TempDir()
 	now := time.Now().UTC()
+	var original [2]observability.NetworkPath
 	for index, result := range []inspection.Result{inspection.ResultOK, inspection.ResultError} {
 		summary := inspection.Summary{Protocol: inspection.HTTP, ReceivedAt: now.Add(time.Duration(index) * time.Millisecond),
 			Method: http.MethodGet, Path: "/response", Status: http.StatusOK, Origin: "local_service", Result: result}
-		summary.NetworkPath = &observability.NetworkPath{Version: 2, AccessPath: "public", IngressRegion: "aws:us-east-1",
-			VisitorConnectionID: "visitor-" + string(rune('a'+index)),
-			ToPublisher: observability.NetworkDirection{Delivery: "relay", RelayRegion: "aws:us-west-1",
-				ConnectionSlot: uint8(index), ConnectionAssignmentRevision: 1}}
+		// historical evidence is not refreshed or expired when it is read.
+		at := now.Add(-2 * time.Hour)
+		path := observability.NetworkPath{Version: 2, AccessPath: []string{"public", "connector"}[index],
+			ServiceID: "service", ServiceRunID: "run", VisitorConnectionID: "visitor-" + string(rune('a'+index)),
+			TraceParent:        "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01",
+			PublisherRTTMillis: 60_001.125, PublisherRTTObservedAt: at}
+		if index == 0 {
+			path.IngressID, path.IngressRunID, path.IngressRegion = "ingress", "ingress-run", "aws:us-east-1"
+		}
+		for slot, direction := range []*observability.NetworkDirection{&path.ToPublisher, &path.FromPublisher} {
+			*direction = observability.NetworkDirection{Delivery: "relay", ObservedAt: at.Add(-time.Duration(slot+1) * time.Second),
+				RelayServiceID: "relay-service-" + string(rune('a'+slot)), RelayID: "relay-" + string(rune('a'+slot)),
+				RelayRunID: "relay-run-" + string(rune('a'+slot)), RelayRegion: []string{"aws:us-west-1", "aws:eu-west-1"}[slot],
+				PublisherConnectionID: "connection-" + string(rune('a'+slot)), ConnectionSlot: uint8(slot),
+				ConnectionAssignmentRevision: ^uint64(0) - uint64(slot),
+				RelayPublisherTransport:      []string{"wss", "quic"}[slot], RelayPublisherRTTMillis: float64(20+slot) + 0.25,
+				RelayPublisherRTTObservedAt: at.Add(-time.Duration(slot+3) * time.Second)}
+			if index == 0 {
+				direction.IngressRelayTransport, direction.IngressRelayRTTMillis, direction.IngressRelayRTTObservedAt =
+					"quic", float64(10+slot)+0.125, at.Add(-time.Duration(slot+5)*time.Second)
+			} else {
+				direction.ConnectorRelayTransport, direction.ConnectorRelayRTTMillis, direction.ConnectorRelayRTTObservedAt =
+					"wss", float64(10+slot)+0.125, at.Add(-time.Duration(slot+5)*time.Second)
+			}
+		}
+		original[index], summary.NetworkPath = path, &path
 		record := InspectionRecordFromSummary(summary)
 		if record.Result != result {
 			t.Fatal("completion result was discarded before persistence")
@@ -99,6 +123,14 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 			t.Fatal(err)
 		}
 	}
+	if err := state.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(t.Context(), directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state = reopened
 	for index, result := range []inspection.Result{inspection.ResultOK, inspection.ResultError} {
 		items, err := state.ListInspections(t.Context(), InspectionFilter{Project: project, SharedProject: project,
 			Protocol: inspection.HTTP, Status: http.StatusOK, Result: result, Limit: 1})
@@ -109,9 +141,10 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 		if err != nil || stored.Status != http.StatusOK || stored.Result != result {
 			t.Fatal("stored HTTP completion result changed", stored, err)
 		}
-		if stored.NetworkPath == nil || items[0].NetworkPath == nil || *stored.NetworkPath != *items[0].NetworkPath ||
-			stored.NetworkPath.ToPublisher.ConnectionSlot != uint8(index) || stored.NetworkPath.ToPublisher.RelayRegion != "aws:us-west-1" {
-			t.Fatal("inspection lost its per-request path", stored.NetworkPath)
+		for _, item := range []InspectionRecord{stored, items[0]} {
+			if item.NetworkPath == nil || *item.NetworkPath != original[index] {
+				t.Fatal("reopened inspection changed the original complete path", item.NetworkPath, original[index])
+			}
 		}
 	}
 	for _, result := range []inspection.Result{"", "unknown"} {

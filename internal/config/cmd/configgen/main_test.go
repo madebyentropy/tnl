@@ -46,6 +46,16 @@ func TestServerSchemaExposesOnlyPublisherConnectionStreamLimit(t *testing.T) {
 	}
 }
 
+func TestIngressBudgetsRequirePositiveExplicitValues(t *testing.T) {
+	properties := tnldSchema().Properties
+	for name, expected := range map[string]int{"ingress_peer_limit": 128, "ingress_relay_connection_limit": 256} {
+		budget, found := properties.Get(name)
+		if !found || budget.Minimum != "1" || budget.Default != expected {
+			t.Fatalf("%s: %#v", name, budget)
+		}
+	}
+}
+
 func TestAccessSchemaDescribesNormalizedNotRawPrefixLimit(t *testing.T) {
 	ip, found := accessSchema("restricted", "anonymous").OneOf[1].Properties.Get("ip")
 	if !found || ip.MinItems == nil || *ip.MinItems != 1 || ip.MaxItems != nil || ip.UniqueItems ||

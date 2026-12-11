@@ -3,11 +3,11 @@ package daemon
 import (
 	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -49,12 +49,33 @@ func TestIntegrationPublisherFallsBackWhenQUICStalls(t *testing.T) {
 func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 	fixture := newStandalonePublishFixture(t, "quic-recovery")
 	var heldRequests atomic.Int64
+	release := make(chan struct{})
+	releaseHeld := sync.OnceFunc(func() { close(release) })
+	defer releaseHeld()
+	final := make(chan struct{})
+	releaseFinal := sync.OnceFunc(func() { close(final) })
+	defer releaseFinal()
+	targetDone := make(chan struct{})
+	finishTarget := sync.OnceFunc(func() { close(targetDone) })
 	target := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/held" {
-			heldRequests.Add(1)
+			if heldRequests.Add(1) != 1 {
+				t.Error("QUIC recovery replayed the original held request")
+			}
+			defer finishTarget()
 			_, _ = io.WriteString(response, "first\n")
 			response.(http.Flusher).Flush()
-			<-request.Context().Done()
+			select {
+			case <-release:
+				_, _ = io.WriteString(response, "after WSS on the original stream\n")
+				response.(http.Flusher).Flush()
+				select {
+				case <-final:
+					_, _ = io.WriteString(response, "last on the original stream\n")
+				case <-request.Context().Done():
+				}
+			case <-request.Context().Done():
+			}
 			return
 		}
 		_, _ = io.WriteString(response, "after recovery")
@@ -81,6 +102,8 @@ func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 		return tcpBase.Connect(ctx, endpoint)
 	})
 	_, config := fixture.identity.prepareService(t, target.URL, quic, tcp, controlv1.ProjectServiceConfiguration{})
+	// only the replacement WSS carriers may deliver the retained response.
+	config.Connectivity.DisableDirect = true
 	handle := startOwnedIntegrationPublisher(t, fixture.owner, config, fixture.diagnostics)
 	ready := fixture.waitReady(t, handle)
 	events := handle.observedEvents()
@@ -88,15 +111,22 @@ func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 		t.Fatal("fault injection requires two serving QUIC publisher connections", initial)
 	}
 
-	request, err := http.NewRequest(http.MethodGet, serviceHTTPAddress(ready)+"/held", nil)
+	streamCtx, stopStream := context.WithTimeout(t.Context(), 90*time.Second)
+	defer stopStream()
+	request, err := http.NewRequestWithContext(streamCtx, http.MethodGet, serviceHTTPAddress(ready)+"/held", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := fixture.visitor.client.Do(request)
+	streamClient := *fixture.visitor.client
+	streamClient.Timeout = 0
+	response, err := streamClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.TLS == nil || len(response.TLS.VerifiedChains) == 0 {
+		t.Fatal("held response did not use verified visitor TLS")
+	}
 	reader := bufio.NewReader(response.Body)
 	if first, err := reader.ReadString('\n'); err != nil || first != "first\n" {
 		t.Fatalf("held visitor first chunk = %q, %v", first, err)
@@ -114,11 +144,6 @@ func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 			t.Fatal("both initial QUIC publisher connections did not establish")
 		}
 	}
-	remaining, err := io.ReadAll(reader)
-	if err == nil || errors.Is(err, context.DeadlineExceeded) || len(remaining) != 0 {
-		t.Fatalf("interrupted visitor stream = %q, %v; want interrupted without replay", remaining, err)
-	}
-
 	recoveryCtx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	statusCursor := 0
@@ -163,13 +188,27 @@ func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 	`, ready.ServiceId, ready.ServiceRunId, ready.RunNumber).Scan(&episode, &openedAt); err != nil {
 		t.Fatal("replacement readiness completed or lost the recovery episode", err)
 	}
-	fixture.visitor.transport.CloseIdleConnections()
-	after, body, err := fixture.visitor.requestURL(http.MethodGet, serviceHTTPAddress(ready)+"/after", nil)
-	if err != nil || after.StatusCode != http.StatusOK || string(body) != "after recovery" {
-		t.Fatalf("visitor after recovery = %v, %q, %v", after, body, err)
+	select {
+	case <-targetDone:
+		t.Fatal("QUIC loss closed the original target response")
+	default:
+	}
+	releaseHeld()
+	if recovered, err := reader.ReadString('\n'); err != nil || recovered != "after WSS on the original stream\n" {
+		t.Fatalf("original visitor response after WSS recovery = %q, %v", recovered, err)
+	}
+	// readiness is not delivery. retain the target until actual resumed bytes
+	// establish the repaired path, then exercise its unchanged final-byte drain.
+	releaseFinal()
+	remaining, err := io.ReadAll(reader)
+	if err != nil || string(remaining) != "last on the original stream\n" {
+		t.Fatalf("original visitor response after WSS recovery = %q, %v", remaining, err)
+	}
+	if err := waitForDoneWithin(targetDone, 5*time.Second); err != nil {
+		t.Fatal("original target response did not finish", err)
 	}
 	if count := heldRequests.Load(); count != 1 {
-		t.Fatalf("interrupted visitor stream reached the local service %d times; want once", count)
+		t.Fatalf("retained visitor stream reached the local service %d times; want once", count)
 	}
 	waitForIntegrationCondition(t, 10*time.Second, func(ctx context.Context) (bool, error) {
 		var observed bool
@@ -186,6 +225,11 @@ func TestIntegrationPublisherFallsBackAfterQUICConnectionFails(t *testing.T) {
 		t.Fatal("recovery did not record one exact-run observation", episodes, observations, err)
 	}
 	t.Logf("service recovery episode %d opened at %s and completed after actual visitor delivery", episode, openedAt)
+	fixture.visitor.transport.CloseIdleConnections()
+	after, body, err := fixture.visitor.requestURL(http.MethodGet, serviceHTTPAddress(ready)+"/after", nil)
+	if err != nil || after.StatusCode != http.StatusOK || string(body) != "after recovery" {
+		t.Fatalf("new visitor after recovery = %v, %q, %v", after, body, err)
+	}
 	select {
 	case <-quicSessions:
 		t.Fatal("replacement attempted QUIC before WSS")

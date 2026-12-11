@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/tls"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -46,27 +45,8 @@ func TestIntegrationPublicRunCapacity(t *testing.T) {
 					diagnostics = func() string { return integrationPublisherDiagnostics(f.inspect, f.pebble.logPath) }
 					quic, tcp = f.connectors()
 					identity = f.identity
-					second := f.ingressConfig
-					listeners := runtimeListeners{ingress: serviceRuntimeListener(t, owner), metrics: serviceRuntimeListener(t, owner)}
-					second.IngressID = "capacity-second-ingress"
-					second.IngressListen, second.MetricsListen = listeners.ingress.Addr().String(), listeners.metrics.Addr().String()
-					process := startIntegrationProcessWithOptions(t, second, integrationProcessOptions{serviceHTTPClient: f.serviceHTTP,
-						publisherTLS:   &tls.Config{RootCAs: f.pebble.roots},
-						relayClientTLS: f.roots, owner: owner, listeners: listeners})
-					waitForProcessReady(t, process)
-					public := serviceRuntimeListener(t, owner)
-					startSplitIngressProxy(t, owner, public, second.IngressListen)
-					visitors = []*integrationVisitor{f.visitor, newIntegrationVisitor(t, f.pebble.roots, public.Addr().String(), owner)}
-					ready = func(t *testing.T, handle *integrationPublisher) controlv1.ServiceRunPreparation {
-						event := waitForPublisherReady(t, handle)
-						if event.Hostname != f.identity.hostname {
-							t.Fatalf("publisher ready event = %#v", event)
-						}
-						waitForReadyPublisherConnections(t, f.inspect, event.ServiceId, event.RunNumber, 2)
-						waitForIngressRoutingCurrent(t, f.inspect, 2)
-						waitForAppliedServiceRouting(t, f.inspect, event.ServiceRunId, f.ingress.metricsAddress, process.metricsAddress)
-						return event
-					}
+					visitors = []*integrationVisitor{f.visitor, f.addIngress(t, "capacity-second-ingress")}
+					ready = f.waitReady
 				}
 				release := make(chan struct{})
 				unblock := sync.OnceFunc(func() { close(release) })

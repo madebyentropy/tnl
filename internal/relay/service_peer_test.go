@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
@@ -18,6 +19,8 @@ import (
 func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
+	metrics := observability.New("relay")
+	defer metrics.Shutdown(t.Context())
 	client, server := privateRelayPair(t, tunnelv1.Message{Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version, Role: tunnelv1.Ingress, Credential: strings.Repeat("s", 32)})
 	now := time.Now()
 	h := servicePeerTestHeader(now)
@@ -32,7 +35,7 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 1, Now: func() time.Time { return now }})
+	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 1, Now: func() time.Time { return now }, Observer: metrics})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +48,7 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 		go func() {
 			incoming, err := server.AcceptServiceForwardingStream(ctx)
 			if err == nil {
-				defer incoming.Stream().Close()
-				err = acceptor.peerCarrierCommand(ctx, servicePeerCarrierKey{incoming.OwnerSession(), header.Peer.PeerID, header.ConnectionSlot}, incoming)
+				err = acceptor.forwardPeerCarrier(incoming.Context(), incoming)
 			}
 			done <- err
 		}()
@@ -118,6 +120,9 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 	if code := command(renew); code != tunnelv1.StaleConnectionAssignment {
 		t.Fatal("late renewal resurrected expired bridge", code)
 	}
+	assertRelayOperation(t, metrics, "RelayReservePeerVisitors", "success", 3)
+	assertRelayOperation(t, metrics, "RelayPeerCommand", "success", 3)
+	assertRelayOperation(t, metrics, "RelayOpenVisitorStream", "success", 0)
 }
 
 func TestPublicPeerCarrierLateReserveAfterRetirementDoesNotRecharge(t *testing.T) {

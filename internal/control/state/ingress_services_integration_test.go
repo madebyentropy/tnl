@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
@@ -84,6 +87,53 @@ func TestIntegrationIngressServicesReadsReadyRunsWithoutVisitorWrites(t *testing
 	}
 	if after != before {
 		t.Fatal("routing reads wrote visitor records", before, after)
+	}
+}
+
+func TestIntegrationIngressAndPublisherShareSavedIPPolicy(t *testing.T) {
+	f := newPublicServiceHTTPAdmissionFixture(t)
+	ctx := t.Context()
+	lease := registerServiceHTTPAdmissionIngress(t, ctx, f, "routing-ip-policy")
+	scope := visitorscope.Scope{Kind: visitorscope.Service, ID: f.service.ID}
+	declaration, _, err := f.database.GetServiceConfiguration(ctx, f.service.ID, f.project.ActorID)
+	if err != nil || declaration == nil {
+		t.Fatal("missing service configuration", err)
+	}
+	for _, prefixes := range [][]string{{"192.0.2.0/24", "2001:db8::/32"}, nil} {
+		declaration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous", IP: prefixes}}
+		local, err := f.database.RealizeLocalProjectService(ctx, RealizeLocalProjectServiceRequest{
+			TeamID: f.project.TeamID, ActorID: f.project.ActorID, ProjectKey: f.project.ProjectKey,
+			SourceFingerprint: f.project.SourceFingerprint, Service: "web", WorktreeKey: "review",
+			Configuration: *declaration, Now: f.now,
+		})
+		if err != nil || local.ServiceID != f.service.ID {
+			t.Fatal("IP policy update changed the saved service", err)
+		}
+		routing, err := f.database.ReadIngressServices(ctx, lease.IngressLeaseIdentity, f.now)
+		if err != nil || len(routing.Runs) != 1 {
+			t.Fatal("configuration lost the existing routable run", err, len(routing.Runs))
+		}
+		update, err := f.database.ReadPublisherVisitorPolicy(ctx, scope, f.run.RunID, f.run.RunNumber, f.run.Token, 0, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(routing.Runs[0].IP, update.Policy.Ip) {
+			t.Fatal("ingress and publisher projected different IP authority")
+		}
+		policy, err := visitorlease.Decode(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prefixes) == 0 {
+			if policy.IP != nil || routing.Runs[0].IP != nil {
+				t.Fatal("removed IP policy remained restricted")
+			}
+			continue
+		}
+		if policy.IP == nil || !policy.IP.Allows(netip.MustParseAddr("192.0.2.7")) ||
+			!policy.IP.Allows(netip.MustParseAddr("2001:db8::7")) || policy.IP.Allows(netip.MustParseAddr("198.51.100.7")) {
+			t.Fatal("shared projection changed saved IPv4 or IPv6 policy")
+		}
 	}
 }
 

@@ -68,18 +68,19 @@ func publicPeerBudgetRelay(t *testing.T, ctx context.Context, f *sourceForwardin
 						_ = incoming.Reject(tunnelv1.InvalidMessage)
 						continue
 					}
-					if err := incoming.AcceptPeer(); err != nil {
+					if incoming.Header.Peer.Mode != tunnelv1.ServicePeerCarrier {
+						_ = incoming.Accept()
 						_ = incoming.Stream().Close()
 						continue
 					}
-					if incoming.Header.Peer.Mode != tunnelv1.ServicePeerCarrier {
+					if err := incoming.AcceptPeer(); err != nil {
 						_ = incoming.Stream().Close()
 						continue
 					}
 					work.Go(func() {
 						setup, finish := context.WithTimeout(life, 5*time.Second)
 						defer finish()
-						if err := f.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream()); err != nil {
+						if err := f.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream(), nil); err != nil {
 							_ = incoming.Stream().Close()
 						}
 					})

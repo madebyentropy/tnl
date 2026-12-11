@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -72,6 +73,29 @@ func TestPublicPeerCarrierRetainsCopyAndCleanupFailures(t *testing.T) {
 					t.Fatalf("carrier result %v lost %v", err, want)
 				}
 			}
+			if err != nil {
+				var diagnostic *ForwardingError
+				if !errors.As(err, &diagnostic) {
+					t.Fatal("peer failure has no structured forwarding diagnostic")
+				}
+				service, run, visitor, number := diagnostic.ForwardingScope()
+				peer, revision, mode := diagnostic.PeerScope()
+				h := f.request.Header
+				if service != h.ServiceID || run != h.ServiceRunID || number != h.RunNumber || visitor != "" ||
+					peer != h.Peer.PeerID || revision != h.Peer.Revision || mode != h.Peer.Mode ||
+					diagnostic.ForwardingPhase() != "copy" || !diagnostic.ForwardingCopyMethodsObserved() {
+					t.Fatal("peer failure lost its own scope or copy provenance")
+				}
+				for _, failure := range []error{resetFailure, incomingFailure, publisherFailure} {
+					want := errors.Is(test.reset, failure) || errors.Is(test.incomingClose, failure) || errors.Is(test.publisherClose, failure)
+					if errors.Is(diagnostic.ForwardingCleanup(), failure) != want {
+						t.Fatal("physical cleanup cause lost its reporting group")
+					}
+				}
+				if errors.Is(test.read, copyFailure) && !errors.Is(diagnostic.ForwardingCopyResult(), copyFailure) {
+					t.Fatal("copy cause lost its reporting group")
+				}
+			}
 			if f.incoming.closes.Load() == 0 || f.publisher.closes.Load() == 0 {
 				t.Fatal("carrier returned before closing both streams")
 			}
@@ -94,6 +118,61 @@ func TestPublicPeerCarrierRetainsCopyAndCleanupFailures(t *testing.T) {
 	}
 }
 
+func TestPublicPeerCarrierTransferDoesNotCompleteVisitors(t *testing.T) {
+	f := newServicePeerCleanupFixture(t)
+	metrics := observability.New("relay")
+	defer metrics.Shutdown(t.Context())
+	f.acceptor.observer = metrics
+	f.incoming.readErr, f.publisher.readErr = io.EOF, io.EOF
+	f.incoming.tail = bytes.NewReader([]byte("peer-upload"))
+	var returned bytes.Buffer
+	for _, frame := range []tunnelv1.ReturnFrame{{Kind: tunnelv1.ReturnData, Data: []byte("peer-download")}, {Kind: tunnelv1.ReturnEnded}} {
+		if err := tunnelv1.WriteReturnFrame(&returned, frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.publisher.tail = bytes.NewReader(returned.Bytes())
+	done := f.start(t)
+	relayAwait(t, f.incoming.readStarted)
+	relayAwait(t, f.publisher.readStarted)
+	f.incoming.finishRead()
+	f.publisher.finishRead()
+	if err := relayAwait(t, done); err != nil {
+		t.Fatal(err)
+	}
+	families, err := metrics.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := make(map[string]float64)
+	for _, family := range families {
+		for _, point := range family.Metric {
+			key := family.GetName()
+			if key == "tnl_relay_forwarded_bytes_total" {
+				for _, label := range point.Label {
+					if label.GetName() == "tnl_direction" {
+						key += "/" + label.GetValue()
+					}
+				}
+			}
+			counts[key] += point.GetCounter().GetValue()
+		}
+	}
+	for key, want := range map[string]float64{
+		"tnl_relay_shared_peer_connection_completions_total":   1,
+		"tnl_relay_visitor_stream_completions_total":           0,
+		"tnl_publisher_visitor_stream_completions_total":       0,
+		"tnl_publisher_forwarded_bytes_total":                  0,
+		"tnl_relay_forwarded_bytes_total/visitor_to_publisher": float64(len("peer-upload")),
+		"tnl_relay_forwarded_bytes_total/publisher_to_visitor": float64(len("peer-download")),
+	} {
+		if counts[key] != want {
+			t.Fatalf("%s=%g want=%g", key, counts[key], want)
+		}
+	}
+	assertRelayOperation(t, metrics, "RelayOpenPeerConnection", "success", 1)
+	assertRelayOperation(t, metrics, "RelayOpenVisitorStream", "success", 0)
+}
 func TestPublicPeerCarrierJoinsCancellationReset(t *testing.T) {
 	f := newServicePeerCleanupFixture(t)
 	f.incoming.readErr, f.publisher.readErr = context.Canceled, context.Canceled
@@ -138,12 +217,10 @@ func TestPublicPeerCarrierCountsReservationsUntilPhysicalCloseJoins(t *testing.T
 	}
 	f.acceptor.peerMu.Unlock()
 	current.mu.Lock()
-	if !f.acceptor.acquireStream() {
+	if !current.reserveVisitorsLocked(f.acceptor, []string{"visitor"}) {
 		current.mu.Unlock()
 		t.Fatal("fixture reservation failed")
 	}
-	current.visitors["visitor"] = struct{}{}
-	current.connection.peerReserved.Add(1)
 	current.mu.Unlock()
 	f.cancel()
 	relayAwait(t, started)
@@ -167,11 +244,11 @@ func TestPublicPeerCarrierCountsReservationsUntilPhysicalCloseJoins(t *testing.T
 }
 
 type servicePeerCopyObserver struct {
-	ForwardingObserver
+	*observability.Metrics
 	copied chan struct{}
 }
 
-func (o *servicePeerCopyObserver) ObserveRelayTransfer(int64, int64, error) { close(o.copied) }
+func (o *servicePeerCopyObserver) ObserveRelayPeerTransfer(int64, int64, error) { close(o.copied) }
 
 type servicePeerCleanupFixture struct {
 	ctx                                  context.Context

@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
-	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -147,124 +145,12 @@ func TestPublicPeerRetiringUnpairedVisitorRejectsLateHalf(t *testing.T) {
 }
 
 func TestPublicPeerVisitorRetirementJoinsAndRetainsCleanup(t *testing.T) {
-	for _, protocol := range []config.ProtocolName{config.ProtocolTCP, config.ProtocolHTTP} {
-		for _, mode := range []string{"routine", "physical-failure", "canceled", "capacity-denial", "capacity-cleanup"} {
-			if protocol != config.ProtocolHTTP && (mode == "capacity-denial" || mode == "capacity-cleanup") {
-				continue
-			}
-			t.Run(string(protocol)+"/"+mode, func(t *testing.T) {
-				p, header := newPublicPeerCleanupOwner(t)
-				p.bound.prepared.managedProtocol = protocol
-				if protocol == config.ProtocolHTTP {
-					header.PublicService.DestinationPort = 443
-				}
-				dataClient, dataServer := net.Pipe()
-				defer dataClient.Close()
-				finishClient, finishServer := net.Pipe()
-				defer finishClient.Close()
-				release := make(chan struct{})
-				unblock := sync.OnceFunc(func() { close(release) })
-				defer unblock()
-				var physicalErr, capacityErr error
-				if mode == "physical-failure" || mode == "canceled" {
-					physicalErr = errors.New("visitor physical close failed")
-				}
-				physical := &httpAdmissionTestConn{Conn: dataServer, entered: make(chan struct{}), release: release}
-				if physicalErr != nil {
-					physical.closeErr = errors.Join(context.Canceled, physicalErr)
-				}
-				v := &publicPeerVisitor{data: &publicPeerCleanupStream{Conn: physical}, finish: &publicPeerCleanupStream{Conn: finishServer},
-					header: header, ready: make(chan struct{}), until: time.Now().Add(time.Minute)}
-				close(v.ready)
-				p.visitors[header.VisitorConnectionID] = v
-				startPublicPeerCleanupWorker(t, p, func() { p.serveVisitor(header.VisitorConnectionID, v) })
-				for _, client := range []net.Conn{dataClient, finishClient} {
-					_ = client.SetDeadline(time.Now().Add(3 * time.Second))
-					if frame, err := tunnelv1.ReadReturnFrame(client); err != nil || frame.Kind != tunnelv1.ReturnAccepted {
-						t.Fatal("visitor was not accepted before cleanup", frame, err)
-					}
-				}
-				var capacityDone chan error
-				var finishCapacity func()
-				if mode == "capacity-denial" || mode == "capacity-cleanup" {
-					p.bound.mu.Lock()
-					var admission *httpAdmission
-					for _, owned := range p.bound.active {
-						admission = owned.http
-					}
-					p.bound.mu.Unlock()
-					if admission == nil {
-						t.Fatal("missing owned HTTP admission")
-					}
-					if err := admission.verifySource(netip.MustParseAddr(header.SourceIP)); err != nil {
-						t.Fatal(err)
-					}
-					entered, released := make(chan struct{}), make(chan struct{})
-					finishCapacity = sync.OnceFunc(func() { close(released) })
-					defer finishCapacity()
-					decision := error(&tunnel.ProtocolError{Code: tunnelv1.CapacityExceeded})
-					if mode == "capacity-cleanup" {
-						capacityErr = errors.New("capacity exchange cleanup failed")
-						decision = errors.Join(context.Canceled, decision, capacityErr)
-					}
-					capacityDone = make(chan error, 1)
-					go func() {
-						capacityDone <- admission.reserveCapacity(t.Context(), func(context.Context) error {
-							close(entered)
-							<-released
-							return decision
-						})
-					}()
-					claimedAwait(t, entered)
-				}
-				// EOF before metadata is an ordinary visitor failure, not cleanup.
-				_ = dataClient.Close()
-				_ = finishClient.Close()
-				if mode == "canceled" {
-					p.cancel()
-				}
-				claimedAwait(t, physical.entered)
-				p.bound.mu.Lock()
-				charged := p.bound.reservedStreams + p.bound.httpPending
-				p.bound.mu.Unlock()
-				p.mu.Lock()
-				retained := p.visitors[header.VisitorConnectionID] == v
-				p.mu.Unlock()
-				if charged != 1 || !retained {
-					t.Error("visitor returned capacity before physical close joined", charged, retained)
-				}
-				unblock()
-				if finishCapacity != nil {
-					p.bound.mu.Lock()
-					charged = p.bound.reservedStreams
-					p.bound.mu.Unlock()
-					if charged != 1 {
-						t.Error("visitor returned capacity before its capacity exchange joined", charged)
-					}
-					finishCapacity()
-					claimedAwait(t, capacityDone)
-				}
-				claimedAwait(t, p.done)
-				result := p.Close()
-				for _, want := range []error{physicalErr, capacityErr} {
-					if want != nil && !errors.Is(result, want) {
-						t.Error("peer close lost independent visitor cleanup", want, result)
-					}
-				}
-				if physicalErr == nil && capacityErr == nil && result != nil {
-					t.Error("routine visitor failure became peer cleanup", result)
-				}
-				if errors.Is(result, ErrPrivateStream) {
-					t.Error("application failure was recorded as physical cleanup", result)
-				}
-				p.bound.mu.Lock()
-				charged = p.bound.reservedStreams + p.bound.httpPending
-				active := len(p.bound.active)
-				p.bound.mu.Unlock()
-				if charged != 0 || active != 0 || len(p.visitors) != 0 || physical.closes.Load() != 1 {
-					t.Fatal("joined visitor did not return its exact resources", charged, active, len(p.visitors), physical.closes.Load())
-				}
-			})
-		}
-	}
+	// shared admission owns the full retirement matrix. these compositions keep
+	// peer-map credit, paired completion streams and both protocol worker owners.
+	t.Run("tcp/canceled", func(t *testing.T) {
+		testPublicVisitorRetirement(t, config.ProtocolTCP, "canceled", true)
+	})
+	t.Run("http/capacity-cleanup", func(t *testing.T) {
+		testPublicVisitorRetirement(t, config.ProtocolHTTP, "capacity-cleanup", true)
+	})
 }

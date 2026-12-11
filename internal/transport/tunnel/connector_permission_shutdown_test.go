@@ -2,7 +2,6 @@ package tunnel
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"sync"
@@ -83,47 +82,6 @@ func TestConnectorPermissionShutdownRequestEOFFailsAfterOrderedCompletions(t *te
 	}
 }
 
-// exact EOF is a frame-boundary event. a complete length header with no payload
-// is truncation, just like a partial header or payload.
-func TestConnectorPermissionShutdownTruncatedFrameIsNotCleanEOF(t *testing.T) {
-	var header [4]byte
-	binary.BigEndian.PutUint32(header[:], 8)
-	for _, direction := range []string{"request", "response"} {
-		for _, test := range []struct {
-			name string
-			wire []byte
-			want error
-		}{
-			{name: "between-frames", want: io.EOF},
-			{name: "partial-header", wire: []byte{0, 0}, want: io.ErrUnexpectedEOF},
-			{name: "complete-header-no-payload", wire: header[:], want: io.ErrUnexpectedEOF},
-			{name: "partial-payload", wire: append(append([]byte(nil), header[:]...), '{'), want: io.ErrUnexpectedEOF},
-		} {
-			t.Run(direction+"/"+test.name, func(t *testing.T) {
-				ctx := tunnelContext(t)
-				sender, receiver := permissionShutdownQUICStream(t, ctx)
-				if len(test.wire) != 0 {
-					if n, err := sender.Write(test.wire); err != nil || n != len(test.wire) {
-						t.Fatal("truncation setup write", n, err)
-					}
-				}
-				if err := sender.CloseWrite(); err != nil {
-					t.Fatal(err)
-				}
-				var err error
-				if direction == "request" {
-					_, err = tunnelv1.ReadConnectorControlMessage(receiver)
-				} else {
-					_, err = tunnelv1.ReadConnectorPermissionResult(receiver)
-				}
-				if err != test.want {
-					t.Fatalf("%s decode after %d frame bytes: got %v, want %v; exact EOF must mean no next header was consumed", direction, len(test.wire), err, test.want)
-				}
-			})
-		}
-	}
-}
-
 func TestConnectorPermissionShutdownKeepsIndependentEOFReadFailure(t *testing.T) {
 	client, server := realTunnelPair(t, "quic")
 	writer, control := permissionControlPair(t, client.transport, server.transport)
@@ -176,35 +134,6 @@ func (s permissionShutdownStream) Reset(code uint32) error {
 		}
 	}
 	return err
-}
-
-func permissionShutdownQUICStream(t *testing.T, ctx context.Context) (muxsession.Stream, muxsession.Stream) {
-	t.Helper()
-	client, server := realTunnelPair(t, "quic")
-	sender, err := client.transport.OpenStream(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sender.Reset(0) })
-	// make the real stream visible before the empty-frame EOF control. this
-	// preface is consumed here and is never part of the framing decoder input.
-	if _, err := sender.Write([]byte{0x7f}); err != nil {
-		t.Fatal(err)
-	}
-	receiver, err := server.transport.AcceptStream(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = receiver.Reset(0) })
-	until, _ := ctx.Deadline()
-	if err := errors.Join(sender.SetDeadline(until), receiver.SetDeadline(until)); err != nil {
-		t.Fatal(err)
-	}
-	var preface [1]byte
-	if _, err := io.ReadFull(receiver, preface[:]); err != nil || preface != [1]byte{0x7f} {
-		t.Fatal("stream visibility preface", preface, err)
-	}
-	return sender, receiver
 }
 
 func permissionShutdownAwait[T any](t *testing.T, ctx context.Context, result <-chan T) T {

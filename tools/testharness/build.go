@@ -111,25 +111,10 @@ func prepareTestBuild(ctx context.Context, root, directory string, command []str
 		}
 		manifest.Tests = append(manifest.Tests, builtTest{Package: filepath.Clean(packagePath), File: record})
 	}
-	type commandBuild struct {
-		name, source string
-		flags        []string
+	if _, err := commandArguments(plan, directory, true); err != nil {
+		return err
 	}
-	var commands []commandBuild
-	for _, packagePath := range plan.packages {
-		switch filepath.Clean(packagePath) {
-		case "cmd/tnl":
-			commands = append(commands, commandBuild{"tnl", "./cmd/tnl", nil})
-		case "tests/integration/connector":
-			commands = append(commands, commandBuild{"tnl-race", "./cmd/tnl", plan.buildFlags})
-		case "internal/daemon":
-			for _, name := range []string{"tnl", "tnld"} {
-				commands = append(commands, commandBuild{name, "./cmd/" + name, nil})
-			}
-			commands = append(commands, commandBuild{"compose-publisher", "./tests/integration/fixtures/compose-publisher", nil})
-		}
-	}
-	for _, selected := range commands {
+	for _, selected := range commandBuilds(plan, true) {
 		arguments := append([]string{"build", "-buildvcs=false", "-o", filepath.Join(directory, selected.name)}, selected.flags...)
 		if err := runBuild(ctx, root, append(arguments, selected.source)); err != nil {
 			return err
@@ -248,37 +233,19 @@ func reuseTestBuild(ctx context.Context, root, directory string, command []strin
 		}
 		prepared.binaries = append(prepared.binaries, testBinary{path: path, directory: filepath.Join(root, packagePath)})
 	}
-	for _, packagePath := range plan.packages {
-		var cli string
-		switch filepath.Clean(packagePath) {
-		case "cmd/tnl":
-			cli = "tnl"
-		case "tests/integration/connector":
-			cli = "tnl-race"
-		case "internal/daemon":
-			for _, name := range []string{"tnl", "tnld", "compose-publisher"} {
-				file, exists := manifest.Commands[name]
-				if !exists || file.Path != name {
-					return nil, fmt.Errorf("test build is missing %s", name)
-				}
-				if _, err := checkedBuildFile(directory, file); err != nil {
-					return nil, err
-				}
-			}
-			prepared.arguments = append(prepared.arguments, "-tnl-prebuilt-binary-directory="+directory)
+	for _, selected := range commandBuilds(plan, true) {
+		file, exists := manifest.Commands[selected.name]
+		if !exists || file.Path != selected.name {
+			return nil, fmt.Errorf("test build is missing %s", selected.name)
 		}
-		if cli != "" {
-			file, exists := manifest.Commands[cli]
-			if !exists {
-				return nil, errors.New("test build is missing its CLI")
-			}
-			path, err := checkedBuildFile(directory, file)
-			if err != nil {
-				return nil, err
-			}
-			prepared.arguments = append(prepared.arguments, "-tnl-cli-binary="+path)
-			break
+		if _, err := checkedBuildFile(directory, file); err != nil {
+			return nil, err
 		}
 	}
+	arguments, err := commandArguments(plan, directory, true)
+	if err != nil {
+		return nil, err
+	}
+	prepared.arguments = append(prepared.arguments, arguments...)
 	return prepared, nil
 }

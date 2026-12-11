@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -83,6 +84,61 @@ func TestCopyVisitorReportsRecoveryOnFirstPublisherByte(t *testing.T) {
 }
 
 func TestHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T) {
+	for _, initiallyRecovering := range []bool{false, true} {
+		t.Run(fmt.Sprintf("initial_episode=%t", initiallyRecovering), func(t *testing.T) {
+			testHTTPRecoveryCarriesOriginalSignedSourceEvidence(t, initiallyRecovering)
+		})
+	}
+}
+
+func TestRecoveryEpisodeRequiresCurrentExactRunAndLease(t *testing.T) {
+	now := time.Now()
+	lease := ingressv1.IngressLease{IngressId: "ingress", IngressRunId: "process", IngressLeaseRevision: 1, ServingUntil: now.Add(time.Minute)}
+	ref := ingressv1.ServiceRunReference{ServiceId: "service", ServiceRunId: "run", RunNumber: 3}
+	for _, name := range []string{"current", "renewed", "service", "run", "number", "lease", "process", "draining", "lease_expired", "route_expired", "closed", "no_episode"} {
+		t.Run(name, func(t *testing.T) {
+			route := &serviceRoute{run: ingressv1.IngressServiceRun{
+				ServiceId: ref.ServiceId, ServiceRunId: ref.ServiceRunId, RunNumber: ref.RunNumber, RecoveryEpisodeId: new(int64(7)),
+			}, until: now.Add(time.Minute), observedAt: now.Add(time.Hour), startedAt: now}
+			current := lease
+			r := &ServiceRouting{lease: lease, runs: map[string]*serviceRoute{ref.ServiceRunId: route}}
+			switch name {
+			case "renewed":
+				current.ServingUntil = now.Add(2 * time.Minute)
+			case "service":
+				route.run.ServiceId += "-other"
+			case "run":
+				delete(r.runs, ref.ServiceRunId)
+			case "number":
+				route.run.RunNumber++
+			case "lease":
+				current.IngressLeaseRevision++
+			case "process":
+				current.IngressRunId += "-other"
+			case "draining":
+				current.Draining = true
+			case "lease_expired":
+				current.ServingUntil = now
+			case "route_expired":
+				route.until = now
+			case "closed":
+				r.closed = true
+			case "no_episode":
+				route.run.RecoveryEpisodeId = nil
+			}
+			episode, at := r.recoveryEpisode(current, ref, now)
+			if name == "current" || name == "renewed" {
+				if episode != 7 || !at.Equal(route.observedAt) {
+					t.Fatal("recovery changed its exact episode or control clock", episode, at)
+				}
+			} else if episode != 0 || !at.IsZero() {
+				t.Fatal("stale routing supplied recovery evidence", episode, at)
+			}
+		})
+	}
+}
+
+func testHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T, initiallyRecovering bool) {
 	upstream, publisher := net.Pipe()
 	for _, connection := range []net.Conn{upstream, publisher} {
 		ownIngressConn(t, connection)
@@ -92,7 +148,9 @@ func TestHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T) {
 		return forwarder.OpenService(ctx, ingressv1.ServiceRelay{}, header, reserve)
 	})
 	control := config.Control.(*httpsServiceControl)
-	control.recoveryEpisodeID = new(int64(7))
+	if initiallyRecovering {
+		control.recoveryEpisodeID = new(int64(7))
+	}
 	type observation struct {
 		run      ingressv1.ServiceRunReference
 		visitor  string
@@ -129,7 +187,11 @@ func TestHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T) {
 		t.Fatal("HTTP routing alone completed recovery before a publisher byte")
 	default:
 	}
-	for _, value := range []string{"first", "later"} {
+	for index, value := range []string{"first", "later", "repaired", "more"} {
+		if index == 1 || index == 2 {
+			control.recoveryEpisodeID = new(int64(6 + index))
+			applyServiceRoutingFixture(t, server)
+		}
 		written := ingressWorker(t, func() { _ = publisher.Close() }, func() error {
 			_, err := publisher.Write([]byte(value))
 			return err
@@ -141,10 +203,11 @@ func TestHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T) {
 		if err := ingressAwait(t, written); err != nil {
 			t.Fatal(err)
 		}
-		if value == "first" {
+		expected := initiallyRecovering && index == 0 || !initiallyRecovering && index == 1 || index == 2
+		if expected {
 			event := ingressAwait(t, recovered)
 			want, err := proxyproto.Encode(original)
-			if err != nil || !bytes.Equal(event.evidence, want) || event.visitor != header.VisitorConnectionID || event.episode != 7 ||
+			if err != nil || !bytes.Equal(event.evidence, want) || event.visitor != header.VisitorConnectionID || event.episode != uint64(*control.recoveryEpisodeID) ||
 				event.run != (ingressv1.ServiceRunReference{ServiceId: header.ServiceID, ServiceRunId: header.ServiceRunID, RunNumber: int64(header.RunNumber)}) {
 				t.Fatal("HTTP recovery changed its original source evidence or exact run/visitor", err)
 			}
@@ -155,6 +218,8 @@ func TestHTTPRecoveryCarriesOriginalSignedSourceEvidence(t *testing.T) {
 				visitortoken.VerifyVisitorSource([32]byte{1}, proof, binding, proof.Authority.VisitorPolicyRevision, time.UnixMicro(proof.ObservedAt)) != nil {
 				t.Fatal("HTTP recovery did not retain authenticated socket facts", err)
 			}
+		} else if len(recovered) != 0 {
+			t.Fatal("visitor bytes invented or duplicated a recovery episode")
 		}
 	}
 	_ = publisher.Close()

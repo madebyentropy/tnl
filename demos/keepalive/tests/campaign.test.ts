@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { campaignPlan, campaignInfrastructure, readerSSH } from "./campaign.ts";
 import { runArrivals } from "./arrivals.ts";
-import { build } from "esbuild";
+import { campaignProgram } from "../scripts/campaign-process.ts";
 
 const release = {
   id: "a".repeat(64),
@@ -147,16 +147,7 @@ test("SSH uses pinned worker identity and never adopts new host keys", () => {
 });
 
 test("the remote reader is a bounded self-contained Node program", async () => {
-  const result = await build({
-    entryPoints: [new URL("./campaign-reader.ts", import.meta.url).pathname],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    minify: true,
-    write: false,
-  });
-  const code = result.outputFiles[0]?.text ?? "";
+  const code = await campaignProgram(new URL("./campaign-reader.ts", import.meta.url));
   expect(code.length).toBeGreaterThan(1_000);
   expect(Buffer.byteLength(code)).toBeLessThan(120_000);
   expect(code).not.toContain("KEEPALIVE_METRICS_TOKEN");

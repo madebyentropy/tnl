@@ -8,6 +8,7 @@ const (
 	IngressEarlyClose     DiagnosticKind = "ingress_early_close"
 	IngressVisitorClose   DiagnosticKind = "ingress_visitor_close"
 	RelayVisitorClose     DiagnosticKind = "relay_visitor_close"
+	RelayPeerClose        DiagnosticKind = "relay_peer_close"
 	PublisherVisitorClose DiagnosticKind = "publisher_visitor_close"
 	PublisherHTTPAbort    DiagnosticKind = "publisher_http_abort"
 	WatchUnavailable      DiagnosticKind = "watch_unavailable"
@@ -18,7 +19,7 @@ func (m *Metrics) ObserveDiagnostic(kind DiagnosticKind, logged bool) {
 		return
 	}
 	switch kind {
-	case IngressEarlyClose, IngressVisitorClose, RelayVisitorClose, PublisherVisitorClose, PublisherHTTPAbort, WatchUnavailable:
+	case IngressEarlyClose, IngressVisitorClose, RelayVisitorClose, RelayPeerClose, PublisherVisitorClose, PublisherHTTPAbort, WatchUnavailable:
 		event := EventDropped
 		if logged {
 			event = EventDelivered

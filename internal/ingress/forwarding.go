@@ -12,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -115,7 +116,7 @@ func NewForwarder(config ForwarderConfig) (*Forwarder, error) {
 	}
 	f.peerLimit = config.PeerLimit
 	if f.peerLimit == 0 {
-		f.peerLimit = 128
+		f.peerLimit = trafficlimits.DefaultIngressPeerLimit
 	}
 	if config.RelayConnectionLimit != 0 {
 		f.relayConnectionLimit = config.RelayConnectionLimit
@@ -139,7 +140,7 @@ func newForwarderContext(owner context.Context, connector relayConnector) *Forwa
 		owner = context.Background()
 	}
 	ctx, cancel := context.WithCancel(owner)
-	return &Forwarder{connector: connector, context: ctx, cancel: cancel, sessions: make(map[relaySessionKey]*relaySession), sessionOwners: make(map[*relaySession]struct{}), relayConnectionLimit: 256}
+	return &Forwarder{connector: connector, context: ctx, cancel: cancel, sessions: make(map[relaySessionKey]*relaySession), sessionOwners: make(map[*relaySession]struct{}), relayConnectionLimit: trafficlimits.DefaultIngressRelayConnectionLimit}
 }
 
 // Close stops new forwarding work and closes every pooled relay session.

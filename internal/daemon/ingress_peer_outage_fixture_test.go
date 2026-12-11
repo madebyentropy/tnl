@@ -1,19 +1,13 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
-	"strconv"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,130 +70,21 @@ func (a *ingressPeerPinnedAuthority) deadline(t *testing.T) time.Time {
 	return until
 }
 
-type ingressPeerTargetClosure struct {
-	index int
-	at    time.Time
-}
-
-type ingressPeerOutageTarget struct {
-	server   *httptest.Server
-	mu       sync.Mutex
-	sockets  map[int]net.Conn
-	closed   chan ingressPeerTargetClosure
-	work     sync.WaitGroup
-	requests atomic.Int32
-	messages atomic.Int32
-}
-
-func newIngressPeerOutageTarget(t *testing.T) *ingressPeerOutageTarget {
-	t.Helper()
-	target := &ingressPeerOutageTarget{sockets: make(map[int]net.Conn), closed: make(chan ingressPeerTargetClosure, 8)}
-	target.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		target.requests.Add(1)
-		index, err := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
-		if err != nil {
-			t.Error("unexpected target request", r.URL.Path)
-			return
-		}
-		target.work.Add(1)
-		defer target.work.Done()
-		conn, buffer, err := w.(http.Hijacker).Hijack()
-		if err != nil {
-			t.Error("hijack outage target", err)
-			return
-		}
-		defer conn.Close()
-		target.mu.Lock()
-		if _, exists := target.sockets[index]; exists {
-			t.Error("visitor request replayed at target", index)
-		}
-		target.sockets[index] = conn
-		target.mu.Unlock()
-		defer func() { target.closed <- ingressPeerTargetClosure{index, time.Now()} }()
-		if _, err := io.WriteString(buffer, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"); err != nil || buffer.Flush() != nil {
-			return
-		}
-		for {
-			message, err := buffer.ReadString('\n')
-			if err != nil {
-				return
-			}
-			target.messages.Add(1)
-			if _, err := io.WriteString(conn, message); err != nil {
-				return
-			}
-		}
-	}))
-	t.Cleanup(func() {
-		target.server.Close()
-		target.mu.Lock()
-		for _, conn := range target.sockets {
-			_ = conn.Close()
-		}
-		target.mu.Unlock()
-		target.work.Wait()
-	})
-	return target
-}
-
-func (target *ingressPeerOutageTarget) requireOpen(t *testing.T) {
-	t.Helper()
-	select {
-	case closure := <-target.closed:
-		t.Fatalf("target %d closed before authority changed at %s", closure.index, closure.at)
-	default:
-	}
-}
-
-func (target *ingressPeerOutageTarget) requireOpenUntil(t *testing.T, until time.Time) {
-	t.Helper()
-	timer := time.NewTimer(time.Until(until))
-	defer timer.Stop()
-	select {
-	case closure := <-target.closed:
-		t.Fatalf("target %d closed %s before its authority deadline", closure.index, until.Sub(closure.at))
-	case <-timer.C:
-	}
-}
-
-func (target *ingressPeerOutageTarget) requireClosed(t *testing.T, until, earliest time.Time) {
-	t.Helper()
-	timer := time.NewTimer(time.Until(until))
-	defer timer.Stop()
-	seen := make(map[int]bool)
-	for len(seen) < 2 {
-		select {
-		case closure := <-target.closed:
-			if closure.at.Before(earliest) || seen[closure.index] {
-				t.Fatal("target closed early or duplicate closure", closure)
-			}
-			seen[closure.index] = true
-		case <-timer.C:
-			t.Fatal("current authority did not close both target sockets", seen)
-		}
-	}
-}
-
-type ingressPeerOutageVisitor struct {
-	connection *tls.Conn
-	reader     *bufio.Reader
-}
-
 type ingressPeerOutageFixture struct {
 	f            *privateSeparatedFixture
 	service      controlv1.Service
 	runtime      *ingressRuntime
 	packets      [2]*connectorDirectPacketConn
 	observations [2]*connectorDirectObservation
-	targets      *ingressPeerOutageTarget
-	visitors     [2]ingressPeerOutageVisitor
+	targets      *publicUpgradeTarget
+	visitors     [2]publicUpgradeVisitor
 }
 
 func newIngressPeerOutageFixture(t *testing.T, configure ...func(*privateSeparatedFixture)) *ingressPeerOutageFixture {
 	t.Helper()
-	target := newIngressPeerOutageTarget(t)
+	target := newPublicUpgradeTarget(t)
 	f, service, runtime, packets, observations := ingressPeerFixture(t, pathselection.PreferDirect, controlv1.ServiceProtocolHTTP,
-		strings.TrimPrefix(target.server.URL, "http://"), configure...)
+		target.address(), configure...)
 	outage := &ingressPeerOutageFixture{f: f, service: service, runtime: runtime, packets: packets, observations: observations, targets: target}
 	t.Cleanup(func() {
 		for _, visitor := range outage.visitors {
@@ -210,26 +95,11 @@ func newIngressPeerOutageFixture(t *testing.T, configure ...func(*privateSeparat
 	})
 	dial := workloadPublicEndpointDialer(t, runtime.server, 443)
 	for index := range outage.visitors {
-		raw, err := dial(t.Context(), "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
+		visitor, err := openPublicUpgrade(t.Context(), dial, f.visitorRoots, service.Endpoint.Hostname, fmt.Sprintf("/%d", index))
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn := tls.Client(raw, &tls.Config{RootCAs: f.visitorRoots.RootCAs, ServerName: service.Endpoint.Hostname, MinVersion: tls.VersionTLS13})
-		reader := bufio.NewReader(conn)
-		outage.visitors[index] = ingressPeerOutageVisitor{conn, reader}
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		if _, err := fmt.Fprintf(conn, "GET /%d HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", index, service.Endpoint.Hostname); err != nil {
-			t.Fatal("open outage visitor", err)
-		}
-		response, err := http.ReadResponse(reader, nil)
-		if err != nil {
-			t.Fatal("read outage upgrade", err)
-		}
-		if response.StatusCode != http.StatusSwitchingProtocols {
-			_ = response.Body.Close()
-			t.Fatal("outage upgrade rejected", response.StatusCode)
-		}
-		_ = conn.SetDeadline(time.Time{})
+		outage.visitors[index] = visitor
 	}
 	privateWait(t, 10*time.Second, func(context.Context) (bool, error) {
 		snapshot := runtime.forwarder.PeerSnapshot()
@@ -245,16 +115,10 @@ func newIngressPeerOutageFixture(t *testing.T, configure ...func(*privateSeparat
 func (f *ingressPeerOutageFixture) echo(t *testing.T, phase string) {
 	t.Helper()
 	for index, visitor := range f.visitors {
-		_ = visitor.connection.SetDeadline(time.Now().Add(5 * time.Second))
 		message := fmt.Sprintf("%s visitor %d\n", phase, index)
-		if _, err := io.WriteString(visitor.connection, message); err != nil {
-			t.Fatal("retained outage visitor write", index, err)
+		if err := visitor.echo(message); err != nil {
+			t.Fatal("retained outage visitor", index, err)
 		}
-		got, err := visitor.reader.ReadString('\n')
-		if err != nil || got != message {
-			t.Fatal("retained outage visitor response", index, got, err)
-		}
-		_ = visitor.connection.SetDeadline(time.Time{})
 	}
 	f.requireExactRequests(t)
 }

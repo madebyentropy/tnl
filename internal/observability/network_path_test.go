@@ -2,6 +2,7 @@ package observability
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,9 +146,13 @@ func TestNetworkPathPeerRTTRequiresKnownWireSemantics(t *testing.T) {
 }
 
 func TestNetworkDirectionJSONDoesNotInventSlotZero(t *testing.T) {
-	for _, slot := range []string{"", "null", `"future"`, "{}", "-1", "256", "0", "1"} {
+	slots := []string{"", "null", `"future"`, "{}", "-1", "256", "0.5"}
+	for slot := range 256 {
+		slots = append(slots, strconv.Itoa(slot))
+	}
+	for _, slot := range slots {
 		t.Run(slot, func(t *testing.T) {
-			wire := `{"delivery":"relay","publisher_connection_id":"connection","connection_assignment_revision":"17"`
+			wire := `{"delivery":"relay","publisher_connection_id":"connection","connection_assignment_revision":"17","relay_publisher_rtt_ms":7.25`
 			if slot != "" {
 				wire += `,"connection_slot":` + slot
 			}
@@ -163,7 +168,7 @@ func TestNetworkDirectionJSONDoesNotInventSlotZero(t *testing.T) {
 			if slot == "1" && direction.ConnectionSlot != 1 || slot == "0" && direction.ConnectionSlot != 0 {
 				t.Fatal("known slot changed", slot, direction)
 			}
-			if direction.Delivery != "relay" || direction.PublisherConnectionID != "connection" {
+			if direction.Delivery != "relay" || direction.PublisherConnectionID != "connection" || direction.RelayPublisherRTTMillis != 7.25 {
 				t.Fatal("unknown slot erased independent observations", slot, direction)
 			}
 		})

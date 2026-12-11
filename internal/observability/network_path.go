@@ -105,7 +105,7 @@ func (d *NetworkDirection) UnmarshalJSON(wire []byte) error {
 	// a missing or invalid slot is not an observation of slot zero.
 	var slot *uint8
 	var revision string
-	hasSlot := json.Unmarshal(fields["connection_slot"], &slot) == nil && slot != nil
+	hasSlot := json.Unmarshal(fields["connection_slot"], &slot) == nil && slot != nil && *slot <= 1
 	if hasSlot {
 		d.ConnectionSlot = *slot
 	}

@@ -431,22 +431,8 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		}()
 		_, finishForward := observability.Start(ctx, "ingress.forward_connector_visitor")
 		var observePublisherWrite func(int64)
-		if selected.recoveryEpisodeID != nil && p.config.ObserveRecovery != nil {
-			var firstPublisherByte sync.Once
-			ref := ingressv1.ServiceRunReference{ServiceId: selected.serviceID, ServiceRunId: selected.runID, RunNumber: selected.number}
-			var evidence []byte
-			if selected.access == httpRequestAccess {
-				evidence = proxy
-			}
-			observePublisherWrite = func(int64) {
-				firstPublisherByte.Do(func() {
-					at := time.Now().UTC()
-					if selected.access == httpRequestAccess {
-						at = selected.http.authorityTime(at).UTC()
-					}
-					p.config.ObserveRecovery(ref, selected.visitorID, uint64(*selected.recoveryEpisodeID), at, evidence)
-				})
-			}
+		if p.config.ObserveRecovery != nil {
+			observePublisherWrite = p.visitorRecoveryObserver(selected, lease, proxy)
 		}
 		if diagnostic != nil {
 			diagnostic.phase = "copy"
@@ -683,8 +669,8 @@ func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.
 	}
 	connection, err := p.config.Forwarder.OpenService(opening, relay, header, reserveCapacity)
 	if shared && errors.Is(err, errSharedPeerUnsupported) {
-		// unsupported peers and exhausted optimization resources fall back
-		// before any metadata or visitor byte enters the ordinary stream.
+		// only clean unsupported capability permits fallback before any
+		// metadata or visitor byte enters the ordinary stream.
 		shared = false
 		header.Peer = nil
 		connection, err = p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)

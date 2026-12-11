@@ -4,7 +4,7 @@ import {
   edgeColo,
   edgeRayID,
   ingressObserver,
-  matchingIngressRTT,
+  matchingIngressTiming,
 } from "../src/edge/path.ts";
 import { observePath } from "../src/path.ts";
 import type { IngressMeasurement } from "@madebyentropy/tnl";
@@ -106,24 +106,28 @@ test("attaches only a fresh matching ingress process and run", () => {
   const sample = measurement();
   const path = observePath(new Headers(), "", "", "");
   const matching = { ...path, ingressId: sample.ingressId, ingressRunId: sample.ingressRunId };
-  expect(matchingIngressRTT(matching, sample)).toBe(21.25);
-  expect(matchingIngressRTT(path, sample)).toBeNull();
-  expect(matchingIngressRTT({ ...matching, ingressId: "other" }, sample)).toBeNull();
+  expect(matchingIngressTiming(matching, sample)).toEqual({
+    ingressRTTMs: 21.25,
+    ingressRTTObservedAt: sample.measuredAt,
+    ingressRTTExpiresAt: new Date(Date.parse(sample.measuredAt) + 15_000).toISOString(),
+  });
+  expect(matchingIngressTiming(path, sample)).toEqual({});
+  expect(matchingIngressTiming({ ...matching, ingressId: "other" }, sample)).toEqual({});
   expect(
-    matchingIngressRTT({ ...matching, ingressRunId: `ir_${"b".repeat(22)}` }, sample),
-  ).toBeNull();
+    matchingIngressTiming({ ...matching, ingressRunId: `ir_${"b".repeat(22)}` }, sample),
+  ).toEqual({});
   expect(
-    matchingIngressRTT(matching, {
+    matchingIngressTiming(matching, {
       ...sample,
       measuredAt: new Date(Date.now() - 15_001).toISOString(),
     }),
-  ).toBeNull();
+  ).toEqual({});
   expect(
-    matchingIngressRTT(matching, {
+    matchingIngressTiming(matching, {
       ...sample,
       measuredAt: new Date(Date.now() + 5_001).toISOString(),
     }),
-  ).toBeNull();
+  ).toEqual({});
 });
 
 test("shares completed samples but not request-owned probes", async () => {

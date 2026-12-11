@@ -1,10 +1,22 @@
 package tunnel
 
 import (
+	"errors"
 	"io"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+// ServicePeerUnsupportedOnly permits fallback only for a clean capability
+// rejection. cleanup, cancellation, and independent transport failures remain
+// failures even when they also contain an unsupported rejection.
+func ServicePeerUnsupportedOnly(err error) bool {
+	var rejected *ProtocolError
+	var cleanup *SessionCleanupError
+	return errors.As(err, &rejected) && rejected != nil && rejected.Code == tunnelv1.ServicePeerUnsupported &&
+		!errors.As(err, &cleanup) && failure.Only(err, rejected)
+}
 
 // a zero-length header has an explicit stream-local InvalidMessage response in
 // released relays and publisher dispatchers (v0.2.0-rc.10). probe only on an
@@ -38,10 +50,16 @@ func readServicePeerPrefix(stream io.ReadWriter) ([4]byte, error) {
 	if _, err := io.ReadFull(stream, prefix[:]); err != nil {
 		return prefix, err
 	}
+	return continueServicePeerProbe(stream, prefix, func() error {
+		return tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted})
+	})
+}
+
+func continueServicePeerProbe(stream io.Reader, prefix [4]byte, acknowledge func() error) ([4]byte, error) {
 	if prefix != [4]byte{} {
 		return prefix, nil
 	}
-	if err := tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted}); err != nil {
+	if err := acknowledge(); err != nil {
 		return prefix, err
 	}
 	_, err := io.ReadFull(stream, prefix[:])

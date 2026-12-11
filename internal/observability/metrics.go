@@ -25,6 +25,7 @@ type Metrics struct {
 	targetDiscoverySuccess      *gauge
 	relayBytes                  *counter
 	relayCompletions            *counter
+	relayPeerCompletions        *counter
 	meter                       metric.Meter
 	publisherOperations         metric.Float64Histogram
 	publisherLease              metric.Float64Gauge
@@ -162,6 +163,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 	metrics.relayOperations = newHistogram(m, "tnl_relay_operation_duration_seconds", "Completed relay operation duration by fixed operation and outcome.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.relayBytes = newCounter(m, "tnl_relay_forwarded_bytes_total", "Wire bytes copied by relay, including preserved PROXY metadata; recorded at stream close.", Direction)
 	metrics.relayCompletions = newCounter(m, "tnl_relay_visitor_stream_completions_total", "Opened visitor streams whose relay copy ended, not application request outcomes.", OutcomeKey)
+	metrics.relayPeerCompletions = newCounter(m, "tnl_relay_shared_peer_connection_completions_total", "Shared peer connections whose relay copy ended; independent of visitor completions.", OutcomeKey)
 	metrics.databaseQueryDuration = newHistogram(m, "tnl_database_query_duration_seconds", "Completed request-pool SQL duration observed by the driver, excluding pool acquisition.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.databaseGuardDuration = newHistogram(m, "tnl_database_guard_held_duration_seconds", "Driver-observed interval from successful guard query completion through transaction completion; not exact PostgreSQL lock time.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.databaseTransactionDuration = newHistogram(m, "tnl_database_transaction_duration_seconds", "Driver-observed interval from BEGIN start through the ending command; excludes pool acquisition. Outcome describes the ending command, not the application result.", DurationBucketsSeconds(), Operation, OutcomeKey)

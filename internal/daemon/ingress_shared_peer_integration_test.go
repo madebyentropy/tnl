@@ -1,15 +1,9 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
-	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -44,24 +38,8 @@ func TestIntegrationIngressPeerDirectSurvivesBothRelayLoss(t *testing.T) {
 func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 	t.Helper()
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
-	var requests atomic.Int32
-	var targetsClosed atomic.Int32
 	var revoked atomic.Bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		connection, buffer, err := w.(http.Hijacker).Hijack()
-		if err != nil {
-			return
-		}
-		defer connection.Close()
-		defer targetsClosed.Add(1)
-		_, _ = io.WriteString(buffer, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
-		if buffer.Flush() != nil {
-			return
-		}
-		_, _ = io.Copy(connection, buffer)
-	}))
-	defer target.Close()
+	target := newPublicUpgradeTarget(t)
 	claimed := make(chan *publisherservice.Claimed, 8)
 	var carrierFaults *ingressPeerCarrierFaults
 	direct := fault == "direct" || fault == "revoked"
@@ -69,7 +47,7 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 	if direct {
 		mode = pathselection.PreferDirect
 	}
-	f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, strings.TrimPrefix(target.URL, "http://"), func(f *privateSeparatedFixture) {
+	f, service, runtime, packets, observations := ingressPeerFixture(t, mode, controlv1.ServiceProtocolHTTP, target.address(), func(f *privateSeparatedFixture) {
 		f.publisherTCPOnly = !direct
 		f.publisherConnections = claimed
 		if fault == "revoked" {
@@ -91,11 +69,7 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	type visitor struct {
-		connection *tls.Conn
-		reader     *bufio.Reader
-	}
-	visitors := make([]visitor, count)
+	visitors := make([]publicUpgradeVisitor, count)
 	defer func() {
 		for _, v := range visitors {
 			if v.connection != nil {
@@ -105,29 +79,14 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 	}()
 	results := make(chan error, count)
 	var workers sync.WaitGroup
+	var requestIndex atomic.Int32
 	dial := workloadPublicEndpointDialer(t, runtime.server, 443)
 	open := func(index int) error {
-		raw, err := dial(ctx, "tcp", net.JoinHostPort(service.Endpoint.Hostname, "443"))
+		visitor, err := openPublicUpgrade(ctx, dial, f.visitorRoots, service.Endpoint.Hostname, fmt.Sprintf("/%d", requestIndex.Add(1)))
 		if err != nil {
 			return err
 		}
-		connection := tls.Client(raw, &tls.Config{RootCAs: f.visitorRoots.RootCAs, ServerName: service.Endpoint.Hostname, MinVersion: tls.VersionTLS13})
-		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
-		_, err = fmt.Fprintf(connection, "GET /%d HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", index, service.Endpoint.Hostname)
-		reader := bufio.NewReader(connection)
-		if err == nil {
-			var response *http.Response
-			response, err = http.ReadResponse(reader, nil)
-			if err == nil && response.StatusCode != http.StatusSwitchingProtocols {
-				body, _ := io.ReadAll(io.LimitReader(response.Body, 2048))
-				err = fmt.Errorf("visitor %d: status %d code=%s body=%q", index, response.StatusCode, response.Header.Get("Tnl-Error-Code"), body)
-			}
-		}
-		if err != nil {
-			_ = connection.Close()
-			return err
-		}
-		visitors[index] = visitor{connection, reader}
+		visitors[index] = visitor
 		return nil
 	}
 	for index := range count {
@@ -150,17 +109,12 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 			if v.connection == nil {
 				continue
 			}
-			_ = v.connection.SetDeadline(time.Now().Add(10 * time.Second))
 			message := fmt.Sprintf("%s visitor %d\n", phase, index)
-			if _, err := io.WriteString(v.connection, message); err != nil {
-				t.Fatal("retained visitor write", index, err)
-			}
-			response := make([]byte, len(message))
-			if _, err := io.ReadFull(v.reader, response); err != nil || string(response) != message {
-				t.Fatal("retained visitor response", index, err)
+			if err := v.echo(message); err != nil {
+				t.Fatal("retained visitor", index, err)
 			}
 		}
-		if got := requests.Load(); got != expectedRequests {
+		if got := target.requests.Load(); got != expectedRequests {
 			t.Fatal("carrier repair reopened application requests", got)
 		}
 		snapshot := runtime.forwarder.PeerSnapshot()
@@ -214,10 +168,8 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 						t.Fatal("disabled service did not close its visitor", err)
 					}
 				}
-				privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
-					return targetsClosed.Load() == int32(count), nil
-				})
-				if requests.Load() != expectedRequests {
+				target.requireClosed(t, count, time.Now().Add(5*time.Second), time.Time{})
+				if target.requests.Load() != expectedRequests {
 					t.Fatal("revocation replayed an application request")
 				}
 				return
@@ -248,7 +200,7 @@ func testIngressSharedPeerRecovery(t *testing.T, count int, fault string) {
 	for cycle := range 2 {
 		for slot := range 2 {
 			_ = visitors[0].connection.Close()
-			visitors[0] = visitor{}
+			visitors[0] = publicUpgradeVisitor{}
 			active--
 			privateWait(t, 10*time.Second, func(context.Context) (bool, error) {
 				return runtime.forwarder.PeerSnapshot().Visitors == int64(active), nil
@@ -298,7 +250,7 @@ func TestIntegrationIngressPeerAuthorityExpiresDuringBothRelayOutage(t *testing.
 				outage.echo(t, "direct before authority expiry")
 			}
 			outage.targets.requireOpenUntil(t, until.Add(-250*time.Millisecond))
-			outage.targets.requireClosed(t, until.Add(3*time.Second), until.Add(-250*time.Millisecond))
+			outage.targets.requireClosed(t, len(outage.visitors), until.Add(3*time.Second), until.Add(-250*time.Millisecond))
 			outage.requireVisitorsClosed(t)
 			outage.requireExactRequests(t)
 			if delivery == "no-delivery" && outage.targets.messages.Load() != 4 {
@@ -345,7 +297,7 @@ func TestIntegrationIngressPeerEndpointPolicyChangesDuringBothRelayOutage(t *tes
 				if change == "endpoint" && (changed.Endpoint == nil || changed.Endpoint.Public || changed.EndpointRevision <= outage.service.EndpointRevision) {
 					t.Fatal("endpoint disablement did not change public authority")
 				}
-				outage.targets.requireClosed(t, time.Now().Add(8*time.Second), time.Time{})
+				outage.targets.requireClosed(t, len(outage.visitors), time.Now().Add(8*time.Second), time.Time{})
 				if delivery == "no-delivery" {
 					if outage.targets.messages.Load() != 4 {
 						t.Fatal("pending visitor bytes crossed the outage", outage.targets.messages.Load())

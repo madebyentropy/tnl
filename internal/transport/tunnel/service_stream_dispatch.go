@@ -55,6 +55,7 @@ type ServiceStreamDispatcher struct {
 
 type queuedForward struct {
 	stream muxsession.Stream
+	header tunnelv1.ServiceForwardingHeader
 	timer  *time.Timer
 	done   chan struct{}
 }
@@ -220,18 +221,19 @@ func (d *ServiceStreamDispatcher) classify(stream muxsession.Stream) {
 	}
 	n := binary.BigEndian.Uint32(prefix[:])
 	if n == 0 {
-		if err := stream.SetWriteDeadline(time.Now().Add(serviceDispatchTimeout)); err != nil {
-			d.recordError(err)
-			return
-		}
-		if err := tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted}); err != nil {
-			d.recordError(err)
-			return
-		}
-		if err := stream.SetWriteDeadline(time.Time{}); err != nil {
-			return
-		}
-		if _, err := io.ReadFull(stream, prefix[:]); err != nil {
+		var err error
+		prefix, err = continueServicePeerProbe(stream, prefix, func() error {
+			if err := stream.SetWriteDeadline(time.Now().Add(serviceDispatchTimeout)); err != nil {
+				d.recordError(err)
+				return err
+			}
+			if err := tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted}); err != nil {
+				d.recordError(err)
+				return err
+			}
+			return stream.SetWriteDeadline(time.Time{})
+		})
+		if err != nil {
 			return
 		}
 		n = binary.BigEndian.Uint32(prefix[:])
@@ -253,8 +255,8 @@ func (d *ServiceStreamDispatcher) classify(stream muxsession.Stream) {
 func (d *ServiceStreamDispatcher) readForwardingHeader(stream muxsession.Stream, prefix [4]byte, n uint32) {
 	keep := false
 	defer func() { d.release(stream, !keep) }()
-	// only the bounded frame is buffered. the forwarding owner still checks
-	// the claimed assignment and reads the original opening from byte zero.
+	// only the bounded frame is buffered. the session checks the claimed
+	// assignment and initial-byte boundary after consuming this decoded header.
 	frame := make([]byte, 4+int(n))
 	copy(frame, prefix[:])
 	if _, err := io.ReadFull(stream, frame[4:]); err != nil {
@@ -272,14 +274,14 @@ func (d *ServiceStreamDispatcher) readForwardingHeader(stream muxsession.Stream,
 		d.recordError(err)
 		return
 	}
-	if _, err := tunnelv1.ReadServiceForwardingHeader(bytes.NewReader(frame)); err != nil {
+	header, err := tunnelv1.ReadServiceForwardingHeader(bytes.NewReader(frame))
+	if err != nil {
 		return
 	}
 	if err := stream.SetReadDeadline(time.Time{}); err != nil {
 		return
 	}
-	forward := &prefixedStream{Stream: stream, prefix: bytes.NewReader(frame)}
-	q := &queuedForward{stream: forward, done: make(chan struct{})}
+	q := &queuedForward{stream: stream, header: header, done: make(chan struct{})}
 	q.timer = time.AfterFunc(handshakeTimeout, func() { d.closeStream(stream); close(q.done) })
 	select {
 	case d.queue <- q:
@@ -301,9 +303,9 @@ func (s *prefixedStream) Read(b []byte) (int, error) {
 	return s.Stream.Read(b)
 }
 
-// AcceptForwardingStream returns the untouched v1 forwarding frame for the
-// authenticated tunnel session's existing service-forwarding checks.
-func (d *ServiceStreamDispatcher) AcceptForwardingStream(ctx context.Context) (muxsession.Stream, error) {
+// AcceptForwardingStream applies the authenticated session's acceptance checks
+// to one decoded header. malformed dispatcher headers close before queueing.
+func (d *ServiceStreamDispatcher) AcceptForwardingStream(ctx context.Context) (*IncomingServiceForwardingStream, error) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -320,7 +322,11 @@ func (d *ServiceStreamDispatcher) AcceptForwardingStream(ctx context.Context) (m
 				d.closeStream(q.stream)
 				return nil, errors.Join(net.ErrClosed, d.AcceptError())
 			}
-			return q.stream, nil
+			if err := setHandshakeDeadline(ctx, q.stream); err != nil {
+				d.closeStream(q.stream)
+				return nil, err
+			}
+			return d.owner.acceptServiceForwardingHeader(ctx, q.stream, q.header)
 		}
 	}
 }

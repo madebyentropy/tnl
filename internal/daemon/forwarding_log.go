@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/relay"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -94,6 +95,11 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		lastProgress, trigger = r.CloseProgress()
 		copyResult = r.ForwardingCopyResult()
 		fields = append(fields, slog.Bool("copy_methods_observed", r.ForwardingCopyMethodsObserved()))
+		if peer, revision, mode := r.PeerScope(); peer != "" {
+			addID("peer_id", peer, tunnelv1.IngressPeerPrefix)
+			fields = append(fields, slog.String("forwarding_scope", "peer_connection"),
+				slog.Uint64("peer_revision", revision), slog.String("peer_mode", string(mode)))
+		}
 		name, relayRun, publisher := r.RelayScope()
 		addRelay("", name, relayRun, publisher)
 		addID("ingress_run_id", r.IngressRunID(), opaqueid.IngressRunPrefix)

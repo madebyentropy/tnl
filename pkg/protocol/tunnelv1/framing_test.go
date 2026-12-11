@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"reflect"
@@ -17,38 +18,65 @@ func readServiceForwarding(r io.Reader) error {
 	_, err := ReadServiceForwardingHeader(r)
 	return err
 }
-func readServiceCapacity(r io.Reader) error {
-	_, err := ReadServiceCapacityRequest(r)
-	return err
-}
 func readConnectorPeerVisitor(r io.Reader) error {
 	_, err := ReadConnectorPeerVisitorEntry(r)
 	return err
 }
-func readConnectorPeerConnectivity(r io.Reader) error {
-	_, err := ReadConnectorPeerConnectivity(r)
-	return err
+
+type frameReader struct {
+	name      string
+	limit     int
+	read      func(io.Reader) error
+	roundTrip func(*testing.T, io.Reader)
 }
 
-var frameReaders = []struct {
-	name  string
-	limit int
-	read  func(io.Reader) error
-}{
-	{"control-hello", MaxControlBytes, readControl},
-	{"control-connector-hello", MaxControlBytes, readControl},
-	{"control-connector-accepted", MaxControlBytes, readControl},
-	{"control-connector-renew", MaxControlBytes, readControl},
-	{"control-connector-renewed", MaxControlBytes, readControl},
-	{"control-connector-activate", MaxControlBytes, readControl},
-	{"control-connector-activated", MaxControlBytes, readControl},
-	{"control-connector-replace", MaxControlBytes, readControl},
-	{"control-connector-replaced", MaxControlBytes, readControl},
-	{"control-accepted", MaxControlBytes, readControl},
-	{"connector-peer-visitor-entry", MaxHeaderBytes, readConnectorPeerVisitor},
-	{"connector-peer-connectivity", MaxConnectorPeerConnectivityBytes, readConnectorPeerConnectivity},
-	{"service-forwarding-header", MaxServiceHeaderBytes, readServiceForwarding},
-	{"service-capacity", MaxServiceHeaderBytes, readServiceCapacity},
+func framedCodec[T any](name string, limit int, read func(io.Reader) (T, error), write func(io.Writer, T) error) frameReader {
+	return frameReader{name: name, limit: limit,
+		read: func(r io.Reader) error { _, err := read(r); return err },
+		roundTrip: func(t *testing.T, r io.Reader) {
+			t.Helper()
+			value, err := read(r)
+			if err != nil {
+				return
+			}
+			var out bytes.Buffer
+			if err := write(&out, value); err != nil {
+				// canonical escaping can exceed a valid input's frame size.
+				encoded, marshalErr := json.Marshal(value)
+				if marshalErr != nil || len(encoded) <= limit || out.Len() != 0 {
+					t.Fatal("accepted value failed canonical framing within its bound", err, marshalErr)
+				}
+				return
+			}
+			got, err := read(&out)
+			if err != nil || !reflect.DeepEqual(got, value) || out.Len() != 0 {
+				t.Fatal("frame round trip changed its decoded value", err)
+			}
+		},
+	}
+}
+
+var frameReaders = []frameReader{
+	framedCodec("control-hello", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-hello", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-accepted", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-renew", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-renewed", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-activate", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-activated", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-replace", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-connector-replaced", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("control-accepted", MaxControlBytes, ReadControl, WriteControl),
+	framedCodec("connector-peer-visitor-entry", MaxHeaderBytes, ReadConnectorPeerVisitorEntry, WriteConnectorPeerVisitorEntry),
+	framedCodec("connector-peer-connectivity", MaxConnectorPeerConnectivityBytes, ReadConnectorPeerConnectivity, WriteConnectorPeerConnectivity),
+	framedCodec("service-forwarding-header", MaxServiceHeaderBytes, ReadServiceForwardingHeader, WriteServiceForwardingHeader),
+	framedCodec("service-capacity", MaxServiceHeaderBytes, ReadServiceCapacityRequest, WriteServiceCapacityRequest),
+	framedCodec("service-peer-bootstrap", 1024, ReadServicePeerBootstrap, WriteServicePeerBootstrap),
+	framedCodec("service-peer-installed", 1024, ReadServicePeerInstalled, WriteServicePeerInstalled),
+	framedCodec("service-peer-rejected", 1024, ReadServicePeerInstalled, WriteServicePeerInstalled),
+	framedCodec("service-peer-activation", 1024, ReadServicePeerActivation, WriteServicePeerActivation),
+	framedCodec("service-peer-reserve-batch", MaxServiceHeaderBytes, ReadServiceForwardingHeader, WriteServiceForwardingHeader),
+	framedCodec("peer-control-capacity", MaxServiceHeaderBytes+1024, ReadPeerControl, WritePeerControl),
 }
 
 func frame(payload string) io.Reader {
@@ -60,16 +88,22 @@ func TestFramedWireFixturesRejectEveryTruncation(t *testing.T) {
 	for _, test := range frameReaders {
 		t.Run(test.name, func(t *testing.T) {
 			wire := goldenWire(t, test.name)
-			for length := 0; length < len(wire); length++ {
-				want := io.ErrUnexpectedEOF
-				if length == 0 {
-					want = io.EOF
-				}
-				if err := test.read(bytes.NewReader(wire[:length])); !errors.Is(err, want) {
-					t.Fatalf("frame truncated to %d of %d bytes: got %v, want %v", length, len(wire), err, want)
-				}
-			}
+			test.roundTrip(t, bytes.NewReader(wire))
+			assertFrameTruncations(t, wire, test.read)
 		})
+	}
+}
+
+func assertFrameTruncations(t *testing.T, wire []byte, read func(io.Reader) error) {
+	t.Helper()
+	for length := range len(wire) {
+		want := io.ErrUnexpectedEOF
+		if length == 0 {
+			want = io.EOF
+		}
+		if err := read(bytes.NewReader(wire[:length])); !errors.Is(err, want) {
+			t.Fatalf("frame truncated to %d of %d bytes: got %v, want %v", length, len(wire), err, want)
+		}
 	}
 }
 
@@ -173,6 +207,11 @@ func TestFrameLengthBoundariesAndConsumption(t *testing.T) {
 				if err := test.read(frame(string(wire[4:]) + suffix)); err == nil {
 					t.Fatalf("accepted trailing %q", suffix)
 				}
+			}
+			body := bytes.TrimSpace(wire[4:])
+			foreign := string(body[:len(body)-1]) + `,"run_token":"foreign-authority"}`
+			if err := test.read(frame(foreign)); err == nil {
+				t.Fatal("frame accepted foreign authority")
 			}
 		})
 	}

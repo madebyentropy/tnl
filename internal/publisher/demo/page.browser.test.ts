@@ -558,6 +558,70 @@ async function visibility(page: Page, kind: "tab" | "page cache", visible: boole
   );
 }
 
+test.each(["visible", "tab", "page cache"] as const)(
+  "expires idle native path facts while %s without requesting state or pinging",
+  async (kind) => {
+    const html = await demoPage();
+    const page = await browser.newPage();
+    let requests = 0;
+    try {
+      await page.clock.install();
+      const now = await page.evaluate(() => Date.now());
+      await page.route("http://demo.test/**", (route) => {
+        if (new URL(route.request().url()).pathname === "/")
+          return route.fulfill({ contentType: "text/html", body: html });
+        requests++;
+        return route.fulfill({
+          json: {
+            public_url: "https://demo.example.test",
+            request_count: 0,
+            network_path: {
+              access_path: "public",
+              ingress_region: "aws:us-east-1",
+              publisher_rtt_ms: 12,
+              publisher_rtt_observed_at: new Date(now - 59_000).toISOString(),
+              to_publisher: {
+                delivery: "relay",
+                observed_at: new Date(now - 55_000).toISOString(),
+                relay_region: "aws:us-west-1",
+                ingress_relay_transport: "quic",
+                ingress_relay_rtt_ms: 3,
+                ingress_relay_rtt_observed_at: new Date(now - 59_000).toISOString(),
+              },
+              from_publisher: {
+                delivery: "direct",
+                observed_at: new Date(now - 55_000).toISOString(),
+              },
+            },
+          },
+        });
+      });
+      await page.goto("http://demo.test/");
+      await expect.poll(() => page.locator("#publisher-rtt").textContent()).toBe("12.0");
+      expect(await page.locator("#to-publisher").textContent()).toBe("relay");
+      if (kind === "visible") {
+        await page.clock.fastForward(2_001);
+        expect(await page.locator("#publisher-rtt").textContent()).toBe("--");
+        expect(await page.locator("#to-publisher-hops").textContent()).toContain("RTT -- ms");
+        expect(await page.locator("#to-publisher").textContent()).toBe("relay");
+        await page.clock.fastForward(4_000);
+      } else {
+        await visibility(page, kind, false);
+        await page.clock.fastForward(6_001);
+        await visibility(page, kind, true);
+      }
+      expect(await page.locator("#to-publisher").textContent()).toBe("unknown");
+      expect(await page.locator("#from-publisher").textContent()).toBe("unknown");
+      expect(await page.locator("#publisher-rtt").textContent()).toBe("--");
+      expect(await page.locator("#to-publisher-hops").textContent()).toBe("");
+      expect(await page.locator("#request-count").textContent()).toBe("0");
+      expect(requests).toBe(1);
+    } finally {
+      await page.close();
+    }
+  },
+);
+
 test("renews visible RTT after expiry without measuring on every ping", async () => {
   const f = await measurementPage();
   try {

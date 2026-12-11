@@ -391,15 +391,7 @@ func (s *Session) AcceptDispatchedServiceForwardingStream(ctx context.Context, d
 	if s == nil || s.role != tunnelv1.Publisher || s.serviceConnection == nil || d == nil || d.owner != s {
 		return nil, errors.New("tunnel: claimed service publisher connection and matching dispatcher are required")
 	}
-	stream, err := d.AcceptForwardingStream(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := setHandshakeDeadline(ctx, stream); err != nil {
-		_ = stream.Close()
-		return nil, err
-	}
-	return s.readServiceForwardingStream(ctx, stream)
+	return d.AcceptForwardingStream(ctx)
 }
 
 func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxsession.Stream) (*IncomingServiceForwardingStream, error) {
@@ -413,6 +405,10 @@ func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxses
 		_ = stream.Close()
 		return nil, &StreamHeaderError{Kind: "service forwarding", Err: err}
 	}
+	return s.acceptServiceForwardingHeader(ctx, stream, header)
+}
+
+func (s *Session) acceptServiceForwardingHeader(ctx context.Context, stream muxsession.Stream, header tunnelv1.ServiceForwardingHeader) (*IncomingServiceForwardingStream, error) {
 	if s.role == tunnelv1.Publisher && (s.serviceConnection == nil || ServiceForwardingRef(header) != *s.serviceConnection) {
 		_ = (&replyStream{Stream: stream}).forwardRejection(ctx, tunnelv1.StaleConnectionAssignment)
 		_ = stream.Close()

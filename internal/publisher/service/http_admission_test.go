@@ -14,6 +14,7 @@ import (
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -700,6 +701,21 @@ func TestHTTPAdmissionRoutineTerminationCannotHideIndependentCleanup(t *testing.
 		}
 		if httpAdmissionRoutineError(errors.Join(termination, cleanup)) {
 			t.Fatal("ordinary rejection/cancellation hid independent cleanup", termination)
+		}
+		physical := &muxsession.QUICTransportCloseError{Err: termination}
+		if httpAdmissionRoutineError(errors.Join(context.Canceled, physical)) {
+			t.Fatal("physical close marker became routine through its cause", termination)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		p := &publicPeer{ctx: ctx}
+		p.recordVisitorCleanup(termination)
+		if p.cleanupErr != nil {
+			t.Fatal("peer retained routine visitor termination", p.cleanupErr)
+		}
+		p.recordVisitorCleanup(errors.Join(context.Canceled, physical))
+		if !errors.Is(p.cleanupErr, physical) {
+			t.Fatal("peer discarded physical close marker", p.cleanupErr)
 		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func TestPublicPeerDelegationRetainsClockEvidenceAcrossAuthorities(t *testing.T) {
-	for _, change := range []string{"interleaved", "same-expiry", "expired"} {
+	for _, change := range []string{"same-authority", "interleaved", "same-expiry", "expired"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				p := &publicPeer{ctx: t.Context()}
@@ -17,7 +17,9 @@ func TestPublicPeerDelegationRetainsClockEvidenceAcrossAuthorities(t *testing.T)
 				a := tunnelv1.VisitorSourceAuthority{ValidUntil: now.Add(30 * time.Second).Unix(), MAC: make([]byte, 32)}
 				b := a
 				b.MAC = make([]byte, 32)
-				b.MAC[0] = 1
+				if change != "same-authority" {
+					b.MAC[0] = 1
+				}
 				p.updateAuthorityLocked(a, now)
 				original := p.until
 				time.Sleep(2 * time.Second)
@@ -25,15 +27,15 @@ func TestPublicPeerDelegationRetainsClockEvidenceAcrossAuthorities(t *testing.T)
 					b.ValidUntil += 10
 				}
 				p.updateAuthorityLocked(b, time.Now().Add(-time.Second))
-				if change == "same-expiry" && p.until.After(original) {
-					t.Fatal("same signed expiry gained time from a different authority")
+				if change != "interleaved" && !p.until.Equal(original) {
+					t.Fatal("same signed expiry changed its exact deadline", p.until.Sub(original))
 				}
 				if change == "expired" {
 					time.Sleep(30 * time.Second)
 				}
 				p.updateAuthorityLocked(a, now.Add(-time.Second))
-				if p.until.After(original) {
-					t.Fatal("interleaved delegation extended its original local deadline", p.until.Sub(original))
+				if !p.until.Equal(original) {
+					t.Fatal("replayed delegation changed its exact deadline", p.until.Sub(original))
 				}
 				if change == "expired" && p.until.After(time.Now()) {
 					t.Fatal("replayed delegation revived expired authority")

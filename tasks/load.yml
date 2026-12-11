@@ -63,7 +63,7 @@ tasks:
       RUN: '{{default "^TestLoad" .RUN}}'
       SHARD: '{{default "1/1" .SHARD}}'
     cmds:
-      - go -C tools/testharness run . --tnl-test-shard='{{.SHARD}}' {{.DATABASE_HARNESS}} -- go test -v ./internal/control/state -run='{{.RUN}}' -count=1 -timeout=20m -args -tnl-test-tier=database-load -tnl-load-delay='{{.DELAY}}' -tnl-load-public-urls='{{.PUBLIC_URLS}}' -tnl-load-history='{{.HISTORY}}' -tnl-load-duration='{{.DURATION}}' -tnl-load-retention='{{.RETENTION}}' -tnl-load-workflows='{{.WORKFLOWS}}' -tnl-load-start-parallel='{{.START_PARALLEL}}' -tnl-load-controls='{{.CONTROLS}}' -tnl-load-pool-conns='{{.POOL_CONNS}}' -tnl-load-audit-events='{{.AUDIT_EVENTS}}' -tnl-load-retired-publishers='{{.RETIRED_PUBLISHERS}}' -tnl-load-ordinary='{{.ORDINARY}}' -tnl-workflow-pooler='{{.POOLER}}'
+      - go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}} --tnl-test-shard='{{.SHARD}}' {{.DATABASE_HARNESS}} -- go test -v ./internal/control/state -run='{{.RUN}}' -count=1 -timeout=20m -args -tnl-test-tier=database-load -tnl-load-delay='{{.DELAY}}' -tnl-load-public-urls='{{.PUBLIC_URLS}}' -tnl-load-history='{{.HISTORY}}' -tnl-load-duration='{{.DURATION}}' -tnl-load-retention='{{.RETENTION}}' -tnl-load-workflows='{{.WORKFLOWS}}' -tnl-load-start-parallel='{{.START_PARALLEL}}' -tnl-load-controls='{{.CONTROLS}}' -tnl-load-pool-conns='{{.POOL_CONNS}}' -tnl-load-audit-events='{{.AUDIT_EVENTS}}' -tnl-load-retired-publishers='{{.RETIRED_PUBLISHERS}}' -tnl-load-ordinary='{{.ORDINARY}}' -tnl-workflow-pooler='{{.POOLER}}'
 
   go:test:load:runtime:
     desc: Run per-component constrained real visitor/recovery/shutdown load

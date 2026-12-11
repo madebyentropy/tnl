@@ -393,16 +393,7 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 			endSpan(err)
 		}
 	}()
-	diagnostic := ForwardingError{
-		span:    trace.SpanContextFromContext(ctx),
-		service: incoming.Header.ServiceID, run: incoming.Header.ServiceRunID,
-		relay: incoming.Header.RelayID, relayRun: incoming.Header.RelayRunID, publisher: incoming.Header.PublisherConnectionID, step: "admit",
-		visitor: incoming.Header.VisitorConnectionID, number: incoming.Header.RunNumber, phase: "open",
-		slot: incoming.Header.ConnectionSlot, assignmentRevision: incoming.Header.ConnectionAssignmentRevision,
-	}
-	if incoming.Header.PublicService != nil {
-		diagnostic.ingressRun = incoming.Header.PublicService.IngressRunID
-	}
+	diagnostic := newForwardingDiagnostic(trace.SpanContextFromContext(ctx), incoming.Header)
 	started := time.Now()
 	defer func() {
 		diagnostic.elapsed = time.Since(started)
@@ -438,17 +429,12 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 	// supplied for a different relay or inferred from its public address.
 	path.RelayRegion = lease.Region
 	header.NetworkPath = &path
-	if err := connection.paths.beginOpen(); err != nil {
-		a.streamRejected("publisher_unavailable")
-		rejected = err
-		return incoming.Reject(tunnelv1.DrainingPublisherConnection)
-	}
 	diagnostic.step = "open_publisher_stream"
-	stream, peerAccepted, err := connection.paths.session.OpenServiceForwardingDelivery(ctx, header)
-	publisher, err := connection.paths.finishOpen(stream, err)
-	if err != nil {
+	publisher, peerAccepted, code, err := connection.openForwarding(ctx, header, publisherVisitorOpen)
+	if code != "" {
 		a.streamRejected("publisher_unavailable")
-		return errors.Join(incoming.Reject(tunnelv1.Unavailable), err)
+		rejected = &tunnel.ProtocolError{Code: code}
+		return errors.Join(incoming.Reject(code), err)
 	}
 	defer func() { diagnostic.cleanup = errors.Join(diagnostic.cleanup, publisher.Close()) }()
 	diagnostic.step = "register_capacity"

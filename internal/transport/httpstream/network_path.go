@@ -2,11 +2,8 @@ package httpstream
 
 import (
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
 )
@@ -74,103 +71,10 @@ func headerFields(header http.Header) int {
 	return fields
 }
 
-func safePathHeader(value string) bool {
-	if value == "" || len(value) > 256 {
-		return false
-	}
-	for _, c := range value {
-		if c < 0x20 || c > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func pathHeaders(p observability.NetworkPath) map[string]string {
-	return pathHeadersAt(p, time.Now())
-}
-
-func pathHeadersAt(p observability.NetworkPath, now time.Time) map[string]string {
-	headers := map[string]string{
-		"Tnl-Service-Id": p.ServiceID, "Tnl-Service-Run-Id": p.ServiceRunID,
-		"Tnl-Visitor-Connection-Id": p.VisitorConnectionID, "Tnl-Traceparent": p.TraceParent,
-	}
-	switch p.AccessPath {
-	case "public":
-		headers["Tnl-Ingress-Region"] = p.IngressRegion
-		headers["Tnl-Ingress-Id"] = p.IngressID
-		headers["Tnl-Ingress-Run-Id"] = p.IngressRunID
-	case "connector":
-	default:
-		return headers
-	}
-	headers["Tnl-Access-Path"] = p.AccessPath
-	addPathRTT(headers, "Tnl-Publisher", p.PublisherRTTMillis, p.PublisherRTTObservedAt, now)
-	addDirectionHeaders(headers, "Tnl-To-Publisher-", p.AccessPath, p.ToPublisher, now)
-	addDirectionHeaders(headers, "Tnl-From-Publisher-", p.AccessPath, p.FromPublisher, now)
-	return headers
-}
-
-func addDirectionHeaders(headers map[string]string, prefix, access string, d observability.NetworkDirection, now time.Time) {
-	if (d.Delivery != "direct" && d.Delivery != "relay") || !freshPathObservation(d.ObservedAt, now) {
-		return
-	}
-	headers[prefix+"Delivery"] = d.Delivery
-	headers[prefix+"Delivery-Observed-At"] = d.ObservedAt.UTC().Format(time.RFC3339Nano)
-	if d.Delivery != "relay" {
-		return
-	}
-	headers[prefix+"Relay-Service-Id"] = d.RelayServiceID
-	headers[prefix+"Relay-Id"] = d.RelayID
-	headers[prefix+"Relay-Run-Id"] = d.RelayRunID
-	headers[prefix+"Relay-Region"] = d.RelayRegion
-	headers[prefix+"Publisher-Connection-Id"] = d.PublisherConnectionID
-	if safePathHeader(d.PublisherConnectionID) && d.ConnectionAssignmentRevision != 0 {
-		headers[prefix+"Publisher-Connection-Slot"] = strconv.FormatUint(uint64(d.ConnectionSlot), 10)
-		headers[prefix+"Publisher-Connection-Assignment-Revision"] = strconv.FormatUint(d.ConnectionAssignmentRevision, 10)
-	}
-	if access == "public" {
-		addPathHop(headers, prefix+"Ingress-Relay", d.IngressRelayTransport, d.IngressRelayRTTMillis, d.IngressRelayRTTObservedAt, now)
-	} else {
-		addPathHop(headers, prefix+"Connector-Relay", d.ConnectorRelayTransport, d.ConnectorRelayRTTMillis, d.ConnectorRelayRTTObservedAt, now)
-	}
-	addPathHop(headers, prefix+"Relay-Publisher", d.RelayPublisherTransport, d.RelayPublisherRTTMillis, d.RelayPublisherRTTObservedAt, now)
-}
-
-func addPathHop(headers map[string]string, prefix, transport string, millis float64, observedAt, now time.Time) {
-	if transport == "quic" || transport == "wss" {
-		headers[prefix+"-Transport"] = transport
-	}
-	addPathRTT(headers, prefix, millis, observedAt, now)
-}
-
-func addPathRTT(headers map[string]string, prefix string, millis float64, observedAt, now time.Time) {
-	if value := rttMillis(millis); value != "" && freshPathObservation(observedAt, now) {
-		headers[prefix+"-Rtt-Ms"] = value
-		headers[prefix+"-Rtt-Observed-At"] = observedAt.UTC().Format(time.RFC3339Nano)
-	}
-}
-
-func freshPathObservation(observedAt, now time.Time) bool {
-	return !observedAt.IsZero() && !observedAt.After(now) && now.Sub(observedAt) <= observability.RTTMaxAge
-}
-
-func rttMillis(value float64) string {
-	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
-		return ""
-	}
-	return strconv.FormatFloat(value, 'f', 3, 64)
-}
-
 var reservedPathHeaders = func() map[string]bool {
 	names := map[string]bool{
 		"tnl-network-path": true, "tnl-local-network-path": true,
 		"tnl-publisher-version": true, "tnl-publisher-commit": true,
-		"tnl-access-path": true,
-		"tnl-ingress-id":  true, "tnl-ingress-run-id": true, "tnl-ingress-region": true,
-		"tnl-service-id": true, "tnl-service-run-id": true,
-		"tnl-visitor-connection-id": true, "tnl-traceparent": true,
-		"tnl-publisher-rtt-ms": true, "tnl-publisher-rtt-observed-at": true,
 
 		// retired singular names remain reserved only to strip spoofs.
 		"tnl-relay-service-id": true, "tnl-relay-id": true, "tnl-relay-run-id": true, "tnl-relay-region": true,
@@ -178,17 +82,8 @@ var reservedPathHeaders = func() map[string]bool {
 		"tnl-publisher-connection-assignment-revision": true, "tnl-publisher-transport": true,
 		"tnl-ingress-relay-transport": true, "tnl-ingress-relay-rtt-ms": true, "tnl-ingress-relay-rtt-observed-at": true,
 	}
-	for _, prefix := range []string{"tnl-to-publisher-", "tnl-from-publisher-"} {
-		for _, suffix := range []string{
-			"delivery", "delivery-observed-at",
-			"relay-service-id", "relay-id", "relay-run-id", "relay-region",
-			"publisher-connection-id", "publisher-connection-slot", "publisher-connection-assignment-revision",
-			"ingress-relay-transport", "ingress-relay-rtt-ms", "ingress-relay-rtt-observed-at",
-			"connector-relay-transport", "connector-relay-rtt-ms", "connector-relay-rtt-observed-at",
-			"relay-publisher-transport", "relay-publisher-rtt-ms", "relay-publisher-rtt-observed-at",
-		} {
-			names[prefix+suffix] = true
-		}
+	for _, name := range activePathHeaderNames() {
+		names[strings.ToLower(name)] = true
 	}
 	return names
 }()

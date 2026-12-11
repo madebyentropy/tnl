@@ -2,6 +2,47 @@ import { expect, test, vi } from "vitest";
 import { PATH_BYTES, observePath, parsePathObservation, parsePathResult } from "../src/path.ts";
 import { pagePathTiming, navigationPath, pathDiagram } from "../src/path-display.ts";
 import { pathHeaders } from "./path-headers.ts";
+import { readFileSync } from "node:fs";
+import * as z from "zod/mini";
+import { parseNetworkPath } from "../../../internal/observability/network_path.ts";
+import { parsePathFacts, observePathFacts } from "../src/path.ts";
+
+const conformance = z
+  .object({
+    now: z.string(),
+    cases: z.array(
+      z.object({
+        name: z.string(),
+        headers: z.record(z.string(), z.string()),
+        want: z.nullable(z.record(z.string(), z.unknown())),
+      }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../internal/transport/httpstream/testdata/network-path-http.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ),
+  );
+
+test.each(conformance.cases)(
+  "Keepalive HTTP conformance with its display cap: $name",
+  ({ headers, want }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(conformance.now));
+    try {
+      expect(observePathFacts(new Headers(headers), "run")).toEqual(
+        parsePathFacts(parseNetworkPath(want)),
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 
 const run = `srun_${"a".repeat(22)}`;
 const release = "b".repeat(64);
@@ -47,14 +88,18 @@ test("untrusted, missing, stale-run and invalid values never become a path claim
   expect(path.toPublisher.relayRegion).toBeNull();
   expect(path.publisherRTTMs).toBeNull();
   expect(path.toPublisher.slot).toBeNull();
-  for (const invalid of [
-    null,
-    {},
-    { ...path, challenge: "replay" },
-    { ...path, publisherRTTMs: NaN },
-    { ...path, toPublisher: { ...path.toPublisher, slot: 2 } },
-  ])
+  for (const invalid of [null, {}, { ...path, challenge: "replay" }])
     expect(parsePathObservation(invalid)).toBeUndefined();
+  expect(parsePathObservation({ ...path, publisherRTTMs: NaN })).toMatchObject({
+    publisherRTTMs: null,
+    fromPublisher: path.fromPublisher,
+  });
+  expect(
+    parsePathObservation({ ...path, toPublisher: { ...path.toPublisher, slot: 2 } }),
+  ).toMatchObject({
+    toPublisher: { ...path.toPublisher, slot: null },
+    fromPublisher: path.fromPublisher,
+  });
   const result = { path, host: "host.test", edge: null, attempts: 1, elapsedMs: 12 };
   expect(parsePathResult(result)).toEqual(result);
   expect(parsePathResult({ ...result, host: "<b>host</b>" })).toBeUndefined();
@@ -82,7 +127,13 @@ test("navigation timing carries bounded path metadata without changing the page"
 
 test("edge RTTs describe their own hops without changing the tunnel transports", () => {
   const path = observePath(headers(), release, run, challenge);
-  const timings = { clientRTTMs: 8.25, ingressRTTMs: 24.25 };
+  const now = Date.now();
+  const timings = {
+    clientRTTMs: 8.25,
+    ingressRTTMs: 24.25,
+    ingressRTTObservedAt: new Date(now).toISOString(),
+    ingressRTTExpiresAt: new Date(now + 15_000).toISOString(),
+  };
   const diagram = pathDiagram(path, "SJC", "quiet-pine", timings);
   expect(diagram).toContain("you\n | https · RTT 8.3 ms\n v\nedge (cloudflare:sjc)");
   expect(diagram).toContain(" | https · RTT 24.3 ms\n v\ningress (aws:us-east-1)");
@@ -210,6 +261,50 @@ test("retired singular headers and an unknown binding never supply a directional
   h.set("Tnl-To-Publisher-Delivery-Observed-At", new Date(Date.now() - 1_000).toISOString());
   h.set("Tnl-To-Publisher-Publisher-Connection-Slot", "0");
   expect(observePath(h, release, run, challenge).toPublisher.slot).toBeNull();
+});
+
+test("navigation preserves a cached ingress measurement's original expiry", () => {
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    const path = observePath(headers(), release, run, challenge);
+    const timing = {
+      clientRTTMs: 8.25,
+      ingressRTTMs: 24.25,
+      ingressRTTObservedAt: new Date(now - 14_000).toISOString(),
+      ingressRTTExpiresAt: new Date(now + 1_000).toISOString(),
+    };
+    const header = pagePathTiming(path, "SJC", "quiet-pine", timing);
+    const entries = [{ name: "keepalive", description: header.split('"')[1] ?? "" }];
+    expect(navigationPath(entries)).toContain("RTT 24.3 ms");
+    vi.setSystemTime(now + 999);
+    expect(navigationPath(entries)).toContain("RTT 24.3 ms");
+    vi.setSystemTime(now + 1_000);
+    expect(navigationPath(entries)).not.toContain("RTT 24.3 ms");
+    expect(navigationPath(entries)).toContain("RTT 8.3 ms");
+    expect(navigationPath(entries)).toContain("to publisher: relay");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an invalid optional navigation field preserves the other measured directions", () => {
+  const path = observePath(headers(), release, run, challenge);
+  const description = encodeURIComponent(
+    JSON.stringify({
+      path: { ...path, publisherRTTMs: "bad", toPublisher: { ...path.toPublisher, slot: 2 } },
+      renderedAt: new Date().toISOString(),
+      clientRTTMs: "bad",
+      ingressRTTMs: 20,
+      ingressRTTObservedAt: "bad",
+    }),
+  );
+  const diagram = navigationPath([{ name: "keepalive", description }]);
+  expect(diagram).toContain("to publisher: relay");
+  expect(diagram).toContain("from publisher: direct");
+  expect(diagram).toContain("end-to-end RTT: -- ms");
+  expect(diagram).toContain("slot --");
+  expect(diagram).not.toContain("RTT 20");
 });
 
 test("two observed relays retain their own regions and RTTs through navigation", () => {

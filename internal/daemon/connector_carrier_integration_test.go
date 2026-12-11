@@ -173,124 +173,117 @@ func TestIntegrationConnectorCarrierSwitchRetainsApplicationAndTarget(t *testing
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	for _, standalone := range []bool{false, true} {
 		for _, tcp := range []bool{false, true} {
-			for _, lostReply := range []int32{0, 1, 2} {
-				if standalone && lostReply != 0 {
-					continue
+			// lost hello/activation replies and repaired-only application traffic
+			// are proved in connector/stream for both outer transports.
+			t.Run(fmt.Sprintf("standalone=%t/tcp=%t/lost-reply=0", standalone, tcp), func(t *testing.T) {
+				f := newServiceRuntimeFixture(t, standalone, nil)
+				f.publisherTCPOnly = tcp
+				target := startPrivateEchoTarget(t, f.owner)
+				key, _ := opaqueid.New(opaqueid.IdempotencyPrefix)
+				service, err := f.identity.routes.CreateService(t.Context(), f.identity.teamID, "native", key, controlv1.ServiceMetadata{Protocol: controlv1.Tcp}, nil)
+				if err != nil {
+					t.Fatal(err)
 				}
-				t.Run(fmt.Sprintf("standalone=%t/tcp=%t/lost-reply=%d", standalone, tcp, lostReply), func(t *testing.T) {
-					f := newServiceRuntimeFixture(t, standalone, nil)
-					f.publisherTCPOnly = tcp
-					target := startPrivateEchoTarget(t, f.owner)
-					key, _ := opaqueid.New(opaqueid.IdempotencyPrefix)
-					service, err := f.identity.routes.CreateService(t.Context(), f.identity.teamID, "native", key, controlv1.ServiceMetadata{Protocol: controlv1.Tcp}, nil)
-					if err != nil {
+				startPrivateHTTPPublisher(t, f, service, target.address)
+				person, err := f.identity.authority.IdentityContext(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				control, err := connectorstream.NewControl(f.identity.routes, f.identity.state, person.Identity.Id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				quic, tls := f.connectors()
+				selected := quic
+				if tcp {
+					selected = tls
+				}
+				recorded := &recordedConnectorConnector{Connector: selected, opened: make(chan connectorOuter, 8)}
+				config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, RelayQUIC: recorded, RelayWebSocket: privateDisabledConnector()}
+				if tcp {
+					config.RelayQUIC, config.RelayWebSocket = privateDisabledConnector(), recorded
+				}
+				listener, stopConnector := startRuntimeConnector(t, f, service, config)
+				defer stopConnector()
+				var carriers [2]connectorOuter
+				for i := range carriers {
+					select {
+					case carriers[i] = <-recorded.opened:
+					case <-time.After(time.Second):
+						t.Fatal("readiness omitted a carrier")
+					}
+				}
+				var firstAddress string
+				if err := f.inspect.QueryRowContext(t.Context(), `SELECT slots->0->>'relay_address' FROM control.connector_peer_pairs WHERE service_id=$1`, service.Id).Scan(&firstAddress); err != nil {
+					t.Fatal(err)
+				}
+				connection, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer connection.Close()
+				exchange := func(message string) {
+					t.Helper()
+					_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
+					if _, err := io.WriteString(connection, message); err != nil {
 						t.Fatal(err)
 					}
-					startPrivateHTTPPublisher(t, f, service, target.address)
-					person, err := f.identity.authority.IdentityContext(t.Context())
-					if err != nil {
-						t.Fatal(err)
+					got := make([]byte, len(message))
+					if _, err := io.ReadFull(connection, got); err != nil || string(got) != message {
+						t.Fatal("carrier switch interrupted application", err)
 					}
-					control, err := connectorstream.NewControl(f.identity.routes, f.identity.state, person.Identity.Id)
-					if err != nil {
-						t.Fatal(err)
+				}
+				exchange("before-switch\n")
+				closed := false
+				for _, carrier := range carriers {
+					if carrier.address == firstAddress {
+						_ = carrier.session.Close()
+						closed = true
+						break
 					}
-					quic, tls := f.connectors()
-					selected := quic
-					if tcp {
-						selected = tls
+				}
+				if !closed {
+					t.Fatal("active relay carrier was not found")
+				}
+				exchange("after-switch\n")
+				deadline := time.NewTimer(8 * time.Second)
+				defer deadline.Stop()
+				for {
+					var repaired connectorOuter
+					select {
+					case repaired = <-recorded.opened:
+					case <-deadline.C:
+						t.Fatal("lost leg did not reconnect")
 					}
-					recorded := &recordedConnectorConnector{Connector: selected, opened: make(chan connectorOuter, 8)}
-					config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, RelayQUIC: recorded, RelayWebSocket: privateDisabledConnector()}
-					if tcp {
-						config.RelayQUIC, config.RelayWebSocket = privateDisabledConnector(), recorded
+					if repaired.address != firstAddress {
+						t.Fatal("replaced healthy sibling")
 					}
-					listener, stopConnector := startRuntimeConnector(t, f, service, config)
-					defer stopConnector()
-					var carriers [2]connectorOuter
-					for i := range carriers {
-						select {
-						case carriers[i] = <-recorded.opened:
-						case <-time.After(time.Second):
-							t.Fatal("readiness omitted a carrier")
-						}
+					ready := false
+					select {
+					case <-repaired.ready:
+						ready = true
+					case <-repaired.session.Done():
+					case <-deadline.C:
+						t.Fatal("repaired leg did not prove a publisher round trip")
 					}
-					var firstAddress string
-					if err := f.inspect.QueryRowContext(t.Context(), `SELECT slots->0->>'relay_address' FROM control.connector_peer_pairs WHERE service_id=$1`, service.Id).Scan(&firstAddress); err != nil {
-						t.Fatal(err)
+					if ready {
+						break
 					}
-					connection, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-					if err != nil {
-						t.Fatal(err)
+				}
+				// prevent a second repair from hiding failure of the first one.
+				recorded.blocked.Store(true)
+				for _, carrier := range carriers {
+					if carrier.address != firstAddress {
+						_ = carrier.session.Close()
 					}
-					defer connection.Close()
-					exchange := func(message string) {
-						t.Helper()
-						_ = connection.SetDeadline(time.Now().Add(5 * time.Second))
-						if _, err := io.WriteString(connection, message); err != nil {
-							t.Fatal(err)
-						}
-						got := make([]byte, len(message))
-						if _, err := io.ReadFull(connection, got); err != nil || string(got) != message {
-							t.Fatal("carrier switch interrupted application", err)
-						}
-					}
-					exchange("before-switch\n")
-					recorded.loseReply.Store(lostReply)
-					closed := false
-					for _, carrier := range carriers {
-						if carrier.address == firstAddress {
-							_ = carrier.session.Close()
-							closed = true
-							break
-						}
-					}
-					if !closed {
-						t.Fatal("active relay carrier was not found")
-					}
-					exchange("after-switch\n")
-					deadline := time.NewTimer(8 * time.Second)
-					defer deadline.Stop()
-					for {
-						var repaired connectorOuter
-						select {
-						case repaired = <-recorded.opened:
-						case <-deadline.C:
-							t.Fatal("lost leg did not reconnect")
-						}
-						if repaired.address != firstAddress {
-							t.Fatal("replaced healthy sibling")
-						}
-						ready := false
-						select {
-						case <-repaired.ready:
-							ready = true
-						case <-repaired.session.Done():
-						case <-deadline.C:
-							t.Fatal("repaired leg did not prove a publisher round trip")
-						}
-						if ready {
-							break
-						}
-					}
-					if lostReply != 0 && recorded.lost.Load() != 1 {
-						t.Fatal("did not lose the committed reply")
-					}
-					// prevent a second repair from hiding failure of the first one.
-					recorded.blocked.Store(true)
-					for _, carrier := range carriers {
-						if carrier.address != firstAddress {
-							_ = carrier.session.Close()
-						}
-					}
-					exchange("after-sibling-loss\n")
-					target.mu.Lock()
-					defer target.mu.Unlock()
-					if target.received["before-switch\n"] != 1 || target.received["after-switch\n"] != 1 || target.received["after-sibling-loss\n"] != 1 || target.receivedOn["before-switch\n"] != target.receivedOn["after-switch\n"] || target.receivedOn["before-switch\n"] != target.receivedOn["after-sibling-loss\n"] {
-						t.Fatal("switch reopened target or replayed bytes")
-					}
-				})
-			}
+				}
+				exchange("after-sibling-loss\n")
+				target.mu.Lock()
+				defer target.mu.Unlock()
+				if target.received["before-switch\n"] != 1 || target.received["after-switch\n"] != 1 || target.received["after-sibling-loss\n"] != 1 || target.receivedOn["before-switch\n"] != target.receivedOn["after-switch\n"] || target.receivedOn["before-switch\n"] != target.receivedOn["after-sibling-loss\n"] {
+					t.Fatal("switch reopened target or replayed bytes")
+				}
+			})
 		}
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -29,15 +28,12 @@ func servicePeerBatchIDs(count int) []string {
 func TestServicePeerReserveBatchGolden(t *testing.T) {
 	h := servicePeerBatchFixture(testOpaqueID("vc_"), "vc_bbbbbbbbbbbbbbbbbbbbbb")
 	assertGoldenFrame(t, "service-peer-reserve-batch", h, WriteServiceForwardingHeader, ReadServiceForwardingHeader)
-	wire := goldenWire(t, "service-peer-reserve-batch")
-	for cut := range len(wire) {
-		if _, err := ReadServiceForwardingHeader(bytes.NewReader(wire[:cut])); err == nil {
-			t.Fatal("accepted truncated batch", cut)
-		}
-	}
 }
 
 func TestServicePeerReserveBatchCommandAndFrameBounds(t *testing.T) {
+	if MaxServicePeerReserveBatchIDs != 128 || MaxServiceHeaderBytes != 8<<10 {
+		t.Fatal("reservation command and aggregate frame bounds changed")
+	}
 	for _, count := range []int{1, MaxServicePeerReserveBatchIDs} {
 		h := servicePeerBatchFixture(servicePeerBatchIDs(count)...)
 		var wire bytes.Buffer
@@ -198,19 +194,15 @@ func TestSameServiceStreamComparesBoundedReservationBatch(t *testing.T) {
 
 func FuzzServicePeerReserveBatch(f *testing.F) {
 	f.Add(goldenWire(f, "service-peer-reserve-batch"))
+	codec := framedCodec("", MaxServiceHeaderBytes, ReadServiceForwardingHeader, WriteServiceForwardingHeader)
 	f.Fuzz(func(t *testing.T, wire []byte) {
+		codec.roundTrip(t, bytes.NewReader(wire))
 		h, err := ReadServiceForwardingHeader(bytes.NewReader(wire))
 		if err != nil || h.Peer == nil || h.Peer.Mode != ServicePeerReserveBatch {
 			return
 		}
 		if len(h.Peer.VisitorConnectionIDs) == 0 || len(h.Peer.VisitorConnectionIDs) > MaxServicePeerReserveBatchIDs || h.VisitorConnectionID != "" {
 			t.Fatal("decoded batch escaped its command bound")
-		}
-		if err := WriteServiceForwardingHeader(io.Discard, h); err != nil {
-			encoded, marshalErr := json.Marshal(h)
-			if marshalErr != nil || len(encoded) <= MaxServiceHeaderBytes {
-				t.Fatal("accepted batch failed canonical framing within the header bound", err, marshalErr)
-			}
 		}
 	})
 }

@@ -25,6 +25,7 @@ type connectorNATCase struct {
 	Name, Connector, Publisher, Topology, Fault string
 	PathSelection, Quality                      string
 	Direct                                      bool
+	Ingress                                     bool
 }
 
 func connectorNATCases() []connectorNATCase {
@@ -242,7 +243,7 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	}
 	h.env = append(os.Environ(), "NAT_IMAGE="+image, "NAT_PRIVATE="+private, "NAT_PREFIX="+h.prefix, "NAT_V6="+strings.Split(h.prefix, ".")[1])
 	defer func() { result = errors.Join(result, h.phase("cleanup", h.close)) }()
-	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix, "PathSelection": c.PathSelection, "Quality": c.Quality}
+	manifest := map[string]any{"Name": c.Name, "Connector": c.Connector, "Publisher": c.Publisher, "Topology": c.Topology, "Fault": c.Fault, "Direct": c.Direct, "Prefix": h.prefix, "PathSelection": c.PathSelection, "Quality": c.Quality, "Ingress": c.Ingress}
 	if err := h.write("scenario.json", manifest); err != nil {
 		return err
 	}
@@ -262,14 +263,21 @@ func runConnectorNATCase(parent context.Context, root, image string, c connector
 	}
 	if err := h.phase("native-start", func() error {
 		for _, side := range []string{"infra", "publisher", "connector"} {
-			if err := h.start(ctx, side, side, side); err != nil {
+			component := side
+			if c.Ingress && side == "connector" {
+				component = "ingress"
+			}
+			if err := h.start(ctx, side, side, component); err != nil {
 				return err
 			}
-			if side != "connector" {
+			if side != "connector" && !(c.Ingress && side == "publisher") {
 				if err := h.await(ctx, side+".ready"); err != nil {
 					return err
 				}
 			}
+		}
+		if c.Ingress {
+			return h.await(ctx, "publisher.ready")
 		}
 		return nil
 	}); err != nil {
@@ -612,7 +620,7 @@ func (h *connectorNATLab) close() error {
 		}
 		failures = append(failures, os.WriteFile(filepath.Join(h.results, service+"-network.log"), []byte(output), 0o600))
 	}
-	for _, name := range []string{"scenario.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
+	for _, name := range []string{"scenario.json", "connector.connectivity", "publisher.connectivity", "publisher.transports", "ingress.admission", "ingress.source", "topology-preflight-connector.json", "topology-preflight-publisher.json"} {
 		data, err := os.ReadFile(filepath.Join(h.private, name))
 		if os.IsNotExist(err) {
 			continue

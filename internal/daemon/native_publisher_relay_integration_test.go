@@ -334,26 +334,15 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			}
 			if resp.StatusCode == http.StatusOK {
 				assertCertificate(resp, certificate)
-				if id := resp.Header.Get("X-Observed-Visitor"); !strings.HasPrefix(id, "vc_") ||
-					resp.Header.Get("X-Observed-Access") != "public" ||
-					resp.Header.Get("X-Observed-Traceparent") != req.Header.Get("Traceparent") {
-					t.Fatal("native application lost trusted individual path headers", resp.Header)
+				var headers map[string]string
+				if err := json.Unmarshal([]byte(resp.Header.Get("X-Observed-Headers")), &headers); err != nil {
+					t.Fatal("native application omitted raw header evidence", err)
 				}
-				for _, direction := range []string{"To", "From"} {
-					delivery := resp.Header.Get("X-Observed-" + direction)
-					if delivery == "" {
-						return false, err
-					}
-					if delivery != "relay" && delivery != "direct" {
-						t.Fatal("native application retained spoofed delivery", resp.Header)
-					}
+				observed, evidenceErr := publisherPathEvidence(headers, "public", req.Header.Get("Traceparent"), "")
+				if evidenceErr != nil {
+					t.Fatal(evidenceErr)
 				}
-				for _, field := range []string{"X-Observed-Transport", "X-Observed-Publisher", "X-Observed-From-Publisher"} {
-					value := resp.Header.Get(field)
-					if value != "" && value != "quic" && value != "wss" {
-						t.Fatal("native application retained spoofed hop transport", resp.Header)
-					}
-				}
+				return observed, err
 			}
 			return resp.StatusCode == http.StatusOK && string(body) == want, err
 		})
@@ -411,36 +400,39 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		}
 		t.Cleanup(transport.CloseIdleConnections)
 		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+privateService.Endpoint.Hostname, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request.Header.Set("Tnl-Visitor-Connection-Id", "forged")
-		request.Header.Set("Tnl-Ingress-Relay-Transport", "forged")
-		request.Header.Set("Tnl-Publisher-Transport", "forged")
-		request.Header.Set("Tnl-Access-Path", "public")
-		request.Header.Set("Tnl-From-Publisher-Delivery", "forged")
-		request.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
-		response, err := client.Do(request)
-		if err != nil {
-			t.Fatal("connector-only publisher did not serve a private request", err)
-		}
-		body, err := io.ReadAll(io.LimitReader(response.Body, 2048))
-		err = errors.Join(err, response.Body.Close())
+		privateWait(t, 15*time.Second, func(ctx context.Context) (bool, error) {
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+privateService.Endpoint.Hostname, nil)
+			if err != nil {
+				return false, err
+			}
+			request.Header.Set("Tnl-Visitor-Connection-Id", "forged")
+			request.Header.Set("Tnl-Ingress-Relay-Transport", "forged")
+			request.Header.Set("Tnl-Publisher-Transport", "forged")
+			request.Header.Set("Tnl-Access-Path", "public")
+			request.Header.Set("Tnl-From-Publisher-Delivery", "forged")
+			request.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
+			response, err := client.Do(request)
+			if err != nil {
+				return false, err
+			}
+			body, err := io.ReadAll(io.LimitReader(response.Body, 2048))
+			err = errors.Join(err, response.Body.Close())
+			if err != nil || response.StatusCode != http.StatusOK || string(body) != name+":initial" {
+				t.Fatalf("%s private publisher returned status %d, body %q (%v)", sdk, response.StatusCode, body, err)
+			}
+			var headers map[string]string
+			if err := json.Unmarshal([]byte(response.Header.Get("X-Observed-Headers")), &headers); err != nil {
+				t.Fatal("native application omitted raw header evidence", err)
+			}
+			observed, err := publisherPathEvidence(headers, "connector", request.Header.Get("Traceparent"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCertificate(response, owner.CertificateSHA256)
+			return observed, nil
+		})
 		transport.CloseIdleConnections()
 		stop()
 		owner.stop()
-		if err != nil || response.StatusCode != http.StatusOK || string(body) != name+":initial" {
-			t.Fatalf("%s private publisher returned status %d, body %q (%v)", sdk, response.StatusCode, body, err)
-		}
-		if response.Header.Get("X-Observed-Access") != "connector" ||
-			response.Header.Get("X-Observed-Visitor") == "forged" ||
-			response.Header.Get("X-Observed-Ingress") != "" ||
-			response.Header.Get("X-Observed-Transport") != "" ||
-			response.Header.Get("X-Observed-From") == "forged" ||
-			response.Header.Get("X-Observed-Traceparent") != request.Header.Get("Traceparent") {
-			t.Fatal("connector request lost its own access facts or retained spoofed public path", response.Header)
-		}
-		assertCertificate(response, owner.CertificateSHA256)
 	}
 }

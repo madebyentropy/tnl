@@ -312,7 +312,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 	t.Helper()
 	routingObserved := runtime.server.RoutingObservedAt
 	var stopOnce sync.Once
-	pathHeaders := []string{"Tnl-Access-Path", "Tnl-Service-Run-Id", "Tnl-Visitor-Connection-Id", "Tnl-Ingress-Region", "Tnl-Publisher-Rtt-Ms", "Tnl-Publisher-Rtt-Observed-At", "Tnl-Publisher-Version"}
+	pathHeaders := []string{"Tnl-Access-Path", "Tnl-Service-Run-Id", "Tnl-Visitor-Connection-Id", "Tnl-Ingress-Id", "Tnl-Ingress-Run-Id", "Tnl-Ingress-Region", "Tnl-Publisher-Rtt-Ms", "Tnl-Publisher-Rtt-Observed-At", "Tnl-Publisher-Version"}
 	for _, direction := range []string{"To-Publisher", "From-Publisher"} {
 		for _, field := range []string{"Delivery", "Delivery-Observed-At", "Relay-Service-Id", "Relay-Id", "Relay-Run-Id", "Relay-Region", "Publisher-Connection-Id", "Publisher-Connection-Slot", "Publisher-Connection-Assignment-Revision", "Ingress-Relay-Transport", "Ingress-Relay-Rtt-Ms", "Ingress-Relay-Rtt-Observed-At", "Relay-Publisher-Transport", "Relay-Publisher-Rtt-Ms", "Relay-Publisher-Rtt-Observed-At"} {
 			pathHeaders = append(pathHeaders, "Tnl-"+direction+"-"+field)
@@ -660,27 +660,12 @@ func exercisePublisherWASMPath(parent context.Context, visitor *http.Client, ori
 		var headers map[string]string
 		err = json.NewDecoder(io.LimitReader(response.Body, 16384)).Decode(&headers)
 		err = errors.Join(err, response.Body.Close())
-		if err != nil || response.StatusCode != http.StatusOK || !strings.HasPrefix(headers["tnl-visitor-connection-id"], "vc_") ||
-			headers["tnl-access-path"] != "public" || headers["traceparent"] != request.Header.Get("Traceparent") ||
-			headers["tnl-publisher-transport"] != "" || headers["tnl-ingress-relay-transport"] != "" {
-			return errors.New("portable HTTP handler lost trusted individual network path headers")
+		if err != nil || response.StatusCode != http.StatusOK {
+			return errors.New("portable HTTP handler did not return raw network path headers")
 		}
-		observed := true
-		for _, prefix := range []string{"tnl-to-publisher-", "tnl-from-publisher-"} {
-			delivery := headers[prefix+"delivery"]
-			if delivery == "" {
-				observed = false
-				continue
-			}
-			ingressTransport := headers[prefix+"ingress-relay-transport"]
-			publisherTransport := headers[prefix+"relay-publisher-transport"]
-			if delivery != "relay" || publisherTransport != "" && publisherTransport != "wss" ||
-				ingressTransport != "" && ingressTransport != "quic" && ingressTransport != "wss" {
-				return errors.New("portable HTTP handler reported an unmeasured delivery path")
-			}
-			if ingressTransport == "" || publisherTransport == "" || headers[prefix+"publisher-connection-id"] == "" {
-				observed = false
-			}
+		observed, err := publisherPathEvidence(headers, "public", request.Header.Get("Traceparent"), "wss")
+		if err != nil {
+			return err
 		}
 		if observed {
 			return nil

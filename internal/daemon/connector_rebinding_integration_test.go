@@ -199,53 +199,6 @@ func readRebindingObservation(t *testing.T, f *privateSeparatedFixture, service 
 	return result
 }
 
-func restartRebindingRelay(t *testing.T, f *privateSeparatedFixture, id string) {
-	t.Helper()
-	resume := stopRebindingRelay(t, f, id)
-	resume()
-}
-
-// stopRebindingRelay keeps a real relay absent until the caller releases repair.
-func stopRebindingRelay(t *testing.T, f *privateSeparatedFixture, id string) func() {
-	t.Helper()
-	previous := f.relayProcesses[id]
-	if previous == nil {
-		t.Fatal("missing selected relay process", id)
-	}
-	tcpAddress := previous.process.relays[0].tcpListener.Addr().String()
-	if err := previous.stop(); err != nil && !failure.Only(err, context.DeadlineExceeded) {
-		t.Fatal(err)
-	}
-	settings := previous.settings
-	return func() {
-		internal, err := net.Listen("tcp", settings.internalAddress)
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings.internalListener = internal
-		f.owner.cleanupResource(t, func() { _ = internal.Close() })
-		forwarding, err := net.ListenPacket("udp4", settings.internalAddress)
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings.internalPacket = forwarding
-		f.owner.cleanupResource(t, func() { _ = forwarding.Close() })
-		tcp, err := net.Listen("tcp", tcpAddress)
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings.tcpListener = tcp
-		f.owner.cleanupResource(t, func() { _ = tcp.Close() })
-		packet, err := net.ListenPacket("udp4", settings.udpListen)
-		if err != nil {
-			t.Fatal(err)
-		}
-		settings.udpPacket = packet
-		f.owner.cleanupResource(t, func() { _ = packet.Close() })
-		f.runFixtureRelay(t, settings)
-	}
-}
-
 func TestIntegrationConnectorRebindingRetainsApplicationAndTarget(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	for _, standalone := range []bool{false, true} {
@@ -499,18 +452,8 @@ func TestIntegrationConnectorRebindingRetainsPostgresTransaction(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = connection.Close(context.Background()) }()
-			tx, err := connection.Begin(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tx.Exec(ctx, "CREATE TEMP TABLE rebind_proof(value integer); INSERT INTO rebind_proof VALUES(1); SET LOCAL tnl.rebind_marker='retained'"); err != nil {
-				t.Fatal(err)
-			}
-			var pidBefore int32
-			var transactionBefore int64
-			if err := tx.QueryRow(ctx, "SELECT pg_backend_pid(),txid_current()").Scan(&pidBefore, &transactionBefore); err != nil {
-				t.Fatal(err)
-			}
+			probe := newPostgresContinuityProbe(t, ctx, connection)
+			probe.check(t, ctx)
 			before := readRebindingObservation(t, f, prepared.service.Id)
 			select {
 			case current := <-claimed:
@@ -525,19 +468,11 @@ func TestIntegrationConnectorRebindingRetainsPostgresTransaction(t *testing.T) {
 				err := f.inspect.QueryRowContext(ctx, `SELECT delivery_generation FROM control.connector_peer_pairs WHERE id=$1`, before.pairID).Scan(&generation)
 				return generation > before.generation, err
 			})
-			var pidAfter int32
-			var transactionAfter int64
-			var count int
-			var marker string
-			if err := tx.QueryRow(ctx, "SELECT pg_backend_pid(),txid_current(),current_setting('tnl.rebind_marker'),count(*) FROM rebind_proof").Scan(&pidAfter, &transactionAfter, &marker, &count); err != nil {
-				t.Fatal(err)
+			probe.check(t, ctx)
+			if prepared.control.selections.Load() != 1 {
+				t.Fatal("recovery selected another service run")
 			}
-			if pidBefore != pidAfter || transactionBefore != transactionAfter || marker != "retained" || count != 1 || prepared.control.selections.Load() != 1 {
-				t.Fatal("recovery replaced or replayed the PostgreSQL transaction")
-			}
-			if err := tx.Commit(ctx); err != nil {
-				t.Fatal(err)
-			}
+			probe.commit(t, ctx)
 		})
 	}
 }

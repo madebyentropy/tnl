@@ -115,7 +115,7 @@ table inet fence {
   ip saddr %s ip daddr { %s.0.2, %s.0.3, %s.0.4 } meta l4proto udp counter name peer_out
   ip daddr %s ip saddr { %s.0.2, %s.0.3, %s.0.4 } meta l4proto udp counter name peer_in
 `, lan, prefix, prefix, prefix, lan, prefix, prefix, prefix)
-	fmt.Fprintf(&filter, "  ip saddr %s ip daddr { %s.0.10, %s.0.11 } tcp dport 8443 counter name relay_tcp\n", lan, prefix, prefix)
+	fmt.Fprintf(&filter, "  ip saddr %s ip daddr { %s.0.10, %s.0.11 } tcp dport { 8443, 8444 } counter name relay_tcp\n", lan, prefix, prefix)
 	segment := strings.Split(prefix, ".")[1]
 	fmt.Fprintf(&filter, "  ip6 saddr fd42:%s:%d::10 meta l4proto udp counter name peer_out counter name peer6_out\n  ip6 daddr fd42:%s:%d::10 meta l4proto udp counter name peer_in counter name peer6_in\n", segment, side+1, segment, side+1)
 	fmt.Fprintf(&filter, "  ip6 saddr fd42:%s:%d::10 meta l4proto udp counter accept\n", segment, side+1)
@@ -139,7 +139,7 @@ table inet fence {
   jump faults
   meta l4proto udp counter name udp_blocked drop
 `)
-		fmt.Fprintf(&filter, "  ip saddr %s ip daddr { %s.0.10, %s.0.11 } tcp dport 8443 counter name relay_tcp\n", lan, prefix, prefix)
+		fmt.Fprintf(&filter, "  ip saddr %s ip daddr { %s.0.10, %s.0.11 } tcp dport { 8443, 8444 } counter name relay_tcp\n", lan, prefix, prefix)
 	}
 	if profile == "relay-only" {
 		fmt.Fprintf(&filter, "  ip saddr %s meta l4proto udp ip daddr != { %s.0.10, %s.0.11 } counter drop\n", lan, prefix, prefix)
@@ -293,16 +293,27 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 	case "conntrack":
 		_, err := h.exec(ctx, "router-a", "conntrack", "-F")
 		return err
-	case "startup-block", "direct-only", "relay-restore":
+	case "startup-block", "direct-only", "relay-restore", "relay-a-only", "relay-b-only":
+		ports := "8443"
+		if h.testCase.Ingress {
+			ports = "{ 8443, 8444 }"
+		}
 		for side, router := range []string{"router-a", "router-b"} {
 			lan := fmt.Sprintf("%s.%d.10", h.prefix, side+1)
 			rules := "flush chain inet fence faults\n"
 			if action == "direct-only" {
-				rules += fmt.Sprintf("add rule inet fence faults ip daddr { %s.0.10, %s.0.11 } meta l4proto { udp, tcp } th dport 8443 counter drop\nadd rule inet fence faults ip saddr { %s.0.10, %s.0.11 } meta l4proto { udp, tcp } th sport 8443 counter drop\n", h.prefix, h.prefix, h.prefix, h.prefix)
+				rules += fmt.Sprintf("add rule inet fence faults ip daddr { %s.0.10, %s.0.11 } meta l4proto { udp, tcp } th dport %s counter drop\nadd rule inet fence faults ip saddr { %s.0.10, %s.0.11 } meta l4proto { udp, tcp } th sport %s counter drop\n", h.prefix, h.prefix, ports, h.prefix, h.prefix, ports)
 			}
-			if action == "startup-block" {
+			if action == "startup-block" || action == "relay-a-only" || action == "relay-b-only" {
 				rules += fmt.Sprintf("add rule inet fence faults ip saddr %s ip daddr != { %s.0.10, %s.0.11 } meta l4proto udp counter drop\nadd rule inet fence faults ip daddr %s ip saddr != { %s.0.10, %s.0.11 } meta l4proto udp counter drop\n", lan, h.prefix, h.prefix, lan, h.prefix, h.prefix)
 				rules += "add rule inet fence faults meta nfproto ipv6 meta l4proto udp counter drop\n"
+			}
+			if action == "relay-a-only" || action == "relay-b-only" {
+				blocked := 11
+				if action == "relay-b-only" {
+					blocked = 10
+				}
+				rules += fmt.Sprintf("add rule inet fence faults ip daddr %s.0.%d meta l4proto { udp, tcp } th dport %s counter name fault_drop drop\nadd rule inet fence faults ip saddr %s.0.%d meta l4proto { udp, tcp } th sport %s counter name fault_drop drop\n", h.prefix, blocked, ports, h.prefix, blocked, ports)
 			}
 			if err := h.nft(ctx, router, rules); err != nil {
 				return err

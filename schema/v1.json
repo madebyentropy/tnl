@@ -3477,11 +3477,13 @@
         },
         "ingress_peer_limit": {
           "type": "integer",
+          "minimum": 1,
           "description": "Distinct shared publisher peers per ingress process, including setup and retirement. Exhaustion rejects new peers; existing visitors continue.",
           "default": 128
         },
         "ingress_relay_connection_limit": {
           "type": "integer",
+          "minimum": 1,
           "description": "Pooled connections to relay processes per ingress process, including setup and retirement. Exhaustion rejects new connections; existing connections continue.",
           "default": 256
         },

@@ -201,6 +201,8 @@ func awaitConnectorPublisher(ctx context.Context, control Control, service strin
 }
 
 type connectorRelayLeg struct {
+	// after installation, the connection's mu guards receipt and until.
+	// one leg worker renews them; replacement setup runs after renewal stops.
 	observation     peer.DeliveryObservation
 	selectedHandoff tunnelv1.ConnectorHandoffID
 	handoffRevision tunnelv1.ConnectorHandoffRevision

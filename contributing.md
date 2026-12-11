@@ -146,6 +146,12 @@ transactions through ingress, direct UDP, relay fallback, and UDP recovery.
 It owns disposable PostgreSQL and runs with the race detector. Use `RUN` and
 `COUNT` to select or repeat cases.
 
+`task go:test:integration:ingress-peer:nat` runs seven focused public-ingress cases
+in the same NAT lab: default selection, both quality policies, mapping recovery,
+relay-path recovery, and UDP-blocked WSS HTTP and PostgreSQL. Select one with
+`SCENARIO=ingress-wss-http`; evidence is saved under `bench-results/ingress-nat`.
+CI runs these in two shards beside the four unchanged connector shards.
+
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
 builds the SDK and prepares the locked Python environment. No PostgreSQL,

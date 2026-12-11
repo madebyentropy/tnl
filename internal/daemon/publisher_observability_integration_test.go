@@ -97,8 +97,9 @@ func (c *topologyTraceCollector) assertChain(t *testing.T, names ...string) {
 	c.assertChainState(t, "", names...)
 }
 
-func (c *topologyTraceCollector) assertChainState(t *testing.T, state string, names ...string) {
+func (c *topologyTraceCollector) assertChainState(t *testing.T, state string, names ...string) []*tracepb.Span {
 	t.Helper()
+	var matched []*tracepb.Span
 	privateWait(t, 5*time.Second, func(ctx context.Context) (bool, error) {
 		for _, owner := range c.owners {
 			if err := owner.ForceFlush(ctx); err != nil {
@@ -108,14 +109,17 @@ func (c *topologyTraceCollector) assertChainState(t *testing.T, state string, na
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		// match complete paths, rather than independently finding span names.
+		path := make([]*tracepb.Span, len(names))
 		var walk func(int, *tracepb.Span) bool
 		walk = func(index int, parent *tracepb.Span) bool {
 			if index == len(names) {
 				if state == "" {
+					matched = append([]*tracepb.Span(nil), path...)
 					return true
 				}
 				for _, attr := range parent.Attributes {
 					if attr.Key == string(observability.State.Key()) && attr.Value.GetStringValue() == state {
+						matched = append([]*tracepb.Span(nil), path...)
 						return true
 					}
 				}
@@ -131,6 +135,7 @@ func (c *topologyTraceCollector) assertChainState(t *testing.T, state string, na
 				if len(span.TraceId) != 16 || len(span.SpanId) != 8 {
 					continue
 				}
+				path[index] = span
 				if walk(index+1, span) {
 					return true
 				}
@@ -151,6 +156,7 @@ func (c *topologyTraceCollector) assertChainState(t *testing.T, state string, na
 		}
 		return false, fmt.Errorf("missing exported parent chain %v; got %v", names, got)
 	})
+	return matched
 }
 
 func TestIntegrationPublisherObservabilityPublic(t *testing.T) {
@@ -192,10 +198,11 @@ func TestIntegrationPublisherObservabilityPublic(t *testing.T) {
 				t.Fatalf("response: %s %q", response.Status, body)
 			}
 			fixture.visitor.transport.CloseIdleConnections()
-			collector.assertChain(t, "ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_tls")
-			collector.assertChain(t, "ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.http", "publisher.target_connect")
-			chain := []string{"ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.http", "publisher.visitor_authorization", "publisher.authorization"}
-			collector.assertChainState(t, "admitted", chain...)
+			collector.assertChain(t, "ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_tls")
+			collector.assertChain(t, "ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.http", "publisher.target_connect")
+			chain := []string{"ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.http", "publisher.visitor_authorization", "publisher.authorization"}
+			first := collector.assertChainState(t, "admitted", chain...)
+			assertRuntimeSharedPeer(t, fixture.ingress)
 			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serviceHTTPAddress(ready)+"/denied", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -206,9 +213,33 @@ func TestIntegrationPublisherObservabilityPublic(t *testing.T) {
 				t.Fatal("invalid supplied credential did not deny the anonymous public visit", err)
 			}
 			fixture.visitor.transport.CloseIdleConnections()
-			collector.assertChainState(t, "denied", chain...)
+			second := collector.assertChainState(t, "denied", chain...)
+			if bytes.Equal(first[0].TraceId, second[0].TraceId) || bytes.Equal(first[0].SpanId, second[0].SpanId) ||
+				bytes.Equal(first[1].SpanId, second[1].SpanId) {
+				t.Fatal("two shared-peer visitors inherited one trace or publisher span")
+			}
+			assertRuntimeSharedPeer(t, fixture.ingress)
 		})
 	}
+}
+
+func assertRuntimeSharedPeer(t *testing.T, process *integrationProcess) {
+	t.Helper()
+	response, err := integrationGET(integrationOperationContext(t), &http.Client{Timeout: 5 * time.Second}, "http://"+process.metricsAddress+"/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	families, err := observability.ParseMetrics(response.Body)
+	closeErr := response.Body.Close()
+	if err != nil || closeErr != nil || response.StatusCode != http.StatusOK {
+		t.Fatal("read shared-peer metrics", err, closeErr)
+	}
+	for _, family := range families {
+		if family.GetName() == "tnl_ingress_shared_peers" && len(family.Metric) == 1 && family.Metric[0].GetGauge().GetValue() == 1 {
+			return
+		}
+	}
+	t.Fatal("public visitors did not use one shared peer")
 }
 
 func TestIntegrationPublisherObservabilityPrivate(t *testing.T) {
@@ -390,9 +421,9 @@ func TestIntegrationPublisherObservabilityPublicService(t *testing.T) {
 				t.Fatalf("public service echo %q: %v", body, err)
 			}
 			_ = local.Close()
-			collector.assertChain(t, "ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_tls")
-			collector.assertChain(t, "ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.target_connect")
-			collector.assertChain(t, "ingress.public_service_visitor_connection", "ingress.private_relay_attempt", "relay.open_connector_visitor_stream", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_authorization", "publisher.authorization")
+			collector.assertChain(t, "ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_tls")
+			collector.assertChain(t, "ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.target_connect")
+			collector.assertChain(t, "ingress.public_service_visitor_connection", "publisher.visitor", "publisher.visitor_admission", "publisher.visitor_authorization", "publisher.authorization")
 		})
 	}
 }

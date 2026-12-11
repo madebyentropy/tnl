@@ -1,11 +1,9 @@
-import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createRequire, isBuiltin } from "node:module";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
 import { chromium } from "playwright";
@@ -16,7 +14,8 @@ import {
 } from "../../packages/ts/test/portable-integration/fixture.ts";
 import { portableDiagnosticsSchema } from "../../packages/ts/test/portable-integration/errors.ts";
 import { observeHostTLS } from "../../packages/ts/test/fixtures/post-quantum.ts";
-import { buildGoWasm } from "../build/go-wasm.ts";
+import { fixtureWasm } from "./portable-sdk-build.ts";
+import { startPortableWorker } from "./portable-sdk-host.ts";
 import { chromeArguments, workerdConfiguration } from "./portable-sdk-config.ts";
 
 interface BrowserFixture {
@@ -28,6 +27,7 @@ const { values } = parseArgs({
   options: {
     fixture: { type: "string" },
     runtime: { type: "string", default: "all" },
+    "build-directory": { type: "string" },
   },
 });
 if (values.fixture === undefined)
@@ -269,63 +269,9 @@ async function workerdSmoke(configuration: PortableFixture) {
   await writeFile(config, workerdConfiguration(configuration, path.relative(output, wasm)), {
     mode: 0o600,
   });
-  const require = createRequire(import.meta.url);
-  const binary = z.object({ default: z.string().min(1) }).parse(require("workerd")).default;
-  const child = spawn(binary, ["serve", config, "--control-fd=3"], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe", "pipe"],
-  });
-  let diagnostics = "";
-  child.stderr?.on("data", (bytes: Buffer) => {
-    diagnostics = (diagnostics + bytes.toString()).slice(-16_384);
-  });
-  child.stdout?.resume();
-  const ended = new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) => {
-      if (code === 0 || signal === "SIGTERM" || signal === "SIGKILL") resolve();
-      else reject(new Error(`workerd exited with ${code}: ${redact(diagnostics)}`));
-    });
-  });
-  void ended.catch(() => {});
-  const control = child.stdio[3];
-  if (control === null || control === undefined || !("read" in control)) {
-    child.kill("SIGTERM");
-    await ended;
-    throw new Error("workerd control pipe is missing");
-  }
-  const lines = createInterface({ input: control });
-  const listen = z.object({
-    event: z.literal("listen"),
-    socket: z.literal("http"),
-    port: z.number().int().positive(),
-  });
-  const ready = new Promise<number>((resolve, reject) => {
-    lines.on("line", (line) => {
-      try {
-        const event = listen.safeParse(JSON.parse(line));
-        if (event.success) resolve(event.data.port);
-      } catch {
-        reject(new Error("workerd emitted malformed readiness JSON"));
-      }
-    });
-    child.once("error", reject);
-    child.once("close", () =>
-      reject(new Error(`workerd stopped before readiness: ${redact(diagnostics)}`)),
-    );
-  });
+  const worker = await startPortableWorker(root, config, lifetime.signal, redact);
   try {
-    const startup = AbortSignal.any([lifetime.signal, AbortSignal.timeout(20_000)]);
-    const port = await Promise.race([
-      ready,
-      new Promise<never>((_, reject) =>
-        startup.addEventListener(
-          "abort",
-          () => reject(new Error("workerd startup interrupted or timed out")),
-          { once: true },
-        ),
-      ),
-    ]);
+    const { port } = worker;
     const platform = await fetch(`http://127.0.0.1:${port}/platform`, {
       signal: AbortSignal.timeout(5_000),
     });
@@ -401,26 +347,14 @@ async function workerdSmoke(configuration: PortableFixture) {
       redis,
     };
   } finally {
-    lines.close();
-    child.kill("SIGTERM");
-    const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
-    try {
-      await ended;
-    } finally {
-      clearTimeout(force);
-    }
+    await worker.close();
   }
 }
 
 try {
   // compile the same connector with its private test-host root bootstrap. never
   // overwrite the shipped artifact or add a public trust override.
-  await buildGoWasm({
-    cwd: root,
-    tags: "tnlwasmtest,tnlsdk,tnlconnector",
-    output: wasm,
-    signal: lifetime.signal,
-  });
+  await fixtureWasm(root, values["build-directory"], { connector: wasm }, lifetime.signal);
   const failures: unknown[] = [];
   if (runtime !== "workerd") {
     try {

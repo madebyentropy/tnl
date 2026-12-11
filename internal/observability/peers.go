@@ -2,6 +2,16 @@ package observability
 
 import "sync"
 
+// ObserveRelayPeerTransfer counts the shared connection, not its visitors.
+// raw relay bytes still include every copied peer frame exactly once.
+func (m *Metrics) ObserveRelayPeerTransfer(toPublisher, toIngress int64, err error) {
+	if m == nil {
+		return
+	}
+	m.relayPeerCompletions.With(OutcomeKey.Dimension(ErrorOutcome(err))).Inc()
+	m.observeRelayBytes(toPublisher, toIngress)
+}
+
 type IngressPoolSnapshot struct {
 	RelayConnections, RelayConnectionLimit, PeerLimit int64
 }

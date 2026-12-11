@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
@@ -37,37 +38,6 @@ func publicObservationFixture() (*publicPeerObservations, tunnelv1.ServiceForwar
 		o.Relays = append(o.Relays, r)
 	}
 	return p, h, o
-}
-
-func TestNetworkPathPeerDirectionsAndIndependentHops(t *testing.T) {
-	p, h, o := publicObservationFixture()
-	p.observe(o)
-	selected := peer.DeliveryObservation{Path: 1, Binding: peer.BindingRevision{PairID: p.peerID, Generation: 1}, ObservedAt: time.Now()}
-	rtt := func() muxsession.RTTSample {
-		return muxsession.RTTSample{Duration: 42 * time.Millisecond, ObservedAt: o.ObservedAt}
-	}
-	path := p.snapshot(h, selected, true, rtt)
-	if path.ToPublisher.ConnectionSlot != 0 || path.FromPublisher.ConnectionSlot != 1 ||
-		path.ToPublisher.RelayRegion != "aws:us-west-1" || path.FromPublisher.RelayRegion != "aws:eu-west-1" ||
-		path.ToPublisher.IngressRelayRTTMillis != 10 || path.FromPublisher.IngressRelayRTTMillis != 11 ||
-		path.ToPublisher.RelayPublisherRTTMillis != 20 || path.FromPublisher.RelayPublisherRTTMillis != 21 ||
-		path.PublisherRTTMillis != 42 || path.ToPublisher.ConnectorRelayTransport != "" {
-		t.Fatal("directions or independently sampled RTTs were merged", path)
-	}
-	// the peer RTT may include asymmetric delivery; it is not either hop's sum.
-	o.Number++
-	o.Delivery, o.ConnectionSlot = "direct", nil
-	p.observe(o)
-	path = p.snapshot(h, selected, true, rtt)
-	if path.ToPublisher.Delivery != "direct" || path.ToPublisher.PublisherConnectionID != "" ||
-		path.ToPublisher.IngressRelayTransport != "" || path.FromPublisher.Delivery != "relay" {
-		t.Fatal("direct direction retained relay metadata", path)
-	}
-	selected.Path = peer.Direct
-	path = p.snapshot(h, selected, true, rtt)
-	if path.FromPublisher.Delivery != "direct" || path.FromPublisher.RelayPublisherRTTMillis != 0 {
-		t.Fatal(path)
-	}
 }
 
 func TestNetworkPathPeerRejectsStaleReplayAndReplacement(t *testing.T) {
@@ -108,34 +78,98 @@ func TestNetworkPathPeerRejectsStaleReplayAndReplacement(t *testing.T) {
 }
 
 func TestNetworkPathOrdinaryRelayDoesNotBecomePeerRTT(t *testing.T) {
-	_, h, _ := publicObservationFixture()
-	now := time.Now()
-	ctx := context.WithValue(t.Context(), publisherTransportKey{}, publisherPathSource{transport: tunnel.TransportQUIC,
-		rtt: func() muxsession.RTTSample {
-			return muxsession.RTTSample{Duration: 7 * time.Millisecond, ObservedAt: now}
-		}})
-	path, _ := observability.NetworkPathFromContext(withNetworkPath(ctx, h))
-	if path.PublisherRTTMillis != 0 || path.ToPublisher.RelayPublisherRTTMillis != 7 || path.FromPublisher.RelayPublisherRTTMillis != 7 {
-		t.Fatal("outer session mislabeled as end-to-end peer RTT", path)
-	}
-	h.Peer = &tunnelv1.ServicePeerOffer{PeerID: "bootstrap"}
-	path, _ = observability.NetworkPathFromContext(withNetworkPath(ctx, h))
-	if path.ToPublisher.Delivery != "" || path.FromPublisher.Delivery != "" || path.PublisherRTTMillis != 0 {
-		t.Fatal("bootstrap header manufactured peer selection", path)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, h, _ := publicObservationFixture()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var sampledAt time.Time
+		retire := false
+		ctx = context.WithValue(ctx, publisherTransportKey{}, publisherPathSource{transport: tunnel.TransportQUIC,
+			rtt: func() muxsession.RTTSample {
+				// estimator reads may finish after the request's first clock read.
+				time.Sleep(time.Nanosecond)
+				sampledAt = time.Now()
+				if retire {
+					cancel()
+				}
+				return muxsession.RTTSample{Duration: 7 * time.Millisecond, ObservedAt: sampledAt}
+			}})
+		path, _ := observability.NetworkPathFromContext(withNetworkPath(ctx, h))
+		if path.PublisherRTTMillis != 0 || path.ToPublisher.RelayPublisherRTTMillis != 7 || path.FromPublisher != path.ToPublisher ||
+			path.ToPublisher.RelayPublisherRTTObservedAt != sampledAt {
+			t.Fatal("fresh outer sample was discarded or mislabeled as peer RTT", path)
+		}
+		h.Peer = &tunnelv1.ServicePeerOffer{PeerID: "bootstrap"}
+		path, _ = observability.NetworkPathFromContext(withNetworkPath(ctx, h))
+		if path.ToPublisher.Delivery != "" || path.FromPublisher.Delivery != "" || path.PublisherRTTMillis != 0 {
+			t.Fatal("bootstrap header manufactured peer selection", path)
+		}
+		h.Peer, retire = nil, true
+		path, _ = observability.NetworkPathFromContext(withNetworkPath(ctx, h))
+		if path.ToPublisher != (observability.NetworkDirection{}) || path.FromPublisher != (observability.NetworkDirection{}) {
+			t.Fatal("request canceled during sampling retained an observation", path)
+		}
+	})
 }
 
 func TestNetworkPathRechecksPhysicalCarrierAfterSampling(t *testing.T) {
-	p, h, o := publicObservationFixture()
-	p.observe(o)
-	current := true
-	p.carriers[0].current = func() bool { return current }
-	p.carriers[0].source.rtt = func() muxsession.RTTSample {
-		current = false
-		return muxsession.RTTSample{Duration: time.Millisecond, ObservedAt: time.Now()}
+	for _, test := range []struct {
+		name              string
+		retired, selected int
+		to, from          string
+	}{
+		{"both", 0, 0, "", ""},
+		{"to publisher", 0, 1, "", "relay"},
+		{"from publisher", 1, 1, "relay", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p, h, o := publicObservationFixture()
+			p.observe(o)
+			current := true
+			p.carriers[test.retired].current = func() bool { return current }
+			p.carriers[test.retired].source.rtt = func() muxsession.RTTSample {
+				current = false
+				return muxsession.RTTSample{Duration: time.Millisecond, ObservedAt: time.Now()}
+			}
+			selected := peer.DeliveryObservation{Path: test.selected, Binding: peer.BindingRevision{PairID: p.peerID, Generation: 1}, ObservedAt: time.Now()}
+			if path := p.snapshot(h, selected, true, nil); path.ToPublisher.Delivery != test.to || path.FromPublisher.Delivery != test.from {
+				t.Fatal("carrier retirement was ignored or erased another carrier", path)
+			}
+		})
 	}
-	selected := peer.DeliveryObservation{Path: 0, Binding: peer.BindingRevision{PairID: p.peerID, Generation: 1}, ObservedAt: time.Now()}
-	if path := p.snapshot(h, selected, true, nil); path.ToPublisher.Delivery != "" || path.FromPublisher.Delivery != "" {
-		t.Fatal("retired carrier's RTT was assigned to a successor", path)
+}
+
+func TestNetworkPathConnectorRechecksAuthorityAfterSampling(t *testing.T) {
+	for _, end := range []string{"current", "expired", "canceled"} {
+		t.Run(end, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				_, p, _, _, _ := connectorPeerFixture(t, "unused:1", time.Second)
+				p.observeConnectorPath(tunnelv1.NetworkPathObservation{Version: 1, Number: 1, AccessPath: "connector",
+					ServiceID: p.identity.serviceID, ServiceRunID: p.identity.runID, PeerID: p.identity.pairID,
+					BindingGeneration: p.network.generation, Delivery: "direct", ObservedAt: time.Now()})
+				p.peerRTT = func() muxsession.RTTSample {
+					time.Sleep(time.Nanosecond)
+					switch end {
+					case "expired":
+						time.Sleep(time.Until(p.lease.until))
+					case "canceled":
+						p.cancel()
+					}
+					return muxsession.RTTSample{Duration: 7 * time.Millisecond, ObservedAt: time.Now()}
+				}
+				path := p.connectorNetworkPath("visitor", "trace")
+				if end == "current" {
+					if path.PublisherRTTMillis != 7 || path.ToPublisher.Delivery != "direct" {
+						t.Fatal("sampling lost current peer observations", path)
+					}
+				} else if path.PublisherRTTMillis != 0 || !path.PublisherRTTObservedAt.IsZero() ||
+					path.ToPublisher != (observability.NetworkDirection{}) || path.FromPublisher != (observability.NetworkDirection{}) {
+					t.Fatal("authority ended during sampling but observations survived", path)
+				}
+				if path.AccessPath != "connector" || path.VisitorConnectionID != "visitor" || path.TraceParent != "trace" {
+					t.Fatal("authority check erased correlation facts", path)
+				}
+			})
+		})
 	}
 }

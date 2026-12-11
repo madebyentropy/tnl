@@ -148,6 +148,11 @@ tasks:
     desc: Check bounded smoke HTTP and dedicated-worker issuance blocking on loopback
     cmds:
       - pnpm exec vitest run demos/keepalive/tests/bounded-network.test.ts
+      - task: keepalive:smoke-guards:run
+
+  keepalive:smoke-guards:run:
+    desc: Check browser smoke guards after the routine JavaScript tests
+    cmds:
       - node demos/keepalive/tests/bounded-network-browser.ts
 
   keepalive:coordination:
@@ -187,6 +192,11 @@ tasks:
     desc: Check the reader load task against a loopback compressed fixture
     cmds:
       - pnpm exec vitest run demos/keepalive/tests/publisher-campaign.test.ts demos/keepalive/tests/bounded-network.test.ts demos/keepalive/tests/browser-build.test.ts demos/keepalive/tests/campaign-fetch.test.ts demos/keepalive/tests/campaign-path.test.ts
+      - task: keepalive:load:check:run
+
+  keepalive:load:check:run:
+    desc: Check reader and campaign subprocesses after the routine JavaScript tests
+    cmds:
       - node demos/keepalive/tests/reader-load-check.ts
       - node demos/keepalive/tests/campaign-check.ts
 

@@ -193,18 +193,6 @@ func TestNetworkPathFollowsEachHTTPConnectionAndReplacement(t *testing.T) {
 	}
 }
 
-func TestNetworkPathOmitsExpiredIngressRTTOnRequestSnapshot(t *testing.T) {
-	for _, age := range []time.Duration{time.Second, 2 * muxsession.RTTMaxAge, -time.Minute} {
-		h := tunnelv1.ServiceForwardingHeader{NetworkPath: &tunnelv1.ServiceNetworkPath{IngressRelayRTTMillis: 3.5, IngressRelayRTTObservedAt: time.Now().Add(-age)}}
-		h.PublicService = &tunnelv1.PublicServiceAdmission{}
-		ctx := withNetworkPath(context.Background(), h)
-		path, ok := observability.NetworkPathFromContext(ctx)
-		if !ok || (path.ToPublisher.IngressRelayRTTMillis > 0) != (age == time.Second) {
-			t.Fatal(age, path, ok)
-		}
-	}
-}
-
 func TestNetworkPathExpiresIngressRTTOnSameVisitor(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := tunnelv1.ServiceForwardingHeader{

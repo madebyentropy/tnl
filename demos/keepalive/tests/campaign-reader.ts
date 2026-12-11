@@ -7,6 +7,7 @@ import { readerConnections, readerOpen } from "./reader-load.ts";
 import { runArrivals } from "./arrivals.ts";
 import { periodic } from "./measure.ts";
 import { PATH_CHECK, PATH_BYTES, parsePathResult } from "../src/path.ts";
+import { completeBrowserPath } from "./campaign-path.ts";
 
 // stdin is both the start barrier and the owner heartbeat. losing the SSH
 // controller aborts arrivals and joins requests before the final end record.
@@ -67,10 +68,7 @@ async function pathSample(parent: AbortSignal) {
     !result ||
     result.path.challenge !== challenge ||
     result.path.releaseID !== release.id ||
-    !result.path.ingressRegion ||
-    result.path.toPublisher.delivery !== "relay" ||
-    !result.path.toPublisher.relayRegion ||
-    result.path.toPublisher.relayPublisherTransport !== "wss"
+    !completeBrowserPath(result.path)
   )
     throw new Error("current browser publisher path is not observable");
   emit("path", { stage, ...result });

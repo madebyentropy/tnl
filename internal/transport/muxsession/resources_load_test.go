@@ -7,24 +7,14 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/testutil/runtimeprobe"
 )
 
 var (
 	resourceSessions = flag.Int("tnl-transport-resource-sessions", 8, "outer transport pairs to measure")
 	resourceStreams  = flag.Int("tnl-transport-resource-streams", 16, "shared peer streams per outer transport")
 )
-
-type transportResourceSample struct {
-	heap, stack, allocated uint64
-	goroutines             int
-}
-
-func sampleTransportResources() transportResourceSample {
-	runtime.GC()
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	return transportResourceSample{stats.HeapAlloc, stats.StackInuse, stats.TotalAlloc, runtime.NumGoroutine()}
-}
 
 // real authenticated outer transports, including their TLS listeners and
 // fixture workers. inner QUIC peers and application connections are excluded.
@@ -36,7 +26,7 @@ func MeasureTransportResources(t *testing.T) {
 		t.Run(transport, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 			defer cancel()
-			baseline := sampleTransportResources()
+			baseline := runtimeprobe.Read()
 			pairs := make([][2]Session, *resourceSessions)
 			for index := range pairs {
 				if transport == "quic" {
@@ -45,7 +35,7 @@ func MeasureTransportResources(t *testing.T) {
 					pairs[index][0], pairs[index][1] = newWebSocketPairLifetime(t, 2*time.Minute)
 				}
 			}
-			idle := sampleTransportResources()
+			idle := runtimeprobe.Read()
 			streams := make([][2]Stream, 0, len(pairs)**resourceStreams)
 			for _, pair := range pairs {
 				for range *resourceStreams {
@@ -67,12 +57,12 @@ func MeasureTransportResources(t *testing.T) {
 					streams = append(streams, [2]Stream{client, server})
 				}
 			}
-			open := sampleTransportResources()
-			for stage, sample := range map[string]transportResourceSample{"transports": idle, "peer-streams": open} {
+			open := runtimeprobe.Read()
+			for stage, sample := range map[string]runtimeprobe.Sample{"transports": idle, "peer-streams": open} {
 				t.Logf("runtime=%s/%s transport=%s endpoints=%d streams=%d stage=%s live_heap_bytes=%d stack_bytes=%d allocated_bytes=%d goroutines=%d",
 					runtime.GOOS, runtime.GOARCH, transport, 2*len(pairs), len(streams), stage,
-					int64(sample.heap)-int64(baseline.heap), int64(sample.stack)-int64(baseline.stack),
-					sample.allocated-baseline.allocated, sample.goroutines-baseline.goroutines)
+					int64(sample.Heap)-int64(baseline.Heap), int64(sample.Stack)-int64(baseline.Stack),
+					sample.Allocated-baseline.Allocated, sample.Goroutines-baseline.Goroutines)
 			}
 			for _, pair := range pairs {
 				for _, session := range pair {

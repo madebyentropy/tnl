@@ -613,10 +613,13 @@ it("carries the selected HTML response's path in navigation timing without chang
   expect(fetchHost.mock.calls).toHaveLength(2);
 });
 
-it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
+it.each(["match", "cached", "other ingress", "restarted", "missing", "stale", "failed"])(
   "uses the Worker's own matching, fresh ingress sample: %s",
   async (kind) => {
     const run = `ir_${"a".repeat(22)}`;
+    const measuredAt = new Date(
+      Date.now() - (kind === "stale" ? 20_000 : kind === "cached" ? 10_000 : 0),
+    ).toISOString();
     const measure = vi.fn<MeasureIngress>(async () => {
       if (kind === "failed") throw new Error("unavailable");
       return {
@@ -625,7 +628,7 @@ it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
         rttMs: 21.25,
         ingressId: "ingress-east",
         ingressRunId: run,
-        measuredAt: new Date(Date.now() - (kind === "stale" ? 20_000 : 0)).toISOString(),
+        measuredAt,
       };
     });
     const { proxy, fetchHost, report, seed } = await setup(measure);
@@ -651,10 +654,26 @@ it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
     await Promise.all(tasks);
     expect(await response.text()).toBe("<h1>keepalive</h1>");
     const diagram = responseDiagram(response);
-    expect(diagram).toContain(` | https · RTT ${kind === "match" ? "21.3" : "--"} ms\n v\ningress`);
+    expect(diagram).toContain(
+      ` | https · RTT ${kind === "match" || kind === "cached" ? "21.3" : "--"} ms\n v\ningress`,
+    );
     expect(measure).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
     expect(fetchHost).toHaveBeenCalledTimes(3); // seed, background refresh, asset
     expect(response.headers.get("Cache-Control")).toBe("no-store, no-transform");
+    if (kind === "cached") {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(measuredAt) + 14_000);
+      try {
+        const next = await proxy.file(request("/"), SHARED_HOST, (work) => tasks.push(work));
+        await Promise.all(tasks);
+        expect(await next.text()).toBe("<h1>keepalive</h1>");
+        expect(measure).toHaveBeenCalledTimes(1);
+        expect(responseDiagram(next)).toContain("https · RTT 21.3 ms");
+        clock.mockReturnValue(Date.parse(measuredAt) + 15_000);
+        expect(responseDiagram(next)).not.toContain("RTT 21.3 ms");
+      } finally {
+        clock.mockRestore();
+      }
+    }
   },
 );
 

@@ -14,6 +14,7 @@ type OperationObserver interface {
 type ForwardingObserver interface {
 	OperationObserver
 	ObserveRelayTransfer(int64, int64, error)
+	ObserveRelayPeerTransfer(int64, int64, error)
 }
 
 type ConnectorDeliveryObserver interface {

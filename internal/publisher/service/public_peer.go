@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
@@ -100,7 +99,7 @@ func (b *Bound) peerAuthorityTime() time.Time {
 	return observed.Add(time.Since(started))
 }
 
-func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceForwardingHeader, outer net.Conn) error {
+func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceForwardingHeader, outer net.Conn, claimed *Claimed) error {
 	if h.Peer == nil || h.Peer.Mode != tunnelv1.ServicePeerCarrier || h.Peer.ServerName != b.prepared.managedHostname && h.Peer.ServerName != b.prepared.runHostname {
 		return ErrPrivateStream
 	}
@@ -146,6 +145,9 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 					expired := !current.until.After(time.Now())
 					current.mu.Unlock()
 					if expired {
+						// done publishes the joined result. transfer it before
+						// dropping replay evidence, once for this peer.
+						b.publicPeerCleanupErr = errors.Join(b.publicPeerCleanupErr, current.cleanupErr)
 						delete(b.publicPeers, id)
 					}
 				default:
@@ -263,7 +265,7 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 	if err := p.paths[h.ConnectionSlot].Install(&peer.StreamCarrier{Conn: connection}); err != nil {
 		return err
 	}
-	p.observations.install(setup, h, p.paths[h.ConnectionSlot])
+	p.observations.install(claimed, h, p.paths[h.ConnectionSlot])
 	return nil
 }
 
@@ -316,7 +318,8 @@ func (p *publicPeer) stop()        { p.cancel() }
 func (p *publicPeer) Close() error { p.stop(); <-p.done; return p.cleanupErr }
 
 func (p *publicPeer) recordCleanup(err error) {
-	if err != nil && !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx)) {
+	var physical *muxsession.QUICTransportCloseError
+	if err != nil && (errors.As(err, &physical) || !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx))) {
 		p.cleanupMu.Lock()
 		p.cleanupErr = errors.Join(p.cleanupErr, &tunnel.SessionCleanupError{Err: err})
 		p.cleanupMu.Unlock()
@@ -469,7 +472,7 @@ func (p *publicPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControlM
 func (p *publicPeer) recordVisitorCleanup(err error) {
 	// retirement also returns ordinary admission and transport termination.
 	// inspect every joined cause before discarding a stream-local result.
-	if !httpAdmissionRoutineError(err) {
+	if !publicVisitorRoutineError(err) {
 		p.recordCleanup(err)
 	}
 }
@@ -592,19 +595,18 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 	}
 	h := v.header
 	ref := tunnel.ServiceForwardingRef(h)
-	reject := func(code tunnelv1.ErrorCode) {
-		_ = tunnelv1.WriteReturnFrame(v.data, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: code})
-		p.recordVisitorCleanup(v.finish.Reset(0))
+	reject := func(code tunnelv1.ErrorCode) error {
+		return errors.Join(tunnelv1.WriteReturnFrame(v.data, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: code}), v.finish.Reset(0))
 	}
 	if !p.bound.current(ref) || !headerMatches(ref, h, time.Now()) {
-		reject(tunnelv1.StaleConnectionAssignment)
+		p.recordVisitorCleanup(reject(tunnelv1.StaleConnectionAssignment))
 		return
 	}
 	life, cancel := context.WithCancel(p.ctx)
 	defer cancel()
 	connection, err := peer.NewDeliveryConn(life, v.data, v.finish, true)
 	if err != nil {
-		reject(tunnelv1.InvalidMessage)
+		p.recordVisitorCleanup(reject(tunnelv1.InvalidMessage))
 		return
 	}
 	deliveryOwned = true
@@ -612,37 +614,13 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 		return p.control.Request(ctx, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlCapacity, VisitorConnectionID: id})
 	}
 	ctx := withPeerPathSource(life, func() observability.NetworkPath { return p.networkPath(life, h) })
-	if p.bound.prepared.managedProtocol == config.ProtocolHTTP {
-		diagnostic := publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: h, summaryBudget: p.bound.diagnosticBudget}
-		ctx = context.WithValue(ctx, publicVisitorDiagnosticKey{}, &diagnostic)
-		owned, code := p.bound.reserveHTTP(ctx, ref, connection, h)
-		if owned == nil {
-			reject(code)
-			diagnostic.finish(ctx, &tunnel.ProtocolError{Code: code})
-			p.recordVisitorCleanup(connection.Close())
-			return
-		}
-		defer func() { p.recordVisitorCleanup(owned.http.retire()) }()
-		if err = acceptPublicPeerVisitor(v); err != nil {
-			diagnostic.finish(ctx, err)
-			return
-		}
-		diagnostic.step = "serve"
-		err = p.bound.serveBody(owned.http.ctx, ref, owned, h, func(context.Context) error { return connection.CloseWrite() }, reserve, owned)
-		diagnostic.finish(ctx, err)
-	} else {
-		release, ok := p.bound.reserveStream(ref)
-		if !ok {
-			reject(tunnelv1.CapacityExceeded)
-			p.recordVisitorCleanup(connection.Close())
-			return
-		}
-		defer release()
-		defer func() { p.recordVisitorCleanup(connection.Close()) }()
-		if err = acceptPublicPeerVisitor(v); err != nil {
-			return
-		}
-		_ = p.bound.serveBody(ctx, ref, connection, h, func(context.Context) error { return connection.CloseWrite() }, reserve, nil)
+	serve, cleanup := p.bound.admitPublicVisitor(ctx, ref, h, publicVisitorDelivery{
+		connection: connection, accept: func() error { return acceptPublicPeerVisitor(v) }, reject: reject,
+		closeWrite: func(context.Context) error { return connection.CloseWrite() }, reserveCapacity: reserve,
+	})
+	p.recordVisitorCleanup(cleanup)
+	if serve != nil {
+		p.recordVisitorCleanup(serve())
 	}
 }
 

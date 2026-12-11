@@ -3265,6 +3265,16 @@
       ]
     },
     {
+      "name": "tnl_relay_shared_peer_connection_completions_total",
+      "semantics": "Shared peer connections whose relay copy ended; independent of visitor completions.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow",
+        "tnl.outcome",
+        "tnl.reason"
+      ]
+    },
+    {
       "name": "tnl_relay_shared_peer_connections",
       "semantics": "Authenticated ingress-publisher peer connections held by this process, including retirement.",
       "kind": "gauge",

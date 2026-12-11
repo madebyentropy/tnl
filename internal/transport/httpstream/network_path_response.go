@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/buildinfo"
 	"github.com/madebyentropy/tnl/internal/observability"
@@ -27,12 +28,12 @@ type pathResponseWriter struct {
 }
 
 func newPathResponse(w http.ResponseWriter, r *http.Request, path observability.NetworkPath, hasPath bool) (*pathResponseWriter, *http.Request) {
-	fields := make(map[string]string)
+	fields := make(http.Header)
 	if hasPath {
-		fields = pathHeaders(path)
+		fields = EncodeNetworkPathHeaders(path, time.Now())
 	}
-	fields["Tnl-Publisher-Version"] = buildinfo.Version
-	fields["Tnl-Publisher-Commit"] = buildinfo.Commit
+	fields.Set("Tnl-Publisher-Version", buildinfo.Version)
+	fields.Set("Tnl-Publisher-Commit", buildinfo.Commit)
 	parent := observability.WireTrace(r.Context()).TraceParent
 	if parent == "" {
 		parent = path.TraceParent
@@ -40,9 +41,10 @@ func newPathResponse(w http.ResponseWriter, r *http.Request, path observability.
 	if parent == "" || (tunnelv1.TraceContext{TraceParent: parent}).Validate() != nil {
 		parent = ""
 	}
-	fields["Tnl-Traceparent"] = parent
+	fields.Set("Tnl-Traceparent", parent)
 	state := &pathResponseState{headers: make(http.Header)}
-	for name, value := range fields {
+	for name, values := range fields {
+		value := values[0]
 		if safePathHeader(value) {
 			state.headers.Set(name, value)
 		}

@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+const (
+	DefaultIngressPeerLimit            = 128
+	DefaultIngressRelayConnectionLimit = 256
+)
+
 // IngressConfig contains process-local encrypted traffic settings.
 type IngressConfig struct {
 	Default, Ceiling               Limits

@@ -3,6 +3,7 @@
 package observability
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,41 @@ import (
 	"sync/atomic"
 	"testing"
 )
+
+func TestRelayPeerTransferSeparatesCompletionsAndPreservesRawBytes(t *testing.T) {
+	metrics := New("standalone")
+	defer metrics.Shutdown(t.Context())
+	metrics.ObserveRelayTransfer(7, 11, nil)
+	metrics.ObserveRelayPeerTransfer(13, 17, nil)
+	metrics.ObserveRelayPeerTransfer(19, 23, context.Canceled)
+	metrics.ObserveRelayPeerTransfer(-1, -1, context.DeadlineExceeded)
+	for name, want := range map[string]float64{
+		"tnl_relay_visitor_stream_completions_total":         1,
+		"tnl_relay_shared_peer_connection_completions_total": 3,
+	} {
+		var got float64
+		for _, point := range metricFamily(t, metrics, name).Metric {
+			got += point.GetCounter().GetValue()
+		}
+		if got != want {
+			t.Fatalf("%s=%g want=%g", name, got, want)
+		}
+	}
+	for _, point := range metricFamily(t, metrics, "tnl_relay_forwarded_bytes_total").Metric {
+		for _, label := range point.Label {
+			if label.GetName() != "tnl_direction" {
+				continue
+			}
+			want := float64(7 + 13 + 19)
+			if label.GetValue() == "publisher_to_visitor" {
+				want = 11 + 17 + 23
+			}
+			if got := point.GetCounter().GetValue(); got != want {
+				t.Fatalf("%s raw bytes=%g want=%g", label.GetValue(), got, want)
+			}
+		}
+	}
+}
 
 func TestRelayPeerMetricsAggregateStandaloneOwners(t *testing.T) {
 	metrics := New("standalone")

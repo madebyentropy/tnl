@@ -7,10 +7,12 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type servicePeerCarrierKey struct {
@@ -33,22 +35,60 @@ type servicePeerCarrier struct {
 }
 
 func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (result error) {
+	h := incoming.Header
+	operation := observability.OpRelayOpenPeerConnection
+	var endSpan func(error)
+	if h.Peer.Mode != tunnelv1.ServicePeerCarrier {
+		operation = observability.OpRelayPeerCommand
+		if h.Peer.Mode == tunnelv1.ServicePeerReserve || h.Peer.Mode == tunnelv1.ServicePeerReserveBatch {
+			operation = observability.OpRelayReservePeerVisitors
+		}
+		ctx, endSpan = observability.Start(ctx, "relay.peer_command")
+	} else {
+		ctx, endSpan = observability.Start(ctx, "relay.open_peer_connection")
+	}
+	finishOpen := startOperation(ctx, a.observer, operation)
+	diagnostic := newForwardingDiagnostic(trace.SpanContextFromContext(ctx), h)
+	started, opened := time.Now(), false
+	var rejected error
+	defer func() {
+		diagnostic.elapsed = time.Since(started)
+		result = diagnostic.finish(result)
+		if diagnostic.operation == nil {
+			diagnostic.operation = rejected
+		}
+		if !opened {
+			finishOpen(errors.Join(result, rejected))
+			endSpan(errors.Join(result, rejected))
+		}
+		if result == nil && rejected != nil && ctx.Err() == nil && a.observeClose != nil {
+			a.observeClose(&diagnostic)
+		}
+	}()
+	reject := func(code tunnelv1.ErrorCode) error {
+		rejected = &tunnel.ProtocolError{Code: code}
+		return incoming.Reject(code)
+	}
 	var release func()
 	defer func() {
-		result = errors.Join(result, incoming.Stream().Close())
+		diagnostic.cleanup = errors.Join(diagnostic.cleanup, incoming.Stream().Close())
 		if release != nil {
 			release()
 		}
 	}()
-	h := incoming.Header
 	key := servicePeerCarrierKey{incoming.OwnerSession(), h.Peer.PeerID, h.ConnectionSlot}
 	if h.Peer.Mode != tunnelv1.ServicePeerCarrier {
-		return a.peerCarrierCommand(ctx, key, incoming)
+		diagnostic.step = "peer_command"
+		code, err := a.peerCarrierCommand(key, incoming)
+		if code != "" {
+			rejected = &tunnel.ProtocolError{Code: code}
+		}
+		return err
 	}
 	lease := a.currentLease()
 	connection, ok := a.registry.candidate(h, lease, a.now())
 	if !ok {
-		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
+		return reject(tunnelv1.StaleConnectionAssignment)
 	}
 	path := tunnelv1.ServiceNetworkPath{Version: 1}
 	if h.NetworkPath != nil {
@@ -57,24 +97,14 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 	// this exact process lease passed the candidate check.
 	path.RelayRegion = lease.Region
 	h.NetworkPath = &path
-	if err := connection.paths.beginOpen(); err != nil {
-		return incoming.Reject(tunnelv1.Unavailable)
+	diagnostic.step = "open_publisher_stream"
+	publisher, accepted, code, err := connection.openForwarding(ctx, h, publisherPeerOpen)
+	if code != "" {
+		return errors.Join(reject(code), err)
 	}
-	stream, accepted, err := connection.paths.session.OpenServiceForwardingDelivery(ctx, h)
-	publisher, err := connection.paths.finishOpen(stream, err)
-	if err != nil {
-		code := tunnelv1.Unavailable
-		var rejected *tunnel.ProtocolError
-		var cleanup *tunnel.SessionCleanupError
-		if ctx.Err() == nil && errors.As(err, &rejected) && rejected.Code == tunnelv1.ServicePeerUnsupported &&
-			!errors.As(err, &cleanup) && failure.Only(err, rejected) {
-			code = tunnelv1.ServicePeerUnsupported
-		}
-		return errors.Join(incoming.Reject(code), err)
-	}
-	defer func() { result = errors.Join(result, publisher.Close()) }()
+	defer func() { diagnostic.cleanup = errors.Join(diagnostic.cleanup, publisher.Close()) }()
 	if !accepted {
-		return incoming.Reject(tunnelv1.InvalidMessage)
+		return reject(tunnelv1.InvalidMessage)
 	}
 	life, cancel := context.WithCancel(ctx)
 	rc := &servicePeerCarrier{header: h, connection: connection, cancel: cancel, visitors: make(map[string]struct{}), changed: make(chan struct{}), revision: h.Peer.Revision}
@@ -86,7 +116,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 	if old != nil && old.revision >= h.Peer.Revision {
 		a.peerMu.Unlock()
 		cancel()
-		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
+		return reject(tunnelv1.StaleConnectionAssignment)
 	}
 	a.peers[key] = rc
 	if a.peerOwners == nil {
@@ -107,19 +137,22 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		a.peerMu.Unlock()
 		rc.mu.Lock()
 		rc.closed = true
-		for range rc.visitors {
-			a.releaseStream()
-			connection.peerReserved.Add(-1)
+		for id := range rc.visitors {
+			rc.releaseVisitorLocked(a, id)
 		}
-		clear(rc.visitors)
 		rc.mu.Unlock()
 		a.peerMu.Lock()
 		delete(a.peerOwners, rc)
 		a.peerMu.Unlock()
 	}
+	diagnostic.step = "ack_ingress"
 	if err := incoming.AcceptPeer(); err != nil {
 		return err
 	}
+	opened = true
+	diagnostic.acknowledged = time.Since(started)
+	finishOpen(nil)
+	endSpan(nil)
 	interrupted := make(chan struct{})
 	var interruptErr error
 	stop := context.AfterFunc(life, func() {
@@ -132,7 +165,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		// an interrupt already in progress owns physical cleanup and must join.
 		if !stop() {
 			<-interrupted
-			result = errors.Join(result, interruptErr)
+			diagnostic.cleanup = errors.Join(diagnostic.cleanup, interruptErr)
 		}
 		cancel()
 		<-watched
@@ -168,9 +201,25 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 			}
 		}
 	}()
-	copied, err := streamcopy.Copy(incoming.Stream(), publisher)
+	_, finishForward := observability.Start(ctx, "relay.forward_peer_connection")
+	diagnostic.phase, diagnostic.step = "copy", "copy"
+	left, right, observed := copyDiagnosticArguments(incoming.Stream(), publisher)
+	diagnostic.copyMethodsObserved = observed
+	var leftDoneFirst bool
+	copied, err := streamcopy.CopyWithProgress(left, right, nil, nil, func(left bool) { leftDoneFirst = left })
+	diagnostic.copyResult = err
+	diagnostic.sent, diagnostic.returned = copied.LeftToRight, copied.RightToLeft
+	switch {
+	case life.Err() != nil:
+		diagnostic.closeTrigger = "peer_connection_stopped"
+	case leftDoneFirst:
+		diagnostic.closeTrigger = "ingress_to_publisher_copy_ended"
+	default:
+		diagnostic.closeTrigger = "publisher_to_ingress_copy_ended"
+	}
+	finishForward(err)
 	if a.observer != nil {
-		a.observer.ObserveRelayTransfer(copied.LeftToRight, copied.RightToLeft, err)
+		a.observer.ObserveRelayPeerTransfer(copied.LeftToRight, copied.RightToLeft, err)
 	}
 	if cause := context.Cause(life); cause != nil && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, cause)) {
 		return nil
@@ -178,15 +227,25 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 	return err
 }
 
-func (a *ForwardingAcceptor) peerCarrierCommand(ctx context.Context, key servicePeerCarrierKey, incoming *tunnel.IncomingServiceForwardingStream) error {
+func (a *ForwardingAcceptor) peerCarrierCommand(key servicePeerCarrierKey, incoming *tunnel.IncomingServiceForwardingStream) (tunnelv1.ErrorCode, error) {
 	h := incoming.Header
 	a.peerMu.Lock()
 	rc := a.peers[key]
 	a.peerMu.Unlock()
 	if rc == nil {
-		return incoming.Reject(tunnelv1.Unavailable)
+		return tunnelv1.Unavailable, incoming.Reject(tunnelv1.Unavailable)
 	}
+	if code := rc.applyCommand(a, h); code != "" {
+		return code, incoming.Reject(code)
+	}
+	return "", incoming.Accept()
+}
+
+// applyCommand keeps authority checks and reservation changes under the same
+// carrier lock. wire acknowledgment follows the committed local result.
+func (rc *servicePeerCarrier) applyCommand(a *ForwardingAcceptor, h tunnelv1.ServiceForwardingHeader) tunnelv1.ErrorCode {
 	rc.mu.Lock()
+	defer rc.mu.Unlock()
 	code := tunnelv1.ErrorCode("")
 	current, valid := a.registry.candidate(h, a.currentLease(), a.now())
 	if rc.closed || !rc.header.ExpiresAt.After(a.now()) || !rc.header.ServingUntil.After(a.now()) || !valid || current != rc.connection || rc.revision != h.Peer.Revision ||
@@ -201,50 +260,54 @@ func (a *ForwardingAcceptor) peerCarrierCommand(ctx context.Context, key service
 			close(rc.changed)
 			rc.changed = make(chan struct{})
 		case tunnelv1.ServicePeerReserve:
-			if _, exists := rc.visitors[h.VisitorConnectionID]; !exists {
-				if !a.acquireStream() {
-					code = tunnelv1.CapacityExceeded
-				} else {
-					rc.visitors[h.VisitorConnectionID] = struct{}{}
-					rc.connection.peerReserved.Add(1)
-				}
+			if !rc.reserveVisitorsLocked(a, []string{h.VisitorConnectionID}) {
+				code = tunnelv1.CapacityExceeded
 			}
 		case tunnelv1.ServicePeerReserveBatch:
-			// publish the new reservations together. a rejected batch returns
-			// only its pending slots, leaving earlier visitor charges intact.
-			added := make([]string, 0, len(h.Peer.VisitorConnectionIDs))
-			for _, id := range h.Peer.VisitorConnectionIDs {
-				if _, exists := rc.visitors[id]; exists {
-					continue
-				}
-				if !a.acquireStream() {
-					for range added {
-						a.releaseStream()
-					}
-					code = tunnelv1.CapacityExceeded
-					break
-				}
-				added = append(added, id)
-			}
-			if code == "" {
-				for _, id := range added {
-					rc.visitors[id] = struct{}{}
-				}
-				rc.connection.peerReserved.Add(int64(len(added)))
+			if !rc.reserveVisitorsLocked(a, h.Peer.VisitorConnectionIDs) {
+				code = tunnelv1.CapacityExceeded
 			}
 		case tunnelv1.ServicePeerRelease:
-			if _, exists := rc.visitors[h.VisitorConnectionID]; exists {
-				delete(rc.visitors, h.VisitorConnectionID)
-				a.releaseStream()
-				rc.connection.peerReserved.Add(-1)
-			}
+			rc.releaseVisitorLocked(a, h.VisitorConnectionID)
 		default:
 			code = tunnelv1.InvalidMessage
 		}
 	}
-	rc.mu.Unlock()
-	if code != "" {
-		return incoming.Reject(code)
+	return code
+}
+
+// reserveVisitorsLocked publishes a complete set or returns only its pending
+// slots. both single and batch commands preserve every earlier charge.
+func (rc *servicePeerCarrier) reserveVisitorsLocked(a *ForwardingAcceptor, ids []string) bool {
+	added := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, exists := rc.visitors[id]; exists {
+			continue
+		}
+		if _, exists := added[id]; exists {
+			continue
+		}
+		if !a.acquireStream() {
+			for range added {
+				a.releaseStream()
+			}
+			return false
+		}
+		added[id] = struct{}{}
 	}
-	return incoming.Accept()
+	for id := range added {
+		rc.visitors[id] = struct{}{}
+	}
+	rc.connection.peerReserved.Add(int64(len(added)))
+	return true
+}
+
+// releaseVisitorLocked also serves physical retirement, after both streams and
+// their interrupt/watch workers have joined.
+func (rc *servicePeerCarrier) releaseVisitorLocked(a *ForwardingAcceptor, id string) {
+	if _, exists := rc.visitors[id]; exists {
+		delete(rc.visitors, id)
+		a.releaseStream()
+		rc.connection.peerReserved.Add(-1)
+	}
 }

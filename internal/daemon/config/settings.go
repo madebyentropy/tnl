@@ -124,7 +124,8 @@ func Inspect(c Config, sources map[string]string) map[string]SettingValue {
 			if field.Tag.Get("default") == "-1" {
 				source = "automatic"
 			}
-			if field.Tag.Get("default") == "" && !value.Field(i).IsZero() {
+			if field.Tag.Get("default") == "" && !value.Field(i).IsZero() &&
+				name != "ingress_peer_limit" && name != "ingress_relay_connection_limit" {
 				source = "derived"
 			}
 		}

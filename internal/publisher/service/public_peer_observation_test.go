@@ -15,10 +15,10 @@ func TestPublicPeerObservationHooksUseExactClaimAndAuthenticatedRenewal(t *testi
 	f := newPublicCarrierFixture(t)
 	f.header.NetworkPath = &tunnelv1.ServiceNetworkPath{Version: 1, RelayRegion: "local"}
 	claimed, _ := newClaimedTestPair(t, f.peer.bound, 0, nil)
+	f.claimed = claimed
 	setup, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	ctx := context.WithValue(setup, publisherClaimKey{}, claimed)
-	opened := claimedAwait(t, f.open(ctx, 1, func(exchange io.ReadWriter) error {
+	opened := claimedAwait(t, f.open(setup, 1, func(exchange io.ReadWriter) error {
 		return activatePublicCarrier(exchange, f.peer.id, 1)
 	}))
 	if opened.err != nil {

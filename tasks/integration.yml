@@ -64,7 +64,7 @@ tasks:
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'
     cmds:
-      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=15m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'''
+      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=15m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"{{if .PORTABLE_BUILD_DIRECTORY}},"--build-directory",{{.PORTABLE_BUILD_DIRECTORY | toJson}}{{end}}]'''
 
   publisher-native:
     desc: Check native publisher identity ownership and real relay traffic in Node, Bun, and Python
@@ -88,7 +88,7 @@ tasks:
   keepalive:run:
     desc: Reuse SDK and optional prepared Go builds for the Keepalive fixture
     cmds:
-      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"]'''
+      - '{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run=''^TestIntegrationPublisherWASMFixture$'' -count=1 -timeout=8m -args -tnl-test-tier=integration -tnl-publisher-wasm-fixture-command=''["node","scripts/test/portable-publisher.ts","--fixture","{fixture}","--runtime","keepalive"{{if .PORTABLE_BUILD_DIRECTORY}},"--build-directory",{{.PORTABLE_BUILD_DIRECTORY | toJson}}{{end}}]'''
 
   websocket:
     desc: Check portable WebSocket/yamux conformance, strict rejection, and explicit classical WSS compatibility
@@ -216,6 +216,16 @@ tasks:
     cmds:
       - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='{{.RUN}}' -count={{.COUNT}} -timeout=5m -args -tnl-test-tier=integration"
 
+  ingress-peer:nat:
+    desc: Check retained public HTTP/PostgreSQL across NAT, direct quality changes, and WSS recovery
+    cmds:
+      - task: connector-direct:nat
+        vars:
+          SCENARIO: '{{default "ingress" .SCENARIO}}'
+          COUNT: '{{default "1" .COUNT}}'
+          RESULTS: '{{default "bench-results/ingress-nat" .RESULTS}}'
+          SHARD: '{{default "1/1" .SHARD}}'
+
   connector-direct:nat:
     desc: Check verified Linux NAT profiles and retained TCP/PostgreSQL sessions (SCENARIO=all, COUNT=1, SHARD=1/4)
     vars:
@@ -236,6 +246,13 @@ tasks:
       RUN: '{{default "^TestIntegrationConnector.*Rebind" .RUN}}'
     cmds:
       - go -C tools/testharness run . postgres -- go test -race -v ./internal/control/state ./internal/control/api/public ./internal/relay ./internal/daemon -run='{{.RUN}}' -count=1 -timeout=10m -args -tnl-test-tier=integration
+
+  connector-rebinding:runtime:
+    desc: Check rebinding composition after the API and state integration suites
+    vars:
+      RUN: '{{default "^TestIntegrationConnector(Source)?RebindingRetains" .RUN}}'
+    cmds:
+      - "{{.HARNESS}} postgres -- go test -race -v ./internal/daemon -run='{{.RUN}}' -count=1 -timeout=10m -args -tnl-test-tier=integration"
 
   connector-rebinding:network:
     desc: Check real connector source-IP changes on Linux
@@ -448,4 +465,4 @@ tasks:
     vars:
       RUNTIME: '{{default "all" .RUNTIME}}'
     cmds:
-      - '{{.HARNESS}} connector-wasm -- go test -race -v ./internal/daemon -run=''^TestIntegrationConnectorWASMFixture$'' -count=1 -timeout=10m -args -tnl-test-tier=integration -tnl-wasm-fixture-duration=7m -tnl-wasm-fixture-command=''["node","scripts/test/portable-sdk.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"]'''
+      - '{{.HARNESS}} connector-wasm -- go test -race -v ./internal/daemon -run=''^TestIntegrationConnectorWASMFixture$'' -count=1 -timeout=10m -args -tnl-test-tier=integration -tnl-wasm-fixture-duration=7m -tnl-wasm-fixture-command=''["node","scripts/test/portable-sdk.ts","--fixture","{fixture}","--runtime","{{.RUNTIME}}"{{if .PORTABLE_BUILD_DIRECTORY}},"--build-directory",{{.PORTABLE_BUILD_DIRECTORY | toJson}}{{end}}]'''

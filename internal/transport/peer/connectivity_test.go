@@ -126,7 +126,7 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 	}
 	awaitPath(t, ctx, f.endpoints[0], f.endpoints[1], RelayA)
 	serverTLS, clientTLS := peerTLS(t)
-	serverTransport := &quic.Transport{Conn: f.endpoints[1]}
+	serverTransport := NewSessionTransport(f.endpoints[1])
 	t.Cleanup(func() { _ = serverTransport.Close() })
 	config := &quic.Config{InitialPacketSize: 1200, DisablePathMTUDiscovery: true, MaxIncomingUniStreams: 2, MaxIdleTimeout: 30 * time.Second}
 	listener, err := serverTransport.Listen(serverTLS, config)
@@ -134,16 +134,20 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	clientTransport := &quic.Transport{Conn: f.endpoints[0]}
+	clientTransport := NewSessionTransport(f.endpoints[0])
 	t.Cleanup(func() { _ = clientTransport.Close() })
-	f.connections[0], err = clientTransport.Dial(ctx, f.endpoints[0].RemoteAddr(), clientTLS, config)
+	local, connection, err := clientTransport.Dial(ctx, clientTLS, config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.connections[1], err = listener.Accept(ctx)
+	t.Cleanup(func() { _ = local.Close() })
+	f.connections[0] = connection
+	remote, connection, err := listener.Accept(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = remote.Close() })
+	f.connections[1] = connection
 	for side := range 2 {
 		f.attempts[side] = make(chan ConnectivityAttempt, 32)
 		f.fallbacks[side] = make(chan struct{}, 32)

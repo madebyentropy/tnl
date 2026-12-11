@@ -362,7 +362,13 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 		if err != nil {
 			return err
 		}
-		return incoming.CloseWrite(ingressContext(t))
+		if err := incoming.CloseWrite(ingressContext(t)); err != nil {
+			return err
+		}
+		// join ingress's half-close before releasing the publisher stream.
+		// returning after the final frame alone can reset the other copy.
+		_, err = io.Copy(io.Discard, incoming.Stream())
+		return err
 	})
 	connection, err := f.forwarder.OpenService(ingressContext(t), f.relay, f.header, nil)
 	if err != nil {
@@ -372,6 +378,9 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 	if err := connection.SetDeadline(time.Now().Add(fixtureTimeout)); err != nil {
 		t.Fatal(err)
 	}
+	if err := connection.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
 	payload, err := io.ReadAll(connection)
 	if err != nil || string(payload) != "encrypted" {
 		t.Fatal("repeated acknowledgment duplicated a decision or visitor bytes", err)
@@ -379,4 +388,8 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 	if err := ingressAwait(t, worker); err != nil {
 		t.Fatal(err)
 	}
+	if err := connection.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ingressAwait(t, f.released)
 }

@@ -143,3 +143,89 @@ func TestControlDeliveryLatchesPartialFrameFailureBeforeSiblingWrite(t *testing.
 		}
 	})
 }
+
+func deliveryACK(t *testing.T, gate *ControlDelivery, ctx context.Context, decision <-chan error) <-chan controlDeliveryResult {
+	t.Helper()
+	done := make(chan controlDeliveryResult, 1)
+	go func() {
+		shared, err := gate.acknowledged(ctx, decision)
+		done <- controlDeliveryResult{shared, err}
+	}()
+	synctest.Wait()
+	return done
+}
+
+func TestConnectorPermissionSuspensionPreservesEnteredACKWaitPastShortBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var gate ControlDelivery
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		decision := make(chan error, 1)
+		done := deliveryACK(t, &gate, ctx, decision)
+		if err := gate.Suspend(time.Now().Add(12 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10*time.Second + time.Millisecond)
+		synctest.Wait()
+		select {
+		case result := <-done:
+			t.Fatal("staged ACK wait expired on its short exchange budget", result)
+		default:
+		}
+		decision <- nil
+		synctest.Wait()
+		select {
+		case result := <-done:
+			t.Fatal("accepted ACK escaped the suspension fence", result)
+		default:
+		}
+		if err := gate.Resume(); err != nil {
+			t.Fatal(err)
+		}
+		if result := <-done; result.shared || result.err != nil {
+			t.Fatal("entered ACK wait did not survive bounded suspension", result)
+		}
+	})
+}
+
+func TestControlDeliveryACKClockRetainsBudgetAndAuthority(t *testing.T) {
+	for _, authority := range []bool{false, true} {
+		t.Run(map[bool]string{false: "remaining budget", true: "authority equality"}[authority], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var gate ControlDelivery
+				limit := 30 * time.Second
+				if authority {
+					limit = 8 * time.Second
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), limit)
+				defer cancel()
+				started := time.Now()
+				done := deliveryACK(t, &gate, ctx, make(chan error))
+				time.Sleep(3 * time.Second)
+				if err := gate.Suspend(time.Now().Add(15 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(4 * time.Second)
+				if err := gate.Resume(); err != nil {
+					t.Fatal(err)
+				}
+				want := 14 * time.Second // ten active seconds plus four paused seconds.
+				if authority {
+					want = limit
+				}
+				time.Sleep(want - time.Since(started) - time.Nanosecond)
+				synctest.Wait()
+				select {
+				case result := <-done:
+					t.Fatal("ACK budget expired before its exact bound", result)
+				default:
+				}
+				time.Sleep(time.Nanosecond)
+				result := <-done
+				if result.shared || !errors.Is(result.err, context.DeadlineExceeded) || time.Since(started) != want {
+					t.Fatal("suspension reset the ACK budget or extended authority", result, time.Since(started))
+				}
+			})
+		})
+	}
+}

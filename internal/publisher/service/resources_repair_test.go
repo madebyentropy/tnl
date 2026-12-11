@@ -263,6 +263,8 @@ type resourceRepairPeer struct {
 	packets   *peer.Endpoint
 	transport *peer.SessionTransport
 	session   muxsession.Session
+	control   *tunnel.PeerControl
+	capacity  func(context.Context, tunnelv1.PeerControlMessage) error
 	streams   int
 }
 
@@ -304,6 +306,9 @@ func newResourceRepairPeer(t *testing.T, ctx context.Context, f *sourceForwardin
 		if p.session != nil {
 			_ = p.session.Close()
 		}
+		if p.control != nil {
+			_ = p.control.CloseCleanup()
+		}
 		_ = p.transport.Close()
 		_ = p.packets.Close()
 	})
@@ -340,20 +345,7 @@ func (p *resourceRepairPeer) open(t *testing.T, ctx context.Context, relay *tunn
 			result.err = errors.Join(ErrPrivateStream, raw.Close())
 			return
 		}
-		result.connection, result.err = peer.BootstrapCarrier(ctx, raw, p.trust, false, func(exchange io.ReadWriter) error {
-			bootstrap, err := visitortoken.SignServicePeer(p.child, h, p.key)
-			if err == nil {
-				err = tunnelv1.WriteServicePeerBootstrap(exchange, bootstrap)
-			}
-			if err == nil {
-				result.installed, err = tunnelv1.ReadServicePeerInstalled(exchange)
-			}
-			if err != nil {
-				return err
-			}
-			if result.installed.Code != "" {
-				return &tunnel.ProtocolError{Code: result.installed.Code}
-			}
+		result.connection, result.installed, result.err = bootstrapPublicCarrier(ctx, raw, p.trust, h, p.child, p.key, func(exchange io.ReadWriter) error {
 			notified = true
 			ready <- nil
 			if hold != nil {
@@ -413,6 +405,14 @@ func (p *resourceRepairPeer) connect(t *testing.T, ctx context.Context) {
 		t.Fatal("idle peer readiness", err)
 	}
 	if err := ready.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	handler := p.capacity
+	if handler == nil {
+		handler = func(context.Context, tunnelv1.PeerControlMessage) error { return ErrPrivateStream }
+	}
+	p.control, err = tunnel.NewPeerControl(ctx, ready, p.streams+3, handler)
+	if err != nil {
 		t.Fatal(err)
 	}
 }

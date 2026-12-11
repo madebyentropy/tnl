@@ -36,13 +36,11 @@ type ingressPeerCarrier struct {
 	probeUntil time.Time
 }
 type ingressPeerVisitor struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	reserve func(context.Context) error
-	once    sync.Once
-	result  error
-	closing bool
-	work    sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	capacity *tunnel.RetainedCapacity
+	closing  bool
+	work     sync.WaitGroup
 }
 type ingressPeer struct {
 	owner            *Forwarder
@@ -165,12 +163,7 @@ func (p *ingressPeer) header(state ServicePeerState, relay ingressv1.ServiceRela
 }
 
 func (p *ingressPeer) command(ctx context.Context, h tunnelv1.ServiceForwardingHeader, relay ingressv1.ServiceRelay) error {
-	target := relayTarget{address: relay.InternalRelayAddress, serverName: relay.TlsServerName, relayServiceID: relay.RelayServiceId, relayID: relay.RelayId, relayRunID: relay.RelayRunId, relayLeaseRevision: uint64(relay.RelayLeaseRevision)}
-	session, _, _, err := p.owner.session(ctx, target)
-	if err != nil {
-		return err
-	}
-	stream, _, err := session.OpenServiceForwardingDelivery(ctx, h)
+	stream, err := p.owner.openServiceRelay(ctx, relay, h, nil)
 	if err != nil {
 		return err
 	}
@@ -364,7 +357,8 @@ func (p *ingressPeer) serve() {
 }
 
 func (p *ingressPeer) recordCleanup(err error) {
-	if err != nil && !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx)) {
+	var physical *muxsession.QUICTransportCloseError
+	if err != nil && (errors.As(err, &physical) || !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx))) {
 		p.cleanupMu.Lock()
 		p.cleanupErr = errors.Join(p.cleanupErr, &tunnel.SessionCleanupError{Err: err})
 		p.cleanupMu.Unlock()
@@ -377,37 +371,19 @@ func (p *ingressPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControl
 	}
 	p.mu.Lock()
 	v := p.visitors[m.VisitorConnectionID]
-	if v == nil || v.reserve == nil || v.closing {
+	if v == nil || v.capacity == nil || v.closing {
 		p.mu.Unlock()
 		return ErrServiceAdmission
 	}
 	v.work.Add(1)
 	p.mu.Unlock()
 	defer v.work.Done()
-	call, cancel := context.WithCancel(ctx)
-	stopped := make(chan struct{})
-	stop := context.AfterFunc(v.ctx, func() { defer close(stopped); cancel() })
-	defer func() {
-		cancel()
-		if !stop() {
-			<-stopped
-		}
-	}()
-	v.once.Do(func() { v.result = v.reserve(call) })
-	return errors.Join(v.result, context.Cause(call), context.Cause(v.ctx))
+	return v.capacity.Reserve(ctx)
 }
 
 func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (net.Conn, error) {
-	select {
-	case p.gate <- struct{}{}:
-	case <-ctx.Done():
-		return nil, context.Cause(ctx)
-	case <-p.ctx.Done():
-		return nil, ErrServiceAdmission
-	}
-	if ctx.Err() != nil || p.ctx.Err() != nil {
-		<-p.gate
-		return nil, errors.Join(ErrServiceAdmission, context.Cause(ctx), context.Cause(p.ctx))
+	if err := p.peerGate(ctx); err != nil {
+		return nil, errors.Join(ErrServiceAdmission, err)
 	}
 	selected := p.carriers[h.ConnectionSlot]
 	if selected == nil || tunnel.ServiceForwardingRef(selected.header) != tunnel.ServiceForwardingRef(h) {
@@ -415,7 +391,10 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		return nil, ErrServiceAdmission
 	}
 	life, cancel := context.WithCancel(p.ctx)
-	v := &ingressPeerVisitor{ctx: life, cancel: cancel, reserve: reserve}
+	v := &ingressPeerVisitor{ctx: life, cancel: cancel}
+	if reserve != nil {
+		v.capacity = tunnel.NewRetainedCapacity(life, reserve)
+	}
 	p.mu.Lock()
 	if p.closed || p.ctx.Err() != nil || p.visitors[h.VisitorConnectionID] != nil {
 		p.mu.Unlock()
@@ -445,13 +424,10 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		offer.Mode = tunnelv1.ServicePeerReserve
 		command.Peer = &offer
 		command.VisitorConnectionID = h.VisitorConnectionID
-		call, finish := ctx, func() {}
-		if carrier != selected {
-			// the selected carrier has already reserved this visitor. a silent
-			// sibling gets the ordinary relay-attempt budget, not the remainder
-			// of the visitor's whole admission deadline.
-			call, finish = backendAttemptContext(ctx, 2)
-		}
+		// either relay can stop replying before routing observes its loss.
+		// bound each reservation so the selected relay cannot consume the
+		// survivor's budget while holding the peer's admission gate.
+		call, finish := backendAttemptContext(ctx, 2)
 		err = p.command(call, command, carrier.relay)
 		finish()
 		if err != nil {
@@ -498,6 +474,9 @@ func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
 	v.closing = true
 	v.cancel()
 	p.mu.Unlock()
+	if v.capacity != nil {
+		v.capacity.Close()
+	}
 	v.work.Wait()
 	select {
 	case p.gate <- struct{}{}:

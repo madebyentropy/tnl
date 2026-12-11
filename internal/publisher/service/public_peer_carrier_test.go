@@ -19,10 +19,11 @@ import (
 )
 
 type publicCarrierFixture struct {
-	peer   *publicPeer
-	header tunnelv1.ServiceForwardingHeader
-	child  [32]byte
-	trust  *tls.Config
+	peer    *publicPeer
+	claimed *Claimed
+	header  tunnelv1.ServiceForwardingHeader
+	child   [32]byte
+	trust   *tls.Config
 }
 
 func newPublicCarrierFixture(t *testing.T) publicCarrierFixture {
@@ -56,7 +57,7 @@ func newPublicCarrierFixture(t *testing.T) publicCarrierFixture {
 			_ = path.Close()
 		}
 	})
-	return publicCarrierFixture{p, h, child, trust}
+	return publicCarrierFixture{peer: p, header: h, child: child, trust: trust}
 }
 
 type publicCarrierResult struct {
@@ -77,35 +78,40 @@ func (f publicCarrierFixture) open(ctx context.Context, revision uint64, ready f
 		h.Peer = &offer
 		accepted := make(chan error, 1)
 		go func() {
-			err := f.peer.bound.acceptPublicCarrier(ctx, h, server)
+			err := f.peer.bound.acceptPublicCarrier(ctx, h, server, f.claimed)
 			if err != nil {
 				_ = server.Close()
 			}
 			accepted <- err
 		}()
-		connection, err := peer.BootstrapCarrier(ctx, client, f.trust, false, func(exchange io.ReadWriter) error {
-			bootstrap, err := visitortoken.SignServicePeer(f.child, h, f.peer.key)
-			if err != nil {
-				return err
-			}
-			if err = tunnelv1.WriteServicePeerBootstrap(exchange, bootstrap); err != nil {
-				return err
-			}
-			installed, err := tunnelv1.ReadServicePeerInstalled(exchange)
-			if err != nil {
-				return err
-			}
-			if installed.Code != "" {
-				return &tunnel.ProtocolError{Code: installed.Code}
-			}
-			return ready(exchange)
-		})
+		connection, _, err := bootstrapPublicCarrier(ctx, client, f.trust, h, f.child, f.peer.key, ready)
 		if err != nil {
 			_ = client.Close()
 		}
 		result <- publicCarrierResult{connection, errors.Join(err, <-accepted)}
 	}()
 	return result
+}
+
+func bootstrapPublicCarrier(ctx context.Context, raw net.Conn, trust *tls.Config, h tunnelv1.ServiceForwardingHeader, child, key [32]byte, ready func(io.ReadWriter) error) (net.Conn, tunnelv1.ServicePeerInstalled, error) {
+	var installed tunnelv1.ServicePeerInstalled
+	connection, err := peer.BootstrapCarrier(ctx, raw, trust, false, func(exchange io.ReadWriter) error {
+		bootstrap, err := visitortoken.SignServicePeer(child, h, key)
+		if err == nil {
+			err = tunnelv1.WriteServicePeerBootstrap(exchange, bootstrap)
+		}
+		if err == nil {
+			installed, err = tunnelv1.ReadServicePeerInstalled(exchange)
+		}
+		if err != nil {
+			return err
+		}
+		if installed.Code != "" {
+			return &tunnel.ProtocolError{Code: installed.Code}
+		}
+		return ready(exchange)
+	})
+	return connection, installed, err
 }
 
 func activatePublicCarrier(exchange io.ReadWriter, id string, revision uint64) error {

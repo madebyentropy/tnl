@@ -95,7 +95,9 @@ func TestConnectorInterruptedRenewalReconnectsWithoutReplacingApplication(t *tes
 func TestConnectorReconnectRetainsInnerSessionAndApplication(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+			f := newConfiguredConnectorFixture(t, transport, "", func(_ *connectorFixture, config *Config) {
+				config.Connectivity.DisableDirect = true
+			})
 			setup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			p, err := prepareConnectorConnection(t.Context(), setup, f.config, f.device)
 			stop()
@@ -145,6 +147,9 @@ func TestConnectorReconnectRetainsInnerSessionAndApplication(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 				exchange("after-repair")
+				if len(slots) == 1 {
+					f.exchangeOnSoleConnectorLeg(t, p, slots[0], func() { exchange("repaired-leg-alone") })
+				}
 				if p.connection != inner || p.endpoint != endpoint || p.permissions != permissions || p.owner != owner || f.opened.Load() != opened {
 					t.Fatal("repair replaced inner ownership or target stream")
 				}
@@ -162,7 +167,10 @@ func TestConnectorReconnectRetainsInnerSessionAndApplication(t *testing.T) {
 func TestConnectorReconnectRetainsOperationAcrossLostHelloAndActivationReplies(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+			target := newConnectorReconnectTarget(t)
+			f := newConfiguredConnectorFixture(t, transport, target.address, func(_ *connectorFixture, config *Config) {
+				config.Connectivity.DisableDirect = true
+			})
 			setup, stop := context.WithTimeout(t.Context(), 3*time.Second)
 			p, err := prepareConnectorConnection(t.Context(), setup, f.config, f.device)
 			stop()
@@ -170,7 +178,41 @@ func TestConnectorReconnectRetainsOperationAcrossLostHelloAndActivationReplies(t
 				t.Fatal(err)
 			}
 			defer p.Close(context.WithoutCancel(t.Context()))
-			inner, permissions, owner, opened := p.connection, p.permissions, p.owner, f.opened.Load()
+			inner, endpoint, permissions, owner := p.connection, p.endpoint, p.permissions, p.owner
+			local, app := net.Pipe()
+			forwarded := make(chan error, 1)
+			go func() { forwarded <- p.Forward(t.Context(), local) }()
+			defer func() {
+				_ = app.Close()
+				select {
+				case <-forwarded:
+				case <-time.After(time.Second):
+					t.Error("retained application forwarding did not join")
+				}
+			}()
+			exchange := func(message string) {
+				t.Helper()
+				_ = app.SetDeadline(time.Now().Add(3 * time.Second))
+				if _, err := io.WriteString(app, message); err != nil {
+					t.Fatal("retained application write", err)
+				}
+				got := make([]byte, len(message))
+				if _, err := io.ReadFull(app, got); err != nil || string(got) != message {
+					t.Fatal("lost reply replaced or replayed application delivery", err)
+				}
+			}
+			exchange("before-lost-replies\n")
+			opened := f.opened.Load()
+			waitConnectorReconnect(t, p, "initial target sockets did not open", 3*time.Second, func() bool {
+				return target.opened() == opened
+			})
+			assertRetained := func() {
+				t.Helper()
+				if p.connection != inner || p.endpoint != endpoint || p.permissions != permissions || p.owner != owner ||
+					f.opened.Load() != opened || target.opened() != opened {
+					t.Fatal("lost-reply recovery replaced inner ownership or opened another target")
+				}
+			}
 			waitForRepair := func(old *connectorRelayLeg) *connectorRelayLeg {
 				t.Helper()
 				deadline := time.Now().Add(6 * time.Second)
@@ -216,11 +258,20 @@ func TestConnectorReconnectRetainsOperationAcrossLostHelloAndActivationReplies(t
 					}
 				}
 			}
+			exchange("after-lost-replies\n")
+			assertRetained()
+			f.exchangeOnSoleConnectorLeg(t, p, 0, func() {
+				exchange("lost-reply-repaired-leg-alone\n")
+				assertRetained()
+			})
 			_ = repaired.session.Close()
 			next := waitForRepair(repaired)
-			if next.handoffRevision != 2 || next.selectedHandoff == repaired.selectedHandoff || p.connection != inner || p.permissions != permissions || p.owner != owner || f.opened.Load() != opened {
+			if next.handoffRevision != 2 || next.selectedHandoff == repaired.selectedHandoff {
 				t.Fatal("next failure reset the chain or replaced inner ownership")
 			}
+			exchange("after-next-repair\n")
+			assertRetained()
+			target.assertTranscript(t, "before-lost-replies\n", "after-lost-replies\n", "lost-reply-repaired-leg-alone\n", "after-next-repair\n")
 		})
 	}
 }

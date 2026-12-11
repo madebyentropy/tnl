@@ -64,7 +64,7 @@ jobs:
         run: task js:check
 
       - name: Check bounded reader controllers on loopback
-        run: task js:keepalive:load:check
+        run: task js:keepalive:load:check:run
 
       - name: Check passive TCP evidence on isolated Linux loopback
         run: task js:keepalive:tcp-capture:check
@@ -88,7 +88,7 @@ jobs:
         run: google-chrome --version
 
       - name: Check production smoke guards on loopback
-        run: task js:keepalive:smoke-guards
+        run: task js:keepalive:smoke-guards:run
 
       - name: Execute browser Go/WASM bridge tests
         run: task go:test:wasm:optimized PACKAGES=./packages/ts/wasm RUNTIME=chrome TAGS=tnlsdk

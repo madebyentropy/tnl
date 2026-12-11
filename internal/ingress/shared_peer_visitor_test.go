@@ -12,8 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type peerSetupTestStream struct {
@@ -55,6 +58,50 @@ func (s *peerSetupTestSession) OpenStream(ctx context.Context) (muxsession.Strea
 	return stream, nil
 }
 func (s *peerSetupTestSession) Close() error { s.closed = true; return nil }
+
+func TestSharedPeerVisitorsCarryIndependentTraceParents(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	headers := make(chan tunnelv1.ServiceForwardingHeader, 1)
+	session := newRepairTestSession(ctx, func(stream net.Conn, _ int) {
+		header, finish, err := tunnelv1.ReadServicePeerIntroduction(stream)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if finish == nil {
+			headers <- header
+			_ = tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: tunnelv1.CapacityExceeded})
+		} else {
+			_, _ = io.Copy(io.Discard, stream)
+		}
+	})
+	defer session.Close()
+	_, header := restorationPoolTuple(t, "127.0.0.1:1234", "relay.example")
+	header.Peer = &tunnelv1.ServicePeerOffer{ServerName: "app.example", PeerID: "ipp_" + strings.Repeat("a", 22), Mode: tunnelv1.ServicePeerVisitor}
+	for _, id := range []byte{1, 2, 0} {
+		visitor := ctx
+		if id != 0 {
+			visitor = trace.ContextWithSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+				TraceID: trace.TraceID{id}, SpanID: trace.SpanID{id}, TraceFlags: trace.FlagsSampled,
+			}))
+		}
+		header.VisitorConnectionID = publicServiceTestID(t, "vc_")
+		header.TraceContext = tunnelv1.TraceContext{TraceParent: "00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01"}
+		connection, err := openPeerVisitorDelivery(visitor, ctx, session, header)
+		var rejection *tunnel.ProtocolError
+		if connection != nil || !errors.As(err, &rejection) || rejection.Code != tunnelv1.CapacityExceeded {
+			t.Fatal("fixture did not reject its visitor", err)
+		}
+		got := <-headers
+		if got.TraceContext != observability.WireTrace(visitor) || got.VisitorConnectionID != header.VisitorConnectionID {
+			t.Fatal("visitor inherited another visitor's trace or identity", got.TraceContext, got.VisitorConnectionID)
+		}
+		if session.Err() != nil {
+			t.Fatal("visitor rejection closed the shared peer")
+		}
+	}
+}
 
 func TestSharedPeerVisitorSetupCancellationJoinsOnlyItsStreams(t *testing.T) {
 	for _, phase := range []string{"data", "finish", "late-accept"} {
@@ -149,17 +196,17 @@ func TestSharedPeerVisitorRetirementJoinsCapacityCallback(t *testing.T) {
 		defer cancel()
 		entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		vctx, vcancel := context.WithCancel(life)
-		v := &ingressPeerVisitor{ctx: vctx, cancel: vcancel, reserve: func(ctx context.Context) error {
+		v := &ingressPeerVisitor{ctx: vctx, cancel: vcancel, capacity: tunnel.NewRetainedCapacity(vctx, func(ctx context.Context) error {
 			close(entered)
 			<-ctx.Done()
 			close(canceled)
 			<-release
 			return context.Cause(ctx)
-		}}
+		})}
 		sctx, scancel := context.WithCancel(life)
 		defer scancel()
 		var siblingCalls atomic.Int32
-		sibling := &ingressPeerVisitor{ctx: sctx, cancel: scancel, reserve: func(context.Context) error { siblingCalls.Add(1); return nil }}
+		sibling := &ingressPeerVisitor{ctx: sctx, cancel: scancel, capacity: tunnel.NewRetainedCapacity(sctx, func(context.Context) error { siblingCalls.Add(1); return nil })}
 		p := &ingressPeer{ctx: life, gate: make(chan struct{}, 1), visitors: map[string]*ingressPeerVisitor{"first": v, "sibling": sibling}}
 		p.visitorWork.Add(1)
 		request := func(id string) error {
@@ -195,4 +242,19 @@ func TestSharedPeerVisitorRetirementJoinsCapacityCallback(t *testing.T) {
 		}
 		p.visitorWork.Wait()
 	})
+}
+
+func TestSharedPeerCleanupRetainsPhysicalCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p := &ingressPeer{ctx: ctx}
+	p.recordCleanup(context.Canceled)
+	if p.cleanupErr != nil {
+		t.Fatal("routine cancellation became physical cleanup", p.cleanupErr)
+	}
+	physical := &muxsession.QUICTransportCloseError{Err: context.Canceled}
+	p.recordRepairCleanup(&tunnel.SessionCleanupError{Err: errors.Join(context.Canceled, physical)})
+	if !errors.Is(p.cleanupErr, physical) {
+		t.Fatal("cancellation hid the physical close failure", p.cleanupErr)
+	}
 }

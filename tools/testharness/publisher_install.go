@@ -17,6 +17,14 @@ import (
 // runPublisherInstall owns the privileged Ubuntu boundary. no systemctl, trust
 // installation, or sudo invocation runs on the caller's host.
 func runPublisherInstall(ctx context.Context, root string) (result error) {
+	cache, err := exec.CommandContext(ctx, "go", "env", "GOMODCACHE").Output()
+	if err != nil {
+		return fmt.Errorf("locate verified Go modules: %w", err)
+	}
+	moduleCache := strings.TrimSpace(string(cache))
+	if !filepath.IsAbs(moduleCache) {
+		return errors.New("verified Go module cache must be an absolute path")
+	}
 	id := fmt.Sprintf("tnl-publisher-install-%d", time.Now().UnixNano())
 	command := func(args ...string) error {
 		child := exec.CommandContext(ctx, "docker", args...)
@@ -45,9 +53,9 @@ func runPublisherInstall(ctx context.Context, root string) (result error) {
 	}
 	parsed.Host = "127.0.0.1:5432"
 	address = parsed.String()
-	// the only bind mounts are read-only source and the Docker API used to own
-	// disposable Compose fixtures. cgroups and systemd belong to this container.
-	if err := command("run", "--detach", "--name", id, "--privileged", "--cgroupns=private", "--env", "GOMAXPROCS", "--env", "GOFLAGS", "--network=container:"+database.GetContainerID(), "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--mount", "type=bind,src="+root+",dst=/src,readonly", "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock", id); err != nil {
+	// source and verified modules are read-only. dependency acquisition finishes
+	// before tests start; cgroups and systemd belong to this disposable container.
+	if err := command("run", "--detach", "--name", id, "--privileged", "--cgroupns=private", "--env", "GOMAXPROCS", "--env", "GOFLAGS", "--network=container:"+database.GetContainerID(), "--tmpfs", "/run", "--tmpfs", "/run/lock", "--tmpfs", "/tmp:exec", "--mount", "type=bind,src="+root+",dst=/src,readonly", "--mount", "type=bind,src="+moduleCache+",dst=/root/go/pkg/mod,readonly", "--mount", "type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock", id); err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, exec.Command("docker", "rm", "--force", id).Run()) }()

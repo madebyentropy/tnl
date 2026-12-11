@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { parseDocument } from "yaml";
@@ -137,7 +138,7 @@ for (const name of [
 test("keeps the runtime shard's unique exclusions, tier, and deadline", () => {
   const command = tasks["runtime:shard:run"]?.cmds.join("\n");
   expect(command).toContain("-tnl-test-shard='{{.SHARD}}'");
-  expect(command).toContain("-count=1 -timeout=12m -args -tnl-test-tier=integration");
+  expect(command).toContain("-count={{.COUNT}} -timeout=12m -args -tnl-test-tier=integration");
   for (const name of [
     "NativePublisher(Factory|RelayTraffic)",
     "ConnectorDirect",
@@ -149,4 +150,31 @@ test("keeps the runtime shard's unique exclusions, tier, and deadline", () => {
     "ConnectorRebindingRetainsPostgresTransaction",
   ])
     expect(command).toContain(name);
+});
+
+test("focused runtime selections reach the test binary without changing CI defaults", () => {
+  const selection = tasks["runtime:shard:run"];
+  expect(selection?.vars).toEqual({
+    RUN: '{{default "^TestIntegration" .RUN}}',
+    COUNT: '{{default "1" .COUNT}}',
+    FLAGS: '{{default "" .FLAGS}}',
+  });
+  const result = spawnSync(
+    "task",
+    [
+      "--dry",
+      "go:test:integration:runtime:shard:run",
+      "SHARD=1/1",
+      "RUN=^TestIntegrationControlOutageTraffic$",
+      "COUNT=5",
+      "FLAGS=-shuffle=on",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  const command = result.stdout + result.stderr;
+  expect(command).toContain("-run='^TestIntegrationControlOutageTraffic$'");
+  expect(command).toContain("-count=5 -timeout=12m");
+  expect(command).toContain("-race -v -shuffle=on");
+  expect(command).toContain("-tnl-test-tier=integration");
 });

@@ -167,8 +167,12 @@ tasks:
     desc: Reuse SDK environments and optional Go builds for one runtime shard
     requires:
       vars: [SHARD]
+    vars:
+      RUN: '{{default "^TestIntegration" .RUN}}'
+      COUNT: '{{default "1" .COUNT}}'
+      FLAGS: '{{default "" .FLAGS}}'
     cmds:
-      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v ./internal/daemon -run='^TestIntegration' -skip='^TestIntegration(NativePublisher(Factory|RelayTraffic)$|ConnectorDirect|WorkloadTransport(Lifecycle|Closure)$|WorkloadHTTPPublicStreamRenewal$|PrivateDefaultLeaseCycles$|ConnectorRebindingRetainsApplicationAndTarget$|ConnectorSourceRebindingRetainsApplicationAndTarget$|ConnectorRebindingRetainsPostgresTransaction$)' -count=1 -timeout=12m -args -tnl-test-tier=integration"
+      - "{{.HARNESS}} --tnl-test-shard='{{.SHARD}}' postgres -- go test -race -v {{.FLAGS}} ./internal/daemon -run='{{.RUN}}' -skip='^TestIntegration(NativePublisher(Factory|RelayTraffic)$|ConnectorDirect|WorkloadTransport(Lifecycle|Closure)$|WorkloadHTTPPublicStreamRenewal$|PrivateDefaultLeaseCycles$|ConnectorRebindingRetainsApplicationAndTarget$|ConnectorSourceRebindingRetainsApplicationAndTarget$|ConnectorRebindingRetainsPostgresTransaction$)' -count={{.COUNT}} -timeout=12m -args -tnl-test-tier=integration"
 
   runtime:leases:
     desc: Cross production private visitor lease cycles and outage deadlines on real sockets
@@ -403,6 +407,7 @@ tasks:
   publisher-install:
     desc: Check installation and reboot in disposable Ubuntu/systemd and Compose
     cmds:
+      - node scripts/ci/download-go.ts
       - go -C tools/testharness run . publisher-install
 
   dns:

@@ -60,6 +60,7 @@ describe("superseded pull request runs", () => {
     }
     expect(gates.sort()).toEqual([
       "checks.yml:go-linux",
+      "checks.yml:go-macos",
       "checks.yml:go-race",
       "integration.yml:integration",
       "load.yml:load",
@@ -79,6 +80,12 @@ const gates = [
     id: "go-linux",
     name: "Go (Linux)",
     needs: ["go-linux-checks", "go-linux-tests"],
+  },
+  {
+    workflow: "checks.yml",
+    id: "go-macos",
+    name: "Go (macOS)",
+    needs: ["go-macos-tests", "go-macos-keychain"],
   },
   {
     workflow: "checks.yml",

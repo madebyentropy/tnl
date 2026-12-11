@@ -40,6 +40,13 @@ tasks:
     cmds:
       - go test {{.FLAGS}} {{.PACKAGES}} -run='{{.RUN}}' -count={{.COUNT}} -timeout=5m
 
+  test:shard:
+    desc: Run one balanced routine Go package shard, including the public SDK example
+    vars:
+      SHARD: '{{default "1/1" .SHARD}}'
+    cmds:
+      - node scripts/test/go-packages.ts --tnl-test-shard='{{.SHARD}}'
+
   test:wasm:
     desc: Execute selected Go tests in the pinned JS/WASM runtime
     requires:

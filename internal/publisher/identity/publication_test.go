@@ -3,22 +3,22 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type publicationAuthority struct {
 	client, grant, key string
-	private            ed25519.PrivateKey
+	private            publisherproof.PrivateKey
 	calls              int
 }
 
-func (a *publicationAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *publicationAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	if client != a.client || grant != a.grant || key != a.key || !bytes.Equal(private, a.private) {
 		return "", ErrScope
 	}

@@ -1,7 +1,6 @@
 package public
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/http"
@@ -62,12 +61,14 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if err != nil {
 		t.Fatal(err)
 	}
-	control, err := NewHandler(Config{DNSAutomation: true}, DatabaseStores(d), d, nil)
+	server := httptest.NewUnstartedServer(nil)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	control, err := NewHandler(Config{DNSAutomation: true, ControlURL: server.URL}, DatabaseStores(d), d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewTLSServer(control)
-	t.Cleanup(server.Close)
+	server.Config.Handler = control
 	if _, err := controlauthority.Register(control, controlauthority.Config{ControlURL: server.URL}, d); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := publisherproof.GenerateKey(rand.Reader)
 	p, err := authority.RedeemPublisherEnrollment(t.Context(), e.EnrollmentKey, public)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +166,7 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if response.StatusCode != 401 {
 		t.Fatalf("publisher token authorized team reads: %d", response.StatusCode)
 	}
-	_, newPrivate, _ := ed25519.GenerateKey(rand.Reader)
+	_, newPrivate, _ := publisherproof.GenerateKey(rand.Reader)
 	replacement, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	if err := authority.RotatePublisherKey(t.Context(), access, p.ClientId, p.GrantId, p.KeyId, replacement, private, newPrivate); err != nil {
 		t.Fatal(err)
@@ -183,6 +184,28 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	assertion, _ := publisherproof.Sign(p.ClientId, replacement, "other-grant", server.URL+"/v1/publisher-token", newPrivate, time.Now())
 	if _, err := d.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, server.URL+"/v1/publisher-token", assertion, "", time.Now()); !errors.Is(err, controlstate.ErrPublisherIdentity) {
 		t.Fatalf("assertion changed grant during exchange: %v", err)
+	}
+	_, recoveredPrivate, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveredID, err := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ReplacePublisherSigningKey(t.Context(), m.TeamID, p.ClientId, replacement, recoveredID, recoveredPrivate); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("replacement proof replaced current human authorization", err)
+	}
+	for range 2 {
+		if err := owner.ReplacePublisherSigningKey(t.Context(), m.TeamID, p.ClientId, replacement, recoveredID, recoveredPrivate); err != nil {
+			t.Fatal("HTTP replacement or exact retry failed", err)
+		}
+	}
+	if _, err := authority.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, recoveredID, recoveredPrivate); err != nil {
+		t.Fatal("replacement failed to preserve the original publisher and grant", err)
+	}
+	if _, err := authority.ExchangePublisherAssertion(t.Context(), p.ClientId, p.GrantId, replacement, newPrivate); !errors.Is(err, clientauthority.ErrUnauthenticated) {
+		t.Fatal("owner replacement left the previous key usable", err)
 	}
 	if err := owner.RevokePublisherGrant(t.Context(), m.TeamID, p.ClientId, p.GrantId); err != nil {
 		t.Fatal(err)

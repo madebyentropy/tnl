@@ -2,7 +2,6 @@ package connector
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,17 +18,18 @@ import (
 	connectorsession "github.com/madebyentropy/tnl/internal/connector/session"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	"github.com/madebyentropy/tnl/internal/policy/visitorsubject"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func connectorDeploymentCredential(t *testing.T, server string) auth.DeploymentCredential {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := auth.DeploymentCredential{Version: 1, ControlURL: server, Team: "acme", PrivateKey: base64.RawURLEncoding.EncodeToString(key)}
+	c := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: server, Team: "acme", PrivateKey: base64.RawURLEncoding.EncodeToString(key)}
 	c.Approval = controlv1.DeploymentCredential{TeamId: "tm_" + strings.Repeat("a", 22), ProjectKey: "shop", ClientId: "pub_" + strings.Repeat("a", 22), KeyId: "pkey_" + strings.Repeat("a", 22), GrantId: "pgrant_" + strings.Repeat("a", 22), ExpiresAt: time.Now().Add(time.Hour)}
 	c.Approval.Permissions.Connect = new(controlv1.DeploymentCredentialServiceProtocols{"db": "postgres", "web": "http", "cache": "tcp", "mysql": "mysql", "cluster": "kubernetes"})
 	return c
@@ -66,7 +66,7 @@ func TestDeploymentContextNeedsNoProjectFilesAndFencesExactSelection(t *testing.
 		t.Fatal("deployment selection shared an owner", err)
 	}
 	r.Name = "production"
-	_, replacement, err := ed25519.GenerateKey(rand.Reader)
+	_, replacement, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,8 @@ func TestDeploymentConnectorUsesRegisteredSourceAndCurrentRevocation(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if signer.Subject.Kind != tunnelv1.VisitorRegisteredKey || !ed25519.Verify(signer.PublicKey, []byte("proof"), signer.Sign([]byte("proof"))) {
+	signature, err := signer.Sign([]byte("proof"))
+	if err != nil || signer.Subject.Kind != tunnelv1.VisitorRegisteredKey || !publisherproof.VerifyMessage(publisherproof.PublicKey(signer.PublicKey), []byte("proof"), signature) {
 		t.Fatal("wrong registered signer")
 	}
 	if _, err := control.ConnectorSigner(context.Background(), "person"); !errors.Is(err, connectorstream.ErrServiceConnection) {

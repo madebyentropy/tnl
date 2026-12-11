@@ -3,7 +3,6 @@ package setup
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	json "encoding/json/v2"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -29,7 +29,7 @@ type setupControl struct {
 	status                                controlv1.DeploymentPublisher
 	statusErr, verifyErr                  error
 	request                               string
-	public                                ed25519.PublicKey
+	public                                publisherproof.PublicKey
 	createCalls, redeemCalls, statusCalls int
 	loseCreate, loseRedeem, deny          bool
 }
@@ -60,7 +60,7 @@ func (c *setupControl) CreateDeploymentPublisherEnrollment(_ context.Context, te
 	return c.enrollment, nil
 }
 
-func (c *setupControl) Enroll(_ context.Context, secret string, public ed25519.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
+func (c *setupControl) Enroll(_ context.Context, secret string, public publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
 	c.t.Helper()
 	c.redeemCalls++
 	if secret != c.enrollment.EnrollmentKey || c.public != nil && !bytes.Equal(c.public, public) {
@@ -77,9 +77,9 @@ func (c *setupControl) Enroll(_ context.Context, secret string, public ed25519.P
 	return c.member, nil
 }
 
-func (c *setupControl) Verify(_ context.Context, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
+func (c *setupControl) Verify(_ context.Context, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
 	c.t.Helper()
-	if member != c.member || !bytes.Equal(private.Public().(ed25519.PublicKey), c.public) {
+	if member != c.member || !bytes.Equal(private.Public().(publisherproof.PublicKey), c.public) {
 		c.t.Fatal("setup imported another signing identity")
 	}
 	return controlv1.DeploymentPublisherVerification{Member: member, DeploymentNames: []string{member.DeploymentName}}, c.verifyErr
@@ -114,7 +114,7 @@ func setupFixture(t *testing.T) (*clientstate.Store, *setupControl) {
 
 func seedSetupIdentity(t *testing.T, store *clientstate.Store, control *setupControl, source string) credentialfile.DeploymentFile {
 	t.Helper()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

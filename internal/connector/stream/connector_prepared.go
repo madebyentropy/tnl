@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"encoding/base64"
 	"errors"
@@ -157,7 +156,7 @@ func prepareConnector(lifetime, setup context.Context, session muxsession.Sessio
 	public, keyErr := base64.RawURLEncoding.Strict().DecodeString(entry.Permission.PublicKey)
 	signature, signatureErr := base64.RawURLEncoding.Strict().DecodeString(entry.Permission.Signature)
 	message, messageErr := tunnelv1.ConnectorPeerProofMessage(entry, nil)
-	if keyErr != nil || signatureErr != nil || messageErr != nil || len(public) != ed25519.PublicKeySize || !ed25519.Verify(public, message, signature) {
+	if keyErr != nil || signatureErr != nil || messageErr != nil || !entry.Subject.VerifySignature(public, message, signature) {
 		return nil, ErrServiceConnection
 	}
 	setup, cancel := context.WithTimeout(setup, 10*time.Second)

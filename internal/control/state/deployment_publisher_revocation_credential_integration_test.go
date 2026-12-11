@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -47,12 +46,12 @@ func TestIntegrationDeploymentPublisherRevocationFencesManagerCredentialWriters(
 			})
 			pid := waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			var replacement string
-			var public ed25519.PublicKey
+			var public publisherproof.PublicKey
 			var newProof, currentProof string
 			const audience = "https://control.example/v1/publisher-keys/rotate"
 			if operation == "rotate" {
-				var next ed25519.PrivateKey
-				public, next, err = ed25519.GenerateKey(rand.Reader)
+				var next publisherproof.PrivateKey
+				public, next, err = publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

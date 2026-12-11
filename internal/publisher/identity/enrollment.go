@@ -5,7 +5,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,12 +14,13 @@ import (
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
 type EnrollmentAuthority interface {
 	AssertionExchanger
-	RedeemPublisherEnrollment(context.Context, string, ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error)
+	RedeemPublisherEnrollment(context.Context, string, publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error)
 }
 
 // EnrollNative durably saves the locally generated key before redeeming a
@@ -57,7 +57,7 @@ func EnrollNative(ctx context.Context, state *clientstate.Store, control NativeC
 		return nil, authorityv1.PublisherEnrollmentResult{}, err
 	}
 	if !found {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
+		public, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, authorityv1.PublisherEnrollmentResult{}, err
 		}
@@ -70,8 +70,8 @@ func EnrollNative(ctx context.Context, state *clientstate.Store, control NativeC
 			return nil, authorityv1.PublisherEnrollmentResult{}, err
 		}
 	}
-	private := ed25519.PrivateKey(saved.SigningKey)
-	if !validSigningKey(private) || !bytes.Equal(private.Public().(ed25519.PublicKey), saved.PublicKey) || !saved.ExpiresAt.After(time.Now()) || len(saved.EnrollmentSecret) != 0 && !bytes.Equal(saved.EnrollmentSecret, []byte(secret)) {
+	private := publisherproof.PrivateKey(saved.SigningKey)
+	if !validSigningKey(private) || !bytes.Equal(private.Public().(publisherproof.PublicKey), saved.PublicKey) || !saved.ExpiresAt.After(time.Now()) || len(saved.EnrollmentSecret) != 0 && !bytes.Equal(saved.EnrollmentSecret, []byte(secret)) {
 		return nil, authorityv1.PublisherEnrollmentResult{}, ErrScope
 	}
 	var identity authorityv1.PublisherEnrollmentResult
@@ -80,7 +80,7 @@ func EnrollNative(ctx context.Context, state *clientstate.Store, control NativeC
 			return nil, identity, ErrScope
 		}
 	} else {
-		identity, err = authority.RedeemPublisherEnrollment(ctx, secret, private.Public().(ed25519.PublicKey))
+		identity, err = authority.RedeemPublisherEnrollment(ctx, secret, private.Public().(publisherproof.PublicKey))
 		if err != nil {
 			return nil, identity, err
 		}
@@ -127,7 +127,7 @@ func savePendingEnrollment(ctx context.Context, state *clientstate.Store, kind, 
 	if !opaqueid.Valid(enrollmentID, opaqueid.PublisherEnrollmentPrefix) || !strings.HasPrefix(secret, enrollmentID+".") || len(secret) > 256 {
 		return clientstate.PendingPublisherEnrollment{}, ErrScope
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		return clientstate.PendingPublisherEnrollment{}, err
 	}

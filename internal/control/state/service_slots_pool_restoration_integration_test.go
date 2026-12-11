@@ -1,12 +1,12 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServiceSlotsRestoredUniqueConnectionAndUnrelatedHTTPRuns(t *testing.T) {
@@ -23,7 +23,7 @@ func TestIntegrationServiceSlotsRestoredUniqueConnectionAndUnrelatedHTTPRuns(t *
 	}
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: service.TeamID, ActingIdentityID: f.actor(t)},
 		PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, f.now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestIntegrationServicePoolRestoredPublicSnapshotAndTerminalClosure(t *testi
 	prepareServingPublisher(t, f)
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t)},
 		PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, f.now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

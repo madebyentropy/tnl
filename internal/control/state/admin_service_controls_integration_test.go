@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func setServiceMaintenance(t *testing.T, d *Database, actor string, name MaintenanceControlName, allowed bool, now time.Time) {
@@ -87,7 +87,7 @@ func TestIntegrationServiceCreationMaintenanceCoversInsertionOwners(t *testing.T
 					}
 					scope := PublisherScope{TeamID: r.TeamID, Kind: "namespace", DomainID: domain.ID}
 					enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: r.TeamID, ActingIdentityID: r.ActorID, DomainID: domain.ID}, scope, now)
-					public, _, err := ed25519.GenerateKey(rand.Reader)
+					public, _, err := publisherproof.GenerateKey(rand.Reader)
 					if err != nil {
 						t.Fatal(err)
 					}

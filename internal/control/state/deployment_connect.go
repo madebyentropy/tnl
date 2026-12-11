@@ -2,18 +2,18 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 )
 
 type deploymentConnectFacts struct {
-	PublicKey ed25519.PublicKey
+	PublicKey publisherproof.PublicKey
 	ExpiresAt time.Time
 	Revision  int64
 }
@@ -72,7 +72,9 @@ func deploymentConnectAuthority(ctx context.Context, tx pgx.Tx, grant, key, serv
 	if err = lockRegisteredCredential(ctx, tx, grant, key); err != nil {
 		return facts, publisherLookupError(err, ErrVisitorPermission)
 	}
-	err = tx.QueryRow(ctx, `SELECT public_key,expires_at,revision FROM control.deployment_connect_authority($1,$2,$3,$4)`, grant, key, service, clock.current()).Scan(&facts.PublicKey, &facts.ExpiresAt, &facts.Revision)
+	err = tx.QueryRow(ctx, `SELECT authority.public_key,authority.expires_at,authority.revision
+		FROM control.deployment_connect_authority($1,$2,$3,$4) authority
+		JOIN control.publisher_identity_keys signing ON signing.id=$2 AND signing.signing_algorithm='ML-DSA-65'`, grant, key, service, clock.current()).Scan(&facts.PublicKey, &facts.ExpiresAt, &facts.Revision)
 	facts.ExpiresAt = minTime(facts.ExpiresAt, now.Add(90*time.Second))
 	return facts, publisherLookupError(err, ErrVisitorPermission)
 }
@@ -111,7 +113,7 @@ func (d *Database) lockRegisteredVisitorAuthority(ctx context.Context, tx pgx.Tx
 	if err != nil {
 		return err
 	}
-	digest, err := visitortoken.KeyDigest(ed25519.PublicKey(public))
+	digest, err := visitortoken.KeyDigest(publisherproof.PublicKey(public))
 	if err != nil || digest != subject.KeySHA256 || !permission.ExpiresAt.After(clock.current()) || !facts.ExpiresAt.After(clock.current()) {
 		return ErrVisitorPermission
 	}

@@ -1,6 +1,6 @@
 //go:build !js
 
-package publisherproof
+package publisherproof_test
 
 import (
 	"bytes"
@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 )
 
@@ -23,11 +24,11 @@ func TestIntegrationPostQuantumNodePublisherProofs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private, err := NewPrivateKey(key.Bytes())
+	private, err := publisherproof.NewPrivateKey(key.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := NewPublicKey(key.PublicKey().Bytes())
+	public, err := publisherproof.NewPublicKey(key.PublicKey().Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}

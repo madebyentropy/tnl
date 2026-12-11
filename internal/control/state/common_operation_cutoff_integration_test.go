@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // use a deferred persistence wait so the operation must check its original
@@ -236,7 +236,7 @@ func TestIntegrationPublisherScopeIssuanceRechecksCompanyDeadline(t *testing.T) 
 				if err != nil {
 					t.Fatal(err)
 				}
-				public, _, err := ed25519.GenerateKey(rand.Reader)
+				public, _, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

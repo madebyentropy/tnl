@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"net/netip"
 	"time"
@@ -15,7 +14,7 @@ import (
 // installation reporting, and observation. it contains no delivery secret.
 type connectorPeerBinding struct {
 	subject                             VisitorSubject
-	publicKey                           ed25519.PublicKey
+	publicKey                           []byte
 	relays                              [2]ConnectorPeerPairRelay
 	source                              netip.Addr
 	claimsCurrent                       bool

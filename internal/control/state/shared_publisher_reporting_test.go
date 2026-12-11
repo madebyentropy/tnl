@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -194,7 +193,7 @@ func seedMixedPublisherHistory(t *testing.T, d *Database, scope DeploymentScope,
 		if err != nil {
 			t.Fatal("create historical enrollment", index, err)
 		}
-		public, private, err := ed25519.GenerateKey(rand.Reader)
+		public, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

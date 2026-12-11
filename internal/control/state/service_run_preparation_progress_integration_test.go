@@ -2,13 +2,13 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationExistingRunProgressDuringSiblingPreparation(t *testing.T) {
@@ -19,7 +19,7 @@ func TestIntegrationExistingRunProgressDuringSiblingPreparation(t *testing.T) {
 	defer cancel()
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.project.ActorID},
 		PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, time.Now())
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

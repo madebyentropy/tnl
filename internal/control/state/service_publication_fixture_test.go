@@ -1,12 +1,13 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // servicePublicationFixture uses the same enrollment, preparation, and start
@@ -55,7 +56,7 @@ func servicePublicationFixtureWithDatabase(t *testing.T, d *Database, now time.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +122,7 @@ func (f servicePublicationFixture) sibling(t *testing.T, name string, now time.T
 	}
 	enrollment := publisherEnrollment(t, f.database, serviceTestAuthority{TeamID: service.TeamID, ActingIdentityID: actor},
 		PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

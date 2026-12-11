@@ -2,7 +2,6 @@ package public
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -62,7 +61,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, key, err := ed25519.GenerateKey(nil)
+	public, key, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +69,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherPublic, otherKey, err := ed25519.GenerateKey(nil)
+	otherPublic, otherKey, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +78,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := controlv1.PublisherDeploymentReport{DeploymentId: "local-" + strings.Repeat("a", 40), Provider: "local", ReplicaKey: "replica-1", Instance: "local-instance", Image: "ghcr.io/tnldotdev/tnl@sha256:" + strings.Repeat("a", 64), SoftwareVersion: "v1.2.3", TemplateVersion: "1", TemplateSha256: strings.Repeat("b", 64)}
-	request := func(m controlv1.DeploymentPublisherIdentity, key ed25519.PrivateKey, action controlv1.PublisherRuntimeRequestAction, run string, epoch int64, report *controlv1.PublisherDeploymentReport) controlv1.PublisherRuntimeRequest {
+	request := func(m controlv1.DeploymentPublisherIdentity, key publisherproof.PrivateKey, action controlv1.PublisherRuntimeRequestAction, run string, epoch int64, report *controlv1.PublisherDeploymentReport) controlv1.PublisherRuntimeRequest {
 		t.Helper()
 		scope := publisherproof.RuntimeScope(m.DeploymentId, string(action), run, epoch, publisherprovenance.Digest(report))
 		proof, err := publisherproof.Sign(m.PublisherIdentityId, m.KeyId, scope, server+"/v1/publisher/runtimes/"+m.PublisherIdentityId+"/"+string(action), key, time.Now())

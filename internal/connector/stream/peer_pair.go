@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -39,8 +38,11 @@ func connectorPairRequest(signer Signer, run Run, owner string, previous *contro
 	if err != nil {
 		return body, err
 	}
-	signature := signer.Sign(message)
-	if !ed25519.Verify(signer.PublicKey, message, signature) {
+	signature, err := signer.Sign(message)
+	if err != nil {
+		return body, err
+	}
+	if !signer.Subject.VerifySignature(signer.PublicKey, message, signature) {
 		return body, ErrServiceConnection
 	}
 	body.Signature = base64.RawURLEncoding.EncodeToString(signature)
@@ -440,8 +442,11 @@ func connectorLegProof(signer Signer, pair controlv1.ConnectorPeerPair, slot int
 	if err != nil {
 		return proof, err
 	}
-	proof.Signature = signer.Sign(message)
-	if !ed25519.Verify(signer.PublicKey, message, proof.Signature) {
+	proof.Signature, err = signer.Sign(message)
+	if err != nil {
+		return proof, err
+	}
+	if !signer.Subject.VerifySignature(signer.PublicKey, message, proof.Signature) {
 		return proof, ErrServiceConnection
 	}
 	return proof, nil

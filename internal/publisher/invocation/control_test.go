@@ -1,7 +1,6 @@
 package invocation
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -48,7 +48,7 @@ func TestPublicationClientsPrepareVisitorsWithoutManagementAuthentication(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, signing, err := ed25519.GenerateKey(rand.Reader)
+	_, signing, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

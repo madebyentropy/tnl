@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
 
@@ -9,6 +8,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublicationGuardMetrics(t *testing.T) {
@@ -61,7 +61,7 @@ func TestIntegrationDeploymentLifecycleMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,7 +19,7 @@ func (h *handler) RetireConnectorPeerPair(w http.ResponseWriter, r *http.Request
 		}
 	}
 	var body controlv1.ConnectorPeerPairRetireRequest
-	if decodeJSONLimited(w, r, &body, 4096) != nil {
+	if decodeJSONLimited(w, r, &body, 8<<10) != nil {
 		writeProblem(w, http.StatusBadRequest, controlv1.InvalidRequest, "invalid connector pair retirement request")
 		return
 	}

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -126,7 +126,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub, key, err := ed25519.GenerateKey(rand.Reader)
+		pub, key, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

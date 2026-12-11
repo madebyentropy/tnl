@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"reflect"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationGuestAuthorityStartsAtReadinessAndSettlesIssuedIdleTail(t *testing.T) {
@@ -71,7 +71,7 @@ func TestIntegrationGuestAuthorityCumulativeBudgetAndOfflineReplacement(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.publisher, err = f.database.EnrollGuestPublisher(t.Context(), guestCredentialForTest(guest), f.service.ID, f.private.Public().(ed25519.PublicKey), request.Now)
+	f.publisher, err = f.database.EnrollGuestPublisher(t.Context(), guestCredentialForTest(guest), f.service.ID, f.private.Public().(publisherproof.PublicKey), request.Now)
 	if err != nil {
 		t.Fatal(err)
 	}

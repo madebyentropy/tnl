@@ -267,7 +267,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,7 +376,11 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err = owner.GetLocalProjectService(ctx, project, "local-private", lookup); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("wire lookup fell back to another worktree", err)
 	}
-	device, err := owner.EnrollVisitorDevice(ctx, public)
+	devicePublic, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	device, err := owner.EnrollVisitorDevice(ctx, devicePublic)
 	if err != nil {
 		t.Fatal(err)
 	}

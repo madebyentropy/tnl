@@ -26,6 +26,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
@@ -64,7 +65,7 @@ func TestIntegrationConnectorPeerPairPublicDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +387,7 @@ func TestIntegrationConnectorPeerPairPublicDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	otherPublic, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

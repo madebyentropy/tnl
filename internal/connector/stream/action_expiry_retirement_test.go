@@ -54,7 +54,7 @@ func actionExpiryRetirement(t *testing.T, p *connectorConnection) *connectorfixt
 	t.Helper()
 	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{29}, ed25519.SeedSize))
 	public := private.Public().(ed25519.PublicKey)
-	p.signer = Signer{PublicKey: public, Sign: func(message []byte) []byte { return ed25519.Sign(private, message) }}
+	p.signer = Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice}, PublicKey: public, Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}
 	key := [32]byte{9, 3}
 	pair := controlv1.ConnectorPeerPair{
 		ServiceId: "svc_aaaaaaaaaaaaaaaaaaaaaa", ServiceRunId: "srun_aaaaaaaaaaaaaaaaaaaaaa", RunNumber: 1,

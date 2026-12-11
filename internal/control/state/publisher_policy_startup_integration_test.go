@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -34,7 +34,7 @@ func TestIntegrationPublisherPolicySnapshotAfterSiblingPrepare(t *testing.T) {
 		t.Helper()
 		enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: service.TeamID, ActingIdentityID: f.actor(t)},
 			PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, now)
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

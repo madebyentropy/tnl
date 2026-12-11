@@ -14,6 +14,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServiceAuditTransactionalManagement(t *testing.T) {
@@ -219,8 +220,8 @@ func TestIntegrationServiceAuditPrivateSourceScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, _ := ed25519.GenerateKey(rand.Reader)
-	publisher, err := d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, public, now)
+	signing, _, _ := publisherproof.GenerateKey(rand.Reader)
+	publisher, err := d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, signing, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestIntegrationServiceAuditPrivateSourceScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, _ = ed25519.GenerateKey(rand.Reader)
+	public, _, _ := ed25519.GenerateKey(rand.Reader)
 	device, err := d.EnrollVisitorDevice(t.Context(), actorID, public, now)
 	if err != nil {
 		t.Fatal(err)
@@ -453,7 +454,7 @@ func TestIntegrationServiceAuditCrossTeamClockOrder(t *testing.T) {
 		}
 		enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: team, ActingIdentityID: owner},
 			PublisherScope{TeamID: team, Kind: "service", ServiceID: s.ID}, now)
-		public, _, _ := ed25519.GenerateKey(rand.Reader)
+		public, _, _ := publisherproof.GenerateKey(rand.Reader)
 		publisher, err := d.RedeemPublisherEnrollment(t.Context(), enrollment.Key, public, now)
 		if err != nil {
 			t.Fatal(err)

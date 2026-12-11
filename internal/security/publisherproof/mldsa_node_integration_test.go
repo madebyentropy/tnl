@@ -1,6 +1,6 @@
 //go:build !js
 
-package publisherproof
+package publisherproof_test
 
 import (
 	"bytes"

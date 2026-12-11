@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // the platform-specific protector tests verify encryption. this scoped test
@@ -40,10 +42,10 @@ func TestPublisherEnrollmentPromotionKeepsOneKeyAndSelection(t *testing.T) {
 	}
 	store.secrets = publisherTestProtector{}
 	// persistence keeps opaque protected bytes; native enrollment validates crypto.
-	private := []byte("opaque signing key")
+	private := bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize)
 	pending := PendingPublisherEnrollment{
 		EnrollmentID: "enrollment_123", SelectionKind: "namespace", SelectionKey: "team/domain",
-		PublicKey: bytes.Repeat([]byte{7}, 32), SigningKey: private,
+		PublicKey: bytes.Repeat([]byte{7}, publisherproof.PublicKeySize), SigningKey: private,
 		EnrollmentSecret: []byte("one-use enrollment key"), ExpiresAt: time.Now().Add(time.Hour),
 	}
 	if err := store.SavePendingPublisherEnrollment(t.Context(), pending); err != nil {
@@ -53,7 +55,7 @@ func TestPublisherEnrollmentPromotionKeepsOneKeyAndSelection(t *testing.T) {
 		t.Fatalf("identical pending enrollment was not idempotent: %v", err)
 	}
 	changed := pending
-	changed.SigningKey = bytes.Repeat([]byte{43}, 64)
+	changed.SigningKey = bytes.Repeat([]byte{43}, publisherproof.PrivateKeySize)
 	if err := store.SavePendingPublisherEnrollment(t.Context(), changed); !errors.Is(err, ErrPublisherStateConflict) {
 		t.Fatalf("changed pending key was accepted: %v", err)
 	}
@@ -114,11 +116,11 @@ func TestPublisherIdentityInstallationRollsBackKeyAndSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := PublisherSelection{Kind: "job", Key: "job:one"}
-	old := PublisherIdentity{ID: "opaque-old", PublicDocument: []byte(`{"opaque":"old document"}`), SigningKey: []byte("opaque old signing bytes")}
+	old := PublisherIdentity{ID: "opaque-old", PublicDocument: []byte(`{"opaque":"old document"}`), SigningKey: bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize)}
 	if err := store.InstallPublisherIdentity(t.Context(), old, selection); err != nil {
 		t.Fatal(err)
 	}
-	installed := PublisherIdentity{ID: "opaque-new", PublicDocument: []byte("{ \"opaque\" : \"new document\" }"), SigningKey: []byte("opaque new signing bytes")}
+	installed := PublisherIdentity{ID: "opaque-new", PublicDocument: []byte("{ \"opaque\" : \"new document\" }"), SigningKey: bytes.Repeat([]byte{43}, publisherproof.PrivateKeySize)}
 	if _, err := database.db.ExecContext(t.Context(), `CREATE TRIGGER reject_publisher_selection BEFORE INSERT ON publisher_selections
         WHEN NEW.selection_key = 'job:one' BEGIN SELECT RAISE(ABORT, 'fixture selection write failed'); END`); err != nil {
 		t.Fatal(err)
@@ -153,7 +155,7 @@ func TestPublisherIdentityInstallationRollsBackKeyAndSelection(t *testing.T) {
 		t.Fatal("installed opaque key is not protected at rest")
 	}
 	changed := installed
-	changed.SigningKey = []byte("a different opaque signing value")
+	changed.SigningKey = bytes.Repeat([]byte{44}, publisherproof.PrivateKeySize)
 	otherSelection := PublisherSelection{Kind: "job", Key: "job:two"}
 	if err := store.InstallPublisherIdentity(t.Context(), changed, otherSelection); !errors.Is(err, ErrPublisherStateConflict) {
 		t.Fatal("installation replaced an existing signing key", err)
@@ -169,7 +171,7 @@ func TestPublisherEnrollmentPromotionRollsBackInstallationAndReceipt(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := PendingPublisherEnrollment{EnrollmentID: "opaque-enrollment", SelectionKind: "namespace", SelectionKey: "owner-namespace:team-domain", PublicKey: bytes.Repeat([]byte{9}, 32), SigningKey: []byte("opaque signing value"), EnrollmentSecret: []byte("opaque enrollment value"), ExpiresAt: database.now().Add(time.Hour)}
+	pending := PendingPublisherEnrollment{EnrollmentID: "opaque-enrollment", SelectionKind: "namespace", SelectionKey: "owner-namespace:team-domain", PublicKey: bytes.Repeat([]byte{9}, publisherproof.PublicKeySize), SigningKey: bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize), EnrollmentSecret: []byte("opaque enrollment value"), ExpiresAt: database.now().Add(time.Hour)}
 	if err := store.SavePendingPublisherEnrollment(t.Context(), pending); err != nil {
 		t.Fatal(err)
 	}

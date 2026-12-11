@@ -3,7 +3,6 @@ package setup
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	json "encoding/json/v2"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -24,7 +24,7 @@ type Control interface {
 
 type Client interface {
 	credentialfile.DeploymentVerifier
-	Enroll(context.Context, string, ed25519.PublicKey) (controlv1.DeploymentPublisherIdentity, error)
+	Enroll(context.Context, string, publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error)
 }
 
 type Scope struct {
@@ -32,6 +32,7 @@ type Scope struct {
 }
 
 type journal struct {
+	Algorithm  string
 	Scope      Scope
 	Key        []byte
 	Member     *controlv1.DeploymentPublisherIdentity
@@ -68,11 +69,14 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 	}
 	defer lock.Close()
 	data, revision, err := store.PublisherProvision(ctx, "deployment", selection)
+	defer clear(data)
 	if err != nil {
 		return credentialfile.DeploymentFile{}, err
 	}
-	j := journal{Scope: scope, Services: services}
+	j := journal{Algorithm: publisherproof.Algorithm, Scope: scope, Services: services}
+	defer func() { clear(j.Key) }()
 	if revision != 0 {
+		j = journal{}
 		if json.Unmarshal(data, &j, json.RejectUnknownMembers(true)) != nil || !opaqueid.Valid(j.RequestKey, opaqueid.IdempotencyPrefix) {
 			return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 		}
@@ -80,6 +84,47 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 		old.Deployment = scope.Deployment
 		if old != scope || !slices.Equal(j.Services, services) {
 			return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
+		}
+		if j.Algorithm != publisherproof.Algorithm {
+			if j.Algorithm != "" && j.Algorithm != "Ed25519" || j.Member == nil {
+				return credentialfile.DeploymentFile{}, clientstate.ErrPublisherKeyReplacementRequired
+			}
+			// only an explicitly completed owner replacement may advance an old
+			// journal. its key bytes are never reinterpreted or re-enrolled.
+			saved, found, err := store.PublisherIdentity(ctx, j.Member.PublisherIdentityId)
+			if err != nil || !found {
+				return credentialfile.DeploymentFile{}, errors.Join(clientstate.ErrPublisherKeyReplacementRequired, err)
+			}
+			var member controlv1.DeploymentPublisherIdentity
+			if json.Unmarshal(saved.PublicDocument, &member, json.RejectUnknownMembers(true)) != nil {
+				clear(saved.SigningKey)
+				return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
+			}
+			expected := *j.Member
+			expected.KeyId = member.KeyId
+			if member.KeyId == j.Member.KeyId || !credentialfile.SameDeploymentIdentity(expected, member) {
+				clear(saved.SigningKey)
+				return credentialfile.DeploymentFile{}, clientstate.ErrPublisherKeyReplacementRequired
+			}
+			value, err := credentialfile.NewDeployment(scope.Server, scope.Instance, member, publisherproof.PrivateKey(saved.SigningKey))
+			if err != nil {
+				clear(saved.SigningKey)
+				return credentialfile.DeploymentFile{}, err
+			}
+			if err := credentialfile.VerifyDeployment(ctx, client, value, scope.Server, scope.Project, scope.DeploymentID, scope.Instance); err != nil {
+				clear(saved.SigningKey)
+				return credentialfile.DeploymentFile{}, err
+			}
+			if err := credentialfile.ReplaceRetainedDeploymentKey(ctx, store, *j.Member, value); err != nil {
+				clear(saved.SigningKey)
+				return credentialfile.DeploymentFile{}, err
+			}
+			clear(j.Key)
+			j.Algorithm, j.Key, j.Member, j.Enrollment = publisherproof.Algorithm, saved.SigningKey, &member, ""
+			if err := save(ctx, store, selection, &revision, j); err != nil {
+				clear(j.Key)
+				return credentialfile.DeploymentFile{}, err
+			}
 		}
 	} else {
 		// reuse the established local identity owner, including portable imports.
@@ -112,7 +157,7 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 				return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 			}
 		} else {
-			_, j.Key, err = ed25519.GenerateKey(rand.Reader)
+			_, j.Key, err = publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				return credentialfile.DeploymentFile{}, err
 			}
@@ -130,13 +175,10 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 			return credentialfile.DeploymentFile{}, err
 		}
 	}
-	if len(j.Key) != ed25519.PrivateKeySize {
+	if len(j.Key) != publisherproof.PrivateKeySize {
 		return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 	}
-	private := ed25519.PrivateKey(j.Key)
-	if !private.Equal(ed25519.NewKeyFromSeed(private.Seed())) {
-		return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
-	}
+	private := publisherproof.PrivateKey(j.Key)
 	if j.Member == nil {
 		for _, ready := range beforeEnroll {
 			if err := ready(); err != nil {
@@ -167,7 +209,7 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 		if !j.ExpiresAt.After(time.Now()) {
 			return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 		}
-		member, err := client.Enroll(ctx, j.Enrollment, private.Public().(ed25519.PublicKey))
+		member, err := client.Enroll(ctx, j.Enrollment, private.Public().(publisherproof.PublicKey))
 		if err != nil {
 			return credentialfile.DeploymentFile{}, err
 		}
@@ -182,7 +224,7 @@ func Ensure(ctx context.Context, store *clientstate.Store, control Control, clie
 	return importApproved(ctx, store, control, client, scope, services, *j.Member, private)
 }
 
-func importApproved(ctx context.Context, store *clientstate.Store, control Control, client Client, scope Scope, services []string, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (credentialfile.DeploymentFile, error) {
+func importApproved(ctx context.Context, store *clientstate.Store, control Control, client Client, scope Scope, services []string, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (credentialfile.DeploymentFile, error) {
 	if !matches(member, scope) {
 		return credentialfile.DeploymentFile{}, credentialfile.ErrInvalid
 	}
@@ -230,6 +272,7 @@ func matches(member controlv1.DeploymentPublisherIdentity, scope Scope) bool {
 
 func save(ctx context.Context, store *clientstate.Store, selection string, revision *int64, j journal) error {
 	data, err := json.Marshal(j)
+	defer clear(data)
 	if err != nil {
 		return errors.Join(credentialfile.ErrInvalid, err)
 	}

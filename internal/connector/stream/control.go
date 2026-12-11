@@ -50,7 +50,7 @@ func (c *controlAdapter) ConnectorSigner(ctx context.Context, identity string) (
 		}
 		return Signer{}, err
 	}
-	return Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: identity, DeviceID: device.ID}, PublicKey: device.SigningKey.Public().(ed25519.PublicKey), Sign: func(message []byte) []byte { return ed25519.Sign(device.SigningKey, message) }}, nil
+	return Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: identity, DeviceID: device.ID}, PublicKey: device.SigningKey.Public().(ed25519.PublicKey), Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(device.SigningKey, message), nil }}, nil
 }
 
 func (c *controlAdapter) ResolveService(ctx context.Context, service string) (Run, error) {

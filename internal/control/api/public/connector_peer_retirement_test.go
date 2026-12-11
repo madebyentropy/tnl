@@ -13,7 +13,9 @@ import (
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 type connectorRetirementTestStore struct {
@@ -26,6 +28,14 @@ func (s connectorRetirementTestStore) RetireConnectorPeerPair(ctx context.Contex
 }
 
 func TestConnectorPeerRetireHTTPBodyOnlyExactProof(t *testing.T) {
+	for _, registered := range []bool{false, true} {
+		t.Run(map[bool]string{false: "device", true: "registered"}[registered], func(t *testing.T) {
+			testConnectorPeerRetireHTTPBodyOnlyExactProof(t, registered)
+		})
+	}
+}
+
+func testConnectorPeerRetireHTTPBodyOnlyExactProof(t *testing.T, registered bool) {
 	const service, pair = "svc_1234567890123456789012", "cpp_1234567890123456789012"
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	body := controlv1.ConnectorPeerPairRetireRequest{ServiceRunId: "srun_1234567890123456789012", RunNumber: 2,
@@ -45,6 +55,20 @@ func TestConnectorPeerRetireHTTPBodyOnlyExactProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	body.SessionProof, body.Signature = base64.RawURLEncoding.EncodeToString(mac), base64.RawURLEncoding.EncodeToString(ed25519.Sign(key, message))
+	public := []byte(key.Public().(ed25519.PublicKey))
+	subject := tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice}
+	if registered {
+		pk, private, err := publisherproof.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		signature, err := publisherproof.SignMessage(private, message)
+		if err != nil {
+			t.Fatal(err)
+		}
+		public, subject.Kind = pk, tunnelv1.VisitorRegisteredKey
+		body.Signature = base64.RawURLEncoding.EncodeToString(signature)
+	}
 	wire, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +86,7 @@ func TestConnectorPeerRetireHTTPBodyOnlyExactProof(t *testing.T) {
 			store := connectorRetirementTestStore{call: func(_ context.Context, gotService, gotPair string, got controlstate.ConnectorPeerPairRetireRequest, now time.Time) (controlstate.ConnectorPeerPairRetirement, error) {
 				calls++
 				if gotService != service || gotPair != pair || got.Proof != proof || now.IsZero() ||
-					got.Proof.VerifySignature(key.Public().(ed25519.PublicKey), got.SessionProof, got.Signature) != nil ||
+					!subject.VerifySignature(public, message, got.Signature) ||
 					got.Proof.VerifySessionProof(session, got.SessionProof) != nil {
 					t.Fatal("handler changed exact retirement authentication")
 				}
@@ -104,5 +128,12 @@ func TestConnectorPeerRetireHTTPBodyOnlyExactProof(t *testing.T) {
 		if response.Code != http.StatusBadRequest {
 			t.Fatal("invalid or parent-authenticated shape reached retirement", response.Code)
 		}
+	}
+	oversized := append(bytes.Repeat([]byte(" "), 8<<10), wire...)
+	response := httptest.NewRecorder()
+	testHandler(t, Config{}, nil, nil, nil).ServeHTTP(response,
+		httptest.NewRequest(http.MethodPost, "/v1/services/"+service+"/connector-peer-pairs/"+pair+"/retire", bytes.NewReader(oversized)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatal("oversized retirement body bypassed its fixed budget", response.Code)
 	}
 }

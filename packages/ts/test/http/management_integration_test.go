@@ -22,6 +22,7 @@ import (
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -77,7 +78,7 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+session.AccessToken.String())
 		return nil
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

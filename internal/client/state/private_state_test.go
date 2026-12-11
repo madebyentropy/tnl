@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestPublisherSigningScopesUseOneInstalledKey(t *testing.T) {
@@ -22,7 +23,7 @@ func TestPublisherSigningScopesUseOneInstalledKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private := []byte("opaque signing value")
+	private := bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize)
 	identity := PublisherIdentity{ID: id, PublicDocument: []byte(fmt.Sprintf(`{"client_id":%q}`, id)), SigningKey: private}
 	if err := store.ImportPublisherIdentity(t.Context(), identity); err != nil {
 		t.Fatal(err)
@@ -52,7 +53,7 @@ func TestPublisherEnrollmentScopeRetainsOneRetryKey(t *testing.T) {
 	}
 	secret := []byte("opaque enrollment secret")
 	scope := "owner-namespace:team-domain"
-	pending := PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "namespace", SelectionKey: scope, PublicKey: bytes.Repeat([]byte{7}, 32), SigningKey: []byte("opaque signing key"), EnrollmentSecret: secret, ExpiresAt: database.now().Add(10 * time.Minute)}
+	pending := PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "namespace", SelectionKey: scope, PublicKey: bytes.Repeat([]byte{7}, publisherproof.PublicKeySize), SigningKey: bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize), EnrollmentSecret: secret, ExpiresAt: database.now().Add(10 * time.Minute)}
 	if err := store.SavePendingPublisherEnrollment(t.Context(), pending); err != nil {
 		t.Fatal(err)
 	}

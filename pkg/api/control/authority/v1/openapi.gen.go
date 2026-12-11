@@ -1355,10 +1355,10 @@ type PublisherEnrollmentResultKind string
 
 // PublisherTokenRequest A signed publisher assertion exchanged for a short-lived access token.
 type PublisherTokenRequest struct {
-	// ClientAssertion An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+	// ClientAssertion An ML-DSA-65-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
 	//
 	// ```json
-	// {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+	// {"alg":"ML-DSA-65","typ":"JWT","kid":"key-1"}
 	// ```
 	//
 	// Decoded payload:
@@ -1422,13 +1422,11 @@ type PublisherTokenResponse struct {
 type PublisherTokenResponseTokenType string
 
 // RedeemPublisherEnrollmentRequest A one-use enrollment key and the publisher's public signing key.
-//
-// Examples: {"enrollment_key":"example-one-use-enrollment-key","public_key":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}
 type RedeemPublisherEnrollmentRequest struct {
 	// EnrollmentKey Private secret used to enroll a publisher signing key.
 	EnrollmentKey string `json:"enrollment_key"`
 
-	// PublicKey Base64url unpadded Ed25519 public key
+	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. Classical keys are not accepted.
 	PublicKey string `json:"public_key"`
 }
 
@@ -1443,7 +1441,7 @@ type ResourceID = string
 
 // RotatePublisherKeyRequest Replacement signing key material and proofs authorizing the change.
 type RotatePublisherKeyRequest struct {
-	// CurrentProof Current-key assertion whose audience binds the replacement key ID and public key
+	// CurrentProof Current ML-DSA-65 key assertion whose audience binds the replacement key ID and SHA-256 digest of its public key.
 	CurrentProof string `json:"current_proof"`
 
 	// KeyId The identifier of the signing or verification key.
@@ -1452,7 +1450,7 @@ type RotatePublisherKeyRequest struct {
 	// Proof The signed proof required to authorize the key replacement.
 	Proof string `json:"proof"`
 
-	// PublicKey The public signing or verification key in the encoding required by this operation.
+	// PublicKey The replacement 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
 	PublicKey string `json:"public_key"`
 }
 
@@ -2668,7 +2666,7 @@ type ClientInterface interface {
 
 	// RedeemPublisherEnrollmentWithBody Enroll a publisher
 	//
-	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 	//
 	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
@@ -2679,7 +2677,7 @@ type ClientInterface interface {
 
 	// RedeemPublisherEnrollment Enroll a publisher
 	//
-	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 	//
 	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
@@ -3915,7 +3913,7 @@ func (c *Client) AcceptInvitation(ctx context.Context, body AcceptInvitationJSON
 
 // RedeemPublisherEnrollmentWithBody Enroll a publisher
 //
-// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 //
 // Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
@@ -3936,7 +3934,7 @@ func (c *Client) RedeemPublisherEnrollmentWithBody(ctx context.Context, contentT
 
 // RedeemPublisherEnrollment Enroll a publisher
 //
-// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 //
 // Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
@@ -8835,7 +8833,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 	//
-	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 	//
 	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
@@ -8846,7 +8844,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemPublisherEnrollmentWithResponse Enroll a publisher
 	//
-	// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+	// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 	//
 	// Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 	//
@@ -13043,7 +13041,7 @@ func (c *ClientWithResponses) AcceptInvitationWithResponse(ctx context.Context, 
 
 // RedeemPublisherEnrollmentWithBodyWithResponse Enroll a publisher
 //
-// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 //
 // Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //
@@ -13060,7 +13058,7 @@ func (c *ClientWithResponses) RedeemPublisherEnrollmentWithBodyWithResponse(ctx 
 
 // RedeemPublisherEnrollmentWithResponse Enroll a publisher
 //
-// Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+// Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 //
 // Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
 //

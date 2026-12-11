@@ -1,7 +1,6 @@
 package public
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -322,7 +321,7 @@ func TestIntegrationCompanySuccessfulSourceReplacementAndExplicitRebind(t *testi
 
 type replacementPublication struct {
 	publisher controlstate.PublisherIdentity
-	key       ed25519.PrivateKey
+	key       publisherproof.PrivateKey
 	service   controlstate.ServiceRecord
 	run       controlstate.ServiceRunState
 }
@@ -356,7 +355,7 @@ func replacementPublications(t *testing.T, f *companyHTTPFixture, team controlst
 	if _, err = d.SaveDNSAuthorityWork(ctx, work, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	enroll := func(scope controlstate.PublisherScope, ownership, name string) (controlstate.PublisherIdentity, ed25519.PrivateKey) {
+	enroll := func(scope controlstate.PublisherScope, ownership, name string) (controlstate.PublisherIdentity, publisherproof.PrivateKey) {
 		t.Helper()
 		memberships, err := d.IdentityContext(actorCtx, actor.IdentityID)
 		if err != nil {
@@ -372,7 +371,7 @@ func replacementPublications(t *testing.T, f *companyHTTPFixture, team controlst
 		if err != nil {
 			t.Fatal(err)
 		}
-		public, key, err := ed25519.GenerateKey(rand.Reader)
+		public, key, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -362,7 +362,7 @@ func commonOperationMigrationSnapshot(t *testing.T, ctx context.Context, pool *p
 	    (SELECT to_jsonb(record) FROM control.domains record WHERE id=$4),
 	    (SELECT jsonb_agg(to_jsonb(record)-'target_security' ORDER BY id) FROM control.services record WHERE id=ANY($5::text[])),
 	    (SELECT to_jsonb(record) FROM control.publisher_identities record WHERE id=$6),
-	    (SELECT to_jsonb(record) FROM control.publisher_identity_keys record WHERE id=$7),
+	    (SELECT to_jsonb(record)-'signing_algorithm' FROM control.publisher_identity_keys record WHERE id=$7),
 	    (SELECT to_jsonb(record) FROM control.publisher_grants record WHERE id=$8),
 	    (SELECT to_jsonb(record) FROM control.service_namespace_claims record WHERE namespace='legacy.common.example.test'),
 	    (SELECT to_jsonb(record) FROM control.service_endpoints record WHERE hostname='legacy.common.example.test'))::text`,

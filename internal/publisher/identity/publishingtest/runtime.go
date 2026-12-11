@@ -2,7 +2,6 @@ package publishingtest
 
 import (
 	"context"
-	"crypto/ed25519"
 	"sync"
 	"time"
 
@@ -51,11 +50,11 @@ func (c *Runtime) PublisherRuntime(ctx context.Context, request controlv1.Publis
 	f := c.fixture
 	f.mu.Lock()
 	enrolled := f.grants[request.ScopeId]
-	if enrolled == nil || enrolled.result.ClientId != request.PublisherIdentityId || len(enrolled.public) != ed25519.PublicKeySize {
+	if enrolled == nil || enrolled.result.ClientId != request.PublisherIdentityId || len(enrolled.public) != publisherproof.PublicKeySize {
 		f.mu.Unlock()
 		return controlv1.PublisherRuntimeResponse{}, publisherproof.ErrProof
 	}
-	public, key := append(ed25519.PublicKey(nil), enrolled.public...), enrolled.result.KeyId
+	public, key := append(publisherproof.PublicKey(nil), enrolled.public...), enrolled.result.KeyId
 	f.mu.Unlock()
 	if request.Deployment != nil || request.ProcessRunId == "" {
 		return controlv1.PublisherRuntimeResponse{}, publisherproof.ErrProof

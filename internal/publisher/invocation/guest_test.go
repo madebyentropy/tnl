@@ -3,7 +3,6 @@ package invocation
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -64,7 +64,7 @@ func TestGuestControlUsesDirectIPv4(t *testing.T) {
 type guestEnrollmentStub struct {
 	identity    authorityv1.PublisherEnrollmentResult
 	saved       controlv1.Service
-	public      ed25519.PublicKey
+	public      publisherproof.PublicKey
 	calls, runs int
 	lost        error
 	publisheridentity.ServiceControl
@@ -72,7 +72,7 @@ type guestEnrollmentStub struct {
 
 func (*guestEnrollmentStub) ControlURL() string { return "https://control.example" }
 
-func (s *guestEnrollmentStub) EnrollGuestPublisher(_ context.Context, id string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (s *guestEnrollmentStub) EnrollGuestPublisher(_ context.Context, id string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	s.calls++
 	if s.identity.ServiceId == nil || id != *s.identity.ServiceId || s.public != nil && !bytes.Equal(s.public, public) {
 		return authorityv1.PublisherEnrollmentResult{}, errors.New("guest bootstrap changed its service or signing key")
@@ -84,8 +84,8 @@ func (s *guestEnrollmentStub) EnrollGuestPublisher(_ context.Context, id string,
 	return s.identity, nil
 }
 
-func (s *guestEnrollmentStub) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
-	if client != s.identity.ClientId || grant != s.identity.GrantId || key != s.identity.KeyId || !bytes.Equal(private.Public().(ed25519.PublicKey), s.public) {
+func (s *guestEnrollmentStub) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
+	if client != s.identity.ClientId || grant != s.identity.GrantId || key != s.identity.KeyId || !bytes.Equal(private.Public().(publisherproof.PublicKey), s.public) {
 		return "", errors.New("guest assertion changed its scoped identity")
 	}
 	return "guest-publisher-access", nil

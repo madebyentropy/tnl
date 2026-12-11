@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationLocalServiceExposureRetainsIdentityAndRuns(t *testing.T) {
@@ -38,7 +38,7 @@ func TestIntegrationLocalServiceExposureRetainsIdentityAndRuns(t *testing.T) {
 			endpoint := *private.Metadata.Endpoint
 			creation := oidcRouteRequest(t, d, now)
 			enrollment := publisherEnrollment(t, d, creation, PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: private.ServiceID}, now)
-			key, _, err := ed25519.GenerateKey(rand.Reader)
+			key, _, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -163,7 +163,7 @@ func readyLocalExposureRun(t *testing.T, d *Database, local LocalProjectService,
 		t.Fatal(err)
 	}
 	enrollment := publisherEnrollment(t, d, actor, PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, now)
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

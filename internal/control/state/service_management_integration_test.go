@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -15,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -51,7 +51,7 @@ func managementAllocation(t *testing.T, d *Database, team, actor string, now tim
 	}
 	r := serviceTestAuthority{TeamID: team, ActingIdentityID: actor, DomainID: domain.ID}
 	enrollment := publisherEnrollment(t, d, r, PublisherScope{TeamID: team, Kind: "namespace", DomainID: domain.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestIntegrationServiceManagementPublisherCapabilityIsNotOwnership(t *testin
 	}
 	enrollment := publisherEnrollment(t, f.d, serviceTestAuthority{TeamID: f.team, ActingIdentityID: f.unrelated.IdentityID},
 		PublisherScope{TeamID: f.team, Kind: "service", ServiceID: f.local.ID}, f.now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

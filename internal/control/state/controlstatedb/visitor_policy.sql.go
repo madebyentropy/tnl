@@ -156,7 +156,7 @@ FROM control.applied_project_services binding
 JOIN control.deployment_management_services selected ON selected.team_id=binding.team_id AND selected.project_key=binding.project_key AND selected.service=binding.service AND selected.capability='connect' AND selected.revoked_at IS NULL
 JOIN control.deployment_management_grants approval ON approval.grant_id=selected.grant_id
 JOIN control.publisher_grants grant_record ON grant_record.id=approval.grant_id
-JOIN control.publisher_identity_keys signing ON signing.publisher_identity_id=grant_record.publisher_identity_id AND signing.retired_at IS NULL
+JOIN control.publisher_identity_keys signing ON signing.publisher_identity_id=grant_record.publisher_identity_id AND signing.retired_at IS NULL AND signing.signing_algorithm='ML-DSA-65'
 JOIN LATERAL control.deployment_connect_authority(approval.grant_id,signing.id,$1,$2::timestamptz) current ON true
 WHERE binding.service_id=$1 ORDER BY approval.grant_id,signing.id
 `

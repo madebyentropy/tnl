@@ -116,11 +116,11 @@ func (d *Database) ClaimConnectorPeerPairLeg(ctx context.Context, lease RelayLea
 		!requestAt.Add(30*time.Second).After(checked) {
 		return result, ErrServiceAccess
 	}
-	_, key, until, err := d.connectorPeerSessionAuthority(ctx, tx, run, pair, checked)
+	subject, key, until, err := d.connectorPeerSessionAuthority(ctx, tx, run, pair, checked)
 	if err != nil {
 		return result, err
 	}
-	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, message, proof.Signature) {
+	if !subject.VerifySignature(key, message, proof.Signature) {
 		return result, ErrServiceAccess
 	}
 	if _, err = d.serviceHTTPSourcePolicy(ctx, q, proof.ServiceID, observedSource); err != nil {

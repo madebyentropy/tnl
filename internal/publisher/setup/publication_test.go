@@ -3,7 +3,6 @@ package setup
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -11,6 +10,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -21,7 +21,7 @@ type publicationControl struct {
 	service          controlv1.Service
 	enrollment       controlv1.PublisherEnrollment
 	identity         authorityv1.PublisherEnrollmentResult
-	public           ed25519.PublicKey
+	public           publisherproof.PublicKey
 	creates, redeems int
 	loseReply        bool
 }
@@ -37,7 +37,7 @@ func (c *publicationControl) CreatePublisherEnrollment(_ context.Context, reques
 	return c.enrollment, nil
 }
 
-func (c *publicationControl) RedeemPublisherEnrollment(_ context.Context, secret string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (c *publicationControl) RedeemPublisherEnrollment(_ context.Context, secret string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	c.redeems++
 	if secret != c.enrollment.EnrollmentKey || c.public != nil && !bytes.Equal(c.public, public) {
 		c.t.Error("setup retry changed its secret or original signing key")
@@ -51,8 +51,8 @@ func (c *publicationControl) RedeemPublisherEnrollment(_ context.Context, secret
 	return c.identity, nil
 }
 
-func (c *publicationControl) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
-	if client != c.identity.ClientId || grant != c.identity.GrantId || key != c.identity.KeyId || !bytes.Equal(private.Public().(ed25519.PublicKey), c.public) {
+func (c *publicationControl) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
+	if client != c.identity.ClientId || grant != c.identity.GrantId || key != c.identity.KeyId || !bytes.Equal(private.Public().(publisherproof.PublicKey), c.public) {
 		c.t.Error("setup signed with another grant or key")
 		return "", publisheridentity.ErrScope
 	}
@@ -101,7 +101,7 @@ func TestPublicationSetupRetainsExactServiceGrantAndOriginalKey(t *testing.T) {
 			if _, err := EnsurePublication(t.Context(), store, control, clients, control, control.ControlURL(), control.service); !errors.Is(err, errLostReply) {
 				t.Fatal("lost redemption reply was accepted", err)
 			}
-			var original ed25519.PrivateKey
+			var original publisherproof.PrivateKey
 			for range 2 {
 				file, err := EnsurePublication(t.Context(), store, control, clients, control, control.ControlURL(), control.service)
 				if err != nil {

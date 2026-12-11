@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -43,7 +42,7 @@ func TestIntegrationPublisherResolvedScopeUsesAuthorizedFacts(t *testing.T) {
 		if e.Scope.Kind == "namespace" && (e.Scope.MembershipID != m.ActorMembershipID || e.Scope.NamespaceScope != NamespaceScopeMember || e.Scope.Namespace == "") {
 			t.Fatal("namespace grant trusted submitted ownership", e.Scope)
 		}
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +100,7 @@ func publisherEnrollment(t *testing.T, d *Database, actor serviceTestAuthority, 
 	return e
 }
 
-func publisherAccess(t *testing.T, d *Database, p PublisherIdentity, private ed25519.PrivateKey, source string, now time.Time) PublisherAccess {
+func publisherAccess(t *testing.T, d *Database, p PublisherIdentity, private publisherproof.PrivateKey, source string, now time.Time) PublisherAccess {
 	t.Helper()
 	assertion, err := publisherproof.Sign(p.ID, p.KeyID, p.GrantID, publisherTestAudience, private, now)
 	if err != nil {
@@ -134,9 +133,9 @@ func TestIntegrationPublisherEnrollmentConcurrency(t *testing.T) {
 		ON CONFLICT(topic,bucket) DO UPDATE SET revision=v.revision+1`); err != nil {
 		t.Fatal(err)
 	}
-	keys := make([]ed25519.PublicKey, 2)
+	keys := make([]publisherproof.PublicKey, 2)
 	for i := range keys {
-		keys[i], _, _ = ed25519.GenerateKey(rand.Reader)
+		keys[i], _, _ = publisherproof.GenerateKey(rand.Reader)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -188,7 +187,7 @@ func TestIntegrationPublisherReplayRotationAndIndependentRevocation(t *testing.T
 		t.Fatal(err)
 	}
 	e := publisherEnrollment(t, d, actor, PublisherScope{TeamID: actor.TeamID, Kind: "service", ServiceID: first.ID}, now)
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := publisherproof.GenerateKey(rand.Reader)
 	p, err := d.RedeemPublisherEnrollment(t.Context(), e.Key, public, now)
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +221,7 @@ func TestIntegrationPublisherReplayRotationAndIndependentRevocation(t *testing.T
 	if success != 1 {
 		t.Fatalf("replayed assertion minted %d tokens", success)
 	}
-	newPublic, newPrivate, _ := ed25519.GenerateKey(rand.Reader)
+	newPublic, newPrivate, _ := publisherproof.GenerateKey(rand.Reader)
 	replacement, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	proof, _ := publisherproof.Sign(p.ID, replacement, p.GrantID, "https://control.example/v1/publisher-keys/rotate", newPrivate, now)
 	if err := d.RotatePublisherKey(ctx, access.Token, "", replacement, "https://control.example/v1/publisher-keys/rotate", newPublic, proof, "", now); !errors.Is(err, ErrPublisherIdentity) {
@@ -274,7 +273,7 @@ func TestIntegrationPublisherNamespaceMemberOwnershipAndRemoval(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "publisher_namespace")
 	actor := oidcRouteRequest(t, d, now)
 	e := publisherEnrollment(t, d, actor, PublisherScope{TeamID: actor.TeamID, Kind: "namespace", DomainID: actor.DomainID}, now)
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := publisherproof.GenerateKey(rand.Reader)
 	p, err := d.RedeemPublisherEnrollment(t.Context(), e.Key, public, now)
 	if err != nil {
 		t.Fatal(err)
@@ -321,7 +320,7 @@ func TestIntegrationPublisherNamespaceMemberOwnershipAndRemoval(t *testing.T) {
 		t.Fatal("allocation escaped its namespace")
 	}
 	e2 := publisherEnrollment(t, d, actor, p.Scope, now)
-	otherPublic, _, _ := ed25519.GenerateKey(rand.Reader)
+	otherPublic, _, _ := publisherproof.GenerateKey(rand.Reader)
 	other, err := d.RedeemPublisherEnrollment(t.Context(), e2.Key, otherPublic, now)
 	if err != nil {
 		t.Fatal(err)
@@ -385,7 +384,7 @@ func TestIntegrationPublisherRunRetryAndHeartbeatRevocation(t *testing.T) {
 		t.Fatal("start retry changed the run or token", err)
 	}
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t)}, f.publisher.Scope, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +419,7 @@ func TestIntegrationPublisherReplayRetentionDoesNotLimitIssuance(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := publisherEnrollment(t, d, actor, PublisherScope{TeamID: actor.TeamID, Kind: "service", ServiceID: service.ID}, now)
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := publisherproof.GenerateKey(rand.Reader)
 	p, err := d.RedeemPublisherEnrollment(t.Context(), e.Key, public, now)
 	if err != nil {
 		t.Fatal(err)
@@ -472,7 +471,7 @@ func TestIntegrationGuestPublisherScopeSourceAndExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +497,7 @@ func TestIntegrationGuestPublisherScopeSourceAndExpiry(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(recovered, p) {
 		t.Fatalf("enrollment retry changed publisher: %+v, %v", recovered, err)
 	}
-	wrongPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	wrongPublic, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

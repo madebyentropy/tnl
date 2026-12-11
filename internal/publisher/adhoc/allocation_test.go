@@ -2,7 +2,6 @@ package adhoc
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -17,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -187,7 +187,7 @@ func (c *allocationControl) DeletePublisherService(_ context.Context, access, id
 
 type allocationAuthority struct{}
 
-func (allocationAuthority) ExchangePublisherAssertion(context.Context, string, string, string, ed25519.PrivateKey) (string, error) {
+func (allocationAuthority) ExchangePublisherAssertion(context.Context, string, string, string, publisherproof.PrivateKey) (string, error) {
 	return "signed-allocation-token", nil
 }
 
@@ -197,7 +197,7 @@ func allocationNative(t *testing.T, control *allocationControl) *publisheridenti
 		authorityv1.PublisherEnrollmentResult{ClientId: opaqueid.PublisherIdentityPrefix + strings.Repeat("I", 22),
 			GrantId: opaqueid.PublisherGrantPrefix + strings.Repeat("G", 22), KeyId: opaqueid.PublisherIdentityKeyPrefix + strings.Repeat("K", 22),
 			Kind: authorityv1.Namespace, TeamId: "team", DomainId: new(opaqueid.DomainPrefix + strings.Repeat("D", 22)), Namespace: new("member.example.test")},
-		ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+		publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func deploymentAllocationNative(t *testing.T, control *allocationControl) *publi
 		controlv1.DeploymentCredential{ClientId: opaqueid.PublisherIdentityPrefix + strings.Repeat("I", 22),
 			GrantId: opaqueid.PublisherGrantPrefix + strings.Repeat("G", 22), KeyId: opaqueid.PublisherIdentityKeyPrefix + strings.Repeat("K", 22),
 			TeamId: "team", ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)},
-		ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), "production")
+		publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)), "production")
 	if err != nil {
 		t.Fatal(err)
 	}

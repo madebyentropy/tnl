@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationDeploymentEnrollmentReusesOnlyValidatedBindings(t *testing.T) {
@@ -24,7 +24,7 @@ func TestIntegrationDeploymentEnrollmentReusesOnlyValidatedBindings(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestIntegrationDeploymentEnrollmentReusesOnlyValidatedBindings(t *testing.T
 	if err != nil || !reflect.DeepEqual(after, grants) {
 		t.Fatal("retry replaced or duplicated the original grants", err)
 	}
-	fresh, _, err := ed25519.GenerateKey(rand.Reader)
+	fresh, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

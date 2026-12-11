@@ -3,7 +3,6 @@ package credentialfile
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -21,9 +21,10 @@ var ErrInvalid = errors.New("publisher file is missing, unsafe, or invalid; chec
 var ErrExists = errors.New("publisher file already exists; choose a new --output-file path")
 
 // File contains only a redeemed grant, never an enrollment key or session.
-// private_key is unpadded base64url of the 64-byte Ed25519 private key.
+// private_key is unpadded base64url of an ML-DSA-65 seed.
 type File struct {
 	Version             int     `json:"version"`
+	Algorithm           string  `json:"algorithm"`
 	ControlURL          string  `json:"control_url"`
 	PublisherIdentityID string  `json:"publisher_identity_id"`
 	KeyID               string  `json:"key_id"`
@@ -36,8 +37,8 @@ type File struct {
 	PrivateKey          string  `json:"private_key"`
 }
 
-func New(server string, identity authorityv1.PublisherEnrollmentResult, private ed25519.PrivateKey) (File, error) {
-	f := File{Version: 1, ControlURL: server, PublisherIdentityID: identity.ClientId, KeyID: identity.KeyId, GrantID: identity.GrantId, TeamID: identity.TeamId, Kind: string(identity.Kind), ServiceID: identity.ServiceId, DomainID: identity.DomainId, Namespace: identity.Namespace, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
+func New(server string, identity authorityv1.PublisherEnrollmentResult, private publisherproof.PrivateKey) (File, error) {
+	f := File{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: server, PublisherIdentityID: identity.ClientId, KeyID: identity.KeyId, GrantID: identity.GrantId, TeamID: identity.TeamId, Kind: string(identity.Kind), ServiceID: identity.ServiceId, DomainID: identity.DomainId, Namespace: identity.Namespace, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
 	if _, _, err := f.Validate(); err != nil {
 		return File{}, err
 	}
@@ -46,35 +47,43 @@ func New(server string, identity authorityv1.PublisherEnrollmentResult, private 
 
 // Validate returns a complete wire identity and its signing key. a file cannot
 // widen its recorded grant or carry a different server in its URL.
-func (f File) Validate() (authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey, error) {
-	server, err := naming.CanonicalControlURL(f.ControlURL)
-	if err != nil || server != f.ControlURL || f.Version != 1 {
+func (f File) Validate() (authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey, error) {
+	i, err := f.identity()
+	if err != nil || f.Version != 2 || f.Algorithm != publisherproof.Algorithm {
 		return authorityv1.PublisherEnrollmentResult{}, nil, ErrInvalid
 	}
 	private, err := base64.RawURLEncoding.DecodeString(f.PrivateKey)
-	if err != nil || len(private) != ed25519.PrivateKeySize || !bytes.Equal(ed25519.NewKeyFromSeed(private[:ed25519.SeedSize]), private) || base64.RawURLEncoding.EncodeToString(private) != f.PrivateKey {
+	if err != nil || len(private) != publisherproof.PrivateKeySize || base64.RawURLEncoding.EncodeToString(private) != f.PrivateKey {
 		return authorityv1.PublisherEnrollmentResult{}, nil, ErrInvalid
+	}
+	return i, publisherproof.PrivateKey(private), nil
+}
+
+func (f File) identity() (authorityv1.PublisherEnrollmentResult, error) {
+	server, err := naming.CanonicalControlURL(f.ControlURL)
+	if err != nil || server != f.ControlURL {
+		return authorityv1.PublisherEnrollmentResult{}, ErrInvalid
 	}
 	i := authorityv1.PublisherEnrollmentResult{ClientId: f.PublisherIdentityID, KeyId: f.KeyID, GrantId: f.GrantID, TeamId: f.TeamID, Kind: authorityv1.PublisherEnrollmentResultKind(f.Kind), ServiceId: f.ServiceID, DomainId: f.DomainID, Namespace: f.Namespace}
 	if !opaqueid.Valid(i.ClientId, opaqueid.PublisherIdentityPrefix) || !opaqueid.Valid(i.KeyId, opaqueid.PublisherIdentityKeyPrefix) || !opaqueid.Valid(i.GrantId, opaqueid.PublisherGrantPrefix) || i.TeamId == "" {
-		return i, nil, ErrInvalid
+		return i, ErrInvalid
 	}
 	if i.Kind == "namespace" {
 		if i.DomainId == nil || !opaqueid.Valid(*i.DomainId, opaqueid.DomainPrefix) || i.Namespace == nil || i.ServiceId != nil {
-			return i, nil, ErrInvalid
+			return i, ErrInvalid
 		}
 		canonical, err := naming.CanonicalizeHostname(*i.Namespace)
 		if err != nil || canonical != *i.Namespace {
-			return i, nil, ErrInvalid
+			return i, ErrInvalid
 		}
 	} else if i.Kind == "service" {
 		if i.ServiceId == nil || !opaqueid.Valid(*i.ServiceId, opaqueid.ServicePrefix) || i.DomainId != nil || i.Namespace != nil {
-			return i, nil, ErrInvalid
+			return i, ErrInvalid
 		}
 	} else {
-		return i, nil, ErrInvalid
+		return i, ErrInvalid
 	}
-	return i, ed25519.PrivateKey(private), nil
+	return i, nil
 }
 
 // Read pins the directory and file across the read, rejects symlinks and
@@ -138,6 +147,18 @@ func Write(path string, value File) error {
 	if _, _, err := value.Validate(); err != nil || path == "" {
 		return ErrInvalid
 	}
+	data, err := json.Marshal(value, jsontext.WithIndent("  "))
+	defer clear(data)
+	if err != nil {
+		return ErrInvalid
+	}
+	return writePrivateContent(path, append(data, '\n'))
+}
+
+func writePrivateContent(path string, data []byte) error {
+	if path == "" || len(data) == 0 || len(data) > 32<<10 {
+		return ErrInvalid
+	}
 	parent := filepath.Dir(path)
 	dir, err := os.Open(parent)
 	if err != nil {
@@ -154,10 +175,6 @@ func Write(path string, value File) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return ErrInvalid
 	}
-	data, err := json.Marshal(value, jsontext.WithIndent("  "))
-	if err != nil {
-		return ErrInvalid
-	}
 	f, err := os.CreateTemp(parent, ".tnl-publisher-*")
 	if err != nil {
 		return ErrInvalid
@@ -167,7 +184,7 @@ func Write(path string, value File) error {
 	if err := f.Chmod(0600); err != nil {
 		return ErrInvalid
 	}
-	if _, err := f.Write(append(data, '\n')); err != nil {
+	if _, err := f.Write(data); err != nil {
 		return ErrInvalid
 	}
 	if err := f.Sync(); err != nil {

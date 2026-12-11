@@ -1,7 +1,6 @@
 package controlstatedb_test
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -15,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
@@ -101,7 +101,7 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 		t.Fatalf("listed invitation leaked secret: %+v, %v", listed, err)
 	}
 
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publicKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 	if _, err = d.StartServiceRun(ctx, service.ID, prepared.RunID, prepared.RunNumber, wrongGrant, now); !errors.Is(err, controlstate.ErrServiceAccess) {
 		t.Fatal("another grant started run", err)
 	}
-	wrongEnrolledKey, _, err := ed25519.GenerateKey(rand.Reader)
+	wrongEnrolledKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 		t.Fatalf("one live lease lost visitor inventory: %+v, %v", inventory, err)
 	}
 	exec(`UPDATE control.relay_leases SET lease_expires_at=$1 WHERE relay_id='relay-a'`, now.Add(10*time.Minute))
-	newIdentityKey, _, err := ed25519.GenerateKey(rand.Reader)
+	newIdentityKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

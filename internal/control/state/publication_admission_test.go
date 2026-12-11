@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestPublicationAdmissionBounds(t *testing.T) {
@@ -225,7 +225,7 @@ func TestPublicationAdmissionRefusesBeforePoolAcquisition(t *testing.T) {
 		"close": func() error { return d.CloseServiceRun(t.Context(), service, run, token.String(), now) },
 		"enrollment": func() error {
 			_, err := d.RedeemDeploymentPublisherEnrollment(t.Context(),
-				mustOpaqueID(t, opaqueid.PublisherEnrollmentPrefix)+".secret", make(ed25519.PublicKey, ed25519.PublicKeySize), now)
+				mustOpaqueID(t, opaqueid.PublisherEnrollmentPrefix)+".secret", make(publisherproof.PublicKey, publisherproof.PublicKeySize), now)
 			return err
 		},
 		"enrollment_create": func() error {

@@ -86,7 +86,7 @@ paths:
         - deployment-runtime
       summary: Enroll a deployment publisher
       security: []
-      description: Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+      description: Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
       requestBody:
         required: true
         content:

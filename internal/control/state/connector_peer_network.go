@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -40,7 +39,7 @@ func (d *Database) connectorPeerSecret(keyID, scope string, ciphertext, digest [
 
 // retained authority is independent of network readiness, but not of prior run
 // readiness, the original parent, metadata, publisher grants, or absolute expiry.
-func (d *Database) connectorPeerSessionAuthority(ctx context.Context, tx pgx.Tx, run controlstatedb.ControlServiceRun, pair controlstatedb.ControlConnectorPeerPair, now time.Time) (VisitorSubject, ed25519.PublicKey, time.Time, error) {
+func (d *Database) connectorPeerSessionAuthority(ctx context.Context, tx pgx.Tx, run controlstatedb.ControlServiceRun, pair controlstatedb.ControlConnectorPeerPair, now time.Time) (VisitorSubject, []byte, time.Time, error) {
 	if !connectorPeerPairUnretired(pair) || pair.ServiceID != run.ServiceID || pair.ServiceRunID != run.ID || pair.RunNumber != run.RunNumber || pair.PublisherIdentityID != run.PublisherIdentityID ||
 		!pair.ExpiresAt.Time.After(now) || pair.LastAuthorizedAt.Time.After(now) || len(pair.SessionKeyCiphertext) == 0 ||
 		!run.ReadyAt.Valid || !run.Healthy || !activeServiceRun(run, now) || !run.CertificateExpiresAt.Valid || !run.CertificateExpiresAt.Time.After(now) {

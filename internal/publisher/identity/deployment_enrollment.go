@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,7 +27,7 @@ type EnrollmentFiles interface {
 }
 
 type EnrollmentControl interface {
-	RedeemScopedDeploymentPublisherEnrollment(context.Context, string, ed25519.PublicKey, string, string) (controlv1.DeploymentPublisherIdentity, error)
+	RedeemScopedDeploymentPublisherEnrollment(context.Context, string, publisherproof.PublicKey, string, string) (controlv1.DeploymentPublisherIdentity, error)
 	VerifyDeploymentIdentity(context.Context, controlv1.DeploymentPublisherLeaseRequest) (controlv1.DeploymentPublisherVerification, error)
 }
 
@@ -41,6 +40,7 @@ type EnrollmentSelection struct {
 
 type enrollmentRecord struct {
 	Version    int                                    `json:"version"`
+	Algorithm  string                                 `json:"algorithm"`
 	Selection  EnrollmentSelection                    `json:"selection"`
 	PrivateKey string                                 `json:"private_key"`
 	Bootstrap  string                                 `json:"bootstrap_digest,omitempty"`
@@ -51,7 +51,7 @@ type enrollmentRecord struct {
 // work joins. the signing key never leaves publisher-owned code.
 type EnrolledIdentity struct {
 	Member  controlv1.DeploymentPublisherIdentity
-	Private ed25519.PrivateKey
+	Private publisherproof.PrivateKey
 	Server  string
 	lock    io.Closer
 	once    sync.Once
@@ -129,7 +129,7 @@ func OpenPublisherIdentity(ctx context.Context, files EnrollmentFiles, client fu
 	var secret string
 	if found {
 		if json.Unmarshal(data, &record, json.RejectUnknownMembers(true)) != nil ||
-			record.Version != 1 || record.Selection.Instance != selection.Instance ||
+			record.Version != 2 || record.Algorithm != publisherproof.Algorithm || record.Selection.Instance != selection.Instance ||
 			!validServer(record.Selection.ControlURL) || selection.ControlURL != "" && record.Selection.ControlURL != selection.ControlURL ||
 			!validScope(record.Selection.ProjectKey, record.Selection.DeploymentID) ||
 			selection.ProjectKey != "" && (record.Selection.ProjectKey != selection.ProjectKey || record.Selection.DeploymentID != selection.DeploymentID) ||
@@ -142,7 +142,7 @@ func OpenPublisherIdentity(ctx context.Context, files EnrollmentFiles, client fu
 		if err != nil {
 			return nil, err
 		}
-		_, private, err := ed25519.GenerateKey(rand.Reader)
+		_, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +150,7 @@ func OpenPublisherIdentity(ctx context.Context, files EnrollmentFiles, client fu
 		if selection.ControlURL == "" {
 			selection.ControlURL = naming.DefaultControlURL
 		}
-		record = enrollmentRecord{Version: 1, Selection: selection, PrivateKey: base64.RawURLEncoding.EncodeToString(private), Bootstrap: digest}
+		record = enrollmentRecord{Version: 2, Algorithm: publisherproof.Algorithm, Selection: selection, PrivateKey: base64.RawURLEncoding.EncodeToString(private), Bootstrap: digest}
 		if err := writeEnrollmentRecord(ctx, files, record); err != nil {
 			return nil, err
 		}
@@ -197,7 +197,7 @@ func OpenPublisherIdentity(ctx context.Context, files EnrollmentFiles, client fu
 				return nil, ErrScope
 			}
 		}
-		member, err := control.RedeemScopedDeploymentPublisherEnrollment(ctx, secret, ed25519.PrivateKey(private).Public().(ed25519.PublicKey), record.Selection.DeploymentID, record.Selection.ProjectKey)
+		member, err := control.RedeemScopedDeploymentPublisherEnrollment(ctx, secret, publisherproof.PrivateKey(private).Public().(publisherproof.PublicKey), record.Selection.DeploymentID, record.Selection.ProjectKey)
 		if err != nil {
 			return nil, err
 		}
@@ -225,9 +225,7 @@ func OpenPublisherIdentity(ctx context.Context, files EnrollmentFiles, client fu
 		return nil, err
 	}
 	current := verified.Member
-	previous := member
-	previous.DeploymentName = current.DeploymentName
-	if previous != current || !naming.ValidServiceName(current.DeploymentName) || current.DeploymentName == "local" {
+	if !sameDeploymentMember(member, current) || !naming.ValidServiceName(current.DeploymentName) || current.DeploymentName == "local" {
 		return nil, ErrScope
 	}
 	if current != member {

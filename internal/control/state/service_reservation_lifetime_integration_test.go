@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationStandaloneSharedSameSourceHandoffKeepsLifetimeReceiptsAndGrants(t *testing.T) {
@@ -29,7 +29,7 @@ func TestIntegrationStandaloneSharedSameSourceHandoffKeepsLifetimeReceiptsAndGra
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

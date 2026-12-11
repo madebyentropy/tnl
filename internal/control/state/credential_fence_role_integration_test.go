@@ -124,7 +124,7 @@ func TestIntegrationCredentialFenceRuntimeRole(t *testing.T) {
 				if _, err := callers[0].CheckWorkloadService(ctx, first.Credential, scope.ID, now); !errors.Is(err, ErrWorkloadDenied) {
 					t.Fatal("another serving pool retained the revoked workload", err)
 				}
-				public, next, err := ed25519.GenerateKey(rand.Reader)
+				public, next, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

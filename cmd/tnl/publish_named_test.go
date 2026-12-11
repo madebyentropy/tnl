@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -18,6 +17,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -46,7 +46,7 @@ func TestNamedPublisherCredentialFileRejectsAnotherServerWithoutPersonFallback(t
 	keyID, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	grant, _ := opaqueid.New(opaqueid.PublisherGrantPrefix)
 	serviceID, _ := opaqueid.New(opaqueid.ServicePrefix)
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

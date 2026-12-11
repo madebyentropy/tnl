@@ -165,7 +165,7 @@ func (q *Queries) GetPublisherGrant(ctx context.Context, arg GetPublisherGrantPa
 }
 
 const getPublisherKey = `-- name: GetPublisherKey :one
-SELECT id, publisher_identity_id, public_key, revision, created_at, retired_at FROM control.publisher_identity_keys WHERE id = $1 AND publisher_identity_id = $2
+SELECT id, publisher_identity_id, public_key, revision, created_at, retired_at, signing_algorithm FROM control.publisher_identity_keys WHERE id = $1 AND publisher_identity_id = $2
 `
 
 type GetPublisherKeyParams struct {
@@ -183,6 +183,7 @@ func (q *Queries) GetPublisherKey(ctx context.Context, arg GetPublisherKeyParams
 		&i.Revision,
 		&i.CreatedAt,
 		&i.RetiredAt,
+		&i.SigningAlgorithm,
 	)
 	return i, err
 }
@@ -420,8 +421,8 @@ func (q *Queries) InsertPublisherIdentity(ctx context.Context, arg InsertPublish
 }
 
 const insertPublisherKey = `-- name: InsertPublisherKey :exec
-INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at, signing_algorithm)
+VALUES ($1, $2, $3, $4, $5, 'ML-DSA-65')
 `
 
 type InsertPublisherKeyParams struct {

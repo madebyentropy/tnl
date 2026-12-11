@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -131,7 +130,7 @@ func (d *Database) ExchangePublisherAssertion(ctx context.Context, id, grant, au
 	if err != nil {
 		return result, publisherLookupError(err, ErrPublisherIdentity)
 	}
-	if k.RetiredAt.Valid {
+	if k.RetiredAt.Valid || k.SigningAlgorithm != publisherproof.Algorithm {
 		return result, ErrPublisherIdentity
 	}
 	a, err := publisherproof.Verify(assertion, id, kid, grant, audience, k.PublicKey, clock.current())
@@ -191,6 +190,13 @@ func (d *Database) authenticatePublisherAccess(ctx context.Context, q *controlst
 	if !a.ExpiresAt.Time.After(now) {
 		return result, ErrPublisherIdentity
 	}
+	key, err := q.GetPublisherKey(ctx, controlstatedb.GetPublisherKeyParams{ID: a.KeyID, PublisherIdentityID: a.PublisherIdentityID})
+	if err != nil {
+		return result, publisherLookupError(err, ErrPublisherIdentity)
+	}
+	if key.SigningAlgorithm != publisherproof.Algorithm {
+		return result, ErrPublisherIdentity
+	}
 	if lock {
 		result, _, err = d.livePublisher(ctx, q, a.PublisherIdentityID, a.GrantID, sourceIP, clock.current())
 	} else {
@@ -217,7 +223,7 @@ func (d *Database) authenticatePublisherAccess(ctx context.Context, q *controlst
 	return result, nil
 }
 
-func (d *Database) RotatePublisherKey(ctx context.Context, token, sourceIP, replacementID, audience string, public ed25519.PublicKey, proof, currentProof string, now time.Time) (retErr error) {
+func (d *Database) RotatePublisherKey(ctx context.Context, token, sourceIP, replacementID, audience string, public publisherproof.PublicKey, proof, currentProof string, now time.Time) (retErr error) {
 	clock := newAuthorizationClock(now)
 	identity, err := d.AuthenticatePublisherAccess(ctx, token, sourceIP, now)
 	if err != nil {
@@ -267,7 +273,7 @@ func (d *Database) RotatePublisherKey(ctx context.Context, token, sourceIP, repl
 		if err != nil {
 			return publisherLookupError(err, ErrPublisherIdentity)
 		}
-		if k.RetiredAt.Valid {
+		if k.RetiredAt.Valid || k.SigningAlgorithm != publisherproof.Algorithm {
 			return ErrPublisherIdentity
 		}
 		current, err := publisherproof.Verify(currentProof, identity.ID, identity.KeyID, identity.GrantID, publisherproof.RotationAudience(audience, replacementID, public), k.PublicKey, now)

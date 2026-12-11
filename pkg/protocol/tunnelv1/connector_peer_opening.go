@@ -2,6 +2,7 @@ package tunnelv1
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -107,6 +108,10 @@ func (e ConnectorPeerVisitorEntry) Validate() error {
 	if e.ProtocolVersion != Version || e.Kind != ConnectorPeerVisitorStream || e.Session().Validate() != nil ||
 		!opaqueid.Valid(e.VisitorConnectionID, opaqueid.VisitorConnectionPrefix) ||
 		e.MetadataRevision == 0 || e.MetadataRevision > math.MaxInt64 || !e.Permission.valid() {
+		return ErrConnectorPeerVisitorOpening
+	}
+	public, err := base64.RawURLEncoding.Strict().DecodeString(e.Permission.PublicKey)
+	if err != nil || !e.Subject.ValidSigningPublicKey(public) {
 		return ErrConnectorPeerVisitorOpening
 	}
 	return nil

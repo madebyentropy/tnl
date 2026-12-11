@@ -3,7 +3,6 @@ package authority
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +18,7 @@ import (
 
 type corsPublisherExchangeStore struct {
 	Store
-	public ed25519.PublicKey
+	public publisherproof.PublicKey
 	calls  int
 }
 
@@ -38,7 +37,7 @@ func (s *corsPublisherExchangeStore) ExchangePublisherAssertion(_ context.Contex
 }
 
 func TestPortableCORSPublisherExchangeRetainsSignedAuthentication(t *testing.T) {
-	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	private := publisherproof.NewKeyFromSeed(bytes.Repeat([]byte{7}, publisherproof.SeedSize))
 	assertion, err := publisherproof.Sign("pub_selected", "key_selected", "pgr_selected", "https://control.example/v1/publisher-token", private, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +53,7 @@ func TestPortableCORSPublisherExchangeRetainsSignedAuthentication(t *testing.T) 
 		{"cookie cannot choose grant type", "", "pgr_selected", "", 400, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store := &corsPublisherExchangeStore{public: private.Public().(ed25519.PublicKey)}
+			store := &corsPublisherExchangeStore{public: private.Public().(publisherproof.PublicKey)}
 			mux, err := controlpublic.NewHandler(controlpublic.Config{}, controlpublic.Stores{}, nil, nil)
 			if err != nil {
 				t.Fatal(err)

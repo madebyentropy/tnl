@@ -259,6 +259,8 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"publisher, publisher serve", "On the publisher host, read the enrollment key from stdin.", "publisher serve --deployment production --enroll-key -"},
 	{"publisher serve", "Restart a publisher that has already enrolled.", "publisher serve --deployment production"},
 	{"publisher provision", "Create a private identity file for one replica.", "publisher provision --deployment production --service orders --instance replica-1 --output-file ./replica-1.json"},
+	{"publisher upgrade-key", "Replace a classical publisher key without changing its identity or grants.", "publisher upgrade-key pub_0123456789abcdefghijkl --team acme"},
+	{"publisher upgrade-key", "Write a new portable credential while keeping its original grant.", "publisher upgrade-key pub_0123456789abcdefghijkl --team acme --credential-file ./publisher-old.json --output-file ./publisher-new.json"},
 	{"publisher current", "Check the grant for the local publisher identity.", "publisher current --check"},
 	{"publisher enroll", "Issue an enrollment key for a single public service.", "publisher enroll app.tnl.example.com"},
 	{"publisher list", "List publishers enrolled for production.", "publisher list --deployment production"},

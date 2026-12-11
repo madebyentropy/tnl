@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"io"
@@ -27,6 +26,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -179,21 +179,21 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 		return err
 	}
 	var member controlv1.DeploymentPublisherIdentity
-	var private ed25519.PrivateKey
+	var private publisherproof.PrivateKey
 	if found {
 		if json.Unmarshal(saved.PublicDocument, &member) != nil || member.PublisherIdentityId == "" {
 			return publisherdeployment.ErrAssignment
 		}
 		// a restarted task keeps proving its existing key. an enrollment secret
 		// left in the deployment environment is neither needed nor redeemed again.
-		private = ed25519.PrivateKey(saved.SigningKey)
+		private = publisherproof.PrivateKey(saved.SigningKey)
 	} else {
 		pending, found, err := profile.PendingPublisherEnrollmentForSelection(ctx, "project", scope)
 		if err != nil {
 			return err
 		}
 		if !found {
-			public, key, err := ed25519.GenerateKey(rand.Reader)
+			public, key, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				return err
 			}
@@ -206,7 +206,7 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 				return err
 			}
 		}
-		if len(pending.SigningKey) != ed25519.PrivateKeySize {
+		if len(pending.SigningKey) != publisherproof.PrivateKeySize {
 			return publisheridentity.ErrScope
 		}
 		if len(pending.ResultJSON) == 0 && (len(pending.EnrollmentSecret) == 0 || flags.EnrollmentKey != "") {
@@ -226,13 +226,13 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 				return err
 			}
 		}
-		private = ed25519.PrivateKey(pending.SigningKey)
+		private = publisherproof.PrivateKey(pending.SigningKey)
 		if len(pending.ResultJSON) != 0 {
 			if json.Unmarshal(pending.ResultJSON, &member) != nil {
 				return publisherdeployment.ErrAssignment
 			}
 		} else {
-			member, err = deploymentClient.Enroll(ctx, string(pending.EnrollmentSecret), private.Public().(ed25519.PublicKey))
+			member, err = deploymentClient.Enroll(ctx, string(pending.EnrollmentSecret), private.Public().(publisherproof.PublicKey))
 			if err != nil {
 				return err
 			}
@@ -251,7 +251,7 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 			return err
 		}
 	}
-	if member.ProjectKey != flags.ProjectKey || len(private) != ed25519.PrivateKeySize {
+	if member.ProjectKey != flags.ProjectKey || len(private) != publisherproof.PrivateKeySize {
 		return publisherdeployment.ErrAssignment
 	}
 	value, err := credentialfile.NewDeployment(server, flags.Instance, member, private)
@@ -310,11 +310,11 @@ func runPublisherServe(ctx context.Context, flags publisherServeCommand, project
 	})
 }
 
-func serveDeploymentPublisher(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, demoConfig *demo.Options, observe func(int64, bool) error) error {
+func serveDeploymentPublisher(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private publisherproof.PrivateKey, telemetry *clienttelemetry.Collector, demoConfig *demo.Options, observe func(int64, bool) error) error {
 	return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, nil, nil, demoConfig)
 }
 
-func serveDeploymentPublisherWithDiscovery(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private ed25519.PrivateKey, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, provider publisherdiscovery.Provider, deadline func() time.Time, shutdown context.Context, demoConfig *demo.Options) error {
+func serveDeploymentPublisherWithDiscovery(ctx context.Context, job installedjobs.Job, profile *clientstate.Store, private publisherproof.PrivateKey, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, provider publisherdiscovery.Provider, deadline func() time.Time, shutdown context.Context, demoConfig *demo.Options) error {
 	deployment, err := publisherprovenance.ReadEnvironment(os.LookupEnv, job.DeploymentInstance, buildinfo.Version)
 	if err != nil {
 		return err

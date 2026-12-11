@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -21,7 +21,7 @@ func TestPublisherCurrentShowsFileScopeWithoutItsSigningKey(t *testing.T) {
 	grant, _ := opaqueid.New(opaqueid.PublisherGrantPrefix)
 	domain, _ := opaqueid.New(opaqueid.DomainPrefix)
 	namespace := "member.example.test"
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestPublisherCurrentShowsExactServiceFileWithoutSelectingANamespace(t *test
 	keyID, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	grant, _ := opaqueid.New(opaqueid.PublisherGrantPrefix)
 	service, _ := opaqueid.New(opaqueid.ServicePrefix)
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package publisherproof
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -9,7 +8,7 @@ import (
 )
 
 func TestAssertionBindsClientKeyGrantAudienceAndLifetime(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +39,7 @@ func TestAssertionBindsClientKeyGrantAudienceAndLifetime(t *testing.T) {
 }
 
 func TestRunProofBindsExactURLAndRetry(t *testing.T) {
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := GenerateKey(rand.Reader)
 	proof, err := SignRun(private, "url_one", "retry_one")
 	if err != nil {
 		t.Fatal(err)
@@ -58,7 +57,7 @@ func TestRunProofBindsExactURLAndRetry(t *testing.T) {
 			t.Fatal("run proof crossed its retry boundary")
 		}
 	}
-	other, _, _ := ed25519.GenerateKey(rand.Reader)
+	other, _, _ := GenerateKey(rand.Reader)
 	if _, err := VerifyRun(other, proof, "url_one", "retry_one"); err == nil {
 		t.Fatal("foreign key accepted")
 	}

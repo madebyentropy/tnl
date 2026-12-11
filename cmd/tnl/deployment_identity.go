@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/setup"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -144,7 +144,7 @@ func prepareDeploymentIdentity(flags *publisherServeCommand) error {
 
 // importDeploymentIdentity requires the caller's existing deployment identity
 // lock. verify the signing key and exact current membership before saving it.
-func importDeploymentIdentity(ctx context.Context, profile *clientstate.Store, client *publisherdeployment.Client, value credentialfile.DeploymentFile, server, project, deployment, instance string) (controlv1.DeploymentPublisherIdentity, ed25519.PrivateKey, error) {
+func importDeploymentIdentity(ctx context.Context, profile *clientstate.Store, client *publisherdeployment.Client, value credentialfile.DeploymentFile, server, project, deployment, instance string) (controlv1.DeploymentPublisherIdentity, publisherproof.PrivateKey, error) {
 	value, err := credentialfile.ResolveDeployment(ctx, client, value, server, project, deployment, instance)
 	if err != nil {
 		return controlv1.DeploymentPublisherIdentity{}, nil, err

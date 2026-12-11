@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -49,7 +50,7 @@ func connectorPairFixtureInDatabase(t *testing.T, d *Database, now time.Time, le
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,11 +79,11 @@ func connectorPairFixtureInDatabase(t *testing.T, d *Database, now time.Time, le
 	if _, err := d.HeartbeatServiceRun(t.Context(), service.ID, run.RunID, run.Token, now, ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); err != nil {
 		t.Fatal(err)
 	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	devicePublic, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := d.EnrollVisitorDevice(visitor, principal.IdentityID, public, now)
+	device, err := d.EnrollVisitorDevice(visitor, principal.IdentityID, devicePublic, now)
 	if err != nil {
 		t.Fatal(err)
 	}

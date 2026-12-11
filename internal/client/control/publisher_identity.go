@@ -2,9 +2,12 @@ package control
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -32,6 +35,25 @@ func (c *Client) CreatePublisherGrant(ctx context.Context, id string, b controlv
 func (c *Client) RevokePublisherIdentity(ctx context.Context, team, id string) error {
 	_, err := requestWithAccess[struct{}](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.RevokePublisherIdentity(ctx, id, &controlv1.RevokePublisherIdentityParams{TeamId: team}, e...)
+	})
+	return err
+}
+
+func (c *Client) ReplacePublisherSigningKey(ctx context.Context, team, id, expectedKey, key string, private publisherproof.PrivateKey) error {
+	public, err := private.PublicKey()
+	if err != nil {
+		return err
+	}
+	audience := c.ControlURL() + "/v1/publisher-identities/" + id + "/signing-key"
+	proof, err := private.Sign(id, key, expectedKey, audience, time.Now())
+	if err != nil {
+		return err
+	}
+	body := controlv1.ReplacePublisherSigningKeyRequest{
+		ExpectedKeyId: expectedKey, KeyId: key, PublicKey: base64.RawURLEncoding.EncodeToString(public), Proof: proof,
+	}
+	_, err = requestWithAccess[struct{}](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
+		return c.api.ReplacePublisherSigningKey(ctx, id, &controlv1.ReplacePublisherSigningKeyParams{TeamId: team}, body, e...)
 	})
 	return err
 }

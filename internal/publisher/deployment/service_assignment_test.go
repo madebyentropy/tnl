@@ -215,7 +215,7 @@ func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool) {
 		}
 		return value
 	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -311,9 +310,12 @@ func (r *connectorRetirement) retire(ctx context.Context, control Control, owner
 	if err != nil {
 		return err
 	}
-	signature := r.signer.Sign(message)
-	if err := proof.VerifySignature(ed25519.PublicKey(r.signer.PublicKey), mac, signature); err != nil {
+	signature, err := r.signer.Sign(message)
+	if err != nil {
 		return err
+	}
+	if !r.signer.Subject.VerifySignature(r.signer.PublicKey, message, signature) {
+		return tunnelv1.ErrConnectorPeerPairRetireProof
 	}
 	body.SessionProof, body.Signature = base64.RawURLEncoding.EncodeToString(mac), base64.RawURLEncoding.EncodeToString(signature)
 	if err := context.Cause(ctx); err != nil {

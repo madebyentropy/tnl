@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/madebyentropy/tnl/internal/control/oidc"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -45,7 +46,7 @@ func newConnectorPairCompanyFixture(t *testing.T) connectorPairCompanyFixture {
 		t.Fatal(err)
 	}
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: team.ID, ActingIdentityID: ownerID}, PublisherScope{TeamID: team.ID, Kind: "service", ServiceID: service.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +84,11 @@ func newConnectorPairCompanyFixture(t *testing.T) connectorPairCompanyFixture {
 	if _, err := d.CreateServiceGrant(ctx, service.ID, ownerID, "company-visitor", "identity", person, nil, now); err != nil {
 		t.Fatal(err)
 	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	devicePublic, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	device, err := d.EnrollVisitorDevice(ctx, person, public, now)
+	device, err := d.EnrollVisitorDevice(ctx, person, devicePublic, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,13 +147,13 @@ func newConnectorPairCompanyFixture(t *testing.T) connectorPairCompanyFixture {
 		request: r, pair: pair, personalPair: personalPair, run: run, key: key, publisherGrant: publisher.GrantID}
 }
 
-func signConnectorPairRequest(t *testing.T, request *ConnectorPeerPairRequest, key ed25519.PrivateKey) {
+func signConnectorPairRequest(t *testing.T, request *ConnectorPeerPairRequest, key any) {
 	t.Helper()
 	message, err := request.proof().Message()
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Signature = ed25519.Sign(key, message)
+	request.Signature = signConnectorTestProof(t, key, message)
 }
 
 var connectorPairCompanySource = netip.MustParseAddr("192.0.2.10")

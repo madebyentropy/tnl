@@ -1,9 +1,7 @@
 package auth
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
@@ -17,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -29,6 +28,7 @@ var ErrDeploymentCredential = failure.Wrap("read deployment credential", failure
 // checks the current key, grant, deployments and service approvals on every use.
 type DeploymentCredential struct {
 	Version    int                            `json:"version"`
+	Algorithm  string                         `json:"algorithm"`
 	ControlURL string                         `json:"control_url"`
 	Team       string                         `json:"team"`
 	Approval   controlv1.DeploymentCredential `json:"approval"`
@@ -38,19 +38,37 @@ type DeploymentCredential struct {
 func (DeploymentCredential) String() string   { return "private deployment credential" }
 func (DeploymentCredential) GoString() string { return "private deployment credential" }
 
-func (c DeploymentCredential) key() (ed25519.PrivateKey, error) {
-	server, err := naming.CanonicalControlURL(c.ControlURL)
-	a := c.Approval
-	if err != nil || c.Version != 1 || server != c.ControlURL || !naming.ValidAuthorityLabel(c.Team) || !naming.ValidProjectKey(a.ProjectKey) ||
-		!opaqueid.Valid(a.TeamId, opaqueid.TeamPrefix) || !opaqueid.Valid(a.ClientId, opaqueid.PublisherIdentityPrefix) ||
-		!opaqueid.Valid(a.KeyId, opaqueid.PublisherIdentityKeyPrefix) || !opaqueid.Valid(a.GrantId, opaqueid.PublisherGrantPrefix) || !a.ExpiresAt.After(time.Now()) {
+func (c DeploymentCredential) key() (publisherproof.PrivateKey, error) {
+	if c.Version != 2 || c.Algorithm != publisherproof.Algorithm || c.validateMetadata() != nil {
 		return nil, ErrDeploymentCredential
 	}
 	key, err := base64.RawURLEncoding.DecodeString(c.PrivateKey)
-	if err != nil || len(key) != ed25519.PrivateKeySize || base64.RawURLEncoding.EncodeToString(key) != c.PrivateKey || !bytes.Equal(ed25519.NewKeyFromSeed(key[:ed25519.SeedSize]), key) {
+	if err != nil || len(key) != publisherproof.PrivateKeySize || base64.RawURLEncoding.EncodeToString(key) != c.PrivateKey {
 		return nil, ErrDeploymentCredential
 	}
-	return ed25519.PrivateKey(key), nil
+	return publisherproof.PrivateKey(key), nil
+}
+
+func (c DeploymentCredential) validateMetadata() error {
+	server, err := naming.CanonicalControlURL(c.ControlURL)
+	a := c.Approval
+	if err != nil || server != c.ControlURL || !naming.ValidAuthorityLabel(c.Team) || !naming.ValidProjectKey(a.ProjectKey) ||
+		!opaqueid.Valid(a.TeamId, opaqueid.TeamPrefix) || !opaqueid.Valid(a.ClientId, opaqueid.PublisherIdentityPrefix) ||
+		!opaqueid.Valid(a.KeyId, opaqueid.PublisherIdentityKeyPrefix) || !opaqueid.Valid(a.GrantId, opaqueid.PublisherGrantPrefix) || !a.ExpiresAt.After(time.Now()) {
+		return ErrDeploymentCredential
+	}
+	return nil
+}
+
+// ClassicalDeploymentCredentialMetadata is explicit upgrade input, not a
+// usable credential. it discards old private material and grants no permission.
+func ClassicalDeploymentCredentialMetadata(token string) (DeploymentCredential, error) {
+	c, err := decodeDeploymentCredential(token)
+	if err != nil || c.Version != 1 || c.Algorithm != "" && c.Algorithm != "Ed25519" || c.validateMetadata() != nil {
+		return DeploymentCredential{}, ErrDeploymentCredential
+	}
+	c.PrivateKey = ""
+	return c, nil
 }
 
 func (c DeploymentCredential) Encode() (string, error) {
@@ -65,17 +83,26 @@ func (c DeploymentCredential) Encode() (string, error) {
 }
 
 func ParseDeploymentCredential(token string) (DeploymentCredential, error) {
+	c, err := decodeDeploymentCredential(token)
+	if err != nil {
+		return DeploymentCredential{}, err
+	}
+	if _, err := c.key(); err != nil {
+		return DeploymentCredential{}, err
+	}
+	return c, nil
+}
+
+func decodeDeploymentCredential(token string) (DeploymentCredential, error) {
 	var c DeploymentCredential
 	if !strings.HasPrefix(token, deploymentTokenPrefix) || len(token) > 32<<10 {
 		return c, ErrDeploymentCredential
 	}
 	encoded := strings.TrimPrefix(token, deploymentTokenPrefix)
 	data, err := base64.RawURLEncoding.DecodeString(encoded)
+	defer clear(data)
 	if err != nil || base64.RawURLEncoding.EncodeToString(data) != encoded || jsonv2.Unmarshal(data, &c, jsonv2.RejectUnknownMembers(true)) != nil {
 		return DeploymentCredential{}, ErrDeploymentCredential
-	}
-	if _, err := c.key(); err != nil {
-		return DeploymentCredential{}, err
 	}
 	return c, nil
 }
@@ -94,12 +121,12 @@ func (c DeploymentCredential) Subject() tunnelv1.VisitorSubject {
 	return tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorRegisteredKey, GrantID: c.Approval.GrantId, KeyID: c.Approval.KeyId}
 }
 
-func (c DeploymentCredential) PublicKey() (ed25519.PublicKey, error) {
+func (c DeploymentCredential) PublicKey() (publisherproof.PublicKey, error) {
 	key, err := c.key()
 	if err != nil {
 		return nil, err
 	}
-	return key.Public().(ed25519.PublicKey), nil
+	return key.PublicKey()
 }
 
 func (c DeploymentCredential) Sign(message []byte) ([]byte, error) {
@@ -107,7 +134,7 @@ func (c DeploymentCredential) Sign(message []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.Sign(key, message), nil
+	return publisherproof.SignMessage(key, message)
 }
 
 // each application owner has a bounded token cache. no signing key or bearer is

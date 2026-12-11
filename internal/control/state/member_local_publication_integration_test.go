@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"strings"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationMemberFreshNamedLocalPublicationAuthority(t *testing.T) {
@@ -44,7 +44,7 @@ func TestIntegrationMemberFreshNamedLocalPublicationAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal("member could not receive an exact publisher grant", err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

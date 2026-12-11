@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -26,6 +25,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/client/auth"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -152,7 +152,7 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 		t.Fatal("read portable publisher team", err)
 	}
 	register := func(name string) (string, string) {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
+		public, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 			t.Fatal("register portable publisher credential", err)
 		}
 		token, err := (auth.DeploymentCredential{
-			Version: 1, ControlURL: f.controlConfig.ControlOrigin(), Team: team.DisplayName,
+			Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: team.DisplayName,
 			Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private),
 		}).Encode()
 		if err != nil {

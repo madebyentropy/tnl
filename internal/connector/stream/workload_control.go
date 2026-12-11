@@ -36,7 +36,7 @@ func (c *workloadControl) signer(_ context.Context, identity string) (Signer, er
 	if identity != "" || s != c.subject {
 		return Signer{}, ErrServiceConnection
 	}
-	return Signer{Subject: s, PublicKey: c.client.PublicKey(), Sign: c.client.Sign}, nil
+	return Signer{Subject: s, PublicKey: c.client.PublicKey(), Sign: func(message []byte) ([]byte, error) { return c.client.Sign(message), nil }}, nil
 }
 func (c *workloadControl) resolve(ctx context.Context, service string) (Run, error) {
 	r, err := c.client.SelectServiceRun(ctx, service)

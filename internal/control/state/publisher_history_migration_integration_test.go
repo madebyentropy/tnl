@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/pressly/goose/v3"
 )
 
@@ -299,8 +299,8 @@ func publisherHistoryMigrationSnapshot(t *testing.T, pool *pgxpool.Pool) string 
 	var snapshot string
 	if err := pool.QueryRow(t.Context(), `SELECT jsonb_build_array(
 		(SELECT jsonb_agg(to_jsonb(record) ORDER BY record.id) FROM control.publisher_identities record),
-		(SELECT jsonb_agg(to_jsonb(record) ORDER BY record.id) FROM control.publisher_identity_keys record),
-		(SELECT jsonb_agg(to_jsonb(record) ORDER BY record.publisher_identity_id) FROM control.deployment_publisher_members record),
+		(SELECT jsonb_agg(to_jsonb(record)-'signing_algorithm' ORDER BY record.id) FROM control.publisher_identity_keys record),
+		(SELECT jsonb_agg(to_jsonb(record)-'signing_algorithm' ORDER BY record.publisher_identity_id) FROM control.deployment_publisher_members record),
 		(SELECT jsonb_agg(to_jsonb(record) ORDER BY record.id) FROM control.deployment_publisher_enrollments record))::text`).Scan(&snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func exercisePublisherHistoryRuntimeRole(t *testing.T, runtimeURL string) {
 	if err != nil {
 		t.Fatal("migrated runtime cannot create an enrollment", err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

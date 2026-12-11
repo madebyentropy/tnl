@@ -2,7 +2,6 @@ package installed
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -28,14 +27,14 @@ import (
 
 type jobAuthority struct {
 	identity authorityv1.PublisherEnrollmentResult
-	public   ed25519.PublicKey
+	public   publisherproof.PublicKey
 }
 
-func (*jobAuthority) RedeemPublisherEnrollment(context.Context, string, ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (*jobAuthority) RedeemPublisherEnrollment(context.Context, string, publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	return authorityv1.PublisherEnrollmentResult{}, errors.New("unexpected enrollment")
 }
-func (a *jobAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
-	if client != a.identity.ClientId || grant != a.identity.GrantId || key != a.identity.KeyId || !private.Public().(ed25519.PublicKey).Equal(a.public) {
+func (a *jobAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
+	if client != a.identity.ClientId || grant != a.identity.GrantId || key != a.identity.KeyId || !private.Public().(publisherproof.PublicKey).Equal(a.public) {
 		return "", publisheridentity.ErrScope
 	}
 	return "test-access-never-log", nil
@@ -44,7 +43,7 @@ func (a *jobAuthority) ExchangePublisherAssertion(_ context.Context, client, gra
 type jobControl struct {
 	publisheridentity.ServiceControl
 	service         controlv1.Service
-	public          ed25519.PublicKey
+	public          publisherproof.PublicKey
 	runs            chan string
 	runError        error
 	renewError      error
@@ -175,7 +174,7 @@ func (c *jobControl) CloseServiceRun(ctx context.Context, service, run string, t
 	return nil
 }
 
-func jobBoundary(job Job, identity authorityv1.PublisherEnrollmentResult, key ed25519.PrivateKey) (*jobControl, *jobAuthority) {
+func jobBoundary(job Job, identity authorityv1.PublisherEnrollmentResult, key publisherproof.PrivateKey) (*jobControl, *jobAuthority) {
 	hostname := job.Name + ".example"
 	return &jobControl{service: controlv1.Service{Id: job.ServiceID, TeamId: identity.TeamId, Name: job.Name, Protocol: controlv1.ServiceProtocol(job.Protocol),
 		Enabled: true, TrustRevision: job.TrustRevision, EndpointRevision: 1, PublisherPool: job.PublisherPool,
@@ -185,7 +184,7 @@ func jobBoundary(job Job, identity authorityv1.PublisherEnrollmentResult, key ed
 			Hostname: hostname, DomainId: opaqueid.DomainPrefix + "1234567890123456789012",
 			CertificatePlan: &controlv1.CertificatePlan{CacheKey: "installed-job-test", Scope: hostname, Identifiers: []string{hostname}, ChallengeMethod: controlv1.Dns01},
 			Traffic:         controlv1.TrafficLimits{Connections: 64, Rate: 64, RatePerNs: int64(time.Second), Burst: 64, UploadBytes: 1 << 20, DownloadBytes: 1 << 20}},
-		public: key.Public().(ed25519.PublicKey), runs: make(chan string, 32)}, &jobAuthority{identity: identity, public: key.Public().(ed25519.PublicKey)}
+		public: key.Public().(publisherproof.PublicKey), runs: make(chan string, 32)}, &jobAuthority{identity: identity, public: key.Public().(publisherproof.PublicKey)}
 }
 
 func startEngine(t *testing.T, engine Engine) (context.CancelFunc, <-chan error) {

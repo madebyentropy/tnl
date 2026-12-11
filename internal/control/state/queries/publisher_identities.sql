@@ -12,8 +12,8 @@ INSERT INTO control.publisher_identities(id, team_id, name, kind, created_by_ide
 VALUES (sqlc.arg(id), sqlc.narg(team_id), sqlc.arg(name), sqlc.arg(kind), sqlc.narg(created_by_identity_id), sqlc.narg(guest_id), sqlc.arg(created_at), sqlc.arg(ownership), sqlc.narg(owner_membership_id)) RETURNING *;
 
 -- name: InsertPublisherKey :exec
-INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at)
-VALUES (sqlc.arg(id), sqlc.arg(publisher_identity_id), sqlc.arg(public_key), sqlc.arg(revision), sqlc.arg(created_at));
+INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at, signing_algorithm)
+VALUES (sqlc.arg(id), sqlc.arg(publisher_identity_id), sqlc.arg(public_key), sqlc.arg(revision), sqlc.arg(created_at), 'ML-DSA-65');
 
 -- name: GetPublisherKey :one
 SELECT * FROM control.publisher_identity_keys WHERE id = sqlc.arg(id) AND publisher_identity_id = sqlc.arg(publisher_identity_id);

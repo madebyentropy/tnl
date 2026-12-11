@@ -23,7 +23,7 @@ func rebindFixture(t *testing.T) (Signer, Run, controlv1.ConnectorPeerPair, cont
 	if err != nil {
 		t.Fatal(err)
 	}
-	signer := Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: connectorID(t, opaqueid.IdentityPrefix), DeviceID: connectorID(t, "vdev_")}, PublicKey: public, Sign: func(message []byte) []byte { return ed25519.Sign(private, message) }}
+	signer := Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: connectorID(t, opaqueid.IdentityPrefix), DeviceID: connectorID(t, "vdev_")}, PublicKey: public, Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}
 	run := Run{ServiceID: connectorID(t, opaqueid.ServicePrefix), ServiceRunID: connectorID(t, opaqueid.ServiceRunPrefix), RunNumber: 3, TrustRevision: 7, Protocol: "tcp", ValidUntil: time.Now().Add(time.Minute)}
 	relays := []controlv1.ConnectorPeerPairRelay{}
 	for _, name := range []string{"a", "b"} {

@@ -1,7 +1,6 @@
 package installed
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 
@@ -11,12 +10,13 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-func kindFixture(t *testing.T, kind Kind) (Job, authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey) {
+func kindFixture(t *testing.T, kind Kind) (Job, authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey) {
 	t.Helper()
 	job, identity, key := fixture(t, "validation")
 	job.Kind = kind
@@ -46,7 +46,7 @@ func kindFixture(t *testing.T, kind Kind) (Job, authorityv1.PublisherEnrollmentR
 	return job, identity, key
 }
 
-func installKind(t *testing.T, registry *Registry, kind Kind, job Job, identity authorityv1.PublisherEnrollmentResult, key ed25519.PrivateKey) error {
+func installKind(t *testing.T, registry *Registry, kind Kind, job Job, identity authorityv1.PublisherEnrollmentResult, key publisherproof.PrivateKey) error {
 	t.Helper()
 	switch kind {
 	case KindDeployment:

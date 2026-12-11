@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -74,10 +74,11 @@ func (d *Database) RetireConnectorPeerPair(ctx context.Context, serviceID, pairI
 	clock := newAuthorizationClock(now)
 	p := r.Proof
 	if now.IsZero() || d.storageKey == nil || p.ServiceID != serviceID || p.PairID != pairID ||
-		len(r.Signature) != ed25519.SignatureSize || p.RequestedAt.After(now.Add(5*time.Second)) {
+		(len(r.Signature) != 64 && len(r.Signature) != publisherproof.SignatureSize) || p.RequestedAt.After(now.Add(5*time.Second)) {
 		return result, ErrServiceAccess
 	}
-	if _, err := p.Message(r.SessionProof); err != nil {
+	message, err := p.Message(r.SessionProof)
+	if err != nil {
 		return result, ErrServiceAccess
 	}
 	tx, err := d.pool.Begin(ctx)
@@ -105,7 +106,7 @@ func (d *Database) RetireConnectorPeerPair(ctx context.Context, serviceID, pairI
 	if err != nil || pair.ServiceID != serviceID || pair.ServiceRunID != p.ServiceRunID || pair.RunNumber != p.RunNumber ||
 		pair.PublisherIdentityID != p.PublisherIdentityID || run.RunNumber != p.RunNumber || run.PublisherIdentityID != p.PublisherIdentityID ||
 		!run.StartedAt.Valid || !run.ReadyAt.Valid || pair.OwnerKey != p.IdempotencyKey || pair.IdempotencyKey != p.IdempotencyKey ||
-		!bytes.Equal(pair.DeliveryID, delivery[:]) || p.VerifySignature(ed25519.PublicKey(pair.OwnerPublicKey), r.SessionProof, r.Signature) != nil {
+		!bytes.Equal(pair.DeliveryID, delivery[:]) || !(VisitorSubject{Kind: pair.SubjectKind}).VerifySignature(pair.OwnerPublicKey, message, r.Signature) {
 		return result, ErrServiceAccess
 	}
 	until := connectorPeerPairRetainedUntil(pair)

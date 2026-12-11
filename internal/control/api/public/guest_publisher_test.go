@@ -2,7 +2,6 @@ package public
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -21,20 +20,21 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/authorization"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type guestEnrollmentStore struct {
 	credential controlstate.GuestCredential
 	service    string
-	key        ed25519.PublicKey
+	key        publisherproof.PublicKey
 	now        time.Time
 	identity   controlstate.PublisherIdentity
 	calls      int
 	err        error
 }
 
-func (s *guestEnrollmentStore) EnrollGuestPublisher(_ context.Context, credential controlstate.GuestCredential, service string, key ed25519.PublicKey, now time.Time) (controlstate.PublisherIdentity, error) {
+func (s *guestEnrollmentStore) EnrollGuestPublisher(_ context.Context, credential controlstate.GuestCredential, service string, key publisherproof.PublicKey, now time.Time) (controlstate.PublisherIdentity, error) {
 	s.calls++
 	s.credential, s.service, s.key, s.now = credential, service, slices.Clone(key), now
 	return s.identity, s.err
@@ -51,7 +51,7 @@ func guestEnrollmentRequest(service, key string) *http.Request {
 }
 
 func TestGuestEnrollmentUsesExactServiceGrantActualTrialOwnerAndStoredExpiry(t *testing.T) {
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestGuestEnrollmentUsesExactServiceGrantActualTrialOwnerAndStoredExpiry(t *
 
 func TestGuestEnrollmentRejectsOldResourceFieldsAndInvalidKeysBeforeState(t *testing.T) {
 	service := guestAPIID(t, opaqueid.ServicePrefix)
-	encoded := base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	encoded := base64.RawURLEncoding.EncodeToString(make([]byte, publisherproof.PublicKeySize))
 	for _, body := range []string{
 		`{}`,
 		`{"public_url_id":"old-url","public_key":"` + encoded + `"}`,
@@ -103,7 +103,7 @@ func TestGuestEnrollmentRejectsOldResourceFieldsAndInvalidKeysBeforeState(t *tes
 
 func TestGuestEnrollmentPreservesStateAuthenticationAndAvailabilityDenials(t *testing.T) {
 	service := guestAPIID(t, opaqueid.ServicePrefix)
-	key := base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	key := base64.RawURLEncoding.EncodeToString(make([]byte, publisherproof.PublicKeySize))
 	for _, tc := range []struct {
 		err    error
 		status int

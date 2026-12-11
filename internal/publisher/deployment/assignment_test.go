@@ -2,12 +2,12 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"testing"
 
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -130,7 +130,7 @@ func TestAssignmentPublisherRejectsInvalidAssignmentBeforeIdentityPreparation(t 
 }
 
 func TestAssignmentPublisherFormattingDoesNotExposeSigningKey(t *testing.T) {
-	publication := AssignmentPublisher{Private: ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))}
+	publication := AssignmentPublisher{Private: publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize))}
 	for _, format := range []string{"%v", "%+v", "%#v"} {
 		if got := fmt.Sprintf(format, publication); got != "deployment publications" {
 			t.Fatal("assignment publisher formatting exposed operation state")

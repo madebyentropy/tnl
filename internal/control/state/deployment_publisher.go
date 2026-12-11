@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -73,16 +72,16 @@ type DeploymentPublisherAssignments struct {
 	CertificateStatePlans []CertificatePlan                      `json:"certificate_state_plans"`
 }
 
-func (d *Database) RedeemDeploymentPublisherEnrollment(ctx context.Context, secret string, public ed25519.PublicKey, now time.Time) (DeploymentPublisherIdentity, error) {
+func (d *Database) RedeemDeploymentPublisherEnrollment(ctx context.Context, secret string, public publisherproof.PublicKey, now time.Time) (DeploymentPublisherIdentity, error) {
 	return d.RedeemScopedDeploymentPublisherEnrollment(ctx, secret, public, "", "", now)
 }
 
-func (d *Database) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context, secret string, public ed25519.PublicKey, deploymentID, projectKey string, now time.Time) (result DeploymentPublisherIdentity, retErr error) {
+func (d *Database) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context, secret string, public publisherproof.PublicKey, deploymentID, projectKey string, now time.Time) (result DeploymentPublisherIdentity, retErr error) {
 	ctx, finish := d.observeOperation(ctx, observability.OpRedeemDeploymentPublisherEnrollment)
 	defer func() { finish(retErr) }()
 	clock := newAuthorizationClock(now)
 	parts := strings.Split(secret, ".")
-	if len(secret) > 256 || len(parts) != 2 || !opaqueid.Valid(parts[0], opaqueid.PublisherEnrollmentPrefix) || len(public) != ed25519.PublicKeySize ||
+	if len(secret) > 256 || len(parts) != 2 || !opaqueid.Valid(parts[0], opaqueid.PublisherEnrollmentPrefix) || len(public) != publisherproof.PublicKeySize ||
 		deploymentID != "" && !opaqueid.Valid(deploymentID, "dpl_") || projectKey != "" && !naming.ValidProjectKey(projectKey) {
 		return result, ErrDeploymentPublisher
 	}
@@ -185,7 +184,7 @@ func (d *Database) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context
 	if err = q.InsertPublisherKey(ctx, controlstatedb.InsertPublisherKeyParams{ID: kid, PublisherIdentityID: id, PublicKey: public, Revision: 1, CreatedAt: timestamptz(now)}); err != nil {
 		return result, err
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO control.deployment_publisher_members(publisher_identity_id,deployment_id,enrollment_id,public_key,key_id) VALUES($1,$2,$3,$4,$5)`, id, gid, parts[0], []byte(public), kid)
+	_, err = tx.Exec(ctx, `INSERT INTO control.deployment_publisher_members(publisher_identity_id,deployment_id,enrollment_id,public_key,key_id,signing_algorithm) VALUES($1,$2,$3,$4,$5,'ML-DSA-65')`, id, gid, parts[0], []byte(public), kid)
 	if err != nil {
 		return result, err
 	}

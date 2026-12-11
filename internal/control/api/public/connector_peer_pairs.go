@@ -2,7 +2,6 @@ package public
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -55,7 +54,7 @@ func connectorPairInput(serviceID string, body controlv1.ConnectorPeerPairReques
 		return controlstate.ConnectorPeerPairRequest{}, controlstate.ErrServiceAccess
 	}
 	signature, err := base64.RawURLEncoding.Strict().DecodeString(body.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != proof.Subject.SignatureSize() {
 		return controlstate.ConnectorPeerPairRequest{}, controlstate.ErrServiceAccess
 	}
 	result := controlstate.ConnectorPeerPairRequest{ServiceID: proof.ServiceID, ServiceRunID: proof.ServiceRunID, RunNumber: proof.RunNumber,

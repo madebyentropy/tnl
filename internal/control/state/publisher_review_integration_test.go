@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
@@ -14,13 +13,13 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
-func reviewPublisher(t *testing.T, d *Database, service ServiceRecord, editor, membershipID string, policyRevision uint64, now time.Time) (PublisherIdentity, ed25519.PrivateKey) {
+func reviewPublisher(t *testing.T, d *Database, service ServiceRecord, editor, membershipID string, policyRevision uint64, now time.Time) (PublisherIdentity, publisherproof.PrivateKey) {
 	t.Helper()
 	e, err := d.IssuePublisherEnrollment(t.Context(), CreatePublisherEnrollmentRequest{Scope: PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, Name: "test", Kind: "installed", EditorID: editor, EditorMembershipID: membershipID, PolicyRevision: policyRevision, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +215,7 @@ func TestIntegrationPublisherRetiredKeyOnlyRecoversExactRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, replacement, err := ed25519.GenerateKey(rand.Reader)
+	public, replacement, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

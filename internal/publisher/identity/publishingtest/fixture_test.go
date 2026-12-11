@@ -24,6 +24,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/publisher/identity/publishingtest"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -97,14 +98,14 @@ func exerciseServiceFixture(t *testing.T, anonymous, denySource bool) {
 	if err != nil || !found {
 		t.Fatal(err)
 	}
-	_, wrong, err := ed25519.GenerateKey(nil)
+	_, wrong, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := authority.ExchangePublisherAssertion(t.Context(), identity.ClientId, identity.GrantId, identity.KeyId, wrong); err == nil {
 		t.Fatal("another signing key obtained publisher access")
 	}
-	if len(saved.SigningKey) != ed25519.PrivateKeySize || native == nil {
+	if len(saved.SigningKey) != publisherproof.PrivateKeySize || native == nil {
 		t.Fatal("original owner key was not retained")
 	}
 	ctx, cancel := context.WithCancel(t.Context())

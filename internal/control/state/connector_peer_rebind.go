@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -40,7 +39,7 @@ func (d *Database) RebindConnectorPeerPair(ctx context.Context, serviceID, pairI
 	p := r.Proof
 	message, err := p.Message()
 	requestAt := p.RequestedAt.UTC().Truncate(time.Microsecond)
-	if err != nil || p.ServiceID != serviceID || p.PairID != pairID || now.IsZero() || d.storageKey == nil || len(r.Signature) != ed25519.SignatureSize ||
+	if err != nil || p.ServiceID != serviceID || p.PairID != pairID || now.IsZero() || d.storageKey == nil || len(r.Signature) != p.Subject.SignatureSize() ||
 		requestAt.After(now.Add(5*time.Second)) || !requestAt.Add(5*time.Minute).After(now) {
 		return result, ErrServiceAccess
 	}
@@ -67,7 +66,7 @@ func (d *Database) RebindConnectorPeerPair(ctx context.Context, serviceID, pairI
 		return result, err
 	}
 	subject, err := visitortoken.ConnectorSubject(authority.Permission.Subject)
-	if err != nil || subject != p.Subject || len(authority.PublicKey) != ed25519.PublicKeySize || !ed25519.Verify(authority.PublicKey, message, r.Signature) {
+	if err != nil || subject != p.Subject || !subject.VerifySignature(authority.PublicKey, message, r.Signature) {
 		return result, ErrServiceAccess
 	}
 	if _, err = connectorPeerPublisherAuthority(ctx, tx, run, clock.current()); err != nil {

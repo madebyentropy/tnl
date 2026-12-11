@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	json "encoding/json/v2"
 	"errors"
@@ -21,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -260,7 +260,7 @@ func startPublisherUsing(encoded string, host js.Value, enrolled *enrolledPublis
 		}
 		defer clear(private)
 		preparation := publisherdeployment.HandlerOptions{
-			Control: control, Authority: authority, Approval: credential.Approval, Private: ed25519.PrivateKey(private),
+			Control: control, Authority: authority, Approval: credential.Approval, Private: publisherproof.PrivateKey(private),
 			Deployment: options.Deployment, Service: options.Service, Handler: handler,
 		}
 		if temporary := options.Temporary; temporary != nil {

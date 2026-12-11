@@ -3,7 +3,6 @@ package local
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -34,6 +33,7 @@ import (
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -99,7 +99,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 		return original.RoundTrip(r)
 	})).Transport
 	t.Cleanup(func() { http.DefaultTransport = original })
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 	if err != nil || response.JSON201 == nil {
 		t.Fatal("register app publication", response, err)
 	}
-	credential := auth.DeploymentCredential{Version: 1, ControlURL: remote.URL, Team: "acme", Approval: *response.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
+	credential := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: remote.URL, Team: "acme", Approval: *response.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
 	token, err := credential.Encode()
 	if err != nil {
 		t.Fatal(err)
@@ -503,7 +503,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 	defer inspect.Close(context.Background())
 	for _, lost := range []string{"expired", "revoked"} {
 		t.Run(lost, func(t *testing.T) {
-			public, private, err := ed25519.GenerateKey(rand.Reader)
+			public, private, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -519,7 +519,7 @@ func TestIntegrationDeploymentApplicationUsesSharedRegistrationAndCleanup(t *tes
 			if err != nil || approved.JSON201 == nil {
 				t.Fatal("register short-lived cleanup identity", err)
 			}
-			credential := auth.DeploymentCredential{Version: 1, ControlURL: remote.URL, Team: "acme", Approval: *approved.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
+			credential := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: remote.URL, Team: "acme", Approval: *approved.JSON201, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
 			token, err := credential.Encode()
 			if err != nil {
 				t.Fatal(err)

@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -27,6 +26,7 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -159,7 +159,7 @@ func TestInstalledHTTPDiscoveryHealthKeepsRunAndOpenResponse(t *testing.T) {
 		PublisherIdentityID: identity.ClientId, GrantID: identity.GrantId, ServiceID: saved.Id,
 		Target: first.URL, Protocol: config.ProtocolHTTP, Trust: trust, TrustRevision: saved.TrustRevision,
 		PublisherPool: saved.PublisherPool, ReadinessPath: "/health", Project: project, ProjectService: "web"}
-	job, err = registry.Install(ctx, job, identity, ed25519.PrivateKey(key.SigningKey))
+	job, err = registry.Install(ctx, job, identity, publisherproof.PrivateKey(key.SigningKey))
 	if err != nil {
 		t.Fatal(err)
 	}

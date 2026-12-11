@@ -2,7 +2,6 @@ package installed
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -30,9 +30,9 @@ func TestInstalledDeploymentTasksKeepIndependentProtectedKeys(t *testing.T) {
 	deploymentID := newID("dpl_")
 	team := newID(opaqueid.TeamPrefix)
 	var jobs []Job
-	var keys []ed25519.PrivateKey
+	var keys []publisherproof.PrivateKey
 	for _, name := range []string{"one", "two"} {
-		_, key, err := ed25519.GenerateKey(rand.Reader)
+		_, key, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

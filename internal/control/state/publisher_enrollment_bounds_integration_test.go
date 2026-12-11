@@ -1,12 +1,13 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublisherEnrollmentUsesExplicitAllowances(t *testing.T) {
@@ -32,13 +33,13 @@ func TestIntegrationPublisherEnrollmentUsesExplicitAllowances(t *testing.T) {
 		t.Fatal(err)
 	}
 	type attempt struct {
-		public ed25519.PublicKey
+		public publisherproof.PublicKey
 		member DeploymentPublisherIdentity
 		err    error
 	}
 	makeAttempt := func() attempt {
 		t.Helper()
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

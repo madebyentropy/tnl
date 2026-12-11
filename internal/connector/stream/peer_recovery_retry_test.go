@@ -694,7 +694,7 @@ func TestConnectorRecoveryCancellationOrigin(t *testing.T) {
 					})
 					p.config.RelayQUIC, p.config.RelayWebSocket = dial, dial
 					sign := p.signer.Sign
-					p.signer.Sign = func(message []byte) []byte { signs.Add(1); return sign(message) }
+					p.signer.Sign = func(message []byte) ([]byte, error) { signs.Add(1); return sign(message) }
 					ownerUntil, runUntil, permissionUntil, pendingUntil := p.until, p.run.ValidUntil, p.permission.ExpiresAt, op.until
 					recovery, highWater, phase := p.recoveryState, p.highWater, op.prepare
 					preparedUntil, phaseStarted := p.preparedUntil, phase.started

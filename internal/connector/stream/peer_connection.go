@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -687,13 +686,16 @@ func (p *connectorConnection) ownerErrorLocked() error {
 func (p *connectorConnection) notifyLocked() { close(p.changed); p.changed = make(chan struct{}) }
 
 func connectorOpening(signer Signer, entry tunnelv1.ConnectorPeerVisitorEntry, token string) (tunnelv1.ConnectorPeerVisitorEntry, error) {
-	entry.Permission = tunnelv1.ConnectorVisitorPermission{Token: token, PublicKey: base64.RawURLEncoding.EncodeToString(signer.PublicKey), Signature: base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.SignatureSize))}
+	entry.Permission = tunnelv1.ConnectorVisitorPermission{Token: token, PublicKey: base64.RawURLEncoding.EncodeToString(signer.PublicKey), Signature: base64.RawURLEncoding.EncodeToString(make([]byte, signer.Subject.SignatureSize()))}
 	message, err := tunnelv1.ConnectorPeerProofMessage(entry, nil)
 	if err != nil {
 		return entry, err
 	}
-	signature := signer.Sign(message)
-	if !ed25519.Verify(signer.PublicKey, message, signature) {
+	signature, err := signer.Sign(message)
+	if err != nil {
+		return entry, err
+	}
+	if !signer.Subject.VerifySignature(signer.PublicKey, message, signature) {
 		return entry, ErrServiceConnection
 	}
 	entry.Permission.Signature = base64.RawURLEncoding.EncodeToString(signature)

@@ -2,11 +2,11 @@ package control
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"maps"
 	"net/http"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -98,18 +98,18 @@ func (c *Client) GetProjectPublicMetadata(ctx context.Context, team, project str
 	})
 }
 
-func (c *Client) RedeemDeploymentPublisherEnrollment(ctx context.Context, key string, public ed25519.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
+func (c *Client) RedeemDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
 	return c.redeemDeploymentPublisherEnrollment(ctx, key, public, nil, nil)
 }
 
-func (c *Client) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context, key string, public ed25519.PublicKey, deploymentID, projectKey string) (controlv1.DeploymentPublisherIdentity, error) {
+func (c *Client) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey, deploymentID, projectKey string) (controlv1.DeploymentPublisherIdentity, error) {
 	if deploymentID == "" && projectKey == "" {
 		return c.RedeemDeploymentPublisherEnrollment(ctx, key, public)
 	}
 	return c.redeemDeploymentPublisherEnrollment(ctx, key, public, &deploymentID, &projectKey)
 }
 
-func (c *Client) redeemDeploymentPublisherEnrollment(ctx context.Context, key string, public ed25519.PublicKey, deploymentID, projectKey *string) (controlv1.DeploymentPublisherIdentity, error) {
+func (c *Client) redeemDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey, deploymentID, projectKey *string) (controlv1.DeploymentPublisherIdentity, error) {
 	return request[controlv1.DeploymentPublisherIdentity](ctx, c, "", func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.RedeemDeploymentPublisherEnrollment(ctx, controlv1.RedeemDeploymentPublisherEnrollmentRequest{EnrollmentKey: key, PublicKey: base64.RawURLEncoding.EncodeToString(public), DeploymentId: deploymentID, ProjectKey: projectKey}, editors...)
 	})

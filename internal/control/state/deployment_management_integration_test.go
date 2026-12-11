@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -13,16 +12,16 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
-func managementRegistration(t *testing.T, scope DeploymentScope, now time.Time) (RegisterDeploymentCredentialRequest, ed25519.PrivateKey) {
+func managementRegistration(t *testing.T, scope DeploymentScope, now time.Time) (RegisterDeploymentCredentialRequest, publisherproof.PrivateKey) {
 	t.Helper()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return RegisterDeploymentCredentialRequest{DeploymentScope: scope, Name: "customer-api", IdempotencyKey: "register", PublicKey: public, Permissions: map[string][]string{"manage": {"db"}}, AllDeployments: true, Lifetime: time.Hour, Now: now}, private
 }
 
-func managementAccess(t *testing.T, d *Database, credential DeploymentCredential, private ed25519.PrivateKey, now time.Time) PublisherAccess {
+func managementAccess(t *testing.T, d *Database, credential DeploymentCredential, private publisherproof.PrivateKey, now time.Time) PublisherAccess {
 	t.Helper()
 	assertion, err := publisherproof.Sign(credential.ClientID, credential.KeyID, credential.GrantID, publisherTestAudience, private, now)
 	if err != nil {

@@ -3,7 +3,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ func NewClient(server string, transport *http.Client) (*Client, error) {
 	return &Client{control: control, server: strings.TrimSuffix(server, "/")}, err
 }
 
-func (c *Client) Enroll(ctx context.Context, secret string, public ed25519.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
+func (c *Client) Enroll(ctx context.Context, secret string, public publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
 	return c.control.RedeemDeploymentPublisherEnrollment(ctx, secret, public)
 }
 
@@ -33,7 +32,7 @@ func (c *Client) PublisherRuntime(ctx context.Context, request controlv1.Publish
 	return c.control.PublisherRuntime(ctx, request)
 }
 
-func (c *Client) Lease(ctx context.Context, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (controlv1.DeploymentPublisherLease, error) {
+func (c *Client) Lease(ctx context.Context, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (controlv1.DeploymentPublisherLease, error) {
 	assertion, err := publisherproof.Sign(member.PublisherIdentityId, member.KeyId, member.DeploymentId, c.server+"/v1/publisher/deployments/lease", private, time.Now())
 	if err != nil {
 		return controlv1.DeploymentPublisherLease{}, err
@@ -41,7 +40,7 @@ func (c *Client) Lease(ctx context.Context, member controlv1.DeploymentPublisher
 	return c.control.AcquireDeploymentPublisherLease(ctx, controlv1.DeploymentPublisherLeaseRequest{PublisherIdentityId: member.PublisherIdentityId, DeploymentId: member.DeploymentId, Assertion: assertion})
 }
 
-func (c *Client) Verify(ctx context.Context, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
+func (c *Client) Verify(ctx context.Context, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
 	assertion, err := publisherproof.Sign(member.PublisherIdentityId, member.KeyId, member.DeploymentId, c.server+"/v1/publisher/deployments/verify", private, time.Now())
 	if err != nil {
 		return controlv1.DeploymentPublisherVerification{}, err

@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
@@ -17,7 +16,7 @@ func TestIntegrationPublisherKeyRotationRetriesNewAllocationParent(t *testing.T)
 	d := f.database
 	actor := serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t), DomainID: f.service.DomainID}
 	enrollment := publisherEnrollment(t, d, actor, PublisherScope{Kind: "namespace", TeamID: actor.TeamID, DomainID: actor.DomainID}, f.now)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +30,7 @@ func TestIntegrationPublisherKeyRotationRetriesNewAllocationParent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, next, err := ed25519.GenerateKey(rand.Reader)
+	public, next, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

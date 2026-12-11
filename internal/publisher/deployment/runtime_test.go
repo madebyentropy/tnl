@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -52,9 +52,9 @@ func (c *deploymentControl) Acknowledge(_ context.Context, _ string, ack control
 	}
 	return nil
 }
-func deploymentFixture(t *testing.T) (*deploymentControl, ed25519.PrivateKey) {
+func deploymentFixture(t *testing.T) (*deploymentControl, publisherproof.PrivateKey) {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

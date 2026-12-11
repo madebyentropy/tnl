@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"strings"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 // connectorPeerPairSubjectKey restores only the subject and exact parent saved by
 // authenticated pair creation. relay and publisher contexts are not human proof.
 // callers hold the service admission and pair locks through key delivery.
-func connectorPeerPairSubjectKey(ctx context.Context, tx pgx.Tx, pair controlstatedb.ControlConnectorPeerPair, now time.Time) (VisitorSubject, ed25519.PublicKey, time.Time, error) {
+func connectorPeerPairSubjectKey(ctx context.Context, tx pgx.Tx, pair controlstatedb.ControlConnectorPeerPair, now time.Time) (VisitorSubject, []byte, time.Time, error) {
 	if !connectorPeerPairUnretired(pair) {
 		return VisitorSubject{}, nil, time.Time{}, ErrServiceAccess
 	}
@@ -57,7 +56,7 @@ func connectorPeerPairSubjectKey(ctx context.Context, tx pgx.Tx, pair controlsta
 	if !parentUntil.IsZero() {
 		until = minTime(until, parentUntil)
 	}
-	if !until.After(now) || len(pair.OwnerPublicKey) != ed25519.PublicKeySize || !bytes.Equal(key, pair.OwnerPublicKey) {
+	if !until.After(now) || !subject.ValidSigningPublicKey(pair.OwnerPublicKey) || !bytes.Equal(key, pair.OwnerPublicKey) {
 		return VisitorSubject{}, nil, time.Time{}, ErrServiceAccess
 	}
 	return subject, key, until, nil

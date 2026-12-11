@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -27,25 +26,26 @@ import (
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type backgroundAuthority struct {
 	identity    authorityv1.PublisherEnrollmentResult
-	public      ed25519.PublicKey
+	public      publisherproof.PublicKey
 	redemptions int
 }
 
 const backgroundTeamID = "tm_0123456789abcdefghijkl"
 
-func (a *backgroundAuthority) RedeemPublisherEnrollment(_ context.Context, _ string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (a *backgroundAuthority) RedeemPublisherEnrollment(_ context.Context, _ string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	a.redemptions++
-	a.public = append(ed25519.PublicKey(nil), public...)
+	a.public = append(publisherproof.PublicKey(nil), public...)
 	return a.identity, nil
 }
-func (a *backgroundAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
-	if client != a.identity.ClientId || grant != a.identity.GrantId || key != a.identity.KeyId || !private.Public().(ed25519.PublicKey).Equal(a.public) {
+func (a *backgroundAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
+	if client != a.identity.ClientId || grant != a.identity.GrantId || key != a.identity.KeyId || !private.Public().(publisherproof.PublicKey).Equal(a.public) {
 		return "", publisheridentity.ErrScope
 	}
 	return "access-secret", nil
@@ -176,11 +176,11 @@ func TestAppWorkflowInstallLoadsExplicitPublisherFromClientState(t *testing.T) {
 
 func TestBackgroundImportsPortableFileWithoutRedeemingEnrollment(t *testing.T) {
 	r, a, c, _ := backgroundFixture(t)
-	_, private, err := ed25519.GenerateKey(nil)
+	_, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.public = private.Public().(ed25519.PublicKey)
+	a.public = private.Public().(publisherproof.PublicKey)
 	f, err := credentialfile.New("https://control.example", a.identity, private)
 	if err != nil {
 		t.Fatal(err)
@@ -467,7 +467,7 @@ func TestConfiguredInstallSelectsSavedExactGrantWithoutEnrollment(t *testing.T) 
 		t.Fatal(err)
 	}
 	scope := bindConfiguredBackgroundService(t, c, flags)
-	store := func(identity authorityv1.PublisherEnrollmentResult, private ed25519.PrivateKey) {
+	store := func(identity authorityv1.PublisherEnrollmentResult, private publisherproof.PrivateKey) {
 		document, err := json.Marshal(identity)
 		if err != nil {
 			t.Fatal(err)
@@ -479,7 +479,7 @@ func TestConfiguredInstallSelectsSavedExactGrantWithoutEnrollment(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	_, unrelatedKey, err := ed25519.GenerateKey(nil)
+	_, unrelatedKey, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,14 +494,14 @@ func TestConfiguredInstallSelectsSavedExactGrantWithoutEnrollment(t *testing.T) 
 	}
 	unrelated.ServiceId = &unrelatedService
 	store(unrelated, unrelatedKey)
-	_, private, err := ed25519.GenerateKey(nil)
+	_, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.public = private.Public().(ed25519.PublicKey)
+	a.public = private.Public().(publisherproof.PublicKey)
 	store(a.identity, private)
 	native, selected, key, savedService, err := invocation.SelectConfiguredPublisherCandidates(t.Context(), flags.ServerURL, profile, []string{unrelatedService, c.service.Id}, scope, publisheridentity.NativeControl{Services: c}, a)
-	if err != nil || native == nil || selected.ClientId != a.identity.ClientId || savedService.Id != c.service.Id || !key.Public().(ed25519.PublicKey).Equal(a.public) || a.redemptions != 0 {
+	if err != nil || native == nil || selected.ClientId != a.identity.ClientId || savedService.Id != c.service.Id || !key.Public().(publisherproof.PublicKey).Equal(a.public) || a.redemptions != 0 {
 		t.Fatalf("selected wrong scoped grant or redeemed enrollment: %+v %v", selected, err)
 	}
 	if _, _, _, _, err := invocation.SelectConfiguredPublisherCandidates(t.Context(), flags.ServerURL, profile, []string{unrelatedService}, scope, publisheridentity.NativeControl{Services: c}, a); err == nil {

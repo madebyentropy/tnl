@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
@@ -46,7 +46,7 @@ func testRegistry(t *testing.T) *Registry {
 	return r
 }
 
-func fixture(t *testing.T, name string) (Job, authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey) {
+func fixture(t *testing.T, name string) (Job, authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey) {
 	t.Helper()
 	id := func(prefix string) string {
 		result, err := opaqueid.New(prefix)
@@ -57,7 +57,7 @@ func fixture(t *testing.T, name string) (Job, authorityv1.PublisherEnrollmentRes
 	}
 	job := Job{Kind: KindService, Name: name, Server: "https://control.example", PublisherIdentityID: id(opaqueid.PublisherIdentityPrefix), GrantID: id(opaqueid.PublisherGrantPrefix), ServiceID: id(opaqueid.ServicePrefix), TrustRevision: 1, Target: "http://127.0.0.1:3000", Protocol: config.ProtocolHTTP}
 	identity := authorityv1.PublisherEnrollmentResult{ClientId: job.PublisherIdentityID, GrantId: job.GrantID, KeyId: id(opaqueid.PublisherIdentityKeyPrefix), TeamId: "team", Kind: authorityv1.Service, ServiceId: &job.ServiceID}
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func TestInstallRetryRefreshesSettingsWithoutReplacingScopeOrKey(t *testing.T) {
 	if err != nil || !bytes.Equal(restored, private) {
 		t.Fatalf("retry replaced signing key: %v", err)
 	}
-	_, replacement, err := ed25519.GenerateKey(rand.Reader)
+	_, replacement, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

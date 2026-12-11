@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func openFileDatabase(t *testing.T, root string) *Database {
@@ -156,7 +157,7 @@ func TestEncryptedSessionCertificateIdentityAndJobRegistryReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	identity := PublisherIdentity{ID: "publisher-1", PublicDocument: []byte(`{"client_id":"publisher-1"}`), SigningKey: []byte("opaque-signing-private-value")}
+	identity := PublisherIdentity{ID: "publisher-1", PublicDocument: []byte(`{"client_id":"publisher-1"}`), SigningKey: bytes.Repeat([]byte{42}, publisherproof.PrivateKeySize)}
 	if err := store.InstallPublisherIdentity(t.Context(), identity, PublisherSelection{Kind: "project", Key: "owner-url:project-a"}); err != nil {
 		t.Fatal(err)
 	}

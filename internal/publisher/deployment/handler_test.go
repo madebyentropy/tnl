@@ -3,7 +3,6 @@ package deployment
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/http"
@@ -13,16 +12,17 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type handlerTestAuthority struct {
 	approval controlv1.DeploymentCredential
-	private  ed25519.PrivateKey
+	private  publisherproof.PrivateKey
 	calls    int
 }
 
-func (a *handlerTestAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *handlerTestAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	if client != a.approval.ClientId || grant != a.approval.GrantId || key != a.approval.KeyId || !bytes.Equal(private, a.private) {
 		return "", publisheridentity.ErrScope
 	}
@@ -87,7 +87,7 @@ func handlerFixture(t *testing.T) (HandlerOptions, *handlerTestControl) {
 		}
 		return value
 	}
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

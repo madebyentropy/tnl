@@ -544,7 +544,7 @@ func TestIntegrationCompanyOffboardingClosesMemberServiceRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servicePublisher := func(ownership string) (PublisherIdentity, ed25519.PrivateKey) {
+	servicePublisher := func(ownership string) (PublisherIdentity, publisherproof.PrivateKey) {
 		t.Helper()
 		var mID string
 		if err := d.pool.QueryRow(t.Context(), `SELECT id FROM control.team_memberships WHERE team_id=$1 AND identity_id=$2 AND removed_at IS NULL`, team.ID, member.IdentityID).Scan(&mID); err != nil {
@@ -558,7 +558,7 @@ func TestIntegrationCompanyOffboardingClosesMemberServiceRuns(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pub, key, _ := ed25519.GenerateKey(rand.Reader)
+		pub, key, _ := publisherproof.GenerateKey(rand.Reader)
 		p, err := d.RedeemPublisherEnrollment(t.Context(), e.Key, pub, now)
 		if err != nil {
 			t.Fatal(err)
@@ -577,7 +577,7 @@ func TestIntegrationCompanyOffboardingClosesMemberServiceRuns(t *testing.T) {
 		}
 		leases[lease.RelayServiceID] = lease
 	}
-	startRun := func(p PublisherIdentity, key ed25519.PrivateKey, attempt string) ServiceRunState {
+	startRun := func(p PublisherIdentity, key publisherproof.PrivateKey, attempt string) ServiceRunState {
 		t.Helper()
 		prepared, err := d.PrepareServiceRun(t.Context(), poolService.ID, p, attempt, now, ServiceRunRequest{Metadata: poolService.ServiceMetadata})
 		if err != nil {

@@ -659,7 +659,7 @@ func newOwnerTeardownStdioFixture(t *testing.T, retainPackets, holdControlRead b
 		Endpoint: &controlv1.ServiceEndpoint{Hostname: "db.example", Port: 25443}, ServiceTLS: clientTLS}
 	private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{17}, ed25519.SeedSize))
 	signer := Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, DeviceID: "vdev_aaaaaaaaaaaaaaaaaaaaaa", IdentityID: "ident_aaaaaaaaaaaaaaaaaaaaaa"},
-		PublicKey: private.Public().(ed25519.PublicKey), Sign: func(message []byte) []byte { return ed25519.Sign(private, message) }}
+		PublicKey: private.Public().(ed25519.PublicKey), Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}
 	// use the defining opening validator and real preparation, not an alternate
 	// permission engine. this fixture does not claim control authorization.
 	entry, err := connectorOpening(signer, tunnelv1.ConnectorPeerVisitorEntry{ProtocolVersion: tunnelv1.Version,

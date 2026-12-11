@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"strings"
@@ -69,7 +68,7 @@ func TestIntegrationStandaloneMemberExactPublisherRetainsMembershipOwnership(t *
 	if err != nil {
 		t.Fatal("stored member owner could not enroll its exact standalone service", err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +168,7 @@ func TestIntegrationStandaloneSharedCustomHostnameRemainsTeamOwned(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

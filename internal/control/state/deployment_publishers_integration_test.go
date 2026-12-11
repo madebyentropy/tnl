@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -84,7 +83,7 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, widerEnrollment.Key, a.private.Public().(ed25519.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, widerEnrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("same public key recovered through another enrollment", err)
 	}
 	if _, err = d.CreateDeploymentPublisherEnrollment(ctx, request); !errors.Is(err, ErrPublisherEnrollment) {
@@ -177,7 +176,7 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if _, err = d.ApplyProjectConfiguration(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, a.private.Public().(ed25519.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("apply or enrollment replay restored a revoked identity", err)
 	}
 }
@@ -244,7 +243,7 @@ func TestIntegrationDeploymentHTTPReplicasKeepExactGrantsAfterBootstrapExpiry(t 
 		t.Fatal(err)
 	}
 	later := enrollment.ExpiresAt.Add(time.Hour)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +393,7 @@ func TestIntegrationDeploymentPublisherApprovalCannotFollowReusedBindings(t *tes
 			if err != nil || len(assignments.Services) != 0 {
 				t.Fatal("rollback or a reused name restored retired approval", err)
 			}
-			public, _, _ := ed25519.GenerateKey(rand.Reader)
+			public, _, _ := publisherproof.GenerateKey(rand.Reader)
 			if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, now); !errors.Is(err, ErrDeploymentPublisher) {
 				t.Fatal("old enrollment admitted a new publisher after binding reuse", err)
 			}
@@ -515,7 +514,7 @@ func TestIntegrationDeploymentPublisherEnrollmentExpiryDuringLockWait(t *testing
 			if _, err = controlstatedb.New(gate).LockDeploymentPublisherEnrollment(ctx, enrollment.ID); err != nil {
 				t.Fatal(err)
 			}
-			public, _, _ := ed25519.GenerateKey(rand.Reader)
+			public, _, _ := publisherproof.GenerateKey(rand.Reader)
 			done, entered := make(chan error, 1), make(chan time.Time, 1)
 			request.Now = enrollment.ExpiresAt.Add(-time.Second)
 			workers.Go(func() {

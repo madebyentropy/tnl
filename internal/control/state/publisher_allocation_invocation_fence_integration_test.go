@@ -2,13 +2,13 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublisherAllocationInvocationFenceKeepsSiblingRenewal(t *testing.T) {
@@ -16,7 +16,7 @@ func TestIntegrationPublisherAllocationInvocationFenceKeepsSiblingRenewal(t *tes
 	d := f.database
 	actor := serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t), DomainID: f.service.DomainID}
 	enrollment := publisherEnrollment(t, d, actor, PublisherScope{Kind: "namespace", TeamID: actor.TeamID, DomainID: actor.DomainID}, f.now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

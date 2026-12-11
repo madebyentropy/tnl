@@ -4,6 +4,7 @@
 package visitortoken
 
 import (
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // Subject is closed to the credential variants issued by control. these facts
@@ -124,8 +126,15 @@ func validKeyDigest(value string) bool {
 	return err == nil && len(decoded) == sha256.Size && base64.RawURLEncoding.EncodeToString(decoded) == value
 }
 
-// KeyDigest uses SPKI for both native Ed25519 keys and TLS client keys.
+// KeyDigest uses SPKI for native signing keys and TLS client keys.
 func KeyDigest(public any) (string, error) {
+	if encoded, ok := public.(publisherproof.PublicKey); ok {
+		key, err := mldsa.NewPublicKey(mldsa.MLDSA65(), encoded)
+		if err != nil {
+			return "", ErrBinding
+		}
+		public = key
+	}
 	der, err := x509.MarshalPKIXPublicKey(public)
 	if err != nil {
 		return "", ErrBinding

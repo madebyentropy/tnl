@@ -4,20 +4,22 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/mldsa"
+	"crypto/rand"
 	"errors"
+	"io"
 )
 
 const (
 	Algorithm         = "ML-DSA-65"
 	PrivateKeySize    = 32
+	SeedSize          = PrivateKeySize
 	PublicKeySize     = 1952
 	SignatureSize     = 3309
 	MaxAssertionBytes = 16384
 )
 
-// the typed ml-dsa operations are separate from the existing classical helpers.
-// callers must switch credentials, contracts, and durable authority together;
-// this package never chooses an algorithm by inspecting key or token bytes.
+// every key and proof in this package is ML-DSA-65. stored classical keys require
+// explicit replacement; their bytes are never imported as a new algorithm.
 
 type Code string
 
@@ -71,12 +73,62 @@ func NewPublicKey(encoded []byte) (PublicKey, error) {
 	return PublicKey(bytes.Clone(encoded)), nil
 }
 
-func GenerateKey() (PublicKey, PrivateKey, error) {
-	private, err := mldsa.GenerateKey(mldsa.MLDSA65())
+func GenerateKey(source ...io.Reader) (PublicKey, PrivateKey, error) {
+	random := io.Reader(rand.Reader)
+	if len(source) > 1 {
+		return nil, nil, &Error{Code: KeyInvalid}
+	}
+	if len(source) == 1 && source[0] != nil {
+		random = source[0]
+	}
+	seed := make([]byte, PrivateKeySize)
+	defer clear(seed)
+	if _, err := io.ReadFull(random, seed); err != nil {
+		return nil, nil, &Error{Code: RandomUnavailable, Cause: err}
+	}
+	private, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), seed)
 	if err != nil {
 		return nil, nil, &Error{Code: SigningFailed, Cause: err}
 	}
 	return PublicKey(private.PublicKey().Bytes()), PrivateKey(private.Bytes()), nil
+}
+
+func (private PrivateKey) Public() crypto.PublicKey {
+	public, err := private.PublicKey()
+	if err != nil {
+		return nil
+	}
+	return public
+}
+
+func (private PrivateKey) Seed() []byte { return bytes.Clone(private) }
+
+func (private PrivateKey) Equal(other crypto.PrivateKey) bool {
+	key, ok := other.(PrivateKey)
+	return ok && bytes.Equal(private, key)
+}
+
+func (public PublicKey) Equal(other crypto.PublicKey) bool {
+	key, ok := other.(PublicKey)
+	return ok && bytes.Equal(public, key)
+}
+
+func NewKeyFromSeed(seed []byte) PrivateKey {
+	key, err := NewPrivateKey(seed)
+	if err != nil {
+		panic("publisher signing seed must contain 32 bytes")
+	}
+	return key
+}
+
+// SignMessage and VerifyMessage sign an owner's domain-separated message. the
+// caller owns that message's authority, scope, freshness, and replay checks.
+func SignMessage(private PrivateKey, message []byte) ([]byte, error) {
+	return sign(private, message)
+}
+
+func VerifyMessage(public PublicKey, message, signature []byte) bool {
+	return verify(public, message, signature) == nil
 }
 
 func (private PrivateKey) PublicKey() (PublicKey, error) {

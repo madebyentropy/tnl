@@ -188,7 +188,7 @@ func TestConnectorRefreshPreparesReplacementOpeningsBeforePublishing(t *testing.
 	resume := sync.OnceFunc(func() { close(release) })
 	var once sync.Once
 	signer := f.device
-	signer.Sign = func(message []byte) []byte {
+	signer.Sign = func(message []byte) ([]byte, error) {
 		if blocked.Load() {
 			once.Do(func() { close(entered) })
 			<-release
@@ -377,7 +377,7 @@ func TestConnectorRefreshRejectsAuthorityExpiredDuringSigning(t *testing.T) {
 				var deadline time.Time
 				recovering, retried := make(chan struct{}), make(chan struct{})
 				sign := p.signer.Sign
-				p.signer.Sign = func(message []byte) []byte {
+				p.signer.Sign = func(message []byte) ([]byte, error) {
 					if blocked.Load() {
 						once.Do(func() { close(entered) })
 						<-release

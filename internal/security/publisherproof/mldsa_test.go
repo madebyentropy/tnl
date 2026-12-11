@@ -186,14 +186,12 @@ func TestMLDSARejectsClassicalKeysAndProofsWithoutFallback(t *testing.T) {
 	}
 	classical := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
 	now := time.Unix(1800000000, 0)
-	classicalToken, err := Sign("client", "key", "grant", "audience", classical, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	classicalRun, err := SignRun(classical, "service", "retry")
-	if err != nil {
-		t.Fatal(err)
-	}
+	message := encode(header{"EdDSA", "JWT", "key"}) + "." + encode(claims{
+		"client", "client", "audience", base64.RawURLEncoding.EncodeToString(make([]byte, 24)), "grant",
+		now.Unix(), now.Add(time.Minute).Unix(),
+	})
+	classicalToken := message + "." + base64.RawURLEncoding.EncodeToString(ed25519.Sign(classical, []byte(message)))
+	classicalRun := base64.RawURLEncoding.EncodeToString(ed25519.Sign(classical, runMessage("service", "retry")))
 	if _, err := public.Verify(classicalToken, "client", "key", "grant", "audience", now); err == nil {
 		t.Fatal("classical assertion accepted")
 	}

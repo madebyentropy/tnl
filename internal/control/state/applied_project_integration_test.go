@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -179,14 +178,14 @@ func TestIntegrationAppliedProjectConcurrencyRollbackAndSource(t *testing.T) {
 
 type enrolledDeploymentReplica struct {
 	member      DeploymentPublisherIdentity
-	private     ed25519.PrivateKey
+	private     publisherproof.PrivateKey
 	lease       DeploymentPublisherLease
 	assignments DeploymentPublisherAssignments
 }
 
 func enrollAppliedDeployment(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, e DeploymentPublisherEnrollment, now time.Time) enrolledDeploymentReplica {
 	t.Helper()
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +256,7 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if a.member.PublisherIdentityID == b.member.PublisherIdentityID || a.member.KeyID == b.member.KeyID || bytes.Equal(a.private, b.private) {
 		t.Fatal("replicas share a signed identity")
 	}
-	public, _, _ := ed25519.GenerateKey(rand.Reader)
+	public, _, _ := publisherproof.GenerateKey(rand.Reader)
 	if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("bootstrap capacity was not bounded", err)
 	}
@@ -269,7 +268,7 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if len(stage.assignments.Services) != 1 || stage.assignments.Services[0].Service != "stage" || len(a.assignments.Services) != 2 || len(b.assignments.Services) != 2 {
 		t.Fatal("deployment assignment leaked another deployment's target")
 	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), stageEnrollment.Key, a.private.Public().(ed25519.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), stageEnrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("one key enrolled in two deployments", err)
 	}
 	var oldAccess []PublisherAccess

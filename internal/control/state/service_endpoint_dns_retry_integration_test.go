@@ -1,12 +1,13 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationRunAliasDNSRetryResetsOnPendingRetirementAndRebind(t *testing.T) {
@@ -22,7 +23,7 @@ func TestIntegrationRunAliasDNSRetryResetsOnPendingRetirementAndRebind(t *testin
 	registerServiceHTTPAdmissionIngress(t, ctx, f, "alias-dns-retry")
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID},
 		PublisherScope{TeamID: f.project.TeamID, Kind: "service", ServiceID: service.ID}, f.now)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,6 @@ package installed
 
 import (
 	"context"
-	"crypto/ed25519"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -23,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/publisherprovenance"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -175,7 +175,7 @@ func ScopedDeploymentRunner(value credentialfile.DeploymentFile, binding *Deploy
 		key.Account = ""
 		discovery.allowed[key] = account
 	}
-	return DeploymentRunner{Discovery: discovery, Deployment: b.Deployment, Startup: startup, scope: &deploymentRunnerScope{identity: b.Scope, project: value.Member.ProjectKey, instance: value.Instance, keyID: value.Member.KeyId, public: private.Public().(ed25519.PublicKey)}}, []byte(b.ServerCAPEM), nil
+	return DeploymentRunner{Discovery: discovery, Deployment: b.Deployment, Startup: startup, scope: &deploymentRunnerScope{identity: b.Scope, project: value.Member.ProjectKey, instance: value.Instance, keyID: value.Member.KeyId, public: private.Public().(publisherproof.PublicKey)}}, []byte(b.ServerCAPEM), nil
 }
 
 type scopedDeploymentDiscovery struct {

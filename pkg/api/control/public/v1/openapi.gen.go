@@ -2629,8 +2629,8 @@ type ConnectorPeerPairRebindRequest struct {
 	// ServiceRunId The unique ID of one active publication of a service.
 	ServiceRunId ServiceRunID `json:"service_run_id"`
 
-	// Signature The signature over the operation's defined proof message.
-	Signature string `json:"signature"`
+	// Signature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+	Signature ConnectorProofSignature `json:"signature"`
 
 	// Source The device or workload credential authorizing this existing pair.
 	Source json.RawMessage `json:"source"`
@@ -2759,8 +2759,8 @@ type ConnectorPeerPairRequest struct {
 	// ServiceRunId The unique ID of one active publication of a service.
 	ServiceRunId ServiceRunID `json:"service_run_id"`
 
-	// Signature Unpadded base64url Ed25519 signature over ConnectorPeerPairProofMessage.
-	Signature string `json:"signature"`
+	// Signature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+	Signature ConnectorProofSignature `json:"signature"`
 
 	// Source The device or workload credential used to request the pair.
 	Source json.RawMessage `json:"source"`
@@ -2805,8 +2805,8 @@ type ConnectorPeerPairRetireRequest struct {
 	// SessionProof Domain-separated HMAC-SHA256 from ConnectorPeerPairRetireProof.SessionProof using the existing stable session key, never a relay delivery key.
 	SessionProof string `json:"session_proof"`
 
-	// Signature Ed25519 signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC.
-	Signature string `json:"signature"`
+	// Signature Signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC. Control uses the saved subject's signing algorithm, including after revocation.
+	Signature ConnectorProofSignature `json:"signature"`
 }
 
 // ConnectorPeerPairRetirement Confirmation that this exact pair's retirement was saved. The scope must match the request, `disposition` must be `retired`, and `owner_revision` must be `2`.
@@ -2880,6 +2880,9 @@ type ConnectorPeerRelayLease struct {
 	// RelayServiceId The relay service to which this process belongs.
 	RelayServiceId string `json:"relay_service_id"`
 }
+
+// ConnectorProofSignature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+type ConnectorProofSignature = string
 
 // ControlDiscovery Public server capabilities and authentication options.
 type ControlDiscovery struct {
@@ -3391,7 +3394,7 @@ type DeploymentPublisherLease struct {
 
 // DeploymentPublisherLeaseRequest A signed assertion requesting a lease for one deployment publisher.
 type DeploymentPublisherLeaseRequest struct {
-	// Assertion The signed assertion required by this operation.
+	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
 	Assertion string `json:"assertion"`
 
 	// DeploymentId The stable ID of the deployment.
@@ -3596,7 +3599,7 @@ type DomainID = ResourceID
 
 // EnrollGuestPublisherRequest The guest demo service and publisher's public signing key.
 type EnrollGuestPublisherRequest struct {
-	// PublicKey Unpadded base64url Ed25519 public key. The caller keeps the private key.
+	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
 	PublicKey string `json:"public_key"`
 
 	// ServiceId The unique ID of a saved service. It stays the same across service runs.
@@ -5038,7 +5041,7 @@ type PublisherRuntimeRequest struct {
 	// Action The process operation to perform. It must match the endpoint.
 	Action PublisherRuntimeRequestAction `json:"action"`
 
-	// Assertion The signed assertion required by this operation.
+	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
 	Assertion string `json:"assertion"`
 
 	// Deployment Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
@@ -5280,7 +5283,7 @@ type RedeemDeploymentPublisherEnrollmentRequest struct {
 	// ProjectKey If supplied, redeem only for this project key.
 	ProjectKey *string `json:"project_key,omitempty"`
 
-	// PublicKey The public signing or verification key in the encoding required by this operation.
+	// PublicKey The replica's 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
 	PublicKey string `json:"public_key"`
 }
 
@@ -5330,7 +5333,7 @@ type RegisterDeploymentCredentialRequest struct {
 		Publish *DeploymentPublishSelection `json:"publish,omitempty"`
 	} `json:"permissions"`
 
-	// PublicKey Unpadded base64url Ed25519 public key. The caller keeps the private key.
+	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
 	PublicKey string `json:"public_key"`
 	union     json.RawMessage
 }
@@ -5390,6 +5393,21 @@ type RenameDeploymentRequest struct {
 
 	// TeamId The stable ID of the team.
 	TeamId string `json:"team_id"`
+}
+
+// ReplacePublisherSigningKeyRequest Owner-authorized replacement of a publisher signing key without changing its identity, grants, or deployment membership. No proof from the old key is accepted.
+type ReplacePublisherSigningKeyRequest struct {
+	// ExpectedKeyId The exact current key being replaced. A different current key rejects the request.
+	ExpectedKeyId string `json:"expected_key_id"`
+
+	// KeyId A new key ID. Keep it and the public key unchanged when recovering a lost response.
+	KeyId string `json:"key_id"`
+
+	// Proof An ML-DSA-65 publisher assertion from the replacement key. Set iss and sub to the publisher identity ID, kid to key_id, grant_id to expected_key_id, and aud to this exact endpoint URL. Normal publisher assertion time and nonce bounds apply. A retry may use a fresh assertion for the same replacement.
+	Proof string `json:"proof"`
+
+	// PublicKey The replacement 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
+	PublicKey string `json:"public_key"`
 }
 
 // ResourceID An opaque resource identifier. Pass it unchanged between requests.
@@ -7366,6 +7384,12 @@ type RevokePublisherGrantParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
+// ReplacePublisherSigningKeyParams defines parameters for ReplacePublisherSigningKey.
+type ReplacePublisherSigningKeyParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+}
+
 // GetDeploymentPublisherAssignmentsParams defines parameters for GetDeploymentPublisherAssignments.
 type GetDeploymentPublisherAssignmentsParams struct {
 	// AppOwned Set to true to return app-owned service bindings instead of socket targets.
@@ -7588,6 +7612,9 @@ type CreatePublisherEnrollmentJSONRequestBody = CreatePublisherEnrollmentRequest
 
 // CreatePublisherGrantJSONRequestBody defines body for CreatePublisherGrant for application/json ContentType.
 type CreatePublisherGrantJSONRequestBody = CreatePublisherGrantRequest
+
+// ReplacePublisherSigningKeyJSONRequestBody defines body for ReplacePublisherSigningKey for application/json ContentType.
+type ReplacePublisherSigningKeyJSONRequestBody = ReplacePublisherSigningKeyRequest
 
 // AcknowledgeDeploymentPublisherConfigurationJSONRequestBody defines body for AcknowledgeDeploymentPublisherConfiguration for application/json ContentType.
 type AcknowledgeDeploymentPublisherConfigurationJSONRequestBody = DeploymentPublisherAcknowledgement
@@ -8141,7 +8168,7 @@ type ClientInterface interface {
 
 	// EnrollGuestPublisherWithBody Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -8152,7 +8179,7 @@ type ClientInterface interface {
 
 	// EnrollGuestPublisher Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -8791,6 +8818,24 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrant(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ReplacePublisherSigningKeyWithBody Replace a publisher signing key
+	//
+	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+	ReplacePublisherSigningKeyWithBody(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ReplacePublisherSigningKey Replace a publisher signing key
+	//
+	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+	ReplacePublisherSigningKey(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	//
 	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -8820,7 +8865,7 @@ type ClientInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8829,7 +8874,7 @@ type ClientInterface interface {
 
 	// RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10221,7 +10266,7 @@ func (c *Client) CreateGuestDemo(ctx context.Context, reqEditors ...RequestEdito
 
 // EnrollGuestPublisherWithBody Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -10242,7 +10287,7 @@ func (c *Client) EnrollGuestPublisherWithBody(ctx context.Context, contentType s
 
 // EnrollGuestPublisher Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -11475,6 +11520,44 @@ func (c *Client) RevokePublisherGrant(ctx context.Context, publisherIdentityId P
 	return c.Client.Do(req)
 }
 
+// ReplacePublisherSigningKeyWithBody Replace a publisher signing key
+//
+// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+func (c *Client) ReplacePublisherSigningKeyWithBody(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplacePublisherSigningKeyRequestWithBody(c.Server, publisherIdentityId, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ReplacePublisherSigningKey Replace a publisher signing key
+//
+// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+func (c *Client) ReplacePublisherSigningKey(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReplacePublisherSigningKeyRequest(c.Server, publisherIdentityId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetDeploymentPublisherAssignments Get a publisher's assigned services
 //
 // Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -11534,7 +11617,7 @@ func (c *Client) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context
 
 // RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11553,7 +11636,7 @@ func (c *Client) RedeemDeploymentPublisherEnrollmentWithBody(ctx context.Context
 
 // RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -16790,6 +16873,76 @@ func NewRevokePublisherGrantRequest(server string, publisherIdentityId Publisher
 	return req, nil
 }
 
+// NewReplacePublisherSigningKeyRequest calls the generic ReplacePublisherSigningKey builder with application/json body
+func NewReplacePublisherSigningKeyRequest(server string, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewReplacePublisherSigningKeyRequestWithBody(server, publisherIdentityId, params, "application/json", bodyReader)
+}
+
+// NewReplacePublisherSigningKeyRequestWithBody constructs an http.Request for the ReplacePublisherSigningKey method, with any body, and a specified content type
+func NewReplacePublisherSigningKeyRequestWithBody(server string, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "publisher_identity_id", publisherIdentityId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/publisher-identities/%s/signing-key", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetDeploymentPublisherAssignmentsRequest constructs an http.Request for the GetDeploymentPublisherAssignments method
 func NewGetDeploymentPublisherAssignmentsRequest(server string, params *GetDeploymentPublisherAssignmentsParams) (*http.Request, error) {
 	var err error
@@ -20534,7 +20687,7 @@ type ClientWithResponsesInterface interface {
 
 	// EnrollGuestPublisherWithBodyWithResponse Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -20545,7 +20698,7 @@ type ClientWithResponsesInterface interface {
 
 	// EnrollGuestPublisherWithResponse Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -21224,6 +21377,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrantWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*RevokePublisherGrantResponse, error)
 
+	// ReplacePublisherSigningKeyWithBodyWithResponse Replace a publisher signing key
+	//
+	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+	ReplacePublisherSigningKeyWithBodyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error)
+
+	// ReplacePublisherSigningKeyWithResponse Replace a publisher signing key
+	//
+	// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+	ReplacePublisherSigningKeyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error)
+
 	// GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 	//
 	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -21255,7 +21426,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21264,7 +21435,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24876,6 +25047,47 @@ func (r RevokePublisherGrantResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokePublisherGrantResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ReplacePublisherSigningKeyResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ReplacePublisherSigningKeyResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReplacePublisherSigningKeyResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReplacePublisherSigningKeyResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReplacePublisherSigningKeyResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReplacePublisherSigningKeyResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -28634,7 +28846,7 @@ func (c *ClientWithResponses) CreateGuestDemoWithResponse(ctx context.Context, r
 
 // EnrollGuestPublisherWithBodyWithResponse Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -28651,7 +28863,7 @@ func (c *ClientWithResponses) EnrollGuestPublisherWithBodyWithResponse(ctx conte
 
 // EnrollGuestPublisherWithResponse Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -29688,6 +29900,36 @@ func (c *ClientWithResponses) RevokePublisherGrantWithResponse(ctx context.Conte
 	return ParseRevokePublisherGrantResponse(rsp)
 }
 
+// ReplacePublisherSigningKeyWithBodyWithResponse Replace a publisher signing key
+//
+// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+func (c *ClientWithResponses) ReplacePublisherSigningKeyWithBodyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error) {
+	rsp, err := c.ReplacePublisherSigningKeyWithBody(ctx, publisherIdentityId, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplacePublisherSigningKeyResponse(rsp)
+}
+
+// ReplacePublisherSigningKeyWithResponse Replace a publisher signing key
+//
+// Use the publisher owner's current control session, or a current team administrator session, and proof from the replacement ML-DSA-65 key. The old key cannot authorize this operation. Identity, grants, saved services, and deployment membership survive. Retry with the same key IDs and public key after a lost response; a later replacement or revocation is never undone.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/publisher-identities/{publisher_identity_id}/signing-key (the `ReplacePublisherSigningKey` operationId).
+func (c *ClientWithResponses) ReplacePublisherSigningKeyWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, params *ReplacePublisherSigningKeyParams, body ReplacePublisherSigningKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*ReplacePublisherSigningKeyResponse, error) {
+	rsp, err := c.ReplacePublisherSigningKey(ctx, publisherIdentityId, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReplacePublisherSigningKeyResponse(rsp)
+}
+
 // GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
 //
 // Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
@@ -29737,7 +29979,7 @@ func (c *ClientWithResponses) AcknowledgeDeploymentPublisherConfigurationWithRes
 
 // RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29752,7 +29994,7 @@ func (c *ClientWithResponses) RedeemDeploymentPublisherEnrollmentWithBodyWithRes
 
 // RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33324,6 +33566,35 @@ func ParseRevokePublisherGrantResponse(rsp *http.Response) (*RevokePublisherGran
 	return response, nil
 }
 
+// ParseReplacePublisherSigningKeyResponse parses an HTTP response from a ReplacePublisherSigningKeyWithResponse call
+func ParseReplacePublisherSigningKeyResponse(rsp *http.Response) (*ReplacePublisherSigningKeyResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReplacePublisherSigningKeyResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetDeploymentPublisherAssignmentsResponse parses an HTTP response from a GetDeploymentPublisherAssignmentsWithResponse call
 func ParseGetDeploymentPublisherAssignmentsResponse(rsp *http.Response) (*GetDeploymentPublisherAssignmentsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36049,6 +36320,9 @@ type ServerInterface interface {
 	// RevokePublisherGrant Revoke a publisher grant
 	// (DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id})
 	RevokePublisherGrant(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, grantId ResourceID, params RevokePublisherGrantParams)
+	// ReplacePublisherSigningKey Replace a publisher signing key
+	// (POST /v1/publisher-identities/{publisher_identity_id}/signing-key)
+	ReplacePublisherSigningKey(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, params ReplacePublisherSigningKeyParams)
 	// GetDeploymentPublisherAssignments Get a publisher's assigned services
 	// (GET /v1/publisher/deployments/assignments)
 	GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request, params GetDeploymentPublisherAssignmentsParams)
@@ -38451,6 +38725,48 @@ func (siw *ServerInterfaceWrapper) RevokePublisherGrant(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokePublisherGrant(w, r, publisherIdentityId, grantId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplacePublisherSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) ReplacePublisherSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "publisher_identity_id" -------------
+	var publisherIdentityId PublisherIdentityID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "publisher_identity_id", r.PathValue("publisher_identity_id"), &publisherIdentityId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "publisher_identity_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReplacePublisherSigningKeyParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplacePublisherSigningKey(w, r, publisherIdentityId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -41069,6 +41385,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-enrollments", wrapper.CreatePublisherEnrollment)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher-identities", wrapper.ListPublisherIdentities)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}", wrapper.RevokePublisherIdentity)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/signing-key", wrapper.ReplacePublisherSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/grants", wrapper.CreatePublisherGrant)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/publisher-identities/{publisher_identity_id}/grants/{grant_id}", wrapper.RevokePublisherGrant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/services", wrapper.AllocatePublisherService)

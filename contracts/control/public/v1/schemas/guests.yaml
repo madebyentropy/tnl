@@ -55,8 +55,9 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ServiceID"
       public_key:
         type: string
-        minLength: 43
-        maxLength: 43
-        description: Unpadded base64url Ed25519 public key. The caller keeps the private key.
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
+        description: The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
     description: The guest demo service and publisher's public signing key.
     title: Enroll Guest Publisher Request

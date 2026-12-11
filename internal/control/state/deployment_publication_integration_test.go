@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/netip"
 	"reflect"
@@ -15,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 type deploymentPublicationFixture struct {
@@ -116,7 +116,7 @@ func readyDeploymentServiceRun(t *testing.T, d *Database, fixture deploymentServ
 	}
 }
 
-func (f deploymentPublicationFixture) approve(t *testing.T, names map[string][]string, temporary string) (RegisterDeploymentCredentialRequest, DeploymentCredential, PublisherAccess, ed25519.PrivateKey) {
+func (f deploymentPublicationFixture) approve(t *testing.T, names map[string][]string, temporary string) (RegisterDeploymentCredentialRequest, DeploymentCredential, PublisherAccess, publisherproof.PrivateKey) {
 	t.Helper()
 	r, key := managementRegistration(t, DeploymentScope{TeamID: f.project.TeamID, ProjectKey: f.project.ProjectKey, ActorID: f.project.ActorID}, f.now)
 	var err error

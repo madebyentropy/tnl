@@ -19,6 +19,7 @@ import (
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -70,7 +71,7 @@ func TestAuthorityFailuresPreserveRequestContext(t *testing.T) {
 		},
 		{
 			name: "publisher enrollment handler", title: "authentication is unavailable",
-			body:   `{"enrollment_key":"enrollment-secret","public_key":"` + base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PublicKeySize)) + `"}`,
+			body:   `{"enrollment_key":"enrollment-secret","public_key":"` + base64.RawURLEncoding.EncodeToString(make([]byte, publisherproof.PublicKeySize)) + `"}`,
 			handle: h.RedeemPublisherEnrollment,
 			status: http.StatusServiceUnavailable, code: authorityv1.Unavailable, reason: failure.ServerAPIInternal,
 		},
@@ -159,7 +160,7 @@ func (s *authorityContextFailureStore) CreateDeviceLogin(context.Context, contro
 	return controlstate.DeviceLogin{}, "", s.err
 }
 
-func (s *authorityContextFailureStore) RedeemPublisherEnrollment(context.Context, string, ed25519.PublicKey, time.Time) (controlstate.PublisherIdentity, error) {
+func (s *authorityContextFailureStore) RedeemPublisherEnrollment(context.Context, string, publisherproof.PublicKey, time.Time) (controlstate.PublisherIdentity, error) {
 	return controlstate.PublisherIdentity{}, s.err
 }
 

@@ -32,6 +32,7 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	servicestream "github.com/madebyentropy/tnl/internal/publisher/service/stream"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
@@ -141,7 +142,7 @@ func newAuditCompositionRun(t *testing.T, d *controlstate.Database, inspect *pgx
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

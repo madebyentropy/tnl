@@ -2,12 +2,13 @@ package state
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestDeploymentBootstrapRefreshKeepsTaskKeyAndServerScope(t *testing.T) {
@@ -20,7 +21,7 @@ func TestDeploymentBootstrapRefreshKeepsTaskKeyAndServerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

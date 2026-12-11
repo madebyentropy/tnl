@@ -31,7 +31,7 @@ import (
 // company setup uses the same explicit verified-source seam as authority tests.
 type serviceHTTPTestOIDC struct {
 	t                *testing.T
-	signer           *oidctest.Signer
+	signer           *oidctest.MLDSASigner
 	client, callback string
 	mu               sync.Mutex
 	grants           map[string]url.Values
@@ -39,7 +39,7 @@ type serviceHTTPTestOIDC struct {
 }
 
 func newServiceHTTPTestOIDC(t *testing.T, client, callback string) *serviceHTTPTestOIDC {
-	return &serviceHTTPTestOIDC{t: t, signer: oidctest.NewSigner(t), client: client, callback: callback, grants: map[string]url.Values{}}
+	return &serviceHTTPTestOIDC{t: t, signer: oidctest.NewMLDSASigner(t), client: client, callback: callback, grants: map[string]url.Values{}}
 }
 func (p *serviceHTTPTestOIDC) setProof(proof []oidc.TeamContext) {
 	p.mu.Lock()
@@ -53,7 +53,7 @@ func (p *serviceHTTPTestOIDC) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /.well-known/openid-configuration":
-		write(map[string]any{"issuer": testOIDCIssuer, "authorization_endpoint": testOIDCIssuer + "/authorize", "token_endpoint": testOIDCIssuer + "/token", "jwks_uri": testOIDCIssuer + "/jwks", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"}})
+		write(map[string]any{"issuer": testOIDCIssuer, "authorization_endpoint": testOIDCIssuer + "/authorize", "token_endpoint": testOIDCIssuer + "/token", "jwks_uri": testOIDCIssuer + "/jwks", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"ML-DSA-65"}})
 	case "GET /jwks":
 		write(map[string]any{"keys": []any{p.signer.JWK("service-http")}})
 	case "POST /authorize":

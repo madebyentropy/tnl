@@ -14,14 +14,14 @@ import (
 type testProvider struct {
 	issuer      string
 	client      *http.Client
-	signer      *oidctest.Signer
+	signer      *oidctest.MLDSASigner
 	mux         *http.ServeMux
 	authMethods []string
 }
 
 func newTestProvider(t *testing.T, issuerPath string) *testProvider {
 	t.Helper()
-	p := &testProvider{signer: oidctest.NewSigner(t), mux: http.NewServeMux()}
+	p := &testProvider{signer: oidctest.NewMLDSASigner(t), mux: http.NewServeMux()}
 	p.mux.HandleFunc(issuerPath+"/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		origin := "https://" + r.Host
 		writeProviderJSON(t, w, map[string]any{

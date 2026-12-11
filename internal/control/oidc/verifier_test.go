@@ -15,7 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/testutil/oidctest"
 )
 
-func TestVerifierAuthenticatesBoundedAuth0Identity(t *testing.T) {
+func TestVerifierAuthenticatesBoundedIssuerIdentity(t *testing.T) {
 	p := newTestProvider(t, "")
 	verifier, err := NewVerifier(VerifierConfig{Issuer: p.issuer, ClientID: "tnl-cli", HTTPClient: p.client})
 	if err != nil {
@@ -197,7 +197,7 @@ func TestVerifierDistinguishesKeyFetchFailuresFromInvalidSignatures(t *testing.T
 		{name: "transport", network: true},
 		{name: "status", status: http.StatusServiceUnavailable, body: cause.Error()},
 		{name: "malformed JSON", status: http.StatusOK, body: "not JSON"},
-		{name: "invalid signing key", status: http.StatusOK, body: `{"keys":[{"alg":"RS256","kty":"RSA","n":"!","e":"AQAB"}]}`},
+		{name: "invalid signing key", status: http.StatusOK, body: `{"keys":[{"alg":"ML-DSA-65","kty":"AKP","pub":"!","kid":"key-1"}]}`},
 		{name: "oversized response", status: http.StatusOK, body: strings.Repeat(" ", (256<<10)+1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -226,7 +226,7 @@ func TestVerifierDistinguishesKeyFetchFailuresFromInvalidSignatures(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	wrong := oidctest.NewSigner(t).Token(t, "key-1", claims)
+	wrong := oidctest.NewMLDSASigner(t).Token(t, "key-1", claims)
 	if _, err := verifier.Verify(t.Context(), wrong); !errors.Is(err, ErrUnauthenticated) || errors.Is(err, ErrUnavailable) {
 		t.Fatalf("invalid signature = %v", err)
 	}

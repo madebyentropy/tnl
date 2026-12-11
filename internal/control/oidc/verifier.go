@@ -155,7 +155,7 @@ func (v *providerVerifier) getProvider(ctx context.Context) (_ *oidc.Provider, r
 func verifyToken(ctx context.Context, provider *oidc.Provider, clientID, raw string, keySet oidc.KeySet) (Identity, error) {
 	observed := &observedKeySet{KeySet: keySet}
 	token, err := oidc.NewVerifier(providerIssuer(provider), observed, &oidc.Config{
-		ClientID: clientID, SupportedSigningAlgs: []string{"RS256"},
+		ClientID: clientID, SupportedSigningAlgs: []string{"ML-DSA-65"},
 	}).Verify(ctx, raw)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
@@ -164,6 +164,9 @@ func verifyToken(ctx context.Context, provider *oidc.Provider, clientID, raw str
 		var fetchFailure *keyFetchError
 		if errors.As(observed.err, &fetchFailure) {
 			return Identity{}, fmt.Errorf("%w: %w", ErrUnavailable, observed.err)
+		}
+		if observed.err != nil {
+			return Identity{}, fmt.Errorf("%w: %w", ErrUnauthenticated, observed.err)
 		}
 		return Identity{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}

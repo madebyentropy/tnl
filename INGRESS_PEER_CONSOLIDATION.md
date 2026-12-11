@@ -903,6 +903,39 @@ and the evidence recorded below; an audit recommendation alone does not complete
   `150070812406`, and `native214-ea706-connector-wasm-ci.log`. These failures
   remain separate from the native TCP-port conflict and are not explained by
   the successful local Chrome/workerd run.
+- #222 at `110394d8c` also failed workerd's `close-deployment` phase with
+  cleanup deadlines. Preserve run `48808542385`, job `150069667900`, and
+  `native222-110394-connector-wasm-ci.log`. The two-thread Chrome/workerd
+  replay at `6403a5640` passed unchanged; this is not a demonstrated CI fix.
+- #220 at `98d4a232b` failed relay-kill with five request failures and 169
+  missed offers. Steady and shutdown had no failures or misses; all eight held
+  streams survived. Preserve run `48812883586`, job `150080717805`, exact
+  artifact `16536684112`, and `native220-98d4-relay-kill-evidence/ci-relay-kill`.
+  The five samples spent 4.40–4.60 seconds in visitor TLS and returned partial
+  bodies at their unchanged five-second request limit. Three exact correlated
+  ingress visitors spent 4.36–4.56 seconds awaiting peer admission; their publisher
+  HTTP requests then ran for 510–599 ms before caller cancellation. Their
+  ingress snapshots selected relay B and reported 2705–2707 socket-wide
+  non-QUIC receive drops, zero ICE drops, and zero peer output queue drops.
+  These cumulative socket counters do not identify which packets were lost.
+  The cause remains open; neither queues nor deadlines changed.
+- Reproduced a narrower WASM cancellation bug after Fetch response headers:
+  response-body `read()` and `cancel()` reject with the same private abort
+  reason as the request, but the adapter retained that identity only while
+  waiting for headers. The deterministic regression failed before the fix
+  for both original and cloned reasons; local body close also manufactured a
+  host failure from its own abort. Preserve `native-fetch-body-abort-before.log`.
+  Carry the existing request context and private reason matcher through its
+  response body. Reads retain the exact context cause; close joins and ignores
+  only that request's own abort echo. Other requests' reasons, independent
+  AbortErrors, and a failed close after an owned read abort remain failures.
+- The response-body regressions passed 100 repetitions. Complete WASM owner
+  suites passed in Node and Chrome, the focused optimized artifact passed in
+  Chrome, and the real Chrome/workerd integration passed with strict cleanup.
+  Formatting, generation, and Go lint passed. Preserve `native-fetch-body-abort-*`.
+  This fixes the demonstrated body-abort provenance gap; it does not establish
+  the cause of every retained portable failure or change native connector
+  retirement, terminal acknowledgments, authority, or packet lifetimes.
 
 ### implementation notes
 

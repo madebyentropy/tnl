@@ -1,6 +1,8 @@
 import type { PublisherFixture } from "../../../packages/ts/test/portable-publisher-integration/fixture.ts";
 
-export function installPeerFixture(fixture: PublisherFixture) {
+export function installPeerFixture(
+  fixture: Pick<PublisherFixture, "publisher_alias_parent" | "api_token" | "api_url">,
+) {
   const originalFetch = globalThis.fetch;
   const nativeFetch = originalFetch.bind(globalThis);
   const statuses: { method: string; status: number }[] = [];
@@ -20,6 +22,9 @@ export function installPeerFixture(fixture: PublisherFixture) {
       headers,
       ...(body === undefined ? {} : { body }),
       signal: request.signal,
+      // targets share this fixture URL; retain the caller's cache policy so
+      // stalled requests do not serialize otherwise independent peer reads.
+      cache: request.cache,
       credentials: "omit",
       redirect: "error",
     });

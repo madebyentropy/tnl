@@ -56,8 +56,17 @@ const ASSET_SEARCH_MS = 20_000;
 const ASSET_READ_MS = 6_000;
 
 type Retain = (work: Promise<void>) => void;
-type ReadAttempt = {
+export type ProxyAttemptStart = {
+  requestID: string;
+  releaseID: string;
+  attempt: number;
+  requestedOrigin: string;
+  requestedRunID: string | null;
   path: string;
+  startedAtUnixMS: number;
+};
+type AttemptStart = Omit<ProxyAttemptStart, "requestID" | "releaseID">;
+type ReadAttempt = AttemptStart & {
   stage: "headers" | "body";
   result: "verified" | "invalid" | "status" | "deadline" | "canceled" | "transport";
   status: number | null;
@@ -67,6 +76,11 @@ type ReadAttempt = {
   visitorConnectionID: string | null;
   ingressRunID: string | null;
   causes?: ReturnType<typeof safeCauses>;
+};
+type ReadTrace = {
+  attempts: ReadAttempt[];
+  next: number;
+  start: (attempt: AttemptStart) => void;
 };
 export type ProxyRead = {
   requestID: string;
@@ -97,6 +111,7 @@ export function createProxy(
   fetchHost = fetch,
   measureIngress?: MeasureIngress,
   record?: (sample: ProxyRead) => void,
+  recordAttempt?: (sample: ProxyAttemptStart) => void,
 ) {
   const ingress = ingressObserver(measureIngress);
   const assets = new Map(release.assets.map((asset) => [asset.path, asset]));
@@ -151,31 +166,34 @@ export function createProxy(
     path: string,
     signal: AbortSignal,
     check: (response: Response) => Promise<T>,
-    headerBudget?: number,
-    attempts?: ReadAttempt[],
+    trace?: ReadTrace,
   ) {
     const started = performance.now();
+    const observation: AttemptStart | undefined =
+      trace !== undefined && trace.next < 8
+        ? {
+            attempt: ++trace.next,
+            requestedOrigin: new URL(origin).origin,
+            requestedRunID: known.get(origin)?.runID ?? null,
+            path,
+            startedAtUnixMS: Date.now(),
+          }
+        : undefined;
+    if (observation !== undefined) trace?.start(observation);
     let response: Response | undefined;
     let stage: ReadAttempt["stage"] = "headers";
     let result: ReadAttempt["result"] = "transport";
     let headersMs: number | null = null;
     let causes: ReturnType<typeof safeCauses> | undefined;
-    const headers = new AbortController();
     try {
-      const timer =
-        headerBudget === undefined ? undefined : setTimeout(() => headers.abort(), headerBudget);
-      try {
-        response = await fetchHost(new URL(path, origin), {
-          cache: "no-store",
-          credentials: "omit",
-          redirect: "manual",
-          signal: timer === undefined ? signal : AbortSignal.any([signal, headers.signal]),
-        });
-        headersMs = performance.now() - started;
-        stage = "body";
-      } finally {
-        clearTimeout(timer);
-      }
+      response = await fetchHost(new URL(path, origin), {
+        cache: "no-store",
+        credentials: "omit",
+        redirect: "manual",
+        signal,
+      });
+      headersMs = performance.now() - started;
+      stage = "body";
       const value = await check(response);
       signal.throwIfAborted();
       result = value === undefined ? "invalid" : "verified";
@@ -183,10 +201,9 @@ export function createProxy(
     } catch (error) {
       causes = safeCauses(error);
       if (
-        headers.signal.aborted ||
-        (signal.aborted &&
-          signal.reason instanceof DOMException &&
-          signal.reason.name === "TimeoutError")
+        signal.aborted &&
+        signal.reason instanceof DOMException &&
+        signal.reason.name === "TimeoutError"
       )
         result = "deadline";
       else if (signal.aborted) result = "canceled";
@@ -209,16 +226,15 @@ export function createProxy(
         const value = response?.headers.get(name);
         return value !== undefined && value !== null && pattern.test(value) ? value : null;
       };
-      if (attempts !== undefined && attempts.length < 8)
-        attempts.push({
-          path,
+      if (trace !== undefined && observation !== undefined)
+        trace.attempts.push({
+          ...observation,
           stage,
           result,
           status: response?.status ?? null,
           headersMs,
           totalMs: performance.now() - started,
-          runID:
-            id("Tnl-Service-Run-Id", /^srun_[A-Za-z0-9]{22}$/) ?? known.get(origin)?.runID ?? null,
+          runID: id("Tnl-Service-Run-Id", /^srun_[A-Za-z0-9]{22}$/),
           visitorConnectionID: id("Tnl-Visitor-Connection-Id", /^vc_[A-Za-z0-9]{22}$/),
           ingressRunID: id("Tnl-Ingress-Run-Id", /^ir_[A-Za-z0-9]{22}$/),
           ...(causes === undefined ? {} : { causes }),
@@ -226,12 +242,7 @@ export function createProxy(
     }
   }
 
-  async function probe(
-    origin: string,
-    shared: boolean,
-    parent?: AbortSignal,
-    attempts?: ReadAttempt[],
-  ) {
+  async function probe(origin: string, shared: boolean, parent?: AbortSignal, trace?: ReadTrace) {
     const revision = outageRevision;
     const timeout = AbortSignal.timeout(3_000);
     const signal = parent === undefined ? timeout : AbortSignal.any([parent, timeout]);
@@ -259,8 +270,7 @@ export function createProxy(
         }
         return message;
       },
-      undefined,
-      attempts,
+      trace,
     );
   }
 
@@ -296,47 +306,71 @@ export function createProxy(
     read: (
       origin: string,
       signal: AbortSignal,
-      alternate: boolean,
+      identify: (runID: string) => void,
     ) => Promise<Response | undefined>,
     discover?: (message: GossipMessage) => Response,
     sharedFirst = false,
-    samples?: ReadAttempt[],
+    trace?: ReadTrace,
   ): Promise<Response> {
     const searchMs = discover === undefined ? ASSET_SEARCH_MS : PEER_DISCOVERY_MS;
     const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(searchMs)]);
     const revision = liveRevision;
     let discovered = false;
     const attempted = new Set<string>();
+    const responding = new Set<string>();
+    const available = () =>
+      candidates(Date.now()).filter(
+        (origin) => !attempted.has(origin) && !responding.has(known.get(origin)?.runID ?? ""),
+      );
     const initial = candidates(Date.now());
     refresh(initial, retain, sharedFirst ? sharedHost : undefined);
-    const attempt = async (origin: string, signal: AbortSignal, alternate: boolean) => {
-      const response = await read(origin, signal, alternate);
+    const attempt = async (
+      origin: string,
+      signal: AbortSignal,
+      identify: (runID: string) => void,
+    ) => {
+      const response = await read(origin, signal, identify);
       if (response === undefined && !signal.aborted) coolDown(origin);
       return response;
     };
-    const readAvailable = async (origin: string, alternate: boolean) => {
-      if (discover !== undefined) return attempt(origin, deadline, alternate);
+    const readAvailable = async (origin: string) => {
+      if (discover !== undefined) return attempt(origin, deadline, () => {});
       const pending = new Map<
         string,
         {
           lifetime: AbortController;
+          runID: () => string | undefined;
           work: Promise<{ origin: string; response: Response | undefined }>;
         }
       >();
-      const launch = (origin: string, alternate: boolean) => {
+      const launch = (origin: string) => {
         const lifetime = new AbortController();
         const signal = AbortSignal.any([deadline, lifetime.signal]);
-        const work = attempt(origin, signal, alternate).then((response) => ({ origin, response }));
-        const active = { origin, lifetime, work };
+        let respondingRunID: string | undefined;
+        const work = attempt(origin, signal, (runID) => {
+          respondingRunID = runID;
+          responding.add(runID);
+        }).then((response) => ({ origin, response }));
+        const active = { origin, lifetime, work, runID: () => respondingRunID };
         pending.set(origin, active);
         return active;
       };
-      const first = launch(origin, alternate);
+      const first = launch(origin);
       const all = [first];
       let timer: ReturnType<typeof setTimeout> | undefined;
       let winner: Response | undefined;
       let winnerOrigin: string | undefined;
       const failures: unknown[] = [];
+      const fill = () => {
+        // use the same bounded recovery path after failure and after a stall.
+        while (pending.size < 2 && attempted.size < ATTEMPTS && !deadline.aborted) {
+          const origins = available();
+          const backup = origins[cursor % origins.length];
+          if (backup === undefined) break;
+          attempted.add(backup);
+          all.push(launch(backup));
+        }
+      };
       try {
         const next = Symbol();
         const result = await Promise.race([
@@ -345,20 +379,29 @@ export function createProxy(
             timer = setTimeout(() => resolve(next), ALTERNATE_AFTER_MS);
           }),
         ]);
+        clearTimeout(timer);
         if (result !== next) {
+          pending.delete(result.origin);
           winner = result.response;
           if (winner !== undefined) winnerOrigin = result.origin;
-        } else {
-          // a cold read can learn alternatives from its background discovery.
-          // recheck here even if no peer was known when this read started.
-          const origins = candidates(Date.now()).filter((value) => !attempted.has(value));
-          const backup = origins[cursor % origins.length];
-          if (backup !== undefined && attempted.size < ATTEMPTS && !deadline.aborted) {
-            attempted.add(backup);
-            // only verified, complete files race. keep the first host's original
-            // read budget in case the other host is unavailable too.
-            all.push(launch(backup, false));
+        }
+        if (winner === undefined) {
+          // a shared address is not a publisher identity. if it remains
+          // unidentified, free its slot so recovery can try two distinct peers.
+          // otherwise retain the viable read, or a sole publisher's budget.
+          if (
+            pending.has(first.origin) &&
+            first.origin === sharedHost &&
+            first.runID() === undefined &&
+            available().length >= 2 &&
+            ATTEMPTS - attempted.size >= 2
+          ) {
+            first.lifetime.abort();
+            await first.work;
+            pending.delete(first.origin);
           }
+          // discovery may have learned peers since the first read started.
+          fill();
           while (pending.size > 0) {
             const result = await Promise.race([...pending.values()].map(({ work }) => work));
             pending.delete(result.origin);
@@ -367,6 +410,7 @@ export function createProxy(
               winnerOrigin = result.origin;
               break;
             }
+            fill();
           }
         }
       } catch (error) {
@@ -396,16 +440,16 @@ export function createProxy(
       return winner;
     };
     while (attempted.size < ATTEMPTS && !deadline.aborted) {
-      let origins = candidates(Date.now()).filter((origin) => !attempted.has(origin));
+      let origins = available();
       let origin = origins[cursor % origins.length];
-      // after two cached aliases fail, use the remaining attempt on a host
-      // answering the shared address. the roster may lag behind a turnover.
+      // refresh discovery before the final attempt, or when no alias remains.
+      // the saved roster may lag behind a turnover.
       if (sharedFirst && attempted.size === 0) origin = sharedHost;
       else if (!discovered && (origin === undefined || attempted.size === ATTEMPTS - 1)) {
         discovered = true;
-        const message = await probe(sharedHost, true, deadline, samples);
+        const message = await probe(sharedHost, true, deadline, trace);
         if (message !== undefined && discover !== undefined) return discover(message);
-        origins = candidates(Date.now()).filter((value) => !attempted.has(value));
+        origins = available();
         origin =
           attempted.size > 0 && message !== undefined && origins.includes(message.from.origin)
             ? message.from.origin
@@ -417,11 +461,7 @@ export function createProxy(
       // pick the starting position synchronously so concurrent requests rotate too.
       if (attempted.size === 0) cursor++;
       attempted.add(origin);
-      const response = await readAvailable(
-        origin,
-        attempted.size < ATTEMPTS &&
-          (origin === sharedHost ? origins.length > 0 : origins.length > 1),
-      );
+      const response = await readAvailable(origin);
       if (response !== undefined) return response;
     }
     // a newer successful probe wins over an overlapping failed search.
@@ -522,6 +562,11 @@ export function createProxy(
       const suppliedID = request.headers.get("X-Keepalive-Request");
       const requestID = validPathChallenge(suppliedID) ? suppliedID : crypto.randomUUID();
       const attempts: ReadAttempt[] = [];
+      const trace: ReadTrace = {
+        attempts,
+        next: 0,
+        start: (attempt) => recordAttempt?.({ requestID, releaseID: release.id, ...attempt }),
+      };
       let measurement: Awaited<ReturnType<typeof ingress>>;
       // waitUntil owns the bounded probe and its cleanup. only a measurement
       // already complete when HTML is ready may contribute to its diagram.
@@ -531,7 +576,7 @@ export function createProxy(
             measurement = sample;
           }),
         );
-      const read = (origin: string, deadline: AbortSignal, alternate: boolean) => {
+      const read = (origin: string, deadline: AbortSignal, identify: (runID: string) => void) => {
         const signal = AbortSignal.any([deadline, AbortSignal.timeout(ASSET_READ_MS)]);
         const requested = known.get(origin);
         return get(
@@ -539,9 +584,10 @@ export function createProxy(
           asset.path,
           signal,
           async (response) => {
+            const reportedRun = runIDSchema.safeParse(response.headers.get("Tnl-Service-Run-Id"));
+            if (response.status === 200 && reportedRun.success) identify(reportedRun.data);
             const bytes = await readAssetResponse(asset, response, signal);
             signal.throwIfAborted();
-            const reportedRun = runIDSchema.safeParse(response.headers.get("Tnl-Service-Run-Id"));
             const selected =
               origin === sharedHost && reportedRun.success
                 ? [...known.values()].find((host) => host.runID === reportedRun.data)
@@ -578,21 +624,12 @@ export function createProxy(
             }
             return new Response(bytes, { headers });
           },
-          alternate ? ALTERNATE_AFTER_MS : undefined,
-          attempts,
+          trace,
         );
       };
       let status: number | null = null;
       try {
-        const response = await fromHost(
-          request,
-          sharedHost,
-          retain,
-          read,
-          undefined,
-          true,
-          attempts,
-        );
+        const response = await fromHost(request, sharedHost, retain, read, undefined, true, trace);
         status = response.status;
         response.headers.set("X-Keepalive-Request", requestID);
         return response;

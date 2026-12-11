@@ -51,10 +51,15 @@ against disposable control, ingress, relays, and PostgreSQL. It holds a peer cop
 and an exact-run readiness reply, copies the donor's certificate, and stops the
 donor with a visitor response still open. Independent visitors check both hosts.
 It also pauses JavaScript/WASM execution in one of two separate Chrome publisher
-contexts before headers and during a partial response. The real proxy must serve the complete verified
-file from the awake publisher, then serve again after both contexts resume.
-Only the fleet suffix and browser-to-fixture network hop are adapted; visitor
-TLS and the publication owners are real. This does not test the hosted enrollment
+contexts before headers and during a partial response. The fixture's shared
+address selects that publisher but remains distinct from both exact aliases.
+With no response identity, recovery must reach both exact publishers within a
+3,605 ms remaining reader budget. With headers identifying a partial response,
+it must avoid retrying the same publisher's alias. The real proxy serves a
+complete verified file from the awake publisher, then serves again after resume.
+Attempt evidence is emitted even when a sample fails.
+The fleet suffix, shared-address selection, and browser-to-fixture network hop
+are adapted; visitor TLS and the publication owners are real. This does not test the hosted enrollment
 endpoint or a complete unattended 15-minute browser turn.
 The fixture uses registered deployment credentials with narrow certificate names,
 not Keepalive's enrolled wildcard scope. Each real publisher therefore obtains

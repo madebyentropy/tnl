@@ -5,7 +5,7 @@ import {
   fixtureSchema,
 } from "../../../packages/ts/test/portable-publisher-integration/fixture.ts";
 import { installPublisherFixtureHost } from "../../../packages/ts/test/portable-publisher-integration/host.ts";
-import { createProxy } from "../src/edge/proxy.ts";
+import { createProxy, type ProxyRead } from "../src/edge/proxy.ts";
 import { parseHost, PEERS_PATH } from "../src/peers/host.ts";
 import { peerServer } from "../src/peers/http.ts";
 import { digest, WASM_PATH, WORKER_PATH, type Release } from "../src/release.ts";
@@ -148,7 +148,10 @@ export async function stopSuspensionHost() {
 let proxy: ReturnType<typeof createProxy> | undefined;
 let proxyHop: ReturnType<typeof installPeerFixture> | undefined;
 let origins: string[] = [];
-let attempts: { origin: string; path: string; status: number | null }[] = [];
+let sharedOrigin: string;
+let sharedTarget: string;
+let reads: ProxyRead[] = [];
+let attempts: { origin: string; targetOrigin: string; path: string; status: number | null }[] = [];
 export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
   const fixture = fixtureSchema.parse(input);
   proxyHop?.restore();
@@ -156,19 +159,28 @@ export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
   const known = hosts.map((host) => parseHost(host));
   check(known.length === 2 && known.every((host) => host !== undefined), "two hosts required");
   origins = known.map((host) => host.origin);
+  sharedOrigin = `https://site.${fixture.publisher_alias_parent}`;
   const manifest = await release();
   attempts = [];
+  reads = [];
   const get = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    const attempt = { origin: url.origin, path: url.pathname, status: null as number | null };
+    const target = url.origin === sharedOrigin ? new URL(url.pathname, sharedTarget) : url;
+    const attempt = {
+      origin: url.origin,
+      targetOrigin: target.origin,
+      path: url.pathname,
+      status: null as number | null,
+    };
     attempts.push(attempt);
-    // discovery returns real reports from each exact publisher. no fixture
-    // response supplies file bytes or declares a suspended host healthy.
-    const response = await fetch(url, init);
+    // the fixture's shared address selects a real publisher without revealing
+    // that identity to the proxy. every read still uses real visitor TLS,
+    // ingress and relays; no fixture supplies file bytes or invents health.
+    const response = await fetch(target, init);
     attempt.status = response.status;
     return response;
   }, globalThis.fetch);
-  proxy = createProxy(manifest, get);
+  proxy = createProxy(manifest, get, undefined, (read) => reads.push(read));
   // each real peer report seeds its own host; the proxy does not need gossip
   // convergence or an arbitrary sleep before exercising suspension.
   for (const host of known) {
@@ -181,22 +193,27 @@ export async function startSuspensionProxy(input: unknown, hosts: unknown[]) {
   attempts = [];
 }
 export function suspensionAttempts() {
-  return attempts;
+  return { attempts, reads };
 }
-export async function suspensionSample(firstOrigin: string) {
+export async function suspensionSample(firstOrigin: string, milliseconds = 6_000) {
   check(proxy, "suspension proxy is not running");
   check(origins.includes(firstOrigin), "suspension requires a fixture publisher");
+  sharedTarget = firstOrigin;
   attempts = [];
+  reads = [];
   const began = performance.now();
   const response = await proxy.file(
     new Request(location.origin + "/app.js", {
-      signal: AbortSignal.timeout(6_000),
+      signal: AbortSignal.timeout(milliseconds),
     }),
-    // select the publisher to freeze explicitly. every read still traverses
-    // real visitor TLS, ingress and relays; never use the production hostname.
-    firstOrigin,
+    sharedOrigin,
   );
   const body = await response.text();
   check(response.ok && body === files.get("/app.js"), "suspension returned an incomplete file");
-  return { status: response.status, elapsedMs: performance.now() - began, attempts: [...attempts] };
+  return {
+    status: response.status,
+    elapsedMs: performance.now() - began,
+    attempts: [...attempts],
+    reads: [...reads],
+  };
 }

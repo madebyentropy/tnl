@@ -30,6 +30,12 @@ func interruptPeerVisitorSetup(ctx context.Context, stream muxsession.Stream) fu
 // setup owns only these two streams. transfer joins its cancellation callbacks
 // before clearing deadlines; the peer session belongs to the independent run.
 func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Session, h tunnelv1.ServiceForwardingHeader) (_ *peer.DeliveryConn, result error) {
+	var created, introduced, accepted time.Duration
+	defer func() {
+		if diagnostic := visitorDiagnosticFrom(ctx); diagnostic != nil {
+			diagnostic.peerAdmission.Create, diagnostic.peerAdmission.Introduction, diagnostic.peerAdmission.Acceptance = created, introduced, accepted
+		}
+	}()
 	until, bounded := ctx.Deadline()
 	if !bounded || ctx.Err() != nil {
 		return nil, errors.Join(ErrServiceAdmission, context.Cause(ctx))
@@ -60,7 +66,9 @@ func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Sessi
 		}
 	}()
 	for index := range 2 {
+		before := time.Now()
 		stream, err := session.OpenStream(ctx)
+		created += time.Since(before)
 		if err != nil {
 			return nil, err
 		}
@@ -69,6 +77,7 @@ func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Sessi
 		if err = stream.SetDeadline(until); err != nil {
 			return nil, err
 		}
+		before = time.Now()
 		if index == 0 {
 			err = tunnelv1.WriteServiceForwardingHeader(stream, h)
 		} else {
@@ -76,12 +85,15 @@ func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Sessi
 				ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ServicePeerFinishStream, PeerID: h.Peer.PeerID, VisitorConnectionID: h.VisitorConnectionID,
 			})
 		}
+		introduced += time.Since(before)
 		if err != nil {
 			return nil, errors.Join(err, context.Cause(ctx))
 		}
 	}
 	for _, stream := range streams {
+		before := time.Now()
 		frame, err := tunnelv1.ReadReturnFrame(stream)
+		accepted += time.Since(before)
 		if err == nil && frame.Kind != tunnelv1.ReturnAccepted {
 			err = &tunnel.ProtocolError{Code: frame.Code}
 		}

@@ -109,7 +109,9 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
 - [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
 - [ ] Q9: diagnose the two-control TCP sibling-preparation reset from CI.
-- [x] Q10: qualify direct-publisher cleanup with native control-call deadlines.
+- [ ] Q10: qualify direct-publisher cleanup with native control-call deadlines.
+- [ ] Q11: diagnose the post-QUIC-failure fallback test's shutdown deadline.
+- [ ] Q12: compare pre-PR connector UDP performance with the final implementation.
 
 ## execution record
 
@@ -438,6 +440,165 @@ and the evidence recorded below; an audit recommendation alone does not complete
   gate, 19ms reserving, and 4,328ms in inner-stream setup. Q8 remains open; that
   last measurement includes stream creation, introductions, and acceptance.
 
+### 2026-12-11 — queue diagnosis and connector comparison
+
+- An instrumented local relay-kill run failed fault traffic: 12,396/12,428
+  successful requests, 32 failures, and 372 missed offers. Steady and shutdown
+  phases passed. Slow openings spent microseconds creating and introducing
+  streams, then up to 3.134s waiting for acceptance. Some selected direct UDP;
+  publisher frame queues also dropped packets. This does not establish the cause
+  of CI's steady WSS stall. The subsequent all-path diagnostic run passed; its
+  pass does not replace the failure.
+- Removed temporary packet snapshots and `*_debug` logs. Admission diagnostics
+  now separate stream creation, introduction writes, and acceptance reads from
+  the existing total, which also includes cancellation joins and failed cleanup.
+  Virtual-time tests attribute independent delays to each operation.
+- Added a deterministic queue-boundary regression: with one remaining queue
+  slot, a two-fragment encrypted packet was partly enqueued, partly dropped,
+  and reported as successfully written. It failed before the change with one
+  queue drop. The candidate waits for space for the complete packet without
+  increasing the queue; deadlines, cancellation, alternate selection, and
+  suspension interrupt the wait. Twenty focused race/shuffled repetitions passed.
+- The first full affected race run passed ingress (21.140s) and connector stream
+  (164.716s), but exposed the direct bounded-queue fixture's old assumption that
+  every application write drops rather than waits. Its 1,000-frame queue-pressure
+  injection now uses the same frame boundary as the unread-TCP test; it retains
+  queue-limit/drop, sibling-progress, replacement, fencing, and physical-join
+  assertions. The focused packet/direct/TCP selection passed 20 repetitions.
+- CI on `dad079d7a` finished with 98 successes, three failures (including the
+  integration aggregate), and two intended skips. Runtime shard 5/16 reproduced
+  a shared request reset in `controls=2/http`: request start
+  `2026-12-11T06:40:54.534605174Z`, duration 1.050028138s. All four compositions
+  remain. Shard 10/16 also failed revoked-publisher cleanup with
+  `stream is not bound to the current claimed connection`, and
+  `TestIntegrationPublisherFallsBackAfterQUICConnectionFails` with
+  `publisher shutdown: context deadline exceeded`. Reopened Q10; Q9 and Q11
+  remain unexplained. These are not qualified by passing repetitions.
+- The newer Q9 log narrows the opening failure: peer
+  `ipp_WJkIl2hla2KXRYaYcsonLx` lost both bootstrap carriers after 28/29ms at
+  `06:40:54.599Z`/`06:40:54.643Z`, before the failed request received application
+  bytes. Its two attempts reported admission denial, not stream creation delay.
+  A later peer for the same run and publisher connection IDs served successfully.
+  The existing log does not identify which bootstrap fence rejected the first
+  peer; preserve those fences and diagnose the rejection before adding retries.
+- Pinned the performance baseline to merge base
+  `9ead0c0876f7a2b9248c7a8047cce1b736dbc76a` in a separate worktree. Both
+  checkouts use byte-identical `TestLoadConnectorUDP` and Task commands. Baseline
+  production code is unchanged; its test-only publisher client receives the
+  candidate fixture's uncapped HTTP transport so native operation deadlines,
+  rather than a ten-second fixture cap, bound twenty-second watches.
+- The opt-in workload uses real connector/publisher/ICE/authentication/QUIC and
+  target sockets, both policies, 256-byte/64-KiB echo exchanges, and one/16
+  retained connections. Relay packets are blackholed during UDP windows; warmup
+  finishes before timing. Fallback/recovery checks exact bytes, original target
+  sockets, pair/run identity, and direct packets after recovery. CPU and
+  allocations cover the entire in-process topology; PostgreSQL/kernel memory
+  are excluded. Sampling buffers remain alive across heap snapshots.
+- Early one-second smoke checks passed both checkouts. The initial five-second
+  baseline run predates the warmup/sampling corrections and is not used as the
+  final comparison. The revised candidate run passed; the next baseline attempt
+  failed compilation in its fixture-only overlay before running any workload.
+  Corrected that overlay using the actual fixture fields and client signature;
+  all raw attempts remain in the private comparison logs. Repeated sequential
+  comparisons are still pending; no no-regression claim is established.
+- The sequential campaign completed three baseline runs and four candidate runs
+  with five-second windows, Go 1.27.5, darwin/arm64, and GOMAXPROCS=14. All
+  application/recovery/ownership assertions passed, but performance regressed.
+  For 64-KiB exchanges, medians across runs were:
+
+  | policy        | connections | baseline/candidate duplex Mbit/s | baseline/candidate p99 | CPU per exchange change |
+  | ------------- | ----------: | -------------------------------: | ---------------------: | ----------------------: |
+  | auto          |           1 |                    231.8 / 194.7 |        8.04 / 21.07 ms |                   +1.7% |
+  | auto          |          16 |                    317.6 / 307.5 |      73.98 / 147.29 ms |                   +3.5% |
+  | prefer-direct |           1 |                    242.8 / 231.6 |         5.32 / 5.61 ms |                   +4.9% |
+  | prefer-direct |          16 |                    328.2 / 290.3 |    73.17 / 1,044.38 ms |                   +4.1% |
+
+  The candidate's 16-connection runs included p99 values near two seconds;
+  baseline p99 values stayed below 77ms. Small-payload medians were much closer,
+  with overlapping run ranges; those do not excuse the large-payload regression.
+  Raw logs, workload, baseline fixture overlay, candidate production patch, and
+  their SHA-256 manifest are retained in
+  `bench-results/connector-udp-compare-20261211`. The tested candidate patch hash
+  is `f34c69b4619e532d94b83c506dba1efdf6aba3f111aa6497055b89893f182c33`.
+  Q12 remains open.
+
+- Created a separate `dad079d7a` worktree with only the identical workload/Task
+  overlay to separate the queue candidate from the rest of the PR. Three
+  unmodified-PR measurements passed sequentially, without concurrent checks.
+  Their 64-KiB median goodput was 239.2/326.6 Mbit/s for auto at one/16
+  connections and 241.6/326.3 Mbit/s for prefer-direct. All six 16-connection
+  p99 values stayed between 71.50ms and 74.21ms. The seconds-long tail appears
+  with the proposed blocking queue change, not the unmodified PR.
+- Rejected the blocking queue proposal. Packet delivery is deliberately bounded
+  and nonblocking; waiting locally changed inner QUIC's recovery behavior and
+  failed the performance requirement. The narrower candidate drops the complete
+  encrypted packet when both fragments do not fit, retaining the original
+  inner-QUIC recovery semantics. The queue-boundary test now checks full-drop
+  and full-admission cases, rather than prescribing backpressure. Restored the
+  original 1,000-application-write direct fixture unchanged. Removed the unused
+  private `flush` method and its sole self-test; it had no production callers,
+  so its marker branch, channels, and failed-sender wakeup are no longer live
+  behavior. The narrower queue regression fails on `dad079d7a` when one slot
+  remains, and the full peer race/shuffled suite passes (54.385s). A fresh
+  three-baseline/three-candidate sequential comparison is running.
+- The six-run nonblocking campaign completed successfully. Across all eight
+  cells, median goodput differed by less than 0.5%; 64-KiB/16-connection p99
+  returned to 72–75ms. Median CPU per exchange changed by -0.8% to +1.2%, and
+  allocation counts per exchange stayed within 0.25%. This is not final
+  qualification: one candidate's small-payload auto cell lost 25% goodput;
+  auto direct recovery had a 757ms median against 702ms, including a 1.61s
+  candidate attempt. Preserve these results and diagnose rather than excluding
+  them. Raw logs and the exact nonblocking production patch remain beside the
+  prior failed proposal.
+- Split the follow-up work into the requested three native PRs: #214 is direct
+  UDP from ingress to publisher; #220 contains benchmark additions, plain-TCP
+  controls, independent upload/download/full-duplex measurements, profiles, and
+  target-health-probe handling; #222 contains only the small packet-authentication
+  allocation change. #222 remains draft and unqualified by repeated comparisons
+  or old-connector backtesting. Neither follow-up changes #214's serving code.
+  The earlier uncommitted benchmark overlay now lives in #220, not this branch.
+- Registered all three PRs with `gh stack` as GitHub stack #223, then rebased
+  the full stack onto `origin/main` at `8dc2036cf`. Resolved the connector import
+  conflict without restoring Ed25519 and retained both joined-local-shutdown
+  handling and raw independent yamux cleanup failures. The main checkout was
+  untouched. Saved work was restored from stash
+  `29bfe15e95e14bb8224ce325687fbb4397e1dc54`, which remains as a recovery copy.
+  All four affected packages compiled. The first muxsession race run exposed
+  the merge-only cleanup assertion from `8df9af6a4` being omitted by the linear
+  rebase; restored that exact original resolution. Its matching production
+  resolution was retained during the conflict. Protocol race tests passed.
+  Subsequent qualification remains pending.
+- Restored the merge-only assertion in `b2b788b0d`; the complete muxsession
+  race/shuffled suite then passed three repetitions (13.488s). Cascaded that
+  commit through #220 and #222 with `gh stack rebase --no-trunk --upstack`
+  and pushed all three layers with `gh stack push`. All remain drafts.
+- Carrier activation failures now retain their exact rejection category in
+  private causes: routing lookup, lifetime/revision, run/ingress, endpoint/policy,
+  shortened authority or routing deadline, and connected relay. No fence,
+  deadline, attempt, or forwarding result changed. The expanded fence and held
+  activation tests passed five race/shuffled repetitions (1.760s). A targeted
+  rebased runtime run covers the complete sibling matrix, direct/revoked outage,
+  and QUIC-to-WSS continuation; its result is pending.
+- Rechecked Q11's actual `dad079d7a` shard-10 log: the final failing line is
+  standalone cleanup with `tunnel: session cleanup failed: stream 4 canceled
+  by remote with error code 1`, after the retained response and new visitor
+  succeeded. The earlier shutdown-deadline report is not the complete failure
+  inventory. Preserve both observations; no common cause is established.
+- The rebased targeted runtime replay passed all four sibling-preparation cases
+  (60.07–82.27s), both direct-outage endings (11.94s/8.47s), and QUIC-to-WSS
+  continuation (24.75s), including strict cleanup. This local worktree still had
+  the nonblocking queue candidate during that run; it is not exact-HEAD evidence.
+  No activation-fence rejection reproduced, so Q8–Q11 remain open.
+- Parked the unproven whole-packet queue proposal, regression, and unused-flush
+  removal in named stash `095617c3e277a62c57593ddb6076237440cbee61`. The feature
+  worktree now has no queue-tuning changes. Benchmark and authentication work
+  stay in their separate PRs; qualification must not depend on those changes.
+- With that queue proposal parked, full ingress and daemon race/shuffled suites
+  passed (18.688s/22.411s), and complete Go lint passed. Its first attempt found
+  the archived benchmark `_test.go` under ignored `bench-results`; renamed the
+  archive to `.go.txt` without changing its bytes so Go no longer discovers it
+  as a separate package. This was an evidence-layout failure, not serving code.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the
@@ -473,5 +634,5 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - Shared connection setup retains a process/run lifetime; individual visitor
   tracing and reports retain their exact visitor scope.
 - Connector and ingress NAT qualification passed locally and in CI. Final
-  qualification remains open because Q8's diagnostic replay failed; Q9's passing
-  repetitions have not yet explained the original reset.
+  qualification remains open for Q8–Q12: the load stall, sibling reset,
+  revoked-publisher cleanup, fallback shutdown, and connector UDP comparison.

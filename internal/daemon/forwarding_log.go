@@ -92,7 +92,10 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 				fields = append(fields,
 					slog.Int64(prefix+"peer_gate_ms", timing.Gate.Milliseconds()),
 					slog.Int64(prefix+"peer_reservation_ms", timing.Reservation.Milliseconds()),
-					slog.Int64(prefix+"peer_stream_open_ms", timing.Streams.Milliseconds()))
+					slog.Int64(prefix+"peer_stream_open_ms", timing.Streams.Milliseconds()),
+					slog.Int64(prefix+"peer_stream_create_ms", timing.Create.Milliseconds()),
+					slog.Int64(prefix+"peer_introduction_ms", timing.Introduction.Milliseconds()),
+					slog.Int64(prefix+"peer_acceptance_ms", timing.Acceptance.Milliseconds()))
 			}
 		}
 	case errors.As(cause, &r):

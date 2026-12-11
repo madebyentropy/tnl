@@ -393,9 +393,8 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 			if reservedAt.IsZero() {
 				reservedAt = finished
 			}
-			diagnostic.peerAdmission = PeerAdmissionTimings{
-				Gate: gated.Sub(started), Reservation: reservedAt.Sub(gated), Streams: finished.Sub(reservedAt),
-			}
+			diagnostic.peerAdmission.Gate, diagnostic.peerAdmission.Reservation, diagnostic.peerAdmission.Streams =
+				gated.Sub(started), reservedAt.Sub(gated), finished.Sub(reservedAt)
 		}
 	}()
 	if err := p.peerGate(ctx); err != nil {

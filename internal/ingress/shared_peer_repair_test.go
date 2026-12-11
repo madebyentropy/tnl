@@ -173,35 +173,66 @@ func TestSharedPeerAdmissionTimingsSeparateGateAndInnerStreams(t *testing.T) {
 			}
 		})
 	})
-	t.Run("inner streams", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := newPeerRepairFixture(t, 0)
-			<-f.start(t).done
-			f.p.session = delayedPeerOpeningSession{MeasuredSession: f.p.session, delay: 10 * time.Millisecond}
-			diagnostic := &visitorDiagnostic{}
-			call := context.WithValue(f.ctx, visitorDiagnosticKey{}, diagnostic)
-			connection, err := f.p.openVisitor(call, f.visitorHeader(t, 0), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.cancel()
-			_ = connection.Close()
-			if diagnostic.peerAdmission != (PeerAdmissionTimings{Streams: 20 * time.Millisecond}) {
-				t.Fatal("inner stream delay was attributed to reservations", diagnostic.peerAdmission)
-			}
+	for _, phase := range []struct {
+		name  string
+		delay PeerAdmissionTimings
+	}{
+		{"create", PeerAdmissionTimings{Create: 10 * time.Millisecond}},
+		{"introduction", PeerAdmissionTimings{Introduction: 10 * time.Millisecond}},
+		{"acceptance", PeerAdmissionTimings{Acceptance: 10 * time.Millisecond}},
+	} {
+		t.Run(phase.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPeerRepairFixture(t, 0)
+				<-f.start(t).done
+				f.p.session = delayedPeerOpeningSession{MeasuredSession: f.p.session, delay: phase.delay}
+				diagnostic := &visitorDiagnostic{}
+				call := context.WithValue(f.ctx, visitorDiagnosticKey{}, diagnostic)
+				connection, err := f.p.openVisitor(call, f.visitorHeader(t, 0), nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.cancel()
+				_ = connection.Close()
+				want := PeerAdmissionTimings{Streams: 20 * time.Millisecond, Create: 2 * phase.delay.Create,
+					Introduction: 2 * phase.delay.Introduction, Acceptance: 2 * phase.delay.Acceptance}
+				if diagnostic.peerAdmission != want {
+					t.Fatal("inner stream delay was attributed to another operation", diagnostic.peerAdmission, want)
+				}
+			})
 		})
-	})
+	}
 }
 
 type delayedPeerOpeningSession struct {
 	muxsession.MeasuredSession
-	delay time.Duration
+	delay PeerAdmissionTimings
 }
 
 func (s delayedPeerOpeningSession) OpenStream(ctx context.Context) (muxsession.Stream, error) {
 	// simulated stream-credit latency, not fixture readiness synchronization.
-	time.Sleep(s.delay)
-	return s.MeasuredSession.OpenStream(ctx)
+	time.Sleep(s.delay.Create)
+	stream, err := s.MeasuredSession.OpenStream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &delayedPeerOpeningStream{Stream: stream, delay: s.delay}, nil
+}
+
+type delayedPeerOpeningStream struct {
+	muxsession.Stream
+	delay               PeerAdmissionTimings
+	readOnce, writeOnce sync.Once
+}
+
+func (s *delayedPeerOpeningStream) Read(b []byte) (int, error) {
+	s.readOnce.Do(func() { time.Sleep(s.delay.Acceptance) })
+	return s.Stream.Read(b)
+}
+
+func (s *delayedPeerOpeningStream) Write(b []byte) (int, error) {
+	s.writeOnce.Do(func() { time.Sleep(s.delay.Introduction) })
+	return s.Stream.Write(b)
 }
 
 func TestSharedPeerRepairCancelsStaleAndExpiredAttempts(t *testing.T) {
@@ -354,7 +385,17 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 }
 
 func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
-	for _, change := range []string{"endpoint", "policy", "assignment", "relay absent", "ingress lease", "shorter authority", "unavailable", "renewal"} {
+	for change, reason := range map[string]string{
+		"endpoint":          "endpoint or policy changed",
+		"policy":            "endpoint or policy changed",
+		"assignment":        "connected relay changed or expired",
+		"relay absent":      "connected relay changed or expired",
+		"ingress lease":     "run or ingress changed",
+		"shorter authority": "authority lifetime shortened",
+		"shorter routing":   "routing lifetime shortened",
+		"unavailable":       "routing lookup",
+		"renewal":           "",
+	} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				state := peerRepairState(t, "app.example")
@@ -373,6 +414,12 @@ func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
 				err := p.carrierRepairFence(header, repair)
 				if (err == nil) != (change == "renewal") {
 					t.Fatal("repair fence accepted changed authority or rejected its renewal", err)
+				}
+				if err != nil && (!errors.Is(err, ErrServiceAdmission) || !strings.Contains(err.Error(), reason)) {
+					t.Fatal("repair fence lost its stable admission cause or diagnostic reason", err)
+				}
+				if change == "unavailable" && !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal("routing wait lost its original deadline", err)
 				}
 			})
 		})
@@ -394,6 +441,8 @@ func repairRoutingChange(state ServicePeerState, change string) *ServicePeerStat
 		state.Ingress.IngressLeaseRevision++
 	case "shorter authority":
 		state.Authority.ValidUntil--
+	case "shorter routing":
+		state.Until = state.Until.Add(-time.Millisecond)
 	case "unavailable":
 		return nil
 	case "renewal":

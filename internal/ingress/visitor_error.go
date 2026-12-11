@@ -51,6 +51,9 @@ type RelayAttempt struct {
 // the publisher's introduction acknowledgments and any failed-opening cleanup.
 type PeerAdmissionTimings struct {
 	Gate, Reservation, Streams time.Duration
+	// the inner-stream total also includes deadlines, cancellation joins and
+	// failed-opening cleanup; these three fields measure only wire operations.
+	Create, Introduction, Acceptance time.Duration
 }
 
 func (e *VisitorError) ClientHelloID() [16]byte         { return e.hello }

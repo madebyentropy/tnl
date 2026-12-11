@@ -63,8 +63,7 @@ one shard at a time. Normal Go tests replay seeds without generating mutations.
 Register one organization-level macOS runner with the `tnl-benchmark` label.
 Restrict its runner group to this repository's trusted `main` workflows.
 Trusted nightly and manual campaigns run by default after the workflow reaches `main`.
-Install `mise` with Homebrew on that Mac; the setup action uses the Homebrew
-binary rather than downloading a second mise installation.
+CI uses the same pinned mise action on self-hosted and hosted workers.
 They share the `tnl-performance-machine` workflow concurrency group with
 benchmarks and never cancel a running campaign. PR runs use a separate group;
 PR code never runs on this machine. GitHub may delay scheduled starts.

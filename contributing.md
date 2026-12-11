@@ -60,8 +60,8 @@ shards. Daily runs use two minutes per target at 08:00 UTC; manual campaigns
 default to ten minutes per target. Both use the shared macOS runner on `main`,
 one shard at a time. Normal Go tests replay seeds without generating mutations.
 
-Register one macOS runner with the `tnl-benchmark` label and set
-`BENCHMARK_RUNNER_ENABLED=true` to enable trusted nightly and manual campaigns.
+Register one macOS runner with the `tnl-benchmark` label. Trusted nightly and
+manual campaigns run by default after the workflow reaches `main`.
 They share the `tnl-performance-machine` workflow concurrency group with
 benchmarks and never cancel a running campaign. PR runs use a separate group;
 PR code never runs on this machine. GitHub may delay scheduled starts.

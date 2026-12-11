@@ -22,7 +22,7 @@ concurrency:
 jobs:
   fuzz:
     name: Go fuzz (${{ matrix.shard }}/4)
-    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true')
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted","macOS","tnl-benchmark"]') }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || github.event_name == 'schedule' && 60 || 20 }}
     strategy:

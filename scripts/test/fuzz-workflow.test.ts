@@ -18,9 +18,7 @@ test("PR smoke, daily deep, and manual fuzz campaigns share automatic discovery"
   expect(workflow.permissions).toEqual({ contents: "read" });
   const jobs = record(workflow.jobs);
   const fuzz = record(jobs.fuzz);
-  expect(fuzz.if).toBe(
-    "github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true')",
-  );
+  expect(fuzz.if).toBe("github.event_name == 'pull_request' || github.ref == 'refs/heads/main'");
   expect(fuzz["runs-on"]).toBe(
     '${{ fromJSON(github.event_name == \'pull_request\' && \'["ubuntu-latest"]\' || \'["self-hosted","macOS","tnl-benchmark"]\') }}',
   );

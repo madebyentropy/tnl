@@ -87,8 +87,9 @@ boundaries beyond this reference topology. Preview restart is not measured.
 
 The full suite runs nightly at 09:00 UTC, or manually, on `main` only. PRs and
 main pushes do not start reference measurements. Register one macOS runner with
-the `tnl-benchmark` label and install mise through Homebrew. Nightly benchmarks
-and the daily 08:00 UTC fuzz campaign run by default once merged to `main`.
+the `tnl-benchmark` label. CI installs tools through the existing pinned mise
+action. Nightly benchmarks and the daily 08:00 UTC fuzz campaign run by default
+once merged to `main`.
 
 Both workflows hold the `tnl-performance-machine` concurrency group for their
 whole run, including manual campaigns. They cannot overlap or cancel live work.

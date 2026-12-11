@@ -1,7 +1,6 @@
 package tunnelv1
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,7 +34,7 @@ type ConnectorPairLegProof struct {
 
 var ErrConnectorPairLegProof = errors.New("tunnelv1: invalid connector pair leg proof")
 
-const MaxConnectorPairLegProofBytes = 4 << 10
+const MaxConnectorPairLegProofBytes = 8 << 10
 
 // SameLeg compares the immutable binding, not freshness or authorization.
 // renewal still requires a fresh signed proof checked by control.
@@ -73,7 +72,7 @@ func (p ConnectorPairLegProof) Message() ([]byte, error) {
 // this message before releasing a pair key.
 func (p ConnectorPairLegProof) RelayClaimMessage(observedSource netip.Addr) ([]byte, error) {
 	message, err := p.Message()
-	if err != nil || len(p.Signature) != ed25519.SignatureSize || !observedSource.IsValid() || observedSource.Zone() != "" {
+	if err != nil || !validConnectorSignatureSize(len(p.Signature)) || !observedSource.IsValid() || observedSource.Zone() != "" {
 		return nil, ErrConnectorPairLegProof
 	}
 	address := observedSource.Unmap().AsSlice()
@@ -85,7 +84,7 @@ func (p ConnectorPairLegProof) RelayClaimMessage(observedSource netip.Addr) ([]b
 }
 
 func (p ConnectorPairLegProof) Validate() error {
-	if _, err := p.Message(); err != nil || len(p.Signature) != ed25519.SignatureSize {
+	if _, err := p.Message(); err != nil || !validConnectorSignatureSize(len(p.Signature)) {
 		return ErrConnectorPairLegProof
 	}
 	return nil

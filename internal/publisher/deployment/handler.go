@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"net/http"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/requestlimit"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -28,7 +28,7 @@ type HandlerOptions struct {
 	Control    HandlerControl
 	Authority  publisheridentity.AssertionExchanger
 	Approval   controlv1.DeploymentCredential
-	Private    ed25519.PrivateKey
+	Private    publisherproof.PrivateKey
 	Deployment string
 	Service    string
 	Handler    http.Handler

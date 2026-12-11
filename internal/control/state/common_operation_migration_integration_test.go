@@ -198,24 +198,56 @@ func checkCommonOperationMigrationRuntimeOverlap(t *testing.T, prior int64) {
 			}
 		}
 	}
-	// the pre-migration signing key and exact namespace grant must still work,
-	// not merely retain their stored bytes or pass a readiness query.
+	// old credentials remain rejected. new publications require fresh enrollment.
+	if _, err := publisherproof.Sign(seed.publisher.ID, seed.publisher.KeyID, seed.publisher.GrantID,
+		publisherTestAudience, seed.private, now); !errors.Is(err, publisherproof.ErrProof) {
+		t.Fatal("classical signing key was accepted", err)
+	}
 	assertion, err := publisherproof.Sign(seed.publisher.ID, seed.publisher.KeyID, seed.publisher.GrantID,
-		publisherTestAudience, seed.private, now)
+		publisherTestAudience, publisherproof.PrivateKey(seed.private.Seed()), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := database.ExchangePublisherAssertion(ctx, seed.publisher.ID, seed.publisher.GrantID,
+	if _, err := database.ExchangePublisherAssertion(ctx, seed.publisher.ID, seed.publisher.GrantID,
+		publisherTestAudience, assertion, "", now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("classical row accepted a reinterpreted seed", err)
+	}
+	public, private, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrollment, err := database.IssuePublisherEnrollment(ctx, CreatePublisherEnrollmentRequest{
+		Scope: PublisherScope{TeamID: seed.team, Kind: "namespace", DomainID: seed.domain,
+			MembershipID: seed.membership, NamespaceScope: NamespaceScopeMember},
+		Name: "runtime-publisher", Kind: "automation", EditorID: seed.actor, EditorMembershipID: seed.membership,
+		PolicyRevision: 1, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := database.RedeemPublisherEnrollment(ctx, enrollment.Key, public, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publisher.ID == seed.publisher.ID || publisher.KeyID == seed.publisher.KeyID || publisher.GrantID == seed.publisher.GrantID {
+		t.Fatal("fresh enrollment reused the classical credential")
+	}
+	assertion, err = publisherproof.Sign(publisher.ID, publisher.KeyID, publisher.GrantID,
+		publisherTestAudience, private, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access, err := database.ExchangePublisherAssertion(ctx, publisher.ID, publisher.GrantID,
 		publisherTestAudience, assertion, "", now)
 	if err != nil {
-		t.Fatal("saved pre-migration publisher credential is unusable", err)
+		t.Fatal("fresh publisher credential is unusable", err)
 	}
 	until := now.Add(10 * time.Minute)
 	request := AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), ExpiresAt: &until,
 		Configuration: ProjectServiceConfiguration{Target: "http://localhost:3000", Public: new(false)}}
 	allocated, err := database.AllocatePublisherService(ctx, access.PublisherIdentity, request, now)
 	if err != nil || allocated.ExpiresAt == nil || !allocated.ExpiresAt.Equal(until) {
-		t.Fatal("runtime cannot allocate with the retained namespace credential", allocated.ID, err)
+		t.Fatal("runtime cannot allocate with the new namespace credential", allocated.ID, err)
 	}
 	recovered, err := database.AllocatePublisherService(ctx, access.PublisherIdentity, request, now)
 	if err != nil || recovered.ID != allocated.ID || recovered.ExpiresAt == nil || !recovered.ExpiresAt.Equal(until) {
@@ -362,7 +394,7 @@ func commonOperationMigrationSnapshot(t *testing.T, ctx context.Context, pool *p
 	    (SELECT to_jsonb(record) FROM control.domains record WHERE id=$4),
 	    (SELECT jsonb_agg(to_jsonb(record)-'target_security' ORDER BY id) FROM control.services record WHERE id=ANY($5::text[])),
 	    (SELECT to_jsonb(record) FROM control.publisher_identities record WHERE id=$6),
-	    (SELECT to_jsonb(record) FROM control.publisher_identity_keys record WHERE id=$7),
+	    (SELECT to_jsonb(record)-'signing_algorithm' FROM control.publisher_identity_keys record WHERE id=$7),
 	    (SELECT to_jsonb(record) FROM control.publisher_grants record WHERE id=$8),
 	    (SELECT to_jsonb(record) FROM control.service_namespace_claims record WHERE namespace='legacy.common.example.test'),
 	    (SELECT to_jsonb(record) FROM control.service_endpoints record WHERE hostname='legacy.common.example.test'))::text`,

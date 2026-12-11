@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/client/auth"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -27,7 +27,7 @@ func publisherRuntimeFixture(t *testing.T, temporary bool) (string, js.Value, st
 		}
 		return value
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func publisherRuntimeFixture(t *testing.T, temporary bool) (string, js.Value, st
 		ClientId: id(opaqueid.PublisherIdentityPrefix), GrantId: id(opaqueid.PublisherGrantPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix),
 		TeamId: id(opaqueid.TeamPrefix), ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour),
 	}
-	credential := auth.DeploymentCredential{Version: 1, ControlURL: "https://control.example.test", Team: "team",
+	credential := auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: "https://control.example.test", Team: "team",
 		Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(key)}
 	token, err := credential.Encode()
 	if err != nil {

@@ -709,7 +709,7 @@ func TestConnectorDirectTerminalCleanup(t *testing.T) {
 		private := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{17}, ed25519.SeedSize))
 		signer := Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice,
 			DeviceID: "vdev_aaaaaaaaaaaaaaaaaaaaaa", IdentityID: "ident_aaaaaaaaaaaaaaaaaaaaaa"},
-			PublicKey: private.Public().(ed25519.PublicKey), Sign: func(message []byte) []byte { return ed25519.Sign(private, message) }}
+			PublicKey: private.Public().(ed25519.PublicKey), Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}
 		// this is the existing connector preparation fixture boundary, not a
 		// substitute authority. production policy/claims remain integration tests.
 		entry, err := connectorOpening(signer, tunnelv1.ConnectorPeerVisitorEntry{

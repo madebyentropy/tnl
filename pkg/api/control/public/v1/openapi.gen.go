@@ -2629,8 +2629,8 @@ type ConnectorPeerPairRebindRequest struct {
 	// ServiceRunId The unique ID of one active publication of a service.
 	ServiceRunId ServiceRunID `json:"service_run_id"`
 
-	// Signature The signature over the operation's defined proof message.
-	Signature string `json:"signature"`
+	// Signature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+	Signature ConnectorProofSignature `json:"signature"`
 
 	// Source The device or workload credential authorizing this existing pair.
 	Source json.RawMessage `json:"source"`
@@ -2759,8 +2759,8 @@ type ConnectorPeerPairRequest struct {
 	// ServiceRunId The unique ID of one active publication of a service.
 	ServiceRunId ServiceRunID `json:"service_run_id"`
 
-	// Signature Unpadded base64url Ed25519 signature over ConnectorPeerPairProofMessage.
-	Signature string `json:"signature"`
+	// Signature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+	Signature ConnectorProofSignature `json:"signature"`
 
 	// Source The device or workload credential used to request the pair.
 	Source json.RawMessage `json:"source"`
@@ -2805,8 +2805,8 @@ type ConnectorPeerPairRetireRequest struct {
 	// SessionProof Domain-separated HMAC-SHA256 from ConnectorPeerPairRetireProof.SessionProof using the existing stable session key, never a relay delivery key.
 	SessionProof string `json:"session_proof"`
 
-	// Signature Ed25519 signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC.
-	Signature string `json:"signature"`
+	// Signature Signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC. Control uses the saved subject's signing algorithm, including after revocation.
+	Signature ConnectorProofSignature `json:"signature"`
 }
 
 // ConnectorPeerPairRetirement Confirmation that this exact pair's retirement was saved. The scope must match the request, `disposition` must be `retired`, and `owner_revision` must be `2`.
@@ -2880,6 +2880,9 @@ type ConnectorPeerRelayLease struct {
 	// RelayServiceId The relay service to which this process belongs.
 	RelayServiceId string `json:"relay_service_id"`
 }
+
+// ConnectorProofSignature Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+type ConnectorProofSignature = string
 
 // ControlDiscovery Public server capabilities and authentication options.
 type ControlDiscovery struct {
@@ -3391,7 +3394,7 @@ type DeploymentPublisherLease struct {
 
 // DeploymentPublisherLeaseRequest A signed assertion requesting a lease for one deployment publisher.
 type DeploymentPublisherLeaseRequest struct {
-	// Assertion The signed assertion required by this operation.
+	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
 	Assertion string `json:"assertion"`
 
 	// DeploymentId The stable ID of the deployment.
@@ -3596,7 +3599,7 @@ type DomainID = ResourceID
 
 // EnrollGuestPublisherRequest The guest demo service and publisher's public signing key.
 type EnrollGuestPublisherRequest struct {
-	// PublicKey Unpadded base64url Ed25519 public key. The caller keeps the private key.
+	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
 	PublicKey string `json:"public_key"`
 
 	// ServiceId The unique ID of a saved service. It stays the same across service runs.
@@ -5038,7 +5041,7 @@ type PublisherRuntimeRequest struct {
 	// Action The process operation to perform. It must match the endpoint.
 	Action PublisherRuntimeRequestAction `json:"action"`
 
-	// Assertion The signed assertion required by this operation.
+	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
 	Assertion string `json:"assertion"`
 
 	// Deployment Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
@@ -5280,7 +5283,7 @@ type RedeemDeploymentPublisherEnrollmentRequest struct {
 	// ProjectKey If supplied, redeem only for this project key.
 	ProjectKey *string `json:"project_key,omitempty"`
 
-	// PublicKey The public signing or verification key in the encoding required by this operation.
+	// PublicKey The replica's 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
 	PublicKey string `json:"public_key"`
 }
 
@@ -5330,7 +5333,7 @@ type RegisterDeploymentCredentialRequest struct {
 		Publish *DeploymentPublishSelection `json:"publish,omitempty"`
 	} `json:"permissions"`
 
-	// PublicKey Unpadded base64url Ed25519 public key. The caller keeps the private key.
+	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
 	PublicKey string `json:"public_key"`
 	union     json.RawMessage
 }
@@ -8141,7 +8144,7 @@ type ClientInterface interface {
 
 	// EnrollGuestPublisherWithBody Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -8152,7 +8155,7 @@ type ClientInterface interface {
 
 	// EnrollGuestPublisher Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -8820,7 +8823,7 @@ type ClientInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8829,7 +8832,7 @@ type ClientInterface interface {
 
 	// RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10221,7 +10224,7 @@ func (c *Client) CreateGuestDemo(ctx context.Context, reqEditors ...RequestEdito
 
 // EnrollGuestPublisherWithBody Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -10242,7 +10245,7 @@ func (c *Client) EnrollGuestPublisherWithBody(ctx context.Context, contentType s
 
 // EnrollGuestPublisher Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -11534,7 +11537,7 @@ func (c *Client) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context
 
 // RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11553,7 +11556,7 @@ func (c *Client) RedeemDeploymentPublisherEnrollmentWithBody(ctx context.Context
 
 // RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -20534,7 +20537,7 @@ type ClientWithResponsesInterface interface {
 
 	// EnrollGuestPublisherWithBodyWithResponse Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -20545,7 +20548,7 @@ type ClientWithResponsesInterface interface {
 
 	// EnrollGuestPublisherWithResponse Enroll a guest demo publisher
 	//
-	// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+	// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 	//
 	// Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 	//
@@ -21255,7 +21258,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21264,7 +21267,7 @@ type ClientWithResponsesInterface interface {
 
 	// RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
 	//
-	// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -28634,7 +28637,7 @@ func (c *ClientWithResponses) CreateGuestDemoWithResponse(ctx context.Context, r
 
 // EnrollGuestPublisherWithBodyWithResponse Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -28651,7 +28654,7 @@ func (c *ClientWithResponses) EnrollGuestPublisherWithBodyWithResponse(ctx conte
 
 // EnrollGuestPublisherWithResponse Enroll a guest demo publisher
 //
-// Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+// Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 //
 // Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
 //
@@ -29737,7 +29740,7 @@ func (c *ClientWithResponses) AcknowledgeDeploymentPublisherConfigurationWithRes
 
 // RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29752,7 +29755,7 @@ func (c *ClientWithResponses) RedeemDeploymentPublisherEnrollmentWithBodyWithRes
 
 // RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
 //
-// Send the enrollment key and replica's Ed25519 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
+// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

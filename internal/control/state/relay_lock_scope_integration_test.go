@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublisherConnectionsShareRelayServiceGuard(t *testing.T) {
@@ -506,7 +506,7 @@ func relayScopeService(t *testing.T, database *Database, now time.Time, name str
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

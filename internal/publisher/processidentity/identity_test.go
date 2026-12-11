@@ -2,7 +2,6 @@ package processidentity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"math"
 	"strings"
@@ -18,7 +17,7 @@ import (
 )
 
 type lostStartControl struct {
-	public              ed25519.PublicKey
+	public              publisherproof.PublicKey
 	requests            []controlv1.PublisherRuntimeRequest
 	startLost, replaced bool
 }
@@ -30,7 +29,7 @@ func (f runtimeControlFunc) PublisherRuntime(ctx context.Context, r controlv1.Pu
 }
 
 func TestInvalidRuntimeReplyCannotStartOrRenew(t *testing.T) {
-	_, private, err := ed25519.GenerateKey(nil)
+	_, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +71,7 @@ func (c *lostStartControl) PublisherRuntime(_ context.Context, r controlv1.Publi
 }
 
 func TestRuntimeDeploymentRetainedAcrossLostReply(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(nil)
+	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +130,7 @@ func TestRuntimeDeploymentRetainedAcrossLostReply(t *testing.T) {
 }
 
 func TestLostStartRetainsProcessAndExpectedEpoch(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(nil)
+	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +181,7 @@ func TestLostStartRetainsProcessAndExpectedEpoch(t *testing.T) {
 }
 
 func TestRuntimeOwnsSigningKeySnapshot(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(nil)
+	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

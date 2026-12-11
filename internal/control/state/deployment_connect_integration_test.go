@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"net/netip"
@@ -15,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -343,12 +343,12 @@ func TestIntegrationDeploymentConnectRetainedOwnerAndRevocation(t *testing.T) {
 	entry := tunnelv1.ConnectorPeerVisitorEntry{ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ConnectorPeerVisitorStream,
 		PairID: pair.ID, DeliveryID: base64.RawURLEncoding.EncodeToString(pair.DeliveryID[:]), DeliveryGeneration: pair.DeliveryGeneration, ServiceID: service, ServiceRunID: f.run.RunID, RunNumber: uint64(f.run.RunNumber), Subject: subject,
 		SourceIP: "192.0.2.10", VisitorConnectionID: mustOpaqueID(t, "vc_"), MetadataRevision: uint64(view.MetadataRevision),
-		Permission: tunnelv1.ConnectorVisitorPermission{Token: issued.Token.Reveal(), PublicKey: base64.RawURLEncoding.EncodeToString(private.Public().(ed25519.PublicKey)), Signature: base64.RawURLEncoding.EncodeToString(make([]byte, 64))}}
+		Permission: tunnelv1.ConnectorVisitorPermission{Token: issued.Token.Reveal(), PublicKey: base64.RawURLEncoding.EncodeToString(private.Public().(publisherproof.PublicKey)), Signature: base64.RawURLEncoding.EncodeToString(make([]byte, publisherproof.SignatureSize))}}
 	message, err := tunnelv1.ConnectorPeerProofMessage(entry, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry.Permission.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(private, message))
+	entry.Permission.Signature = base64.RawURLEncoding.EncodeToString(signConnectorTestProof(t, private, message))
 	expected := entry.Session()
 	expected.ExpiresAt = pair.ExpiresAt
 	verified, err := visitortoken.VerifyConnectorPeerSession(entry, nil, expected, view, at)

@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -36,7 +35,7 @@ func TestSDKPublisherRecoversThroughPrivatePipeAndReleasesSlotOnEOF(t *testing.T
 	}
 	bootstrap := "pen_" + strings.Repeat("e", 22) + ".first-enrollment"
 	var mu sync.Mutex
-	var admitted ed25519.PublicKey
+	var admitted publisherproof.PublicKey
 	redeems, verifies := 0, 0
 	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -52,7 +51,7 @@ func TestSDKPublisherRecoversThroughPrivatePipeAndReleasesSlotOnEOF(t *testing.T
 				return
 			}
 			public, err := base64.RawURLEncoding.DecodeString(body.PublicKey)
-			if err != nil || len(public) != ed25519.PublicKeySize || admitted != nil && !bytes.Equal(admitted, public) {
+			if err != nil || len(public) != publisherproof.PublicKeySize || admitted != nil && !bytes.Equal(admitted, public) {
 				t.Error("recovery did not use the durable signing key")
 				w.WriteHeader(http.StatusBadRequest)
 				return

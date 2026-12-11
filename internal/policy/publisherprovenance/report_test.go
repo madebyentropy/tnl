@@ -1,7 +1,6 @@
 package publisherprovenance
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"strings"
 	"testing"
@@ -85,7 +84,7 @@ func TestPublisherDeploymentProviderLabelsAreBoundedNotEnumerated(t *testing.T) 
 }
 
 func TestPublisherDeploymentProofBindsEveryFieldAndPresence(t *testing.T) {
-	public, private, err := ed25519.GenerateKey(nil)
+	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

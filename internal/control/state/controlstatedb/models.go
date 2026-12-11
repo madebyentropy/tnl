@@ -412,6 +412,7 @@ type ControlDeploymentPublisherMember struct {
 	AcknowledgedAt      pgtype.Timestamptz
 	Healthy             bool
 	LeaseExpiresAt      pgtype.Timestamptz
+	SigningAlgorithm    string
 }
 
 type ControlDeploymentPublisherServiceGrant struct {
@@ -895,6 +896,7 @@ type ControlPublisherIdentityKey struct {
 	Revision            int64
 	CreatedAt           pgtype.Timestamptz
 	RetiredAt           pgtype.Timestamptz
+	SigningAlgorithm    string
 }
 
 type ControlPublisherNamespaceAllocation struct {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
 	"github.com/madebyentropy/tnl/internal/client/state/clientstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // PendingPublisherEnrollment keeps one key across an interrupted one-use
@@ -43,6 +44,7 @@ type PublisherSelection struct {
 }
 
 var ErrPublisherStateConflict = certificatestore.ErrPublisherStateConflict
+var ErrPublisherCredentialUnsupported = errors.New("publisher credential is unsupported; enroll a new ML-DSA-65 publisher")
 
 func pendingKeyContext(id string) string    { return "publisher-enrollment:" + id + ":key" }
 func pendingSecretContext(id string) string { return "publisher-enrollment:" + id + ":secret" }
@@ -67,7 +69,7 @@ func validPublisherSelection(kind, key string) bool {
 
 func (s *Store) SavePendingPublisherEnrollment(ctx context.Context, value PendingPublisherEnrollment) error {
 	if !validOpaqueValue(value.EnrollmentID, 256) || !validPublisherSelection(value.SelectionKind, value.SelectionKey) ||
-		value.SelectionKind == "default_namespace" || len(value.PublicKey) != 32 || len(value.SigningKey) == 0 || len(value.SigningKey) > 65536 ||
+		value.SelectionKind == "default_namespace" || len(value.PublicKey) != publisherproof.PublicKeySize || len(value.SigningKey) != publisherproof.PrivateKeySize ||
 		len(value.EnrollmentSecret) > 256 || !value.ExpiresAt.After(s.database.now()) {
 		return errors.New("clientstate: invalid pending publisher enrollment")
 	}
@@ -118,6 +120,9 @@ func (s *Store) PendingPublisherEnrollment(ctx context.Context, id string) (Pend
 	}
 	if err != nil {
 		return PendingPublisherEnrollment{}, false, err
+	}
+	if row.SigningAlgorithm != publisherproof.Algorithm {
+		return PendingPublisherEnrollment{}, true, ErrPublisherCredentialUnsupported
 	}
 	key, err := s.secrets.Open(ctx, pendingKeyContext(id), row.SigningKeyCiphertext)
 	if err != nil {
@@ -198,7 +203,8 @@ func (s *Store) PromotePublisherEnrollment(ctx context.Context, enrollmentID str
 	if err != nil {
 		return err
 	}
-	if subtle.ConstantTimeCompare(key, identity.SigningKey) != 1 || !time.Unix(0, row.ExpiresAt).After(s.database.now()) ||
+	if row.SigningAlgorithm != publisherproof.Algorithm || len(key) != publisherproof.PrivateKeySize ||
+		subtle.ConstantTimeCompare(key, identity.SigningKey) != 1 || !time.Unix(0, row.ExpiresAt).After(s.database.now()) ||
 		row.ResultJson.Valid && row.ResultJson.String != string(identity.PublicDocument) {
 		return ErrPublisherStateConflict
 	}
@@ -216,7 +222,7 @@ func (s *Store) PromotePublisherEnrollment(ctx context.Context, enrollmentID str
 	current, err := queries.GetPublisherIdentity(ctx, clientstatedb.GetPublisherIdentityParams{
 		ServerOrigin: s.controlEndpoint, IdentityID: identity.ID,
 	})
-	if err != nil || current.PublicDocumentJson != string(identity.PublicDocument) {
+	if err != nil || current.SigningAlgorithm != publisherproof.Algorithm || current.PublicDocumentJson != string(identity.PublicDocument) {
 		return ErrPublisherStateConflict
 	}
 	storedKey, err := s.secrets.Open(ctx, publisherKeyContext(identity.ID, identity.PublicDocument), current.SigningKeyCiphertext)
@@ -286,10 +292,17 @@ func (s *Store) openPublisherIdentity(ctx context.Context, row clientstatedb.Pub
 	if err != nil {
 		return PublisherIdentity{}, false, err
 	}
+	if row.SigningAlgorithm != publisherproof.Algorithm {
+		return PublisherIdentity{}, true, ErrPublisherCredentialUnsupported
+	}
 	document := []byte(row.PublicDocumentJson)
 	key, err := s.secrets.Open(ctx, publisherKeyContext(row.IdentityID, document), row.SigningKeyCiphertext)
 	if err != nil {
 		return PublisherIdentity{}, true, err
+	}
+	if len(key) != publisherproof.PrivateKeySize {
+		clear(key)
+		return PublisherIdentity{}, true, ErrPublisherStateConflict
 	}
 	return PublisherIdentity{ID: row.IdentityID, PublicDocument: document, SigningKey: key}, true, nil
 }
@@ -361,7 +374,7 @@ func (s *Store) InstallPublisherIdentity(ctx context.Context, identity Publisher
 
 func (s *Store) importPublisherIdentity(ctx context.Context, queries *clientstatedb.Queries, identity PublisherIdentity) error {
 	if !validOpaqueValue(identity.ID, 256) || !json.Valid(identity.PublicDocument) ||
-		len(identity.PublicDocument) > 65536 || len(identity.SigningKey) == 0 || len(identity.SigningKey) > 65536 {
+		len(identity.PublicDocument) > 65536 || len(identity.SigningKey) != publisherproof.PrivateKeySize {
 		return errors.New("clientstate: invalid publisher identity")
 	}
 	sealed, err := s.secrets.Seal(ctx, publisherKeyContext(identity.ID, identity.PublicDocument), identity.SigningKey)

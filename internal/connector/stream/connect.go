@@ -3,7 +3,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"errors"
 	"net"
@@ -38,8 +37,8 @@ func (e *CleanupError) Unwrap() error { return e.Err }
 // work; neither local application arrival nor a copied application stream signs.
 type Signer struct {
 	Subject   tunnelv1.VisitorSubject
-	PublicKey ed25519.PublicKey
-	Sign      func([]byte) []byte `json:"-"`
+	PublicKey []byte
+	Sign      func([]byte) ([]byte, error) `json:"-"`
 }
 
 func (Signer) String() string   { return "private connector signer" }
@@ -153,7 +152,7 @@ func serveConnections(ctx context.Context, config Config, consume connectionCons
 	if err != nil {
 		return err
 	}
-	if signer.Subject.Validate() != nil || signer.Subject.IdentityID != config.IdentityID || len(signer.PublicKey) != ed25519.PublicKeySize || signer.Sign == nil {
+	if signer.Subject.Validate() != nil || signer.Subject.IdentityID != config.IdentityID || !signer.Subject.ValidSigningPublicKey(signer.PublicKey) || signer.Sign == nil {
 		return ErrServiceConnection
 	}
 	p, err := prepareConnectorConnection(ctx, setup, config, signer)

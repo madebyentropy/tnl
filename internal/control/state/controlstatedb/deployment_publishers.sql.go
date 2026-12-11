@@ -101,7 +101,7 @@ func (q *Queries) FindDeploymentPublisherEnrollmentRequest(ctx context.Context, 
 }
 
 const getDeploymentPublisherStatus = `-- name: GetDeploymentPublisherStatus :one
-SELECT member.publisher_identity_id, member.deployment_id, member.enrollment_id, member.public_key, member.key_id, member.observed_revision, member.acknowledged_at, member.healthy, member.lease_expires_at, publisher.revoked_at,
+SELECT member.publisher_identity_id, member.deployment_id, member.enrollment_id, member.public_key, member.key_id, member.observed_revision, member.acknowledged_at, member.healthy, member.lease_expires_at, member.signing_algorithm, publisher.revoked_at,
     deployment.team_id,deployment.project_key,deployment.name AS deployment_name,deployment.revision AS current_revision
 FROM control.deployment_publisher_members member
 JOIN control.publisher_identities publisher ON publisher.id=member.publisher_identity_id
@@ -137,6 +137,7 @@ func (q *Queries) GetDeploymentPublisherStatus(ctx context.Context, arg GetDeplo
 		&i.ControlDeploymentPublisherMember.AcknowledgedAt,
 		&i.ControlDeploymentPublisherMember.Healthy,
 		&i.ControlDeploymentPublisherMember.LeaseExpiresAt,
+		&i.ControlDeploymentPublisherMember.SigningAlgorithm,
 		&i.RevokedAt,
 		&i.TeamID,
 		&i.ProjectKey,

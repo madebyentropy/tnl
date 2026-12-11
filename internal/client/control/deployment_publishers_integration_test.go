@@ -1,7 +1,6 @@
 package control_test
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -74,7 +74,7 @@ func TestIntegrationDeploymentPublisherClient(t *testing.T) {
 	if err != nil || recovered.EnrollmentKey != enrollment.EnrollmentKey || !recovered.ExpiresAt.Equal(enrollment.ExpiresAt) || len(recovered.Services) != 1 || recovered.Services["db"] != controlv1.Postgres {
 		t.Fatal("real setup recovery changed exact scope, secret, or deadline", err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -38,10 +38,10 @@ type DeploymentRunner struct {
 type deploymentRunnerScope struct {
 	identity                 DeploymentScope
 	project, instance, keyID string
-	public                   ed25519.PublicKey
+	public                   publisherproof.PublicKey
 }
 
-func (r DeploymentRunner) Serve(ctx context.Context, job Job, profile *clientstate.Store, private ed25519.PrivateKey, observe func(int64, bool) error) (result error) {
+func (r DeploymentRunner) Serve(ctx context.Context, job Job, profile *clientstate.Store, private publisherproof.PrivateKey, observe func(int64, bool) error) (result error) {
 	ctx = httpclient.WithClassicalControlTLS(ctx, job.AllowClassicalControlTLS)
 	var joinShutdown func() error
 	r.ShutdownDeadline, r.ShutdownContext, joinShutdown = installedShutdown(ctx, 10*time.Second, r.ShutdownDeadline, r.ShutdownContext)
@@ -52,7 +52,7 @@ func (r DeploymentRunner) Serve(ctx context.Context, job Job, profile *clientsta
 	}
 	if r.scope != nil {
 		s := r.scope
-		if s.identity != (DeploymentScope{job.Server, job.DeploymentMember.TeamId, job.DeploymentMember.DeploymentId, job.PublisherIdentityID}) || s.project != job.DeploymentMember.ProjectKey || s.instance != job.DeploymentInstance || s.keyID != job.DeploymentMember.KeyId || len(private) != ed25519.PrivateKeySize || !bytes.Equal(s.public, private.Public().(ed25519.PublicKey)) {
+		if s.identity != (DeploymentScope{job.Server, job.DeploymentMember.TeamId, job.DeploymentMember.DeploymentId, job.PublisherIdentityID}) || s.project != job.DeploymentMember.ProjectKey || s.instance != job.DeploymentInstance || s.keyID != job.DeploymentMember.KeyId || len(private) != publisherproof.PrivateKeySize || !bytes.Equal(s.public, private.Public().(publisherproof.PublicKey)) {
 			return ErrScope
 		}
 	}
@@ -139,7 +139,7 @@ func (r DeploymentRunner) Serve(ctx context.Context, job Job, profile *clientsta
 
 // WithCertificateState holds the durable replica writer lock across setup and
 // serving. control's issuance history forbids silently replacing lost TLS keys.
-func WithCertificateState(ctx context.Context, job Job, profile *clientstate.Store, private ed25519.PrivateKey, client *publisherdeployment.Client, serve func(context.Context) error) error {
+func WithCertificateState(ctx context.Context, job Job, profile *clientstate.Store, private publisherproof.PrivateKey, client *publisherdeployment.Client, serve func(context.Context) error) error {
 	if job.DeploymentMember == nil {
 		return ErrScope
 	}

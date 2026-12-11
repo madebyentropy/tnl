@@ -38,8 +38,8 @@ func nativeOwnerRows(t *testing.T, d *Database, ids []string) []byte {
 	return saved
 }
 
-// the same fixture runs for devices and workloads; only the authenticated source differs.
-func assertNativeStateStableOwners(t *testing.T, d *Database, ctx context.Context, template ConnectorPeerPairRequest, key ed25519.PrivateKey, run ServiceRunState, now time.Time) {
+// the same fixture runs for each authenticated subject and its signing key.
+func assertNativeStateStableOwners(t *testing.T, d *Database, ctx context.Context, template ConnectorPeerPairRequest, key any, run ServiceRunState, now time.Time) {
 	t.Helper()
 	var owners [2]ConnectorPeerPair
 	var requests [2]ConnectorPeerPairRequest
@@ -56,7 +56,7 @@ func assertNativeStateStableOwners(t *testing.T, d *Database, ctx context.Contex
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.Signature = ed25519.Sign(key, message)
+		r.Signature = signConnectorTestProof(t, key, message)
 		pair, err := d.PrepareConnectorPeerPair(ctx, r, now)
 		if err != nil {
 			t.Fatal("valid independent owner", err)
@@ -96,7 +96,7 @@ func assertNativeStateStableOwners(t *testing.T, d *Database, ctx context.Contex
 			if err != nil {
 				t.Fatal(err)
 			}
-			crossed.Signature = ed25519.Sign(key, message)
+			crossed.Signature = signConnectorTestProof(t, key, message)
 		}
 		successor, err := d.PrepareConnectorPeerPair(ctx, crossed, crossed.RequestedAt)
 		if successor.ID != "" {

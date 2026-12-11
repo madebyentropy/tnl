@@ -2,7 +2,6 @@ package public
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -49,7 +49,7 @@ func publishBrowserService(t *testing.T, f *companyHTTPFixture, ctx context.Cont
 	if err != nil {
 		t.Fatal("enroll browser service publisher", err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal("generate browser service publisher key", err)
 	}

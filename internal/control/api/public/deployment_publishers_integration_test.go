@@ -3,7 +3,6 @@ package public
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"net/http"
@@ -120,7 +119,7 @@ func TestIntegrationDeploymentPublisherHTTPContracts(t *testing.T) {
 	if err != nil || browserEnrollment.JSON201 == nil || browserEnrollment.JSON201.MaxMembers != 1 {
 		t.Fatal("could not issue one-use browser enrollment", err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +129,7 @@ func TestIntegrationDeploymentPublisherHTTPContracts(t *testing.T) {
 		r.Header.Set("Cookie", "control_session=not-authority")
 		return nil
 	}
-	browserPublic, browserPrivate, err := ed25519.GenerateKey(rand.Reader)
+	browserPublic, browserPrivate, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

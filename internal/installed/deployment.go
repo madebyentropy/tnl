@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -14,6 +13,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	publisherdeployment "github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -32,7 +32,7 @@ func DeploymentClient(job Job) (*publisherdeployment.Client, error) {
 
 type DeploymentInstall struct {
 	Job     Job
-	Private ed25519.PrivateKey
+	Private publisherproof.PrivateKey
 }
 
 func (DeploymentInstall) String() string   { return "deployment installation" }
@@ -128,7 +128,7 @@ func (r *Registry) ReplaceDeployments(ctx context.Context, inputs []DeploymentIn
 
 // InstallDeployment captures the task's own signing identity. no person session or
 // project checkout is required by the supervisor after installation.
-func (r *Registry) InstallDeployment(ctx context.Context, job Job, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (Job, error) {
+func (r *Registry) InstallDeployment(ctx context.Context, job Job, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (Job, error) {
 	if !r.user || !validDeploymentInstall(job, private) || *job.DeploymentMember != member {
 		return Job{}, ErrScope
 	}
@@ -145,12 +145,12 @@ func (r *Registry) InstallDeployment(ctx context.Context, job Job, member contro
 	})
 }
 
-func validDeploymentInstall(job Job, private ed25519.PrivateKey) bool {
+func validDeploymentInstall(job Job, private publisherproof.PrivateKey) bool {
 	return job.ID == "" && job.Kind == KindDeployment && job.DeploymentMember != nil &&
-		len(private) == ed25519.PrivateKeySize && bytes.Equal(ed25519.NewKeyFromSeed(private.Seed()), private)
+		len(private) == publisherproof.PrivateKeySize
 }
 
-func (r *Registry) verifyDeploymentIdentity(ctx context.Context, existing Job, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) error {
+func (r *Registry) verifyDeploymentIdentity(ctx context.Context, existing Job, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) error {
 	if !credentialfile.SameDeploymentIdentity(*existing.DeploymentMember, member) {
 		return ErrScope
 	}
@@ -169,7 +169,7 @@ func (r *Registry) deploymentProfile(ctx context.Context, job Job) (*clientstate
 	return profile, err
 }
 
-func (r *Registry) retainDeployment(ctx context.Context, job Job, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) error {
+func (r *Registry) retainDeployment(ctx context.Context, job Job, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) error {
 	profile, err := r.deploymentProfile(ctx, job)
 	if err != nil {
 		return err
@@ -184,7 +184,7 @@ func (r *Registry) retainDeployment(ctx context.Context, job Job, member control
 	return nil
 }
 
-func (r *Registry) DeploymentIdentity(ctx context.Context, job Job) (controlv1.DeploymentPublisherIdentity, ed25519.PrivateKey, *clientstate.Store, error) {
+func (r *Registry) DeploymentIdentity(ctx context.Context, job Job) (controlv1.DeploymentPublisherIdentity, publisherproof.PrivateKey, *clientstate.Store, error) {
 	var member controlv1.DeploymentPublisherIdentity
 	if job.Kind != KindDeployment || job.DeploymentMember == nil {
 		return member, nil, nil, ErrScope

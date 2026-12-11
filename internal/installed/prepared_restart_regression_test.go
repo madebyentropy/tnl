@@ -2,7 +2,6 @@ package installed
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -83,7 +83,7 @@ type restartPreparationAuthority struct {
 	control *restartPreparationControl
 }
 
-func (a *restartPreparationAuthority) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *restartPreparationAuthority) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	a.control.mu.Lock()
 	pending := a.control.pending
 	a.control.pending = false

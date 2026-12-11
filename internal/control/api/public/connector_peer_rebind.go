@@ -1,13 +1,12 @@
 package public
 
 import (
-	"crypto/ed25519"
-	"encoding/base64"
 	"net/http"
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func (h *handler) RebindConnectorPeerPair(w http.ResponseWriter, r *http.Request, serviceID controlv1.ServiceID, pairID string) {
@@ -18,8 +17,8 @@ func (h *handler) RebindConnectorPeerPair(w http.ResponseWriter, r *http.Request
 		return
 	}
 	proof, err := controlv1.ConnectorPeerPairRebindProof(serviceID, pairID, body)
-	signature, sigErr := base64.RawURLEncoding.Strict().DecodeString(body.Signature)
-	if err != nil || sigErr != nil || len(signature) != ed25519.SignatureSize || base64.RawURLEncoding.EncodeToString(signature) != body.Signature {
+	signature, sigErr := tunnelv1.ParseConnectorSignature(body.Signature)
+	if err != nil || sigErr != nil || len(signature) != proof.Subject.SignatureSize() {
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid connector rebind proof")
 		return
 	}

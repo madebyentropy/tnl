@@ -1,7 +1,6 @@
 package control
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/httpjson"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -22,7 +22,7 @@ func TestGuestBootstrapUsesOrdinaryServiceAndEnrollment(t *testing.T) {
 	enrollment := authorityv1.PublisherEnrollmentResult{ClientId: "pid_1111111111111111111111",
 		KeyId: "pk_1111111111111111111111", GrantId: "pg_1111111111111111111111",
 		GuestId: service.GuestId, Kind: authorityv1.Service, ServiceId: &service.Id, ExpiresAt: &until}
-	public := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	public := publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)).Public().(publisherproof.PublicKey)
 	var requests atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

@@ -15,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
@@ -105,7 +106,7 @@ func TestIntegrationServiceEndpointEditRetainsCapturedConnectorIdentity(t *testi
 	}
 	publish := func(current controlstate.ServiceRecord, key string, at time.Time) (controlstate.PublisherIdentity, controlstate.ServiceRunPreparation, controlstate.ServiceRunState) {
 		t.Helper()
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

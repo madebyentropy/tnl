@@ -22,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/authorization"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -284,7 +285,7 @@ func TestIntegrationGuestServiceDatabaseRejectsMismatchedAuthority(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +545,7 @@ func TestIntegrationGuestServiceRejectsExpiryDuringDatabaseWait(t *testing.T) {
 						_, err := d.AllocateGuestDemoService(ctx, request)
 						done <- err
 					case "enroll":
-						_, err := d.EnrollGuestPublisher(ctx, request.Credential, f.service.ID, f.private.Public().(ed25519.PublicKey), at)
+						_, err := d.EnrollGuestPublisher(ctx, request.Credential, f.service.ID, f.private.Public().(publisherproof.PublicKey), at)
 						done <- err
 					case "prepare":
 						_, err := d.PrepareServiceRun(ctx, f.service.ID, f.publisher, "near-expiry", at, ServiceRunRequest{Metadata: f.service.ServiceMetadata})

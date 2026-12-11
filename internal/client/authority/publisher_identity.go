@@ -2,7 +2,6 @@ package authority
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
 	"time"
@@ -11,18 +10,18 @@ import (
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
-func (c *Client) RedeemPublisherEnrollment(ctx context.Context, secret string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (c *Client) RedeemPublisherEnrollment(ctx context.Context, secret string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	return requestWithToken[authorityv1.PublisherEnrollmentResult](ctx, c, "", func(ctx context.Context, e ...authorityv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.RedeemPublisherEnrollment(ctx, authorityv1.RedeemPublisherEnrollmentRequest{EnrollmentKey: secret, PublicKey: base64.RawURLEncoding.EncodeToString(public)}, e...)
 	})
 }
 
-func (c *Client) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (c *Client) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	r, err := c.ExchangePublisherToken(ctx, client, grant, key, private)
 	return r.AccessToken, err
 }
 
-func (c *Client) ExchangePublisherToken(ctx context.Context, client, grant, key string, private ed25519.PrivateKey) (authorityv1.PublisherTokenResponse, error) {
+func (c *Client) ExchangePublisherToken(ctx context.Context, client, grant, key string, private publisherproof.PrivateKey) (authorityv1.PublisherTokenResponse, error) {
 	assertion, err := publisherproof.Sign(client, key, grant, c.api.Server+"v1/publisher-token", private, time.Now())
 	if err != nil {
 		return authorityv1.PublisherTokenResponse{}, err
@@ -39,13 +38,13 @@ func (c *Client) ExchangePublisherToken(ctx context.Context, client, grant, key 
 	return r, nil
 }
 
-func (c *Client) RotatePublisherKey(ctx context.Context, token, client, grant, currentKey, replacement string, currentPrivate, replacementPrivate ed25519.PrivateKey) error {
+func (c *Client) RotatePublisherKey(ctx context.Context, token, client, grant, currentKey, replacement string, currentPrivate, replacementPrivate publisherproof.PrivateKey) error {
 	now := time.Now()
 	audience := c.api.Server + "v1/publisher-keys/rotate"
-	if len(currentPrivate) != ed25519.PrivateKeySize || len(replacementPrivate) != ed25519.PrivateKeySize {
+	if len(currentPrivate) != publisherproof.PrivateKeySize || len(replacementPrivate) != publisherproof.PrivateKeySize {
 		return publisherproof.ErrProof
 	}
-	public := replacementPrivate.Public().(ed25519.PublicKey)
+	public := replacementPrivate.Public().(publisherproof.PublicKey)
 	proof, err := publisherproof.Sign(client, replacement, grant, audience, replacementPrivate, now)
 	if err != nil {
 		return err

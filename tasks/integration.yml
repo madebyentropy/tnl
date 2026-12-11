@@ -31,7 +31,11 @@ tasks:
       - task: :go:test:wasm
         vars:
           PACKAGES: ./internal/security/publisherproof
-          RUN: ^TestMLDSA65Runtime$
+          RUN: ^TestMLDSA
+      - task: :go:test:wasm:browser
+        vars:
+          PACKAGES: ./internal/security/publisherproof
+          RUN: ^TestMLDSA
 
   transport-rtt:
     desc: Check the first RTT read after more than a minute idle on real QUIC and WSS sessions

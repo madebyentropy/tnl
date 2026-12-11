@@ -147,6 +147,17 @@ tasks:
       - go test ./internal/naming -run='^$' -fuzz='^FuzzCanonicalize$' -fuzztime='{{.TIME}}'
       - go test ./internal/naming -run='^$' -fuzz='^FuzzDomainPolicy$' -fuzztime='{{.TIME}}'
       - go test ./internal/clioutput -run='^$' -fuzz='^FuzzRender$' -fuzztime='{{.TIME}}'
+      - task: test:fuzz:publisherproof
+        vars:
+          TIME: "{{.TIME}}"
+
+  test:fuzz:publisherproof:
+    desc: Fuzz ML-DSA publisher assertions and run proofs
+    vars:
+      TIME: '{{default "15s" .TIME}}'
+    cmds:
+      - go test ./internal/security/publisherproof -run='^$' -fuzz='^FuzzMLDSAAssertion$' -fuzztime='{{.TIME}}' -parallel=2
+      - go test ./internal/security/publisherproof -run='^$' -fuzz='^FuzzMLDSARunProof$' -fuzztime='{{.TIME}}' -parallel=2
 
   build:
     cmds:

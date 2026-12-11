@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 )
 
@@ -19,8 +19,8 @@ type publisherHistoryFixture struct {
 	database *Database
 	request  CreateDeploymentPublisherEnrollmentRequest
 	target   DeploymentPublisherEnrollment
-	knownKey ed25519.PublicKey
-	freshKey ed25519.PublicKey
+	knownKey publisherproof.PublicKey
+	freshKey publisherproof.PublicKey
 }
 
 // the target keeps one live and one revoked member. unrelated history is
@@ -36,9 +36,9 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 	if err != nil {
 		t.Fatal(err)
 	}
-	enroll := func(enrollment DeploymentPublisherEnrollment) (DeploymentPublisherIdentity, ed25519.PublicKey) {
+	enroll := func(enrollment DeploymentPublisherEnrollment) (DeploymentPublisherIdentity, publisherproof.PublicKey) {
 		t.Helper()
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +125,7 @@ func newPublisherHistoryFixture(t *testing.T, history int) publisherHistoryFixtu
 	if _, err := d.pool.Exec(t.Context(), `VACUUM (ANALYZE) control.deployment_publisher_members`); err != nil {
 		t.Fatal(err)
 	}
-	fresh, _, err := ed25519.GenerateKey(rand.Reader)
+	fresh, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

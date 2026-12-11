@@ -11,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationSiblingRunOperationsDuringHeartbeat(t *testing.T) {
@@ -19,7 +20,7 @@ func TestIntegrationSiblingRunOperationsDuringHeartbeat(t *testing.T) {
 	a, b := f.publish(t, f.service), f.publish(t, f.service)
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID},
 		PublisherScope{TeamID: f.project.TeamID, Kind: "service", ServiceID: f.service.ID}, f.now)
-	signing, _, err := ed25519.GenerateKey(rand.Reader)
+	signing, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

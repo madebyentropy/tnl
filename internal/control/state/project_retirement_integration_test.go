@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationProjectRetirement(t *testing.T) {
@@ -59,7 +59,7 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := publisherEnrollment(t, d, serviceTestAuthority{TeamID: r.TeamID, ActingIdentityID: r.ActorID}, PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: service.ID}, now)
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

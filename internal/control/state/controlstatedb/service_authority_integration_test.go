@@ -1,7 +1,6 @@
 package controlstatedb_test
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -15,6 +14,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
@@ -101,7 +101,7 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 		t.Fatalf("listed invitation leaked secret: %+v, %v", listed, err)
 	}
 
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publicKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,13 +153,13 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 	if _, err = d.StartServiceRun(ctx, service.ID, prepared.RunID, prepared.RunNumber, wrongGrant, now); !errors.Is(err, controlstate.ErrServiceAccess) {
 		t.Fatal("another grant started run", err)
 	}
-	wrongEnrolledKey, _, err := ed25519.GenerateKey(rand.Reader)
+	wrongEnrolledKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrongKeyID := newID(opaqueid.PublisherIdentityKeyPrefix)
-	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at, retired_at)
-		VALUES ($1, $2, $3, 2, $4, $4)`, wrongKeyID, publisherIdentityID, wrongEnrolledKey, now)
+	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, signing_algorithm, revision, created_at, retired_at)
+		VALUES ($1, $2, $3, 'ML-DSA-65', 2, $4, $4)`, wrongKeyID, publisherIdentityID, wrongEnrolledKey, now)
 	otherPublisherKey := p
 	otherPublisherKey.KeyID = wrongKeyID
 	if _, err = d.StartServiceRun(ctx, service.ID, prepared.RunID, prepared.RunNumber, otherPublisherKey, now); !errors.Is(err, controlstate.ErrServiceAccess) {
@@ -262,14 +262,14 @@ func TestIntegrationServiceAuthority(t *testing.T) {
 		t.Fatalf("one live lease lost visitor inventory: %+v, %v", inventory, err)
 	}
 	exec(`UPDATE control.relay_leases SET lease_expires_at=$1 WHERE relay_id='relay-a'`, now.Add(10*time.Minute))
-	newIdentityKey, _, err := ed25519.GenerateKey(rand.Reader)
+	newIdentityKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	newKeyID := newID(opaqueid.PublisherIdentityKeyPrefix)
 	exec(`UPDATE control.publisher_identity_keys SET retired_at=$2 WHERE id=$1`, keyID, now)
-	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, revision, created_at)
-		VALUES ($1, $2, $3, 3, $4)`, newKeyID, publisherIdentityID, newIdentityKey, now)
+	exec(`INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_key, signing_algorithm, revision, created_at)
+		VALUES ($1, $2, $3, 'ML-DSA-65', 3, $4)`, newKeyID, publisherIdentityID, newIdentityKey, now)
 	if _, err = d.PrepareServiceRun(ctx, service.ID, p, "retired-key", now, controlstate.ServiceRunRequest{Metadata: controlstate.ServiceMetadata{Protocol: "tcp", TrustRevision: 1}}); !errors.Is(err, controlstate.ErrServiceAccess) {
 		t.Fatalf("retired key prepared another run: %v", err)
 	}

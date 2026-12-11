@@ -64,7 +64,7 @@ func (q *Queries) DeletePublisherSelection(ctx context.Context, arg DeletePublis
 }
 
 const getPendingPublisherEnrollment = `-- name: GetPendingPublisherEnrollment :one
-SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext, enrollment_secret_ciphertext, result_json, expires_at, updated_at FROM pending_publisher_enrollments WHERE server_origin = ?1 AND enrollment_id = ?2
+SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext, enrollment_secret_ciphertext, result_json, expires_at, updated_at, signing_algorithm FROM pending_publisher_enrollments WHERE server_origin = ?1 AND enrollment_id = ?2
 `
 
 type GetPendingPublisherEnrollmentParams struct {
@@ -86,12 +86,13 @@ func (q *Queries) GetPendingPublisherEnrollment(ctx context.Context, arg GetPend
 		&i.ResultJson,
 		&i.ExpiresAt,
 		&i.UpdatedAt,
+		&i.SigningAlgorithm,
 	)
 	return i, err
 }
 
 const getPendingPublisherEnrollmentForSelection = `-- name: GetPendingPublisherEnrollmentForSelection :one
-SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext, enrollment_secret_ciphertext, result_json, expires_at, updated_at FROM pending_publisher_enrollments WHERE server_origin = ?1
+SELECT server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext, enrollment_secret_ciphertext, result_json, expires_at, updated_at, signing_algorithm FROM pending_publisher_enrollments WHERE server_origin = ?1
   AND selection_kind = ?2 AND selection_key = ?3
 `
 
@@ -115,12 +116,13 @@ func (q *Queries) GetPendingPublisherEnrollmentForSelection(ctx context.Context,
 		&i.ResultJson,
 		&i.ExpiresAt,
 		&i.UpdatedAt,
+		&i.SigningAlgorithm,
 	)
 	return i, err
 }
 
 const getPublisherIdentity = `-- name: GetPublisherIdentity :one
-SELECT server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at FROM publisher_identities WHERE server_origin = ?1 AND identity_id = ?2
+SELECT server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at, signing_algorithm FROM publisher_identities WHERE server_origin = ?1 AND identity_id = ?2
 `
 
 type GetPublisherIdentityParams struct {
@@ -137,6 +139,7 @@ func (q *Queries) GetPublisherIdentity(ctx context.Context, arg GetPublisherIden
 		&i.PublicDocumentJson,
 		&i.SigningKeyCiphertext,
 		&i.UpdatedAt,
+		&i.SigningAlgorithm,
 	)
 	return i, err
 }
@@ -164,7 +167,7 @@ func (q *Queries) GetPublisherJobRegistry(ctx context.Context) ([]byte, error) {
 }
 
 const getSelectedPublisherIdentity = `-- name: GetSelectedPublisherIdentity :one
-SELECT identity.server_origin, identity.identity_id, identity.public_document_json, identity.signing_key_ciphertext, identity.updated_at FROM publisher_selections selection
+SELECT identity.server_origin, identity.identity_id, identity.public_document_json, identity.signing_key_ciphertext, identity.updated_at, identity.signing_algorithm FROM publisher_selections selection
 JOIN publisher_identities identity ON identity.server_origin = selection.server_origin AND identity.identity_id = selection.identity_id
 WHERE selection.server_origin = ?1
   AND selection.selection_kind = ?2 AND selection.selection_key = ?3
@@ -192,6 +195,7 @@ func (q *Queries) GetSelectedPublisherIdentity(ctx context.Context, arg GetSelec
 		&i.PublicDocumentJson,
 		&i.SigningKeyCiphertext,
 		&i.UpdatedAt,
+		&i.SigningAlgorithm,
 	)
 	return i, err
 }
@@ -243,14 +247,15 @@ func (q *Queries) RecordPublisherEnrollmentResult(ctx context.Context, arg Recor
 const savePendingPublisherEnrollment = `-- name: SavePendingPublisherEnrollment :exec
 INSERT INTO pending_publisher_enrollments
     (server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext,
-     enrollment_secret_ciphertext, result_json, expires_at, updated_at)
+     enrollment_secret_ciphertext, result_json, expires_at, updated_at, signing_algorithm)
 VALUES (?1, ?2, ?3, ?4,
     ?5, ?6, ?7,
-    ?8, ?9, ?10)
+    ?8, ?9, ?10, 'ML-DSA-65')
 ON CONFLICT (server_origin, enrollment_id) DO UPDATE SET
     result_json = coalesce(excluded.result_json, pending_publisher_enrollments.result_json),
     updated_at = excluded.updated_at
 WHERE pending_publisher_enrollments.public_key = excluded.public_key
+  AND pending_publisher_enrollments.signing_algorithm = excluded.signing_algorithm
   AND pending_publisher_enrollments.selection_kind = excluded.selection_kind
   AND pending_publisher_enrollments.selection_key = excluded.selection_key
 `
@@ -285,9 +290,9 @@ func (q *Queries) SavePendingPublisherEnrollment(ctx context.Context, arg SavePe
 }
 
 const savePublisherIdentity = `-- name: SavePublisherIdentity :exec
-INSERT INTO publisher_identities (server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at)
+INSERT INTO publisher_identities (server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at, signing_algorithm)
 VALUES (?1, ?2, ?3,
-    ?4, ?5)
+    ?4, ?5, 'ML-DSA-65')
 ON CONFLICT (server_origin, identity_id) DO NOTHING
 `
 

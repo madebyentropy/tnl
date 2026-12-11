@@ -1,10 +1,11 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"net/netip"
 	"testing"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServicePublisherPoolsIndependentDNSCertificates(t *testing.T) {
@@ -24,7 +25,7 @@ func TestIntegrationServicePublisherPoolsIndependentDNSCertificates(t *testing.T
 	}
 
 	e := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.publisher.CreatorID}, PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

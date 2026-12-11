@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -60,9 +59,9 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 				}
 				controls[index] = control
 			}
-			keys := make([]ed25519.PrivateKey, publishers)
+			keys := make([]publisherproof.PrivateKey, publishers)
 			for index := range keys {
-				_, keys[index], err = ed25519.GenerateKey(rand.Reader)
+				_, keys[index], err = publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -90,7 +89,7 @@ func TestIntegrationPublisherPolicySharedStartup(t *testing.T) {
 					other := controls[(index+1)%controlCount]
 					result.stage = "enroll"
 					result.member, result.err = control.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key,
-						keys[index].Public().(ed25519.PublicKey), time.Now())
+						keys[index].Public().(publisherproof.PublicKey), time.Now())
 					if result.err != nil {
 						return
 					}

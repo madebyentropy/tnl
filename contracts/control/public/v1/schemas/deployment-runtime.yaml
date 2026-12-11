@@ -70,8 +70,8 @@ schemas:
         description: Private secret used to enroll a publisher signing key.
       public_key:
         type: string
-        pattern: "^[A-Za-z0-9_-]{43}$"
-        description: The public signing or verification key in the encoding required by this operation.
+        pattern: "^[A-Za-z0-9_-]{2603}$"
+        description: The replica's 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
       deployment_id:
         type: string
         pattern: "^dpl_[A-Za-z0-9]{22}$"
@@ -175,8 +175,8 @@ schemas:
         description: The stable ID of the deployment.
       assertion:
         type: string
-        maxLength: 4096
-        description: The signed assertion required by this operation.
+        maxLength: 16384
+        description: An ML-DSA-65 assertion signed by the enrolled publisher key.
     description: A signed assertion requesting a lease for one deployment publisher.
     title: Deployment Publisher Lease Request
   DeploymentPublisherLease:

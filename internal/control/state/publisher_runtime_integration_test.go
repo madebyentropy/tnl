@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -21,7 +20,7 @@ func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
 			ctx := t.Context()
 			q := controlstatedb.New(d.pool)
 			var id, key, scope, team string
-			var private ed25519.PrivateKey
+			var private publisherproof.PrivateKey
 			var preflight func()
 			var rename func()
 			if kind == "deployment" {
@@ -39,7 +38,7 @@ func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
 				replica := enrollAppliedDeployment(t, d, r, e, now)
 				id, key, scope, team, private = replica.member.PublisherIdentityID, replica.member.KeyID, replica.member.DeploymentID, r.TeamID, replica.private
 				preflight = func() {
-					if _, err := d.RedeemDeploymentPublisherEnrollment(ctx, e.Key, private.Public().(ed25519.PublicKey), now); err != nil {
+					if _, err := d.RedeemDeploymentPublisherEnrollment(ctx, e.Key, private.Public().(publisherproof.PublicKey), now); err != nil {
 						t.Fatal(err)
 					}
 					for _, action := range []string{"verify", "lease"} {
@@ -68,7 +67,7 @@ func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
 					t.Fatal(err)
 				}
 				e := publisherEnrollment(t, d, r, PublisherScope{TeamID: u.TeamID, Kind: "service", ServiceID: u.ID}, now)
-				public, k, err := ed25519.GenerateKey(rand.Reader)
+				public, k, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

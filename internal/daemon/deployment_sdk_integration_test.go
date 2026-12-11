@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -31,6 +30,7 @@ import (
 	publisherlocal "github.com/madebyentropy/tnl/internal/publisher/local"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -61,7 +61,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 	if err != nil || applied.Deployments == nil {
 		t.Fatal("apply SDK publication", err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestIntegrationDeploymentSDKPublication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	token, err := (auth.DeploymentCredential{Version: 1, ControlURL: f.controlConfig.ControlOrigin(), Team: "acme", Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
+	token, err := (auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: "acme", Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

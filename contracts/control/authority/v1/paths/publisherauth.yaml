@@ -20,7 +20,7 @@ paths:
           $ref: "../openapi.yaml#/components/responses/Problem"
       summary: Enroll a publisher
       description: |-
-        Generate an Ed25519 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 32-byte public key encoded as unpadded base64url.
+        Generate an ML-DSA-65 key pair on the publisher. Send the one-use `enrollment_key` from [Create a publisher enrollment](https://tnl.dev/docs/api/control/v1#tag/publisher-identities/POST/v1/publisher-enrollments) and the 1952-byte public key encoded as unpadded base64url. Ed25519 keys are not accepted.
 
         Keep the private key. Use the returned `client_id`, `key_id`, and `grant_id` to [sign a publisher token request](#tag/publishers/POST/v1/publisher-token). A control session is not required for redemption.
       tags:

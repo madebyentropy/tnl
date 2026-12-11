@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"net"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func newGuestTrialForTest(t *testing.T, d *Database, now time.Time) NewGuestTrial {
@@ -69,7 +69,7 @@ type guestServiceFixture struct {
 	allocation AllocateGuestDemoServiceRequest
 	service    ServiceRecord
 	publisher  PublisherIdentity
-	private    ed25519.PrivateKey
+	private    publisherproof.PrivateKey
 	prep       ServiceRunPreparation
 	run        ServiceRunState
 	ingress    IngressLease
@@ -106,7 +106,7 @@ func guestAuthorityFixture(t *testing.T, ready bool, trialAge ...time.Duration) 
 	if err != nil {
 		t.Fatalf("allocate guest service: %v", err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

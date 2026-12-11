@@ -7,7 +7,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 )
 
-const MaxConnectorPermissionBytes = 4 << 10
+const MaxConnectorPermissionBytes = 16 << 10
 
 // the first inner bidirectional stream negotiates this implementation before
 // signed application openings. older request-framed peers cannot acknowledge it.

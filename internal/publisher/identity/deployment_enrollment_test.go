@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"io"
 	"strings"
@@ -45,13 +44,13 @@ func (f *enrollmentFiles) Write(_ context.Context, _ string, data []byte) error 
 type enrollmentBackend struct {
 	files             *enrollmentFiles
 	member            controlv1.DeploymentPublisherIdentity
-	public            ed25519.PublicKey
+	public            publisherproof.PublicKey
 	enrolls, verifies int
 	lost              bool
 	verifyErr         error
 }
 
-func (b *enrollmentBackend) RedeemScopedDeploymentPublisherEnrollment(_ context.Context, _ string, public ed25519.PublicKey, deployment, project string) (controlv1.DeploymentPublisherIdentity, error) {
+func (b *enrollmentBackend) RedeemScopedDeploymentPublisherEnrollment(_ context.Context, _ string, public publisherproof.PublicKey, deployment, project string) (controlv1.DeploymentPublisherIdentity, error) {
 	if b.files.data == nil {
 		panic("signing key was not durable before redemption")
 	}
@@ -107,7 +106,7 @@ func TestEnrolledIdentityRetainsPendingKeyAndReloadsWithoutBootstrap(t *testing.
 	if err := owner.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(owner.Private, make([]byte, ed25519.PrivateKeySize)) {
+	if !bytes.Equal(owner.Private, make([]byte, publisherproof.PrivateKeySize)) {
 		t.Fatal("released owner retained key")
 	}
 	reloaded, err := OpenEnrolledIdentity(t.Context(), files, backend, selection, "")

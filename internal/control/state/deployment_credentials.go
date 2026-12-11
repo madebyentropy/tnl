@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 const DeploymentCredentialGrant = "deployment_credential"
@@ -24,7 +24,7 @@ var ErrDeploymentCredentialUnavailable = errors.New("original deployment credent
 type RegisterDeploymentCredentialRequest struct {
 	DeploymentScope
 	Name, IdempotencyKey string
-	PublicKey            ed25519.PublicKey
+	PublicKey            publisherproof.PublicKey
 	Permissions          map[string][]string
 	TemporaryPublication string
 	DeploymentIDs        []string
@@ -69,7 +69,7 @@ func (deploymentCredentialScope) teamOwnedDefault() bool                 { retur
 // bootstrap secret or signing engine. the original key recovers one fixed grant.
 func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterDeploymentCredentialRequest) (result DeploymentCredential, retErr error) {
 	clock := newAuthorizationClock(r.Now)
-	if r.AccessToken != "" || !naming.ValidServiceName(r.Name) || !validIdempotencyKey(r.IdempotencyKey) || len(r.PublicKey) != ed25519.PublicKeySize ||
+	if r.AccessToken != "" || !naming.ValidServiceName(r.Name) || !validIdempotencyKey(r.IdempotencyKey) || len(r.PublicKey) != publisherproof.PublicKeySize ||
 		len(r.Permissions) == 0 && r.TemporaryPublication == "" || len(r.Permissions) > 3 || r.AllDeployments == (len(r.DeploymentIDs) > 0) || r.Lifetime < time.Minute || r.Lifetime > 30*24*time.Hour || r.TemporaryPublication != "" && r.TemporaryPublication != "restricted" && r.TemporaryPublication != "anonymous" {
 		return result, ErrProjectConfigurationInvalid
 	}
@@ -137,7 +137,7 @@ func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterD
 		if err != nil {
 			return result, publisherLookupError(err, ErrPublisherIdentity)
 		}
-		if key.RetiredAt.Valid || !bytes.Equal(key.PublicKey, r.PublicKey) {
+		if key.RetiredAt.Valid || key.SigningAlgorithm != publisherproof.Algorithm || !bytes.Equal(key.PublicKey, r.PublicKey) {
 			return result, ErrDeploymentCredentialUnavailable
 		}
 		result = DeploymentCredential{ClientID: identity.ID, KeyID: key.ID, GrantID: approval.GrantID, TeamID: r.TeamID, ProjectKey: r.ProjectKey, AllDeployments: approval.AllDeployments, ExpiresAt: recovered.ExpiresAt.Time.UTC()}

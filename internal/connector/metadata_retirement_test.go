@@ -224,7 +224,7 @@ func metadataRetirementConfiguration(t *testing.T, closeControl, closeRetirement
 	closes := new(int)
 	control, err := connectorstream.NewControlWithConfig(connectorstream.ControlConfig{
 		Signer: func(context.Context, string) (connectorstream.Signer, error) {
-			return connectorstream.Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorWorkloadSession, WorkloadSessionID: workload}, PublicKey: public, Sign: func(message []byte) []byte { return ed25519.Sign(private, message) }}, nil
+			return connectorstream.Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorWorkloadSession, WorkloadSessionID: workload}, PublicKey: public, Sign: func(message []byte) ([]byte, error) { return ed25519.Sign(private, message), nil }}, nil
 		},
 		Resolve: func(context.Context, string) (connectorstream.Run, error) {
 			return connectorstream.Run{ServiceID: service, ServiceRunID: run, RunNumber: 1, Protocol: "http", TrustRevision: 1, Endpoint: endpoint, PairReady: &native.Ready, ValidUntil: now.Add(time.Minute)}, nil

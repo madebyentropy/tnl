@@ -39,7 +39,7 @@ import (
 
 type enrollment struct {
 	result authorityv1.PublisherEnrollmentResult
-	public ed25519.PublicKey
+	public publisherproof.PublicKey
 }
 
 type allocation struct {
@@ -230,11 +230,11 @@ func (f *Fixture) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		e := f.enrollments[body.EnrollmentKey]
-		if err != nil || len(public) != ed25519.PublicKeySize || e == nil || e.public != nil && !bytes.Equal(e.public, public) {
+		if err != nil || len(public) != publisherproof.PublicKeySize || e == nil || e.public != nil && !bytes.Equal(e.public, public) {
 			denied(w)
 			return
 		}
-		e.public = append(ed25519.PublicKey(nil), public...)
+		e.public = append(publisherproof.PublicKey(nil), public...)
 		write(w, e.result)
 		return
 	}
@@ -247,7 +247,7 @@ func (f *Fixture) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		e := f.grants[body.GrantId]
-		if e == nil || e.result.ClientId != body.ClientId || len(e.public) != ed25519.PublicKeySize {
+		if e == nil || e.result.ClientId != body.ClientId || len(e.public) != publisherproof.PublicKeySize {
 			denied(w)
 			return
 		}

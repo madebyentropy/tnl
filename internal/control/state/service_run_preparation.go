@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"math"
@@ -20,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/region"
 	"github.com/madebyentropy/tnl/internal/security/certificateidentity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -184,7 +184,7 @@ func (d *Database) prepareServiceRun(ctx context.Context, serviceID string, p Pu
 	if err != nil {
 		return result, err
 	}
-	if keyRecord.RetiredAt.Valid || len(keyRecord.PublicKey) != ed25519.PublicKeySize {
+	if keyRecord.RetiredAt.Valid || keyRecord.SigningAlgorithm != publisherproof.Algorithm || len(keyRecord.PublicKey) != publisherproof.PublicKeySize {
 		return result, ErrServiceAccess
 	}
 	permission, err := publisherServicePermissionSnapshot(ctx, tx, p.ID, p.GrantID, p.KeyID, serviceID, clock.current())

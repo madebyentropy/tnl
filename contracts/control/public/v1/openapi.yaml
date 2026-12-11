@@ -603,6 +603,8 @@ components:
       $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherStatus"
     PublisherRuntimeRequest:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherRuntimeRequest"
+    ConnectorProofSignature:
+      $ref: "./schemas/connectors.yaml#/schemas/ConnectorProofSignature"
     PublisherDeploymentReport:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherDeploymentReport"
     PublisherDeploymentObservation:

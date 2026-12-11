@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -52,7 +52,7 @@ func TestNativeRequiresEndpointIdentityAndSelectedCapabilities(t *testing.T) {
 	if _, err := NewNative(control, &lostEnrollmentResponse{}, service, fixture.private); err != nil {
 		t.Fatal("service grant required an unrelated control capability", err)
 	}
-	if _, err := NewNative(control, &lostEnrollmentResponse{}, service, make(ed25519.PrivateKey, ed25519.PrivateKeySize)); !errors.Is(err, ErrScope) {
+	if _, err := NewNative(control, &lostEnrollmentResponse{}, service, make(publisherproof.PrivateKey, publisherproof.PrivateKeySize-1)); !errors.Is(err, ErrScope) {
 		t.Fatal("endpoint validation weakened signing-key validation", err)
 	}
 }

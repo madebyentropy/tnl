@@ -1,7 +1,6 @@
 package credentialfile
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -10,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
@@ -22,7 +22,7 @@ func fixture(t *testing.T) File {
 		}
 		return v
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,9 @@ func TestPortableFileRejectsReplacementSymlinkAndPermissiveModes(t *testing.T) {
 func TestPortableFileFailsClosedOnMalformedScopeAndUnknownFields(t *testing.T) {
 	f := fixture(t)
 	for _, change := range []func(*File){
-		func(f *File) { f.Version = 2 },
+		func(f *File) { f.Version = 1 },
+		func(f *File) { f.Algorithm = "" },
+		func(f *File) { f.Algorithm = "Ed25519" },
 		func(f *File) { f.ControlURL = "https://CONTROL.example/" },
 		func(f *File) { f.Kind = "namespace" },
 		func(f *File) { f.PrivateKey = strings.Repeat("A", 86) },

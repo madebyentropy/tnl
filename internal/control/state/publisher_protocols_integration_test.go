@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -25,7 +24,7 @@ func TestIntegrationExactGrantProtocolsFenceServingWithoutChangingManagementOrCl
 				if err != nil || !reflect.DeepEqual(enrollment.Protocols, []string{"http"}) {
 					t.Fatal("member issuance did not capture exactly HTTP", enrollment.Protocols, err)
 				}
-				public, private, err := ed25519.GenerateKey(rand.Reader)
+				public, private, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

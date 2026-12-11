@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -270,9 +269,9 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			t.Logf("control=%d pooler_mode=transaction pooler_default_pool_size=45 pooler_max_db_connections=45 pooler_reserve_pool_size=0", index)
 		}
 	}
-	keys := make([]ed25519.PrivateKey, publishers)
+	keys := make([]publisherproof.PrivateKey, publishers)
 	for index := range keys {
-		_, keys[index], err = ed25519.GenerateKey(rand.Reader)
+		_, keys[index], err = publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -495,7 +494,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 				}
 				if !step("enroll", func(call context.Context) error {
 					var err error
-					*member, err = control.RedeemDeploymentPublisherEnrollment(call, enrollment.Key, keys[index].Public().(ed25519.PublicKey), time.Now())
+					*member, err = control.RedeemDeploymentPublisherEnrollment(call, enrollment.Key, keys[index].Public().(publisherproof.PublicKey), time.Now())
 					return err
 				}) {
 					return

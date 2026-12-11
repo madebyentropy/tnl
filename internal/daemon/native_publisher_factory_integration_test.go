@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -36,7 +35,7 @@ func TestIntegrationNativePublisherFactory(t *testing.T) {
 		KeyId: "pkey_" + strings.Repeat("k", 22),
 	}
 	var mu sync.Mutex
-	var admitted ed25519.PublicKey
+	var admitted publisherproof.PublicKey
 	var bootstrap string
 	var redeems, verifies, assignments int
 	const lease = "fixture-publisher-lease"
@@ -56,7 +55,7 @@ func TestIntegrationNativePublisherFactory(t *testing.T) {
 				return
 			}
 			key, err := base64.RawURLEncoding.DecodeString(body.PublicKey)
-			if err != nil || len(key) != ed25519.PublicKeySize {
+			if err != nil || len(key) != publisherproof.PublicKeySize {
 				t.Error("enrollment sent an invalid publisher key")
 				w.WriteHeader(http.StatusBadRequest)
 				return

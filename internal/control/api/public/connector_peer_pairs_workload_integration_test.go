@@ -48,7 +48,7 @@ func exerciseWorkloadConnectorPeerPair(t *testing.T, d *controlstate.Database, j
 	if err != nil {
 		t.Fatal("deployment enrollment", err)
 	}
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	pub, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

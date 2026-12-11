@@ -1,11 +1,12 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPrivateManagedLocalNamespacesAndCapturedPlans(t *testing.T) {
@@ -53,7 +54,7 @@ func TestIntegrationPrivateManagedLocalNamespacesAndCapturedPlans(t *testing.T) 
 	}
 	creation := oidcRouteRequest(t, d, now)
 	enrollment := publisherEnrollment(t, d, creation, PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: record.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

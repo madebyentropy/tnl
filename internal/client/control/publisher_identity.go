@@ -35,6 +35,7 @@ func (c *Client) RevokePublisherIdentity(ctx context.Context, team, id string) e
 	})
 	return err
 }
+
 func (c *Client) RevokePublisherGrant(ctx context.Context, team, id, grant string) error {
 	_, err := requestWithAccess[struct{}](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.RevokePublisherGrant(ctx, id, grant, &controlv1.RevokePublisherGrantParams{TeamId: team}, e...)

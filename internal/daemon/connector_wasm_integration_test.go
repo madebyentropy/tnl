@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -33,6 +32,7 @@ import (
 	"time"
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
@@ -199,7 +199,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 	// publisher sockets use real relay addresses. only connectors use the fault
 	// proxies in the descriptor; a fault cannot replace the native publication.
 	startWorkloadPublishers(t, f, deployment, "wss")
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 	if teamName == "" {
 		t.Fatal("fixture personal team is missing")
 	}
-	token, err := (auth.DeploymentCredential{Version: 1, ControlURL: f.controlConfig.ControlOrigin(), Team: teamName, Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
+	token, err := (auth.DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: f.controlConfig.ControlOrigin(), Team: teamName, Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}

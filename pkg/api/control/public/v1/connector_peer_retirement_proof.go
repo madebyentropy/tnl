@@ -1,7 +1,6 @@
 package controlv1
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"time"
@@ -38,7 +37,7 @@ func ConnectorPeerPairRetireAuthentication(body ConnectorPeerPairRetireRequest) 
 	if err != nil {
 		return nil, nil, err
 	}
-	signature, err = decode(body.Signature, ed25519.SignatureSize)
+	signature, err = tunnelv1.ParseConnectorSignature(body.Signature)
 	if err != nil {
 		return nil, nil, err
 	}

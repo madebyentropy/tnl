@@ -3,7 +3,6 @@ package credentialfile
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
@@ -16,6 +15,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -25,6 +25,7 @@ const maxDeploymentIdentityBytes = 8192
 // sessions, enrollment secrets, leases, assignments and targets are excluded.
 type DeploymentFile struct {
 	Version    int                                   `json:"version"`
+	Algorithm  string                                `json:"algorithm"`
 	ControlURL string                                `json:"control_url"`
 	Instance   string                                `json:"instance"`
 	Member     controlv1.DeploymentPublisherIdentity `json:"member"`
@@ -34,8 +35,8 @@ type DeploymentFile struct {
 func (DeploymentFile) String() string   { return "deployment identity" }
 func (DeploymentFile) GoString() string { return "deployment identity" }
 
-func NewDeployment(server, instance string, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (DeploymentFile, error) {
-	f := DeploymentFile{Version: 1, ControlURL: server, Instance: instance, Member: member, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
+func NewDeployment(server, instance string, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (DeploymentFile, error) {
+	f := DeploymentFile{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: server, Instance: instance, Member: member, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}
 	if _, err := f.Validate(server, member.ProjectKey, member.DeploymentName, instance); err != nil {
 		return DeploymentFile{}, err
 	}
@@ -44,22 +45,29 @@ func NewDeployment(server, instance string, member controlv1.DeploymentPublisher
 
 // Validate checks the explicit deployment scope before any signing or state
 // import. control verifies that the key actually belongs to the recorded member.
-func (f DeploymentFile) Validate(server, project, deployment, instance string) (ed25519.PrivateKey, error) {
+func (f DeploymentFile) Validate(server, project, deployment, instance string) (publisherproof.PrivateKey, error) {
+	if f.Version != 2 || f.Algorithm != publisherproof.Algorithm || f.validateScope(server, project, deployment, instance) != nil {
+		return nil, ErrInvalid
+	}
+	private, err := base64.RawURLEncoding.DecodeString(f.PrivateKey)
+	if err != nil || len(private) != publisherproof.PrivateKeySize || base64.RawURLEncoding.EncodeToString(private) != f.PrivateKey {
+		return nil, ErrInvalid
+	}
+	return publisherproof.PrivateKey(private), nil
+}
+
+func (f DeploymentFile) validateScope(server, project, deployment, instance string) error {
 	canonical, err := naming.CanonicalControlURL(f.ControlURL)
 	m := f.Member
-	if err != nil || canonical != f.ControlURL || f.Version != 1 || f.ControlURL != server ||
+	if err != nil || canonical != f.ControlURL || f.ControlURL != server ||
 		m.ProjectKey != project || f.Instance != instance ||
 		!naming.ValidServiceName(m.DeploymentName) || m.DeploymentName == "local" ||
 		!naming.ValidProjectKey(m.ProjectKey) || !naming.ValidServiceName(deployment) && !opaqueid.Valid(deployment, "dpl_") || deployment == "local" || !naming.ValidServiceName(instance) ||
 		m.TeamId == "" || len(m.TeamId) > 256 || !opaqueid.Valid(m.DeploymentId, "dpl_") ||
 		!opaqueid.Valid(m.PublisherIdentityId, opaqueid.PublisherIdentityPrefix) || !opaqueid.Valid(m.KeyId, opaqueid.PublisherIdentityKeyPrefix) {
-		return nil, ErrInvalid
+		return ErrInvalid
 	}
-	private, err := base64.RawURLEncoding.DecodeString(f.PrivateKey)
-	if err != nil || len(private) != ed25519.PrivateKeySize || !bytes.Equal(ed25519.NewKeyFromSeed(private[:ed25519.SeedSize]), private) || base64.RawURLEncoding.EncodeToString(private) != f.PrivateKey {
-		return nil, ErrInvalid
-	}
-	return ed25519.PrivateKey(private), nil
+	return nil
 }
 
 // ParseDeployment accepts the same bounded JSON used by a private file or an ECS
@@ -193,7 +201,7 @@ func DeploymentSelection(project, deployment, instance string) string {
 // ImportDeployment requires the caller's deployment signing-identity lock. it refuses to
 // replace a selected identity or a key already installed for the same member.
 // call VerifyDeployment with a real control client before importing a fresh secret.
-func ImportDeployment(ctx context.Context, profile *clientstate.Store, value DeploymentFile, server, project, deployment, instance string) (ed25519.PrivateKey, error) {
+func ImportDeployment(ctx context.Context, profile *clientstate.Store, value DeploymentFile, server, project, deployment, instance string) (publisherproof.PrivateKey, error) {
 	private, err := value.Validate(server, project, deployment, instance)
 	if err != nil {
 		return nil, err
@@ -205,7 +213,7 @@ func ImportDeployment(ctx context.Context, profile *clientstate.Store, value Dep
 }
 
 type DeploymentVerifier interface {
-	Verify(context.Context, controlv1.DeploymentPublisherIdentity, ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error)
+	Verify(context.Context, controlv1.DeploymentPublisherIdentity, publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error)
 }
 
 // VerifyDeployment proves possession to control and checks its current member scope.

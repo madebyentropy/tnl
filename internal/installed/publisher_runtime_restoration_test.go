@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"io"
@@ -54,7 +53,7 @@ func restoredPublisherFixture(t *testing.T) (*publishingtest.Fixture, *publishin
 	return f, f.Runtime()
 }
 
-func restoredInstallPublisher(t *testing.T, r *Registry, f *publishingtest.Fixture, name, target string, disabled bool) (Job, authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey) {
+func restoredInstallPublisher(t *testing.T, r *Registry, f *publishingtest.Fixture, name, target string, disabled bool) (Job, authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey) {
 	t.Helper()
 	saved, err := f.SavedService(t.Context(), name, controlv1.ProjectServiceConfiguration{Target: "app", Public: new(true)})
 	if err != nil {
@@ -77,7 +76,7 @@ func restoredInstallPublisher(t *testing.T, r *Registry, f *publishingtest.Fixtu
 		t.Fatal(err)
 	}
 	retained, found, err := profile.PublisherIdentity(t.Context(), identity.ClientId)
-	if err != nil || !found || len(retained.SigningKey) != ed25519.PrivateKeySize {
+	if err != nil || !found || len(retained.SigningKey) != publisherproof.PrivateKeySize {
 		t.Fatal("missing actually enrolled signing key", err)
 	}
 	job := Job{Kind: KindService, Name: name, Server: f.URL, ServiceID: saved.Id, PublisherIdentityID: identity.ClientId,
@@ -330,7 +329,7 @@ func TestInstalledPublishersKeepTelemetryChoiceAcrossTwoSupervisorStarts(t *test
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	t.Cleanup(target.Close)
 	var originalJobs []Job
-	originalKeys := map[string]ed25519.PrivateKey{}
+	originalKeys := map[string]publisherproof.PrivateKey{}
 	acknowledgments := &restoredCertificateAcknowledgments{}
 	for boot := range 2 {
 		r, err := Open(t.Context(), options)
@@ -356,7 +355,7 @@ func TestInstalledPublishersKeepTelemetryChoiceAcrossTwoSupervisorStarts(t *test
 				}
 				job, _, key := restoredInstallPublisher(t, r, f, name, target.URL, disabled)
 				originalJobs = append(originalJobs, job)
-				originalKeys[job.ID] = append(ed25519.PrivateKey(nil), key...)
+				originalKeys[job.ID] = append(publisherproof.PrivateKey(nil), key...)
 			}
 		}
 		jobs, err := r.List(t.Context())

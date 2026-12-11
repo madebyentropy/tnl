@@ -1,22 +1,21 @@
 package identity
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
 var ErrScope = errors.New("publisher operation is outside the selected grant")
 
 type AssertionExchanger interface {
-	ExchangePublisherAssertion(context.Context, string, string, string, ed25519.PrivateKey) (string, error)
+	ExchangePublisherAssertion(context.Context, string, string, string, publisherproof.PrivateKey) (string, error)
 }
 
 // NativeControl supplies explicit capabilities for the selected operation.
@@ -38,7 +37,7 @@ type Native struct {
 	allocatedServiceID   string
 	allocationFinished   bool
 	deploymentAllocation *deploymentAllocation
-	private              ed25519.PrivateKey
+	private              publisherproof.PrivateKey
 	traffic              *trafficlimits.Selection
 	runtime              *processidentity.Owner
 	shutdownDeadline     func() time.Time
@@ -51,7 +50,7 @@ func (n *Native) WithShutdownDeadline(deadline func() time.Time) *Native {
 	return n
 }
 
-func NewNative(control NativeControl, authority AssertionExchanger, identity authorityv1.PublisherEnrollmentResult, private ed25519.PrivateKey) (*Native, error) {
+func NewNative(control NativeControl, authority AssertionExchanger, identity authorityv1.PublisherEnrollmentResult, private publisherproof.PrivateKey) (*Native, error) {
 	scope, err := newNativeScope(identity)
 	if err != nil {
 		return nil, err
@@ -59,11 +58,11 @@ func NewNative(control NativeControl, authority AssertionExchanger, identity aut
 	return newNative(control, authority, scope, private)
 }
 
-func newNative(control NativeControl, authority AssertionExchanger, scope nativeScope, private ed25519.PrivateKey) (*Native, error) {
+func newNative(control NativeControl, authority AssertionExchanger, scope nativeScope, private publisherproof.PrivateKey) (*Native, error) {
 	if authority == nil || !validSigningKey(private) || control.Services == nil {
 		return nil, ErrScope
 	}
-	n := &Native{NativeControl: control, authority: authority, identity: scope, selectedServiceID: scope.serviceID, private: append(ed25519.PrivateKey(nil), private...)}
+	n := &Native{NativeControl: control, authority: authority, identity: scope, selectedServiceID: scope.serviceID, private: append(publisherproof.PrivateKey(nil), private...)}
 	server, err := naming.CanonicalControlURL(n.ControlURL())
 	if err != nil || server != n.ControlURL() {
 		return nil, ErrScope
@@ -71,8 +70,9 @@ func newNative(control NativeControl, authority AssertionExchanger, scope native
 	return n, nil
 }
 
-func validSigningKey(private ed25519.PrivateKey) bool {
-	return len(private) == ed25519.PrivateKeySize && bytes.Equal(ed25519.NewKeyFromSeed(private.Seed()), private)
+func validSigningKey(private publisherproof.PrivateKey) bool {
+	_, err := publisherproof.NewPrivateKey(private)
+	return err == nil
 }
 
 func (n *Native) Access(ctx context.Context) (string, error) {
@@ -84,7 +84,7 @@ func (n *Native) Access(ctx context.Context) (string, error) {
 		ctx, cancel = context.WithDeadline(ctx, n.identity.expiresAt)
 		defer cancel()
 	}
-	return n.authority.ExchangePublisherAssertion(ctx, n.identity.clientID, n.identity.grantID, n.identity.keyID, append(ed25519.PrivateKey(nil), n.private...))
+	return n.authority.ExchangePublisherAssertion(ctx, n.identity.clientID, n.identity.grantID, n.identity.keyID, append(publisherproof.PrivateKey(nil), n.private...))
 }
 
 func (n *Native) PublisherIdentityID() string {

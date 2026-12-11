@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"flag"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	dto "github.com/prometheus/client_model/go"
 )
@@ -119,7 +119,7 @@ func newControlLoadFixtureLayout(t *testing.T, shared bool) *controlLoadFixture 
 		if err != nil {
 			t.Fatal(err)
 		}
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

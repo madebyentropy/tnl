@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServiceBrowserCaptureUsesCurrentPublisherSigningKey(t *testing.T) {
@@ -33,7 +33,7 @@ func TestIntegrationServiceBrowserCaptureUsesCurrentPublisherSigningKey(t *testi
 					scope = PublisherScope{TeamID: f.project.TeamID, Kind: "namespace", DomainID: f.service.DomainID}
 				}
 				enrollment := publisherEnrollment(t, f.database, serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID}, scope, f.now)
-				public, key, err := ed25519.GenerateKey(rand.Reader)
+				public, key, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

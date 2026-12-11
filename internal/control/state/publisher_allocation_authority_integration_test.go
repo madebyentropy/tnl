@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t *testing.T) {
@@ -24,7 +24,7 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t 
 				d, now = newControlStateIntegrationDatabase(t, "allocation_exact_enrollment")
 				r := oidcRouteRequest(t, d, now)
 				enrollment := publisherEnrollment(t, d, r, PublisherScope{TeamID: r.TeamID, Kind: "namespace", DomainID: r.DomainID}, now)
-				public, _, err := ed25519.GenerateKey(rand.Reader)
+				public, _, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -62,7 +62,7 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			public, _, err := ed25519.GenerateKey(rand.Reader)
+			public, _, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -84,7 +84,7 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceGrant(t *test
 	d, now := newControlStateIntegrationDatabase(t, "allocation_exact_grant")
 	r := oidcRouteRequest(t, d, now)
 	enrollment := publisherEnrollment(t, d, r, PublisherScope{TeamID: r.TeamID, Kind: "namespace", DomainID: r.DomainID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func testAllocationDeferredDeadline(t *testing.T, namespace, deletion bool) {
 				}
 				actor := serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID, DomainID: deployment.DomainID.String}
 				enrollment := publisherEnrollment(t, f.d, actor, PublisherScope{Kind: "namespace", TeamID: actor.TeamID, DomainID: actor.DomainID}, f.now)
-				public, _, err := ed25519.GenerateKey(rand.Reader)
+				public, _, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

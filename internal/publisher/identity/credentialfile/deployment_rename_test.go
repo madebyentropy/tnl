@@ -3,19 +3,19 @@ package credentialfile
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-type deploymentVerifierFunc func(context.Context, controlv1.DeploymentPublisherIdentity, ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error)
+type deploymentVerifierFunc func(context.Context, controlv1.DeploymentPublisherIdentity, publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error)
 
-func (f deploymentVerifierFunc) Verify(ctx context.Context, m controlv1.DeploymentPublisherIdentity, k ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
+func (f deploymentVerifierFunc) Verify(ctx context.Context, m controlv1.DeploymentPublisherIdentity, k publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
 	return f(ctx, m, k)
 }
 
@@ -24,7 +24,7 @@ func TestDeploymentIdentityRenameRequiresAuthorityAndKeepsDurableIdentity(t *tes
 	key, _ := old.Validate(old.ControlURL, old.Member.ProjectKey, old.Member.DeploymentName, old.Instance)
 	current := old.Member
 	current.DeploymentName = "live"
-	verify := deploymentVerifierFunc(func(_ context.Context, m controlv1.DeploymentPublisherIdentity, k ed25519.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
+	verify := deploymentVerifierFunc(func(_ context.Context, m controlv1.DeploymentPublisherIdentity, k publisherproof.PrivateKey) (controlv1.DeploymentPublisherVerification, error) {
 		if !SameDeploymentIdentity(m, current) || !bytes.Equal(key, k) {
 			return controlv1.DeploymentPublisherVerification{}, ErrInvalid
 		}

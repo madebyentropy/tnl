@@ -4,7 +4,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"slices"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -32,7 +32,7 @@ type AssignmentPublisher struct {
 	Demo            *demo.Options
 	Telemetry       *clienttelemetry.Collector
 	Member          controlv1.DeploymentPublisherIdentity
-	Private         ed25519.PrivateKey
+	Private         publisherproof.PrivateKey
 	State           *clientstate.Store
 	Control         publisheridentity.NativeControl
 	Authority       publisheridentity.AssertionExchanger

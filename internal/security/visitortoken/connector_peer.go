@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -55,7 +56,7 @@ func VerifyConnectorPeerRenewalProof(entry tunnelv1.ConnectorPeerVisitorEntry, i
 	public, keyErr := base64.RawURLEncoding.Strict().DecodeString(entry.Permission.PublicKey)
 	signature, signatureErr := base64.RawURLEncoding.Strict().DecodeString(entry.Permission.Signature)
 	message, messageErr := tunnelv1.ConnectorPeerProofMessage(entry, initial)
-	digest, digestErr := KeyDigest(ed25519.PublicKey(public))
+	digest, digestErr := ConnectorKeyDigest(subject, public)
 	var expectedKey string
 	switch s := permission.Subject.(type) {
 	case Device:
@@ -65,8 +66,24 @@ func VerifyConnectorPeerRenewalProof(entry tunnelv1.ConnectorPeerVisitorEntry, i
 	case RegisteredKey:
 		expectedKey = s.KeySHA256
 	}
-	if keyErr != nil || signatureErr != nil || messageErr != nil || digestErr != nil || expectedKey == "" || digest != expectedKey || !ed25519.Verify(public, message, signature) {
+	if keyErr != nil || signatureErr != nil || messageErr != nil || digestErr != nil || expectedKey == "" || digest != expectedKey || !subject.VerifySignature(public, message, signature) {
 		return VerifiedPermission{}, ErrBinding
 	}
 	return VerifiedPermission{facts: permission}, nil
+}
+
+// the permission's authenticated subject selects its signing algorithm. the
+// supplied bytes cannot turn a registered publisher key into a device key.
+func ConnectorKeyDigest(subject tunnelv1.VisitorSubject, public []byte) (string, error) {
+	if !subject.ValidSigningPublicKey(public) {
+		return "", ErrBinding
+	}
+	switch subject.Kind {
+	case tunnelv1.VisitorRegisteredKey:
+		return KeyDigest(publisherproof.PublicKey(public))
+	case tunnelv1.VisitorHumanDevice, tunnelv1.VisitorWorkloadSession:
+		return KeyDigest(ed25519.PublicKey(public))
+	default:
+		return "", ErrBinding
+	}
 }

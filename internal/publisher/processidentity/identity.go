@@ -2,7 +2,6 @@ package processidentity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -26,7 +25,7 @@ type Owner struct {
 	mu                          sync.Mutex
 	control                     Control
 	server, id, key, scope, run string
-	private                     ed25519.PrivateKey
+	private                     publisherproof.PrivateKey
 	stage                       publisherRuntimeStage
 	deployment                  *controlv1.PublisherDeploymentReport
 }
@@ -59,8 +58,8 @@ func (o *Owner) expectedEpochLocked() int64 {
 func (*Owner) String() string   { return "publisher runtime" }
 func (*Owner) GoString() string { return "publisher runtime" }
 
-func New(control Control, server, id, key, scope string, private ed25519.PrivateKey, deployment ...*controlv1.PublisherDeploymentReport) (*Owner, error) {
-	if control == nil || server == "" || id == "" || key == "" || scope == "" || len(private) != ed25519.PrivateKeySize {
+func New(control Control, server, id, key, scope string, private publisherproof.PrivateKey, deployment ...*controlv1.PublisherDeploymentReport) (*Owner, error) {
+	if control == nil || server == "" || id == "" || key == "" || scope == "" || len(private) != publisherproof.PrivateKeySize {
 		return nil, publisherproof.ErrProof
 	}
 	var report *controlv1.PublisherDeploymentReport
@@ -78,7 +77,7 @@ func New(control Control, server, id, key, scope string, private ed25519.Private
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return nil, err
 	}
-	return &Owner{control: control, server: strings.TrimSuffix(server, "/"), id: id, key: key, scope: scope, private: append(ed25519.PrivateKey(nil), private...), run: hex.EncodeToString(nonce[:]), deployment: report}, nil
+	return &Owner{control: control, server: strings.TrimSuffix(server, "/"), id: id, key: key, scope: scope, private: append(publisherproof.PrivateKey(nil), private...), run: hex.EncodeToString(nonce[:]), deployment: report}, nil
 }
 
 func (o *Owner) call(ctx context.Context, action controlv1.PublisherRuntimeRequestAction) (controlv1.PublisherRuntimeResponse, error) {

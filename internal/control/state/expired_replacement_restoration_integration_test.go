@@ -2,13 +2,13 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServiceRestoredExpiredReplacementQueuesBehindHeartbeatPlacement(t *testing.T) {
@@ -30,7 +30,7 @@ func TestIntegrationServiceRestoredExpiredReplacementQueuesBehindHeartbeatPlacem
 	}
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: team.ID, ActingIdentityID: actor},
 		PublisherScope{TeamID: team.ID, Kind: "service", ServiceID: service.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

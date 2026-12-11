@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"net"
 	"sync"
@@ -43,7 +42,7 @@ func Prepare(lifetime, setup context.Context, config Config) (_ *Session, result
 	if err != nil {
 		return nil, err
 	}
-	if signer.Subject.Validate() != nil || signer.Subject.IdentityID != config.IdentityID || len(signer.PublicKey) != ed25519.PublicKeySize || signer.Sign == nil {
+	if signer.Subject.Validate() != nil || signer.Subject.IdentityID != config.IdentityID || !signer.Subject.ValidSigningPublicKey(signer.PublicKey) || signer.Sign == nil {
 		return nil, ErrServiceConnection
 	}
 	connection, err := prepareConnectorConnection(lifetime, setup, config, signer)

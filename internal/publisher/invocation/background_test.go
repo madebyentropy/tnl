@@ -3,7 +3,6 @@ package invocation
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -13,6 +12,7 @@ import (
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -38,12 +38,12 @@ func (c *installedCandidateControl) GetPublisherService(_ context.Context, id, a
 type installedCandidateAuthority struct {
 	publisheridentity.EnrollmentAuthority
 	identities map[string]authorityv1.PublisherEnrollmentResult
-	keys       map[string]ed25519.PublicKey
+	keys       map[string]publisherproof.PublicKey
 }
 
-func (a *installedCandidateAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *installedCandidateAuthority) ExchangePublisherAssertion(_ context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	identity, ok := a.identities[client]
-	if !ok || grant != identity.GrantId || key != identity.KeyId || !private.Public().(ed25519.PublicKey).Equal(a.keys[client]) {
+	if !ok || grant != identity.GrantId || key != identity.KeyId || !private.Public().(publisherproof.PublicKey).Equal(a.keys[client]) {
 		return "", publisheridentity.ErrScope
 	}
 	return *identity.ServiceId, nil
@@ -60,11 +60,11 @@ func installedCandidateFixture(t *testing.T) (*clientstate.Store, *installedCand
 	if err != nil {
 		t.Fatal(err)
 	}
-	return profile, &installedCandidateControl{services: make(map[string]controlv1.Service)}, &installedCandidateAuthority{identities: make(map[string]authorityv1.PublisherEnrollmentResult), keys: make(map[string]ed25519.PublicKey)},
+	return profile, &installedCandidateControl{services: make(map[string]controlv1.Service)}, &installedCandidateAuthority{identities: make(map[string]authorityv1.PublisherEnrollmentResult), keys: make(map[string]publisherproof.PublicKey)},
 		InstallScope{ProjectKey: "project", SourceFingerprint: "fingerprint", WorktreeKey: "worktree", Service: "web", Protocol: "http", TeamID: "team", DomainID: "domain", Hostname: "web.example"}
 }
 
-func saveInstalledCandidate(t *testing.T, profile *clientstate.Store, control *installedCandidateControl, authority *installedCandidateAuthority, scope InstallScope) (controlv1.Service, ed25519.PrivateKey) {
+func saveInstalledCandidate(t *testing.T, profile *clientstate.Store, control *installedCandidateControl, authority *installedCandidateAuthority, scope InstallScope) (controlv1.Service, publisherproof.PrivateKey) {
 	t.Helper()
 	id := func(prefix string) string {
 		value, err := opaqueid.New(prefix)
@@ -80,7 +80,7 @@ func saveInstalledCandidate(t *testing.T, profile *clientstate.Store, control *i
 		service.Endpoint.Port, service.Endpoint.Public = 0, false
 	}
 	identity := authorityv1.PublisherEnrollmentResult{Kind: authorityv1.Service, ClientId: id(opaqueid.PublisherIdentityPrefix), GrantId: id(opaqueid.PublisherGrantPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix), TeamId: scope.TeamID, ServiceId: &service.Id}
-	public, private, err := ed25519.GenerateKey(nil)
+	public, private, err := publisherproof.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

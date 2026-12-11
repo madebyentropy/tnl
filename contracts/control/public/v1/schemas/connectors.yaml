@@ -1,4 +1,10 @@
 schemas:
+  ConnectorProofSignature:
+    type: string
+    x-go-type: string
+    pattern: "^([A-Za-z0-9_-]{85}[AQgw]|[A-Za-z0-9_-]{4412})$"
+    description: Unpadded base64url signature over the operation's proof message. Registered publisher credentials require ML-DSA-65; visitor devices and workload sessions use Ed25519. Control selects the algorithm from the authenticated subject, never the supplied signature.
+    title: Connector Proof Signature
   ConnectorPeerRelayLease:
     type: object
     additionalProperties: false
@@ -164,8 +170,7 @@ schemas:
           $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairRelay"
         description: The exact relay assignments from the selected ready service run.
       signature:
-        type: string
-        description: Unpadded base64url Ed25519 signature over ConnectorPeerPairProofMessage.
+        $ref: "../openapi.yaml#/components/schemas/ConnectorProofSignature"
     title: Connector Peer Pair Request
   ConnectorPeerPair:
     type: object
@@ -362,9 +367,8 @@ schemas:
         pattern: "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"
         description: Domain-separated HMAC-SHA256 from ConnectorPeerPairRetireProof.SessionProof using the existing stable session key, never a relay delivery key.
       signature:
-        type: string
-        pattern: "^[A-Za-z0-9_-]{85}[AQgw]$"
-        description: Ed25519 signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC.
+        $ref: "../openapi.yaml#/components/schemas/ConnectorProofSignature"
+        description: Signature by the original enrolled key over ConnectorPeerPairRetireProof.Message, including the raw session MAC. Control uses the saved subject's signing algorithm, including after revocation.
     title: Connector Peer Pair Retire Request
   ConnectorPeerPairRetirement:
     type: object
@@ -590,10 +594,7 @@ schemas:
         items:
           $ref: "../openapi.yaml#/components/schemas/ConnectorPeerPairPathProof"
       signature:
-        type: string
-        minLength: 86
-        maxLength: 86
-        description: The signature over the operation's defined proof message.
+        $ref: "../openapi.yaml#/components/schemas/ConnectorProofSignature"
     title: Connector Peer Pair Rebind Request
   ConnectorPeerPairRebindOperation:
     type: object

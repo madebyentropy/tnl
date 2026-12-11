@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -24,7 +23,7 @@ func TestIntegrationPooledRunStartWaitIsRunScoped(t *testing.T) {
 	}
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t)},
 		PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +80,7 @@ func TestIntegrationPublisherRuntimeWaitIsIdentityScoped(t *testing.T) {
 	}
 	first := enrollAppliedDeployment(t, d, r, e, now)
 	second := enrollAppliedDeployment(t, d, r, e, now)
-	request := func(member DeploymentPublisherIdentity, key ed25519.PrivateKey) PublisherRuntimeRequest {
+	request := func(member DeploymentPublisherIdentity, key publisherproof.PrivateKey) PublisherRuntimeRequest {
 		t.Helper()
 		request := PublisherRuntimeRequest{PublisherIdentityID: member.PublisherIdentityID, ScopeID: member.DeploymentID,
 			ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", Now: now}

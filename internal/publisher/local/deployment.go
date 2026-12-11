@@ -2,7 +2,6 @@ package local
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherprotocol "github.com/madebyentropy/tnl/internal/publisher/localapi/protocol"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -64,7 +64,7 @@ func (a *appRuntime) prepareDeploymentInvocation(ctx context.Context, r publishe
 	if err != nil {
 		return result, auth.ErrDeploymentCredential
 	}
-	key := ed25519.PrivateKey(private)
+	key := publisherproof.PrivateKey(private)
 	if selection.Service != "" {
 		native, service, err := publisheridentity.PrepareDeployment(ctx, control, authority, credential.Approval, key, selection.Name, selection.Service)
 		if err != nil {

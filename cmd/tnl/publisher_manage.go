@@ -48,6 +48,7 @@ type publisherSetupCommand struct {
 	URL             string           `name:"url" help:"Set up one exact service by ID or public address."`
 	Domain          string           `help:"Ready team domain; defaults to the team's default domain."`
 }
+
 type publisherProvisionCommand struct {
 	scopedTeamFlags `embed:""`
 	Deployment      string   `name:"deployment" help:"Configured deployment for one replica's portable signing identity."`

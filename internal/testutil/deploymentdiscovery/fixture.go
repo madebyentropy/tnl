@@ -47,7 +47,7 @@ const targetHostname = "cluster.local.example.test"
 type Fixture struct {
 	Server           *httptest.Server
 	Job              installedjobs.Job
-	Key              ed25519.PrivateKey
+	Key              publisherproof.PrivateKey
 	Profile          *clientstate.Store
 	Heartbeat        chan controlv1.ServiceRunHeartbeat
 	RunClosed        chan struct{}
@@ -81,7 +81,7 @@ func New(t *testing.T) *Fixture {
 		}
 		return value
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func write(w http.ResponseWriter, value any) {
 func (f *Fixture) verify(t *testing.T, proof, scope, audience string) bool {
 	t.Helper()
 	m := f.assignment.Member
-	assertion, err := publisherproof.Verify(proof, m.PublisherIdentityId, m.KeyId, scope, audience, f.Key.Public().(ed25519.PublicKey), time.Now())
+	assertion, err := publisherproof.Verify(proof, m.PublisherIdentityId, m.KeyId, scope, audience, f.Key.Public().(publisherproof.PublicKey), time.Now())
 	if err != nil || f.proofs[assertion.ID] {
 		t.Error("publisher proof or replay boundary failed")
 		return false

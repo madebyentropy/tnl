@@ -4,7 +4,6 @@ package auth
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -14,6 +13,7 @@ import (
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -40,7 +40,7 @@ func RegisterDeploymentCredential(ctx context.Context, store *clientstate.Store,
 		return DeploymentCredential{}, err
 	}
 	if !found {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
+		public, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			return DeploymentCredential{}, err
 		}
@@ -57,7 +57,7 @@ func RegisterDeploymentCredential(ctx context.Context, store *clientstate.Store,
 	if approval.TeamId != teamID || approval.ProjectKey != project {
 		return DeploymentCredential{}, ErrDeploymentCredential
 	}
-	result := DeploymentCredential{Version: 1, ControlURL: server, Team: teamName, Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(pending.SigningKey)}
+	result := DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: server, Team: teamName, Approval: approval, PrivateKey: base64.RawURLEncoding.EncodeToString(pending.SigningKey)}
 	if _, err := result.key(); err != nil {
 		return DeploymentCredential{}, err
 	}

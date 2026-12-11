@@ -3,7 +3,6 @@ package installed
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/target"
 	"github.com/madebyentropy/tnl/internal/region"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -257,11 +257,11 @@ func (r *Registry) Credential(ctx context.Context, job Job) (credentialfile.File
 
 // Install returns the saved job with its registry-allocated ID. a failed
 // registry write can leave an unused encrypted key, but not a partial job.
-func (r *Registry) Install(ctx context.Context, job Job, identity authorityv1.PublisherEnrollmentResult, private ed25519.PrivateKey) (Job, error) {
+func (r *Registry) Install(ctx context.Context, job Job, identity authorityv1.PublisherEnrollmentResult, private publisherproof.PrivateKey) (Job, error) {
 	if r.fixedDeployments || job.ID != "" || validateJob(&job) != nil {
 		return Job{}, ErrScope
 	}
-	if !matches(job, identity) || len(private) != ed25519.PrivateKeySize || !bytes.Equal(ed25519.NewKeyFromSeed(private[:32]), private) {
+	if !matches(job, identity) || len(private) != publisherproof.PrivateKeySize {
 		return Job{}, ErrScope
 	}
 	return r.install(ctx, job, func(existing *Job, job Job) error {
@@ -427,7 +427,7 @@ func matches(job Job, identity authorityv1.PublisherEnrollmentResult) bool {
 	}
 }
 
-func (r *Registry) signingIdentity(ctx context.Context, job Job) (authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey, *clientstate.Store, error) {
+func (r *Registry) signingIdentity(ctx context.Context, job Job) (authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey, *clientstate.Store, error) {
 	if !opaqueid.Valid(job.ID, opaqueid.JobPrefix) {
 		return authorityv1.PublisherEnrollmentResult{}, nil, nil, ErrScope
 	}
@@ -443,10 +443,10 @@ func (r *Registry) signingIdentity(ctx context.Context, job Job) (authorityv1.Pu
 		return authorityv1.PublisherEnrollmentResult{}, nil, nil, err
 	}
 	var identity authorityv1.PublisherEnrollmentResult
-	if !found || json.Unmarshal(saved.PublicDocument, &identity) != nil || saved.ID != job.PublisherIdentityID || !matches(job, identity) || len(saved.SigningKey) != ed25519.PrivateKeySize {
+	if !found || json.Unmarshal(saved.PublicDocument, &identity) != nil || saved.ID != job.PublisherIdentityID || !matches(job, identity) || len(saved.SigningKey) != publisherproof.PrivateKeySize {
 		return identity, nil, nil, ErrScope
 	}
-	return identity, ed25519.PrivateKey(saved.SigningKey), profile, nil
+	return identity, publisherproof.PrivateKey(saved.SigningKey), profile, nil
 }
 
 func (r *Registry) Start(ctx context.Context, id string) error { return r.setEnabled(ctx, id, true) }

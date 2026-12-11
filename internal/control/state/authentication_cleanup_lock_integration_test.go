@@ -2,10 +2,11 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // deletion must skip even a key-share holder. selecting with a weaker lock can
@@ -17,7 +18,7 @@ func TestIntegrationAuthenticationCleanupSkipsReaders(t *testing.T) {
 			d, now := f.database, f.now
 			enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.actor(t)},
 				PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, now)
-			public, private, err := ed25519.GenerateKey(rand.Reader)
+			public, private, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}

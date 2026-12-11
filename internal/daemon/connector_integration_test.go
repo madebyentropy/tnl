@@ -42,7 +42,7 @@ func (c *heldConnectorControl) ConnectorSigner(ctx context.Context, identity str
 		return signer, err
 	}
 	sign := signer.Sign
-	signer.Sign = func(message []byte) []byte {
+	signer.Sign = func(message []byte) ([]byte, error) {
 		if c.held.Load() {
 			<-c.release
 		}

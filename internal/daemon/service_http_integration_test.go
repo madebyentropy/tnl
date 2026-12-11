@@ -33,6 +33,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -656,7 +657,7 @@ func serviceHTTPTestTargetTrust(hostname, caPEM string) controlv1.ProjectTargetT
 
 func startServiceHTTPDeploymentPublisher(t *testing.T, f *privateSeparatedFixture, applied controlv1.AppliedProjectConfiguration, project, group, target string) *observability.Metrics {
 	t.Helper()
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

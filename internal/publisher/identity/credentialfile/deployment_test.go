@@ -1,7 +1,6 @@
 package credentialfile
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -25,7 +25,7 @@ func deploymentFixture(t *testing.T) DeploymentFile {
 		}
 		return v
 	}
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,13 +120,16 @@ func TestDeploymentIdentityRejectsAmbiguousJSONAndDifferentDeploymentScope(t *te
 	valid := string(data)
 	for _, invalid := range []string{
 		"", "null", valid + valid, strings.Repeat(" ", 8193),
-		strings.Replace(valid, `"version":1`, `"version":1,"version":1`, 1),
-		strings.Replace(valid, `"version":1`, `"version":1,"session":"must-not-be-accepted"`, 1),
+		strings.Replace(valid, `"version":2`, `"version":2,"version":2`, 1),
+		strings.Replace(valid, `"version":2`, `"version":2,"session":"must-not-be-accepted"`, 1),
 		strings.Replace(valid, `"member":{`, `"member":{"extra":true,`, 1),
 		strings.Replace(valid, `"member":{`, `"member":{"team_id":null,`, 1),
-		strings.Replace(valid, `"version":1`, `"version":null`, 1),
+		strings.Replace(valid, `"version":2`, `"version":null`, 1),
+		strings.Replace(valid, `"version":2`, `"version":1`, 1),
+		strings.Replace(valid, `"algorithm":"ML-DSA-65"`, `"algorithm":"Ed25519"`, 1),
+		strings.Replace(valid, `"algorithm":"ML-DSA-65"`, `"algorithm":null`, 1),
 		strings.Replace(valid, `"dpl_`, `"invalid_`, 1),
-		strings.Replace(valid, value.PrivateKey, base64.RawURLEncoding.EncodeToString(make([]byte, ed25519.PrivateKeySize)), 1),
+		strings.Replace(valid, value.PrivateKey, base64.RawURLEncoding.EncodeToString(make([]byte, 64)), 1),
 	} {
 		if _, err := ParseDeployment([]byte(invalid)); !errors.Is(err, ErrInvalid) {
 			t.Fatal("invalid or ambiguous deployment identity accepted", err)

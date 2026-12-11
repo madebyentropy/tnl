@@ -188,7 +188,7 @@ func recheckWorkloadPublicServiceVisitor(ctx context.Context, tx pgx.Tx, service
 
 // AuthenticateVisitorSubjectKey is the shared private credential seam for the
 // transport adapter. workload sessions never borrow visitor_devices rows.
-func AuthenticateVisitorSubjectKey(ctx context.Context, tx pgx.Tx, subject VisitorSubject, service string, now time.Time) (ed25519.PublicKey, time.Time, error) {
+func AuthenticateVisitorSubjectKey(ctx context.Context, tx pgx.Tx, subject VisitorSubject, service string, now time.Time) ([]byte, time.Time, error) {
 	until, _, err := VisitorSubjectAccess(ctx, tx, service, subject, now)
 	if err != nil {
 		return nil, until, err
@@ -202,5 +202,5 @@ func AuthenticateVisitorSubjectKey(ctx context.Context, tx pgx.Tx, subject Visit
 	} else {
 		err = tx.QueryRow(ctx, `SELECT public_key FROM control.visitor_devices WHERE id=$1 AND identity_id=$2 AND revoked_at IS NULL`, subject.DeviceID, subject.IdentityID).Scan(&key)
 	}
-	return ed25519.PublicKey(key), until, err
+	return key, until, err
 }

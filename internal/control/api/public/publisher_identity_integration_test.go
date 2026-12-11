@@ -1,7 +1,6 @@
 package public
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/http"
@@ -62,12 +61,14 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if err != nil {
 		t.Fatal(err)
 	}
-	control, err := NewHandler(Config{DNSAutomation: true}, DatabaseStores(d), d, nil)
+	server := httptest.NewUnstartedServer(nil)
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	control, err := NewHandler(Config{DNSAutomation: true, ControlURL: server.URL}, DatabaseStores(d), d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewTLSServer(control)
-	t.Cleanup(server.Close)
+	server.Config.Handler = control
 	if _, err := controlauthority.Register(control, controlauthority.Config{ControlURL: server.URL}, d); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +88,7 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, _ := ed25519.GenerateKey(rand.Reader)
+	public, private, _ := publisherproof.GenerateKey(rand.Reader)
 	p, err := authority.RedeemPublisherEnrollment(t.Context(), e.EnrollmentKey, public)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +166,7 @@ func testPublisherIdentityHTTPContract(t *testing.T, selection *trafficlimits.Se
 	if response.StatusCode != 401 {
 		t.Fatalf("publisher token authorized team reads: %d", response.StatusCode)
 	}
-	_, newPrivate, _ := ed25519.GenerateKey(rand.Reader)
+	_, newPrivate, _ := publisherproof.GenerateKey(rand.Reader)
 	replacement, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	if err := authority.RotatePublisherKey(t.Context(), access, p.ClientId, p.GrantId, p.KeyId, replacement, private, newPrivate); err != nil {
 		t.Fatal(err)

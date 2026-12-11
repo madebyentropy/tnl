@@ -1,10 +1,11 @@
 package auth
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestDeploymentCapturedSignerSurvivesApprovalExpiryWithoutRevalidation(t *testing.T) {
@@ -22,11 +23,13 @@ func TestDeploymentCapturedSignerSurvivesApprovalExpiryWithoutRevalidation(t *te
 	if _, err := credential.CaptureSigner(); !errors.Is(err, ErrDeploymentCredential) {
 		t.Fatal("an expired approval captured another signer", err)
 	}
-	if !ed25519.Verify(public, message, captured.Sign(message)) {
-		t.Fatal("the original captured signing operation depended on current approval")
+	signature, err := captured.Sign(message)
+	if err != nil || !publisherproof.VerifyMessage(public, message, signature) {
+		t.Fatal("the original captured signing operation depended on current approval", err)
 	}
 	public[0] ^= 1
-	if !ed25519.Verify(captured.PublicKey(), message, captured.Sign(message)) {
-		t.Fatal("the public key exposed the captured private key's backing bytes")
+	signature, err = captured.Sign(message)
+	if err != nil || !publisherproof.VerifyMessage(captured.PublicKey(), message, signature) {
+		t.Fatal("the public key exposed the captured private key's backing bytes", err)
 	}
 }

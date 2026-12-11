@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -36,7 +36,7 @@ type deploymentAllocation struct {
 // NewDeploymentAllocator prepares allocation authority without making an attempt.
 // named publication alone has no allocation capability. callers use AllocateService
 // and CleanupServiceAllocation with the original invocation and declaration.
-func NewDeploymentAllocator(control DeploymentAllocationControl, authority AssertionExchanger, approval controlv1.DeploymentCredential, private ed25519.PrivateKey, deployment string) (*Native, error) {
+func NewDeploymentAllocator(control DeploymentAllocationControl, authority AssertionExchanger, approval controlv1.DeploymentCredential, private publisherproof.PrivateKey, deployment string) (*Native, error) {
 	if control == nil || authority == nil || !validSigningKey(private) || deployment == "" ||
 		!opaqueid.Valid(approval.ClientId, opaqueid.PublisherIdentityPrefix) ||
 		!opaqueid.Valid(approval.GrantId, opaqueid.PublisherGrantPrefix) ||

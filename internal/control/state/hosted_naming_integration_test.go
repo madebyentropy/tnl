@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"slices"
@@ -9,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationHostedPreviewCertificateScope(t *testing.T) {
@@ -24,7 +24,7 @@ func TestIntegrationHostedPreviewCertificateScope(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key, _, err := ed25519.GenerateKey(rand.Reader)
+		key, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

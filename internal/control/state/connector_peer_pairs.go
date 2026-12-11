@@ -3,7 +3,6 @@ package state
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -119,7 +118,7 @@ func (d *Database) authorizeConnectorPeerPair(ctx context.Context, r ConnectorPe
 	started, checkedNow := clock.started, clock.current
 	message, err := r.proof().Message()
 	requestAt := r.RequestedAt.UTC().Truncate(time.Microsecond)
-	if err != nil || len(r.Signature) != ed25519.SignatureSize || d.storageKey == nil || now.IsZero() ||
+	if err != nil || len(r.Signature) != r.Subject.SignatureSize() || d.storageKey == nil || now.IsZero() ||
 		requestAt.After(now.Add(5*time.Second)) || !requestAt.Add(5*time.Minute).After(now) {
 		return result, ErrServiceAccess
 	}
@@ -156,7 +155,7 @@ func (d *Database) authorizeConnectorPeerPair(ctx context.Context, r ConnectorPe
 		return result, ErrServiceAccess
 	}
 	key := authority.PublicKey
-	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, message, r.Signature) {
+	if !subject.VerifySignature(key, message, r.Signature) {
 		return result, ErrServiceAccess
 	}
 	var parentSession pgtype.Text

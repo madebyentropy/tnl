@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -12,13 +11,14 @@ import (
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type lostEnrollmentResponse struct {
 	result authorityv1.PublisherEnrollmentResult
-	public ed25519.PublicKey
+	public publisherproof.PublicKey
 	calls  int
 }
 
@@ -40,7 +40,7 @@ func TestEnrollmentResumesRecordedResultBeforePromotion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pending := clientstate.PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "project", SelectionKey: "project-publisher:service:" + control.service.Id, PublicKey: fixture.private.Public().(ed25519.PublicKey), SigningKey: fixture.private, EnrollmentSecret: []byte(secret), ExpiresAt: time.Now().Add(time.Minute)}
+	pending := clientstate.PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "project", SelectionKey: "project-publisher:service:" + control.service.Id, PublicKey: fixture.private.Public().(publisherproof.PublicKey), SigningKey: fixture.private, EnrollmentSecret: []byte(secret), ExpiresAt: time.Now().Add(time.Minute)}
 	if err := state.SavePendingPublisherEnrollment(t.Context(), pending); err != nil {
 		t.Fatal(err)
 	}
@@ -74,15 +74,22 @@ func TestNativeEnrollmentRejectsOpaqueOrInconsistentSigningKey(t *testing.T) {
 			t.Fatal(err)
 		}
 		id, _ := opaqueid.New(opaqueid.PublisherEnrollmentPrefix)
-		key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-		public := append([]byte(nil), key.Public().(ed25519.PublicKey)...)
+		key := publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize))
+		public := append([]byte(nil), key.Public().(publisherproof.PublicKey)...)
 		if malformed {
 			key = []byte("opaque storage value")
 		} else {
 			key[len(key)-1] ^= 1
 		}
-		if err := state.SavePendingPublisherEnrollment(t.Context(), clientstate.PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "explicit", SelectionKey: id, PublicKey: public, SigningKey: key, ExpiresAt: time.Now().Add(time.Minute)}); err != nil {
-			t.Fatal("opaque state storage unexpectedly applied native crypto validation", err)
+		saveErr := state.SavePendingPublisherEnrollment(t.Context(), clientstate.PendingPublisherEnrollment{EnrollmentID: id, SelectionKind: "explicit", SelectionKey: id, PublicKey: public, SigningKey: key, ExpiresAt: time.Now().Add(time.Minute)})
+		if malformed {
+			if saveErr == nil || validSigningKey(key) {
+				t.Fatal("opaque key was accepted as an ML-DSA seed")
+			}
+			continue
+		}
+		if saveErr != nil {
+			t.Fatal(saveErr)
 		}
 		authority := &scopedAuthority{}
 		if _, _, err := EnrollNative(t.Context(), state, NativeControl{Services: &unusedControl{}}, authority, id+".secret"); !errors.Is(err, ErrScope) || authority.calls != 0 {
@@ -156,10 +163,10 @@ func TestEnsureServiceOwnerRecoversPendingEnrollmentWithoutIssuingAnotherGrant(t
 	}
 }
 
-func (a *lostEnrollmentResponse) RedeemPublisherEnrollment(_ context.Context, _ string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (a *lostEnrollmentResponse) RedeemPublisherEnrollment(_ context.Context, _ string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	a.calls++
 	if a.public == nil {
-		a.public = append(ed25519.PublicKey(nil), public...)
+		a.public = append(publisherproof.PublicKey(nil), public...)
 		return authorityv1.PublisherEnrollmentResult{}, errors.New("response lost after server commit")
 	}
 	if !a.public.Equal(public) {
@@ -167,7 +174,7 @@ func (a *lostEnrollmentResponse) RedeemPublisherEnrollment(_ context.Context, _ 
 	}
 	return a.result, nil
 }
-func (*lostEnrollmentResponse) ExchangePublisherAssertion(context.Context, string, string, string, ed25519.PrivateKey) (string, error) {
+func (*lostEnrollmentResponse) ExchangePublisherAssertion(context.Context, string, string, string, publisherproof.PrivateKey) (string, error) {
 	return "access", nil
 }
 
@@ -205,7 +212,7 @@ func TestEnrollmentPersistsKeyBeforeOneUseRedemption(t *testing.T) {
 	if err != nil || loaded == nil || result.GrantId != grant {
 		t.Fatalf("saved publisher reuse = %+v, %v", result, err)
 	}
-	if !loaded.private.Public().(ed25519.PublicKey).Equal(a.public) {
+	if !loaded.private.Public().(publisherproof.PublicKey).Equal(a.public) {
 		t.Fatal("stored signing key changed across enrollment retry")
 	}
 }

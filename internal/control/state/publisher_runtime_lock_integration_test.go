@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"strings"
 	"testing"
@@ -29,7 +28,7 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			}
 			var replicas [2]enrolledDeploymentReplica
 			for index := range replicas {
-				public, private, err := ed25519.GenerateKey(rand.Reader)
+				public, private, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

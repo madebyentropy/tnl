@@ -2,7 +2,6 @@ package authority
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -11,13 +10,14 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
 func TestRedeemPublisherEnrollmentPreservesKeyWithoutManagementAuthority(t *testing.T) {
 	const secret = "pen_0123456789abcdefghijkl." + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	public := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey)
+	public := publisherproof.NewKeyFromSeed(make([]byte, publisherproof.SeedSize)).Public().(publisherproof.PublicKey)
 	want := authorityv1.PublisherEnrollmentResult{
 		ClientId: "pub_0123456789abcdefghijkl", KeyId: "pkey_0123456789abcdefghijkl",
 		GrantId: "pgrant_0123456789abcdefghijkl", TeamId: "tm_0123456789abcdefghijkl",

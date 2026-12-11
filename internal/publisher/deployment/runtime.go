@@ -4,7 +4,6 @@ package deployment
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"net"
@@ -18,6 +17,7 @@ import (
 	processidentity "github.com/madebyentropy/tnl/internal/publisher/processidentity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -33,7 +33,7 @@ type Control interface {
 type Runtime struct {
 	Control          Control
 	Member           controlv1.DeploymentPublisherIdentity
-	Private          ed25519.PrivateKey
+	Private          publisherproof.PrivateKey
 	Publish          func(context.Context, controlv1.DeploymentPublisherServiceAssignment, func(bool), func() time.Time) error
 	Observe          func(int64, bool) error
 	MemberChanged    func(controlv1.DeploymentPublisherIdentity) error
@@ -58,7 +58,7 @@ type running struct {
 // Serve fences replaced workers before starting their replacements. losing the
 // deployment lease stops all assignments; a polling failure never extends that lease.
 func (r Runtime) Serve(ctx context.Context) (result error) {
-	if r.Control == nil || r.Publish == nil || len(r.Private) != ed25519.PrivateKeySize || r.Member.DeploymentId == "" {
+	if r.Control == nil || r.Publish == nil || len(r.Private) != publisherproof.PrivateKeySize || r.Member.DeploymentId == "" {
 		return ErrAssignment
 	}
 	if r.PollInterval == 0 {

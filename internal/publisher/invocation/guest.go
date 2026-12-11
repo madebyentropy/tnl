@@ -2,7 +2,6 @@ package invocation
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -22,6 +21,7 @@ import (
 	targetsyntax "github.com/madebyentropy/tnl/internal/policy/target"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -247,7 +247,7 @@ func enrollGuestNative(ctx context.Context, store *clientstate.Store, saved cont
 }
 
 type guestEnrollmentClient interface {
-	EnrollGuestPublisher(context.Context, string, ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error)
+	EnrollGuestPublisher(context.Context, string, publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error)
 }
 
 func enrollGuestNativeWithClients(ctx context.Context, store *clientstate.Store, saved controlv1.Service, bootstrap guestEnrollmentClient, control publisheridentity.NativeControl, authority publisheridentity.AssertionExchanger) (_ *publisheridentity.Native, result error) {
@@ -282,7 +282,7 @@ func enrollGuestNativeWithClients(ctx context.Context, store *clientstate.Store,
 		return nil, err
 	}
 	if !found {
-		public, private, err := ed25519.GenerateKey(rand.Reader)
+		public, private, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			return nil, err
 		}
@@ -291,11 +291,11 @@ func enrollGuestNativeWithClients(ctx context.Context, store *clientstate.Store,
 			return nil, err
 		}
 	}
-	if len(pending.SigningKey) != ed25519.PrivateKeySize || !pending.ExpiresAt.After(time.Now()) {
+	if len(pending.SigningKey) != publisherproof.PrivateKeySize || !pending.ExpiresAt.After(time.Now()) {
 		return nil, publisheridentity.ErrScope
 	}
-	private := ed25519.PrivateKey(pending.SigningKey)
-	if !private.Equal(ed25519.NewKeyFromSeed(private.Seed())) || !private.Public().(ed25519.PublicKey).Equal(ed25519.PublicKey(pending.PublicKey)) {
+	private := publisherproof.PrivateKey(pending.SigningKey)
+	if !private.Public().(publisherproof.PublicKey).Equal(publisherproof.PublicKey(pending.PublicKey)) {
 		return nil, publisheridentity.ErrScope
 	}
 	var identity authorityv1.PublisherEnrollmentResult
@@ -304,7 +304,7 @@ func enrollGuestNativeWithClients(ctx context.Context, store *clientstate.Store,
 			return nil, err
 		}
 	} else {
-		issued, err := bootstrap.EnrollGuestPublisher(ctx, saved.Id, private.Public().(ed25519.PublicKey))
+		issued, err := bootstrap.EnrollGuestPublisher(ctx, saved.Id, private.Public().(publisherproof.PublicKey))
 		if err != nil {
 			return nil, err
 		}

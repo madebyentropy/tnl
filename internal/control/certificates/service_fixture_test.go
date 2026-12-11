@@ -1,12 +1,12 @@
 package certificates
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"testing"
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 )
 
@@ -38,7 +38,7 @@ func startServiceCertificateRun(t *testing.T, database *controlstate.Database, a
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

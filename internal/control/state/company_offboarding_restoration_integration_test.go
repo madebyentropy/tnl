@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -31,7 +30,7 @@ func TestIntegrationCompanyRestoredHTTPAndTCPRunsAndPendingTeamEnrollment(t *tes
 	}
 	type active struct {
 		fixture   servicePublicationFixture
-		private   ed25519.PrivateKey
+		private   publisherproof.PrivateKey
 		ownership string
 	}
 	var runs []active
@@ -52,7 +51,7 @@ func TestIntegrationCompanyRestoredHTTPAndTCPRunsAndPendingTeamEnrollment(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			public, private, err := ed25519.GenerateKey(rand.Reader)
+			public, private, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -121,7 +120,7 @@ func TestIntegrationCompanyRestoredHTTPAndTCPRunsAndPendingTeamEnrollment(t *tes
 	if closedMembers != 2 || openTeam != 2 {
 		t.Fatal("offboarding fixture did not exercise all four protocol/ownership combinations")
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

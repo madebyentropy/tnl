@@ -2,7 +2,6 @@ package invocation
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +26,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/setup"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -202,7 +202,7 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 	}
 	var native *publisheridentity.Native
 	var identity authorityv1.PublisherEnrollmentResult
-	var private ed25519.PrivateKey
+	var private publisherproof.PrivateKey
 	var profile *clientstate.Store
 	var service controlv1.Service
 	var serviceScope InstallScope
@@ -326,7 +326,7 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 		if !found {
 			return setup.Installation{}, installedjobs.ErrScope
 		}
-		private = ed25519.PrivateKey(saved.SigningKey)
+		private = publisherproof.PrivateKey(saved.SigningKey)
 	}
 	job.PublisherIdentityID, job.GrantID = identity.ClientId, identity.GrantId
 	credential, err := credentialfile.New(job.Server, identity, private)
@@ -339,7 +339,7 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 // this never creates or edits a service. the project inventory only narrows
 // candidates; the saved scoped identity must sign a current read of its exact
 // service before its key can be copied into user service state.
-func selectConfiguredInstalledPublisher(ctx context.Context, flags BackgroundOptions, server string, control publisheridentity.NativeControl, authority publisheridentity.EnrollmentAuthority) (*publisheridentity.Native, authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey, controlv1.Service, error) {
+func selectConfiguredInstalledPublisher(ctx context.Context, flags BackgroundOptions, server string, control publisheridentity.NativeControl, authority publisheridentity.EnrollmentAuthority) (*publisheridentity.Native, authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey, controlv1.Service, error) {
 	root, err := clientStateRoot(flags.StateDir)
 	if err != nil {
 		return nil, authorityv1.PublisherEnrollmentResult{}, nil, controlv1.Service{}, err
@@ -364,11 +364,11 @@ func selectConfiguredInstalledPublisher(ctx context.Context, flags BackgroundOpt
 	return SelectConfiguredPublisherCandidates(ctx, server, profile, ids, scope, control, authority)
 }
 
-func SelectConfiguredPublisherCandidates(ctx context.Context, server string, profile *clientstate.Store, ids []string, scope InstallScope, control publisheridentity.NativeControl, authority publisheridentity.EnrollmentAuthority) (*publisheridentity.Native, authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey, controlv1.Service, error) {
+func SelectConfiguredPublisherCandidates(ctx context.Context, server string, profile *clientstate.Store, ids []string, scope InstallScope, control publisheridentity.NativeControl, authority publisheridentity.EnrollmentAuthority) (*publisheridentity.Native, authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey, controlv1.Service, error) {
 	missing := failure.Wrap("select installed publisher", failure.InstalledPublisherSelectionMissing, errors.New("no saved scoped grant matches this configured service"))
 	var found *publisheridentity.Native
 	var selected authorityv1.PublisherEnrollmentResult
-	var key ed25519.PrivateKey
+	var key publisherproof.PrivateKey
 	var savedService controlv1.Service
 	if profile == nil {
 		return nil, selected, nil, savedService, installedjobs.ErrScope
@@ -416,7 +416,7 @@ func SelectConfiguredPublisherCandidates(ctx context.Context, server string, pro
 		if found != nil {
 			return nil, selected, nil, savedService, publisherCLIError("more than one saved scoped grant matches this service; select --publisher-identity explicitly")
 		}
-		found, selected, key, savedService = native, identity, ed25519.PrivateKey(saved.SigningKey), item
+		found, selected, key, savedService = native, identity, publisherproof.PrivateKey(saved.SigningKey), item
 	}
 	if found == nil {
 		return nil, selected, nil, savedService, missing

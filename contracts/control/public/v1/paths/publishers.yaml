@@ -157,7 +157,7 @@ paths:
         - guest-demos
       summary: Enroll a guest demo publisher
       description: |-
-        Use the trial credential to register an Ed25519 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
+        Use the trial credential to register an ML-DSA-65 key for its demo service. Control checks trial ownership, publishing eligibility, and the observed source address.
 
         Repeating the current key returns its enrollment details. Another key cannot take over or restore revoked access. The grant has the trial's `guest_id` and fixed expiry; it grants no team, namespace, service-management, or connector access.
       security:

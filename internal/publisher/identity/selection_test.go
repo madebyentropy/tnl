@@ -2,7 +2,6 @@ package identity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"os"
@@ -14,6 +13,7 @@ import (
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -71,7 +71,7 @@ func TestNamespaceEnrollmentAndFileNeedNoRetiredURLClient(t *testing.T) {
 	if err != nil || !found {
 		t.Fatal("service-only enrollment did not retain its signing identity", err)
 	}
-	file, err := credentialfile.New(server, authority.identity, ed25519.PrivateKey(saved.SigningKey))
+	file, err := credentialfile.New(server, authority.identity, publisherproof.PrivateKey(saved.SigningKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +89,11 @@ func TestNamespaceEnrollmentAndFileNeedNoRetiredURLClient(t *testing.T) {
 	}
 }
 
-func (a *scopedAuthority) RedeemPublisherEnrollment(context.Context, string, ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (a *scopedAuthority) RedeemPublisherEnrollment(context.Context, string, publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	a.calls++
 	return a.identity, nil
 }
-func (a *scopedAuthority) ExchangePublisherAssertion(context.Context, string, string, string, ed25519.PrivateKey) (string, error) {
+func (a *scopedAuthority) ExchangePublisherAssertion(context.Context, string, string, string, publisherproof.PrivateKey) (string, error) {
 	a.accesses++
 	return "scoped-access", nil
 }
@@ -117,7 +117,7 @@ func TestResolveAdHocRequiresExplicitSetupAndFailsClosedOnInvalidFile(t *testing
 	id, _ := opaqueid.New(opaqueid.PublisherIdentityPrefix)
 	keyID, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
 	grant, _ := opaqueid.New(opaqueid.PublisherGrantPrefix)
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func TestPortableNamespaceFileAuthorizesWithoutLocalSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	const server = "https://control.example"
-	_, private, err := ed25519.GenerateKey(rand.Reader)
+	_, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

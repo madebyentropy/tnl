@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -23,7 +23,7 @@ type allocationSelectionAuthority struct {
 	err error
 }
 
-func (a *allocationSelectionAuthority) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *allocationSelectionAuthority) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	token, err := a.publicationAuthority.ExchangePublisherAssertion(ctx, client, grant, key, private)
 	if err == nil && a.calls > 1 {
 		return "", a.err
@@ -408,7 +408,7 @@ type failedAllocationExchange struct {
 	err error
 }
 
-func (a *failedAllocationExchange) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private ed25519.PrivateKey) (string, error) {
+func (a *failedAllocationExchange) ExchangePublisherAssertion(ctx context.Context, client, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	if _, err := a.publicationAuthority.ExchangePublisherAssertion(ctx, client, grant, key, private); err != nil {
 		return "", err
 	}

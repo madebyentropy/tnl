@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
 	"sync"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // a new publisher's foreign-key wait must not consume existing publishers'
@@ -49,7 +49,7 @@ func TestIntegrationPublisherWatchProgressDuringSiblingPreparation(t *testing.T)
 				t.Helper()
 				enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: service.TeamID, ActingIdentityID: actor},
 					PublisherScope{TeamID: service.TeamID, Kind: "service", ServiceID: service.ID}, time.Now())
-				public, _, err := ed25519.GenerateKey(rand.Reader)
+				public, _, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}

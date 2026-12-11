@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func allocationVisitorMember(t *testing.T, d *Database, team, owner, subject string, role TeamRole, now time.Time) (ControlSession, Membership) {
@@ -73,7 +73,7 @@ func TestIntegrationPublisherNamespaceAllocationVisitorOwnership(t *testing.T) {
 	}
 	r := serviceTestAuthority{TeamID: team.ID, ActingIdentityID: member.Identity.Identity.ID, DomainID: domain.ID}
 	enrollment := publisherEnrollment(t, d, r, PublisherScope{TeamID: team.ID, Kind: "namespace", DomainID: domain.ID}, now)
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

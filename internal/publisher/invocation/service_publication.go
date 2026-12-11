@@ -2,7 +2,6 @@ package invocation
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -21,21 +20,22 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/publisher/setup"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-func SigningIdentity(ctx context.Context, profile *clientstate.Store, id string) (authorityv1.PublisherEnrollmentResult, ed25519.PrivateKey, error) {
+func SigningIdentity(ctx context.Context, profile *clientstate.Store, id string) (authorityv1.PublisherEnrollmentResult, publisherproof.PrivateKey, error) {
 	saved, found, err := profile.PublisherIdentity(ctx, id)
 	if err != nil {
 		return authorityv1.PublisherEnrollmentResult{}, nil, err
 	}
 	var identity authorityv1.PublisherEnrollmentResult
-	if !found || json.Unmarshal(saved.PublicDocument, &identity) != nil || identity.ClientId != id || saved.ID != id || len(saved.SigningKey) != ed25519.PrivateKeySize {
+	if !found || json.Unmarshal(saved.PublicDocument, &identity) != nil || identity.ClientId != id || saved.ID != id || len(saved.SigningKey) != publisherproof.PrivateKeySize {
 		return identity, nil, publisheridentity.ErrScope
 	}
-	return identity, ed25519.PrivateKey(saved.SigningKey), nil
+	return identity, publisherproof.PrivateKey(saved.SigningKey), nil
 }
 
 // only the person's session creates saved state; every protocol then publishes
@@ -160,7 +160,7 @@ func PublishPrivate(ctx context.Context, flags ServiceOptions, output *ServicePr
 	}
 	var native *publisheridentity.Native
 	var identity authorityv1.PublisherEnrollmentResult
-	var signing ed25519.PrivateKey
+	var signing publisherproof.PrivateKey
 	name := flags.Name
 	if flags.Service != "" {
 		name = config.ServiceName(flags.Service, project.Config.Services[flags.Service])

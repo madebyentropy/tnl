@@ -106,7 +106,11 @@ func TestControlDevicePersistsRetryKeyAndRejectsChangedEnrollment(t *testing.T) 
 				t.Fatal("failed enrollment replaced or enrolled the protected key")
 			}
 			device, err := control.ConnectorSigner(t.Context(), identity)
-			if err != nil || device.Subject.DeviceID != id || !bytes.Equal(device.PublicKey, stored.SigningKey.Public().(ed25519.PublicKey)) || !ed25519.Verify(device.PublicKey, []byte("proof"), device.Sign([]byte("proof"))) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			signature, err := device.Sign([]byte("proof"))
+			if err != nil || device.Subject.DeviceID != id || !bytes.Equal(device.PublicKey, stored.SigningKey.Public().(ed25519.PublicKey)) || !ed25519.Verify(device.PublicKey, []byte("proof"), signature) {
 				t.Fatal("retry did not enroll the original key")
 			}
 			if _, err := control.ConnectorSigner(t.Context(), identity); err != nil || calls != 2 {

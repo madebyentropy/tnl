@@ -2,10 +2,10 @@ package control
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -18,7 +18,7 @@ func (c *Client) AllocateGuestDemoService(ctx context.Context, key string, body 
 
 // the bootstrap response uses the defining ordinary enrollment shape. only the
 // trial credential authorizes enrollment; service publication uses its own key.
-func (c *Client) EnrollGuestPublisher(ctx context.Context, service string, public ed25519.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
+func (c *Client) EnrollGuestPublisher(ctx context.Context, service string, public publisherproof.PublicKey) (authorityv1.PublisherEnrollmentResult, error) {
 	return requestWithAccess[authorityv1.PublisherEnrollmentResult](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.EnrollGuestPublisher(ctx, controlv1.EnrollGuestPublisherRequest{
 			ServiceId: service, PublicKey: base64.RawURLEncoding.EncodeToString(public),

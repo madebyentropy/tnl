@@ -1,9 +1,7 @@
 package identity
 
 import (
-	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"reflect"
 	"sync"
@@ -17,7 +15,7 @@ import (
 )
 
 type DeploymentControl interface {
-	RedeemDeploymentPublisherEnrollment(context.Context, string, ed25519.PublicKey) (controlv1.DeploymentPublisherIdentity, error)
+	RedeemDeploymentPublisherEnrollment(context.Context, string, publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error)
 	AcquireDeploymentPublisherLease(context.Context, controlv1.DeploymentPublisherLeaseRequest) (controlv1.DeploymentPublisherLease, error)
 	GetDeploymentPublisherAssignments(context.Context, string) (controlv1.DeploymentPublisherAssignments, error)
 	AcknowledgeDeploymentPublisherConfiguration(context.Context, string, controlv1.DeploymentPublisherAcknowledgement) error
@@ -37,17 +35,17 @@ type Deployment struct {
 	authority   AssertionExchanger
 	server      string
 	member      controlv1.DeploymentPublisherIdentity
-	private     ed25519.PrivateKey
+	private     publisherproof.PrivateKey
 	lease       controlv1.DeploymentPublisherLease
 	assigned    controlv1.DeploymentPublisherAssignments
 }
 
-func NewDeployment(control NativeControl, deployments DeploymentControl, authority AssertionExchanger, server string, member controlv1.DeploymentPublisherIdentity, private ed25519.PrivateKey) (*Deployment, error) {
+func NewDeployment(control NativeControl, deployments DeploymentControl, authority AssertionExchanger, server string, member controlv1.DeploymentPublisherIdentity, private publisherproof.PrivateKey) (*Deployment, error) {
 	canonical, err := naming.CanonicalControlURL(server)
-	if err != nil || canonical != server || control.Services == nil || control.Services.ControlURL() != server || deployments == nil || authority == nil || len(private) != ed25519.PrivateKeySize || !bytes.Equal(ed25519.NewKeyFromSeed(private.Seed()), private) || !opaqueid.Valid(member.PublisherIdentityId, opaqueid.PublisherIdentityPrefix) || !opaqueid.Valid(member.KeyId, opaqueid.PublisherIdentityKeyPrefix) || member.TeamId == "" || member.ProjectKey == "" || member.DeploymentId == "" || member.DeploymentName == "local" || member.DeploymentName == "" {
+	if err != nil || canonical != server || control.Services == nil || control.Services.ControlURL() != server || deployments == nil || authority == nil || !validSigningKey(private) || !opaqueid.Valid(member.PublisherIdentityId, opaqueid.PublisherIdentityPrefix) || !opaqueid.Valid(member.KeyId, opaqueid.PublisherIdentityKeyPrefix) || member.TeamId == "" || member.ProjectKey == "" || member.DeploymentId == "" || member.DeploymentName == "local" || member.DeploymentName == "" {
 		return nil, ErrScope
 	}
-	return &Deployment{control: control, deployments: deployments, authority: authority, server: server, member: member, private: append(ed25519.PrivateKey(nil), private...)}, nil
+	return &Deployment{control: control, deployments: deployments, authority: authority, server: server, member: member, private: append(publisherproof.PrivateKey(nil), private...)}, nil
 }
 
 func (g *Deployment) leaseToken(ctx context.Context) (string, error) {

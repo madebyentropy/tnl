@@ -2,17 +2,17 @@ package public
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type DeploymentRuntimeStore interface {
-	RedeemScopedDeploymentPublisherEnrollment(context.Context, string, ed25519.PublicKey, string, string, time.Time) (controlstate.DeploymentPublisherIdentity, error)
+	RedeemScopedDeploymentPublisherEnrollment(context.Context, string, publisherproof.PublicKey, string, string, time.Time) (controlstate.DeploymentPublisherIdentity, error)
 	AcquireDeploymentPublisherLease(context.Context, string, string, string, string, time.Time) (controlstate.DeploymentPublisherLease, error)
 	VerifyDeploymentIdentity(context.Context, string, string, string, string, time.Time) (controlstate.DeploymentPublisherVerification, error)
 	GetDeploymentPublisherAssignments(context.Context, string, time.Time) (controlstate.DeploymentPublisherAssignments, error)
@@ -88,8 +88,8 @@ func (h *handler) RedeemDeploymentPublisherEnrollment(w http.ResponseWriter, r *
 		return
 	}
 	public, err := base64.RawURLEncoding.Strict().DecodeString(body.PublicKey)
-	if err != nil || len(public) != ed25519.PublicKeySize {
-		writeProblem(w, 400, controlv1.InvalidRequest, "invalid Ed25519 public key")
+	if err != nil || len(public) != publisherproof.PublicKeySize || base64.RawURLEncoding.EncodeToString(public) != body.PublicKey {
+		writeProblem(w, 400, controlv1.InvalidRequest, "invalid ML-DSA-65 public key")
 		return
 	}
 	var deploymentID, projectKey string

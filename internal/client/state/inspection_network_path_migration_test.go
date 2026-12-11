@@ -14,6 +14,7 @@ func TestInspectionNetworkPathUpgradePreservesExistingRows(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	migrations := clientMigrationFixture(t)
 	delete(migrations, "00003_inspection_network_path.sql")
+	delete(migrations, "00004_publisher_signing_algorithm.sql")
 	if err := migrateClientSQLite(t.Context(), db, migrations, 2); err != nil {
 		t.Fatal(err)
 	}

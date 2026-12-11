@@ -11,14 +11,15 @@ SELECT * FROM pending_publisher_enrollments WHERE server_origin = sqlc.arg(serve
 -- name: SavePendingPublisherEnrollment :exec
 INSERT INTO pending_publisher_enrollments
     (server_origin, enrollment_id, selection_kind, selection_key, public_key, signing_key_ciphertext,
-     enrollment_secret_ciphertext, result_json, expires_at, updated_at)
+     enrollment_secret_ciphertext, result_json, expires_at, updated_at, signing_algorithm)
 VALUES (sqlc.arg(server_origin), sqlc.arg(enrollment_id), sqlc.arg(selection_kind), sqlc.arg(selection_key),
     sqlc.arg(public_key), sqlc.arg(signing_key_ciphertext), sqlc.narg(enrollment_secret_ciphertext),
-    sqlc.narg(result_json), sqlc.arg(expires_at), sqlc.arg(updated_at))
+    sqlc.narg(result_json), sqlc.arg(expires_at), sqlc.arg(updated_at), 'ML-DSA-65')
 ON CONFLICT (server_origin, enrollment_id) DO UPDATE SET
     result_json = coalesce(excluded.result_json, pending_publisher_enrollments.result_json),
     updated_at = excluded.updated_at
 WHERE pending_publisher_enrollments.public_key = excluded.public_key
+  AND pending_publisher_enrollments.signing_algorithm = excluded.signing_algorithm
   AND pending_publisher_enrollments.selection_kind = excluded.selection_kind
   AND pending_publisher_enrollments.selection_key = excluded.selection_key;
 
@@ -34,9 +35,9 @@ WHERE server_origin = sqlc.arg(server_origin) AND enrollment_id = sqlc.arg(enrol
 SELECT * FROM publisher_identities WHERE server_origin = sqlc.arg(server_origin) AND identity_id = sqlc.arg(identity_id);
 
 -- name: SavePublisherIdentity :exec
-INSERT INTO publisher_identities (server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at)
+INSERT INTO publisher_identities (server_origin, identity_id, public_document_json, signing_key_ciphertext, updated_at, signing_algorithm)
 VALUES (sqlc.arg(server_origin), sqlc.arg(identity_id), sqlc.arg(public_document_json),
-    sqlc.arg(signing_key_ciphertext), sqlc.arg(updated_at))
+    sqlc.arg(signing_key_ciphertext), sqlc.arg(updated_at), 'ML-DSA-65')
 ON CONFLICT (server_origin, identity_id) DO NOTHING;
 
 -- name: SelectPublisherIdentity :exec

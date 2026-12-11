@@ -164,8 +164,8 @@ func TestConnectorRetirementUsesCapturedSignerAndIdenticalRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &connectorRetirement{pair: pair, key: sessionKey, signer: Signer{PublicKey: public, Sign: func(message []byte) []byte {
-		return ed25519.Sign(private, message)
+	r := &connectorRetirement{pair: pair, key: sessionKey, signer: Signer{Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorHumanDevice}, PublicKey: public, Sign: func(message []byte) ([]byte, error) {
+		return ed25519.Sign(private, message), nil
 	}}}
 	if err := r.retire(ctx, control, owner); err != nil || calls != 2 {
 		t.Fatal("captured signer could not retire after current authority became unavailable", err, calls)
@@ -174,5 +174,31 @@ func TestConnectorRetirementUsesCapturedSignerAndIdenticalRetry(t *testing.T) {
 	stop()
 	if err := r.retire(spent, control, owner); !errors.Is(err, context.Canceled) || calls != 2 {
 		t.Fatal("spent cleanup started another retirement operation", err, calls)
+	}
+}
+
+func TestConnectorRetirementPreservesSigningFailureBeforeAnyRequest(t *testing.T) {
+	failure := errors.New("captured signing operation failed")
+	pair := controlv1.ConnectorPeerPair{
+		ServiceId: "svc_aaaaaaaaaaaaaaaaaaaaaa", ServiceRunId: "srun_aaaaaaaaaaaaaaaaaaaaaa", RunNumber: 1,
+		PublisherIdentityId: "pub_aaaaaaaaaaaaaaaaaaaaaa", PairId: "cpp_aaaaaaaaaaaaaaaaaaaaaa",
+		DeliveryId: "AQEBAQEBAQEBAQEBAQEBAQ",
+	}
+	config := unreachableControlConfig()
+	calls := 0
+	config.RetirePair = func(context.Context, string, string, controlv1.ConnectorPeerPairRetireRequest) (controlv1.ConnectorPeerPairRetirement, error) {
+		calls++
+		return controlv1.ConnectorPeerPairRetirement{}, nil
+	}
+	control, err := NewControlWithConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retirement := connectorRetirement{pair: pair, key: [32]byte{9}, signer: Signer{
+		Subject: tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorRegisteredKey},
+		Sign:    func([]byte) ([]byte, error) { return nil, errors.Join(context.Canceled, failure) },
+	}}
+	if err := retirement.retire(t.Context(), control, "owner"); !errors.Is(err, failure) || !errors.Is(err, context.Canceled) || calls != 0 {
+		t.Fatal("signing failure was hidden or sent an unsigned retirement", err, calls)
 	}
 }

@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"net/netip"
 	"time"
@@ -21,8 +20,11 @@ func connectorRebindRequest(signer Signer, run Run, pair controlv1.ConnectorPeer
 	if err != nil {
 		return body, err
 	}
-	signature := signer.Sign(message)
-	if !ed25519.Verify(signer.PublicKey, message, signature) {
+	signature, err := signer.Sign(message)
+	if err != nil {
+		return body, err
+	}
+	if !signer.Subject.VerifySignature(signer.PublicKey, message, signature) {
 		return body, ErrServiceConnection
 	}
 	body.Signature = base64.RawURLEncoding.EncodeToString(signature)

@@ -2,13 +2,13 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublisherRevocationSharesAuditOnlyServiceParents(t *testing.T) {
@@ -19,7 +19,7 @@ func TestIntegrationPublisherRevocationSharesAuditOnlyServiceParents(t *testing.
 			enrollment := publisherEnrollment(t, f.database,
 				serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: actor},
 				PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, f.now)
-			public, _, err := ed25519.GenerateKey(rand.Reader)
+			public, _, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,7 +2,6 @@ package authority
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"net"
@@ -18,9 +17,9 @@ import (
 )
 
 type PublisherIdentityStore interface {
-	RedeemPublisherEnrollment(context.Context, string, ed25519.PublicKey, time.Time) (controlstate.PublisherIdentity, error)
+	RedeemPublisherEnrollment(context.Context, string, publisherproof.PublicKey, time.Time) (controlstate.PublisherIdentity, error)
 	ExchangePublisherAssertion(context.Context, string, string, string, string, string, time.Time) (controlstate.PublisherAccess, error)
-	RotatePublisherKey(context.Context, string, string, string, string, ed25519.PublicKey, string, string, time.Time) error
+	RotatePublisherKey(context.Context, string, string, string, string, publisherproof.PublicKey, string, string, time.Time) error
 }
 
 func publisherSource(request *http.Request) string {
@@ -36,12 +35,16 @@ func publisherSource(request *http.Request) string {
 	return netip.PrefixFrom(ip, ip.BitLen()).String()
 }
 
-func publisherPublicKey(value string) (ed25519.PublicKey, error) {
+func publisherPublicKey(value string) (publisherproof.PublicKey, error) {
 	b, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil || len(b) != ed25519.PublicKeySize {
+	if err != nil || base64.RawURLEncoding.EncodeToString(b) != value {
 		return nil, controlstate.ErrPublisherIdentity
 	}
-	return ed25519.PublicKey(b), nil
+	public, err := publisherproof.NewPublicKey(b)
+	if err != nil {
+		return nil, controlstate.ErrPublisherIdentity
+	}
+	return public, nil
 }
 
 func PublisherEnrollmentResponse(p controlstate.PublisherIdentity) authorityv1.PublisherEnrollmentResult {
@@ -81,7 +84,7 @@ func (h *handler) RedeemPublisherEnrollment(w http.ResponseWriter, r *http.Reque
 	}
 	key, err := publisherPublicKey(body.PublicKey)
 	if err != nil {
-		writeProblem(w, 400, authorityv1.InvalidRequest, "invalid Ed25519 public key")
+		writeProblem(w, 400, authorityv1.InvalidRequest, "invalid ML-DSA-65 public key")
 		return
 	}
 	p, err := store.RedeemPublisherEnrollment(r.Context(), body.EnrollmentKey, key, time.Now())
@@ -131,7 +134,7 @@ func (h *handler) RotatePublisherKey(w http.ResponseWriter, r *http.Request) {
 	}
 	key, err := publisherPublicKey(b.PublicKey)
 	if err != nil {
-		writeProblem(w, 400, authorityv1.InvalidRequest, "invalid Ed25519 public key")
+		writeProblem(w, 400, authorityv1.InvalidRequest, "invalid ML-DSA-65 public key")
 		return
 	}
 	if err := store.RotatePublisherKey(r.Context(), token, publisherSource(r), b.KeyId, h.config.ControlURL+"/v1/publisher-keys/rotate", key, b.Proof, b.CurrentProof, time.Now()); err != nil {

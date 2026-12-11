@@ -45,8 +45,8 @@ schemas:
         description: The process operation to perform. It must match the endpoint.
       assertion:
         type: string
-        maxLength: 4096
-        description: The signed assertion required by this operation.
+        maxLength: 16384
+        description: An ML-DSA-65 assertion signed by the enrolled publisher key.
       deployment:
         $ref: "../openapi.yaml#/components/schemas/PublisherDeploymentReport"
     title: Publisher Runtime Request

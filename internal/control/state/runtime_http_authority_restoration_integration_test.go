@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"reflect"
 	"strings"
@@ -27,7 +26,7 @@ func TestIntegrationRuntimeHTTPRestoredAuthorityLossPreservesEvidence(t *testing
 			}
 			enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: team.ID, ActingIdentityID: owner},
 				PublisherScope{TeamID: team.ID, Kind: "service", ServiceID: service.ID}, now)
-			public, private, err := ed25519.GenerateKey(rand.Reader)
+			public, private, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -174,7 +174,7 @@ func TestIntegrationCLIDeploymentCRUD(t *testing.T) {
 	if err := json.Unmarshal(callPublisher("setup", "--service", "db", "--members", "1", "--expires-in", "5m"), &enrollment); err != nil {
 		t.Fatal(err)
 	}
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publicKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

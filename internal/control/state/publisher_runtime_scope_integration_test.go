@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
@@ -40,7 +39,7 @@ func TestIntegrationPublisherRuntimeResourceAvailability(t *testing.T) {
 				scope.DomainID, resource = r.DomainID, r.DomainID
 			}
 			e := publisherEnrollment(t, d, r, scope, now)
-			public, key, err := ed25519.GenerateKey(rand.Reader)
+			public, key, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -103,7 +102,7 @@ func TestIntegrationPublisherRuntimeDeploymentUsesEnrolledKey(t *testing.T) {
 	}
 	replica := enrollAppliedDeployment(t, d, r, e, now)
 	m := replica.member
-	request := func(action, run, kid string, epoch int64, key ed25519.PrivateKey) PublisherRuntimeRequest {
+	request := func(action, run, kid string, epoch int64, key publisherproof.PrivateKey) PublisherRuntimeRequest {
 		proof, err := publisherproof.Sign(m.PublisherIdentityID, kid, publisherproof.RuntimeScope(m.DeploymentID, action, run, epoch, ""), "https://control.example/v1/publisher-runtime", key, now)
 		if err != nil {
 			t.Fatal(err)
@@ -120,7 +119,7 @@ func TestIntegrationPublisherRuntimeDeploymentUsesEnrolledKey(t *testing.T) {
 	if _, err := d.PublisherRuntime(t.Context(), request("renew", run, m.KeyID, 1, replica.private)); err != nil {
 		t.Fatal("creator suspension rejected team-owned runtime", err)
 	}
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

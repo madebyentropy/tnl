@@ -8,6 +8,7 @@ import (
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -50,7 +51,7 @@ func (h *handler) RegisterDeploymentCredential(w http.ResponseWriter, r *http.Re
 		return
 	}
 	public, err := base64.RawURLEncoding.Strict().DecodeString(body.PublicKey)
-	if err != nil || len(public) != 32 || body.ExpiresIn < 60 || body.ExpiresIn > 2592000 ||
+	if err != nil || len(public) != publisherproof.PublicKeySize || base64.RawURLEncoding.EncodeToString(public) != body.PublicKey || body.ExpiresIn < 60 || body.ExpiresIn > 2592000 ||
 		(body.AllDeployments == nil) == (body.DeploymentIds == nil) || body.AllDeployments != nil && !*body.AllDeployments || body.DeploymentIds != nil && len(*body.DeploymentIds) == 0 {
 		writeProblem(w, 400, controlv1.InvalidRequest, "select a public signing key, existing services, exact deployment IDs or all_deployments, and a lifetime of 60-2592000 seconds")
 		return

@@ -2,7 +2,6 @@ package state
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 )
 
@@ -23,7 +23,7 @@ func TestIntegrationVisitorPolicyRegisteredKeyCandidates(t *testing.T) {
 
 	type registeredKey struct {
 		credential DeploymentCredential
-		public     ed25519.PublicKey
+		public     publisherproof.PublicKey
 	}
 	active := make(map[string]registeredKey, 256)
 	check := func(t *testing.T, observed time.Time, wantCandidates bool, wantCount int) {

@@ -262,7 +262,7 @@ func (d *Database) issueVisitorToken(ctx context.Context, tx pgx.Tx, issuer stri
 // decision. connector preparation consumes these facts without reauthenticating.
 type visitorAuthority struct {
 	Permission              visitortoken.Permission
-	PublicKey               ed25519.PublicKey
+	PublicKey               []byte
 	ConnectorUntil          time.Time
 	WorkloadCredentialUntil time.Time
 }
@@ -441,7 +441,7 @@ func (d *Database) visitorAuthorityForSource(ctx context.Context, tx pgx.Tx, sco
 		if err != nil {
 			return result, publisherLookupError(err, ErrVisitorPermission)
 		}
-		digest, err := visitortoken.KeyDigest(ed25519.PublicKey(facts.PublicKey))
+		digest, err := visitortoken.KeyDigest(facts.PublicKey)
 		if err != nil {
 			return result, err
 		}
@@ -452,7 +452,7 @@ func (d *Database) visitorAuthorityForSource(ctx context.Context, tx pgx.Tx, sco
 		}
 		until = minTime(facts.ExpiresAt, access.ExpiresAt.Time)
 		subject = visitortoken.RegisteredKey{GrantID: identity.GrantID, KeyID: identity.KeyID, KeySHA256: digest}
-		result.PublicKey = ed25519.PublicKey(facts.PublicKey)
+		result.PublicKey = facts.PublicKey
 		result.ConnectorUntil = minTime(until, now.Add(90*time.Second))
 	case ShareTokenSource, ShareSessionTokenSource:
 		var shareID, sourceSecret string

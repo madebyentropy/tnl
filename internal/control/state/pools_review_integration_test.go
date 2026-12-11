@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"net/netip"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 type poolRunFixture struct {
@@ -50,7 +50,7 @@ func poolReviewFixtures(t *testing.T) (servicePublicationFixture, [2]poolRunFixt
 	runs := [2]poolRunFixture{{publisher: f.publisher, prepared: f.prepared, run: f.run}}
 	for index := 1; index < 2; index++ {
 		e := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.publisher.CreatorID}, PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, now)
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

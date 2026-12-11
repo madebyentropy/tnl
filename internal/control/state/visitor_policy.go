@@ -12,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -216,7 +217,7 @@ func readVisitorPolicyRegisteredKeys(ctx context.Context, q *controlstatedb.Quer
 		if !key.ExpiresAt.Valid {
 			return nil, ErrVisitorPolicy
 		}
-		digest, err := visitortoken.KeyDigest(ed25519.PublicKey(key.PublicKey))
+		digest, err := visitortoken.KeyDigest(publisherproof.PublicKey(key.PublicKey))
 		if err != nil {
 			return nil, err
 		}

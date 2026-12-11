@@ -16,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // keep the new publisher blocked through every existing visitor operation.
@@ -176,7 +177,7 @@ func TestIntegrationServiceReadersProgressDuringSiblingPreparation(t *testing.T)
 	defer cancel()
 	enrollment := publisherEnrollment(t, d, serviceTestAuthority{TeamID: f.service.TeamID, ActingIdentityID: f.project.ActorID},
 		PublisherScope{TeamID: f.service.TeamID, Kind: "service", ServiceID: f.service.ID}, time.Now())
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

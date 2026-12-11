@@ -1,13 +1,13 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"reflect"
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationServiceAllocationKeepsDefinitionAndCurrentSigningKey(t *testing.T) {
@@ -15,7 +15,7 @@ func TestIntegrationServiceAllocationKeepsDefinitionAndCurrentSigningKey(t *test
 	ctx := t.Context()
 	actor := oidcRouteRequest(t, d, now)
 	enrollment := publisherEnrollment(t, d, actor, PublisherScope{TeamID: actor.TeamID, Kind: "namespace", DomainID: actor.DomainID}, now)
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

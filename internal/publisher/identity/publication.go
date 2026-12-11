@@ -2,10 +2,10 @@ package identity
 
 import (
 	"context"
-	"crypto/ed25519"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -16,7 +16,7 @@ type DeploymentPublicationControl interface {
 
 // prepare selects one named service without enrolling another identity or
 // replacing the registered credential's grant and key.
-func PrepareDeployment(ctx context.Context, control DeploymentPublicationControl, authority AssertionExchanger, approval controlv1.DeploymentCredential, private ed25519.PrivateKey, deployment, service string) (*Native, *controlv1.Service, error) {
+func PrepareDeployment(ctx context.Context, control DeploymentPublicationControl, authority AssertionExchanger, approval controlv1.DeploymentCredential, private publisherproof.PrivateKey, deployment, service string) (*Native, *controlv1.Service, error) {
 	if control == nil || authority == nil || !validSigningKey(private) || deployment == "" || service == "" ||
 		!opaqueid.Valid(approval.ClientId, opaqueid.PublisherIdentityPrefix) ||
 		!opaqueid.Valid(approval.GrantId, opaqueid.PublisherGrantPrefix) ||

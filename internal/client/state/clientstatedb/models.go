@@ -247,6 +247,7 @@ type PendingPublisherEnrollment struct {
 	ResultJson                 sql.NullString
 	ExpiresAt                  int64
 	UpdatedAt                  int64
+	SigningAlgorithm           string
 }
 
 type ProjectAlias struct {
@@ -306,6 +307,7 @@ type PublisherIdentity struct {
 	PublicDocumentJson   string
 	SigningKeyCiphertext []byte
 	UpdatedAt            int64
+	SigningAlgorithm     string
 }
 
 type PublisherJobFileManifest struct {

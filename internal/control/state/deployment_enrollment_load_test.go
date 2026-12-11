@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 )
 
@@ -29,9 +29,9 @@ func TestLoadSharedDeploymentEnrollment(t *testing.T) {
 	}
 	f := &controlLoadFixture{database: d, now: now, routes: *loadPublicURLs, delay: *loadDelay}
 	f.openControls(t)
-	keys := make([]ed25519.PublicKey, f.routes+1)
+	keys := make([]publisherproof.PublicKey, f.routes+1)
 	for index := range keys {
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

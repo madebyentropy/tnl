@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"net/netip"
@@ -13,6 +12,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // review fixtures use actual local services, exact publisher enrollment,
@@ -58,7 +58,7 @@ func (f serviceHTTPFixture) publish(t *testing.T, service ServiceRecord) Service
 	t.Helper()
 	enrollment := publisherEnrollment(t, f.database, serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID},
 		PublisherScope{TeamID: f.project.TeamID, Kind: "service", ServiceID: service.ID}, f.now)
-	public, key, err := ed25519.GenerateKey(rand.Reader)
+	public, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

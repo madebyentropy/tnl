@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationAppliedProjectPrivateOwnershipTransitions(t *testing.T) {
@@ -58,7 +58,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 		for range 2 {
 			replicas = append(replicas, enrollAppliedDeployment(t, d, r, e, now))
 		}
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -92,7 +92,7 @@ func testAppliedPrivateOwnershipTransitions(t *testing.T, worktrees, members int
 			resource := inspectAppliedPrivateResource(t, d, r, value.ServiceID, localProjectServiceName(request, local.Name), false, outsider, extra)
 			if active {
 				e := publisherEnrollment(t, d, serviceTestAuthority{TeamID: r.TeamID, ActingIdentityID: r.ActorID}, PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: value.ServiceID}, now)
-				public, key, err := ed25519.GenerateKey(rand.Reader)
+				public, key, err := publisherproof.GenerateKey(rand.Reader)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -472,7 +472,7 @@ func assertAppliedPrivateRetired(t *testing.T, d *Database, r ApplyProjectConfig
 	}
 }
 
-func readyAppliedServiceRun(t *testing.T, d *Database, access PublisherAccess, key ed25519.PrivateKey, service ServiceRecord, observedSourceIP netip.Addr, leases map[string]RelayLease, now time.Time, certificateLifetime ...time.Duration) ServiceRunState {
+func readyAppliedServiceRun(t *testing.T, d *Database, access PublisherAccess, key publisherproof.PrivateKey, service ServiceRecord, observedSourceIP netip.Addr, leases map[string]RelayLease, now time.Time, certificateLifetime ...time.Duration) ServiceRunState {
 	t.Helper()
 	prepared, err := d.PrepareServiceRun(t.Context(), service.ID, access.PublisherIdentity, "ownership", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {

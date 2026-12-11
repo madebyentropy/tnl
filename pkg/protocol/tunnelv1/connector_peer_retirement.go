@@ -119,7 +119,7 @@ func (p ConnectorPeerPairRetireProof) VerifySessionProof(sessionKey, sessionProo
 // RequestDigest identifies the canonical full proof for identical lost-reply
 // retries. callers authenticate both proofs before using it as a state receipt.
 func (p ConnectorPeerPairRetireProof) RequestDigest(sessionProof, signature []byte) ([sha256.Size]byte, error) {
-	if len(sessionProof) != sha256.Size || len(signature) != ed25519.SignatureSize {
+	if len(sessionProof) != sha256.Size || !validConnectorSignatureSize(len(signature)) {
 		return [sha256.Size]byte{}, ErrConnectorPeerPairRetireProof
 	}
 	body, err := p.body()

@@ -3,6 +3,8 @@ package tunnelv1
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 // ConnectorVisitorPermission carries a signed visit and proof for one opening.
@@ -19,5 +21,12 @@ func (ConnectorVisitorPermission) GoString() string { return "connector visitor 
 func (p ConnectorVisitorPermission) valid() bool {
 	public, keyErr := base64.RawURLEncoding.Strict().DecodeString(p.PublicKey)
 	signature, signatureErr := base64.RawURLEncoding.Strict().DecodeString(p.Signature)
-	return len(p.Token) > 0 && len(p.Token) <= 2048 && validCredential(p.Token) && keyErr == nil && signatureErr == nil && len(public) == ed25519.PublicKeySize && len(signature) == ed25519.SignatureSize
+	if len(p.Token) == 0 || len(p.Token) > 2048 || !validCredential(p.Token) || keyErr != nil || signatureErr != nil {
+		return false
+	}
+	// this is a frame bound, not algorithm selection. opening verification
+	// uses the authenticated subject and never tries another algorithm.
+	return len(public) == ed25519.PublicKeySize && len(signature) == ed25519.SignatureSize ||
+		len(public) == publisherproof.PublicKeySize && len(signature) == publisherproof.SignatureSize &&
+			base64.RawURLEncoding.EncodeToString(public) == p.PublicKey && base64.RawURLEncoding.EncodeToString(signature) == p.Signature
 }

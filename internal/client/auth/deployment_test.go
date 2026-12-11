@@ -14,6 +14,7 @@ import (
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -21,11 +22,11 @@ import (
 
 func deploymentFixture(t *testing.T) DeploymentCredential {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return DeploymentCredential{Version: 1, ControlURL: "https://control.example.test", Team: "acme", Approval: controlv1.DeploymentCredential{TeamId: "tm_" + strings.Repeat("a", 22), ClientId: "pub_" + strings.Repeat("a", 22), KeyId: "pkey_" + strings.Repeat("a", 22), GrantId: "pgrant_" + strings.Repeat("a", 22), ProjectKey: "shop", ExpiresAt: time.Now().Add(time.Hour)}, PrivateKey: base64.RawURLEncoding.EncodeToString(key)}
+	return DeploymentCredential{Version: 2, Algorithm: publisherproof.Algorithm, ControlURL: "https://control.example.test", Team: "acme", Approval: controlv1.DeploymentCredential{TeamId: "tm_" + strings.Repeat("a", 22), ClientId: "pub_" + strings.Repeat("a", 22), KeyId: "pkey_" + strings.Repeat("a", 22), GrantId: "pgrant_" + strings.Repeat("a", 22), ProjectKey: "shop", ExpiresAt: time.Now().Add(time.Hour)}, PrivateKey: base64.RawURLEncoding.EncodeToString(key)}
 }
 
 func TestDeploymentCredentialPortableSigningAndExactSelection(t *testing.T) {
@@ -44,7 +45,7 @@ func TestDeploymentCredentialPortableSigningAndExactSelection(t *testing.T) {
 	}
 	message := []byte("exact connector proof")
 	signature, err := recovered.Sign(message)
-	if err != nil || !ed25519.Verify(public, message, signature) {
+	if err != nil || !publisherproof.VerifyMessage(public, message, signature) {
 		t.Fatal("portable key changed", err)
 	}
 	if recovered.Subject() != (tunnelv1.VisitorSubject{Kind: tunnelv1.VisitorRegisteredKey, GrantID: value.Approval.GrantId, KeyID: value.Approval.KeyId}) {
@@ -107,6 +108,10 @@ func TestDeploymentCredentialRejectsInvalidOrExpiredInput(t *testing.T) {
 	value := deploymentFixture(t)
 	for _, change := range []func(*DeploymentCredential){
 		func(v *DeploymentCredential) { v.Version++ },
+		func(v *DeploymentCredential) { v.Version = 1 },
+		func(v *DeploymentCredential) { v.Algorithm = "" },
+		func(v *DeploymentCredential) { v.Algorithm = "Ed25519" },
+		func(v *DeploymentCredential) { v.Algorithm = "ML-DSA-44" },
 		func(v *DeploymentCredential) { v.ControlURL = "http://control.example.test" },
 		func(v *DeploymentCredential) { v.ControlURL += "/" },
 		func(v *DeploymentCredential) { v.Approval.ExpiresAt = time.Now().Add(-time.Second) },

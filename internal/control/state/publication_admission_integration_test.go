@@ -2,13 +2,13 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPublicationAdmissionLeavesPoolForLiveWork(t *testing.T) {
@@ -69,7 +69,7 @@ func TestIntegrationEnrollmentAdmissionPreservesEntryDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, _, err := ed25519.GenerateKey(rand.Reader)
+	public, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package http_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -22,6 +21,7 @@ import (
 	controlpublic "github.com/madebyentropy/tnl/internal/control/api/public"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -77,7 +77,7 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+session.AccessToken.String())
 		return nil
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,13 +128,16 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 		return result
 	}
 	created := run("create")
-	publisherKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publisherKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	enrolled, err := api.RedeemDeploymentPublisherEnrollmentWithResponse(ctx, controlv1.RedeemDeploymentPublisherEnrollmentRequest{EnrollmentKey: created["enrollment_key"], PublicKey: base64.RawURLEncoding.EncodeToString(publisherKey)})
-	if err != nil || enrolled.JSON200 == nil {
+	if err != nil {
 		t.Fatal("redeem scoped SDK setup", err)
+	}
+	if enrolled.JSON200 == nil {
+		t.Fatalf("redeem scoped SDK setup: HTTP %d, %v", enrolled.StatusCode(), err)
 	}
 	input["deployment_id"], input["publisher_id"] = created["deployment_id"], enrolled.JSON200.PublisherIdentityId
 	run("publishers")

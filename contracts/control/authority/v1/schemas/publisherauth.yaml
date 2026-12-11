@@ -13,14 +13,12 @@ schemas:
         description: Private secret used to enroll a publisher signing key.
       public_key:
         type: string
-        minLength: 43
-        maxLength: 43
-        description: Base64url unpadded Ed25519 public key
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
+        description: The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. Classical keys are not accepted.
     description: A one-use enrollment key and the publisher's public signing key.
     title: Redeem Publisher Enrollment Request
-    examples:
-      - enrollment_key: example-one-use-enrollment-key
-        public_key: 11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo
   PublisherTokenRequest:
     type: object
     additionalProperties: false
@@ -49,12 +47,12 @@ schemas:
         description: The JWT bearer assertion type required by this exchange.
       client_assertion:
         type: string
-        maxLength: 8192
+        maxLength: 16384
         description: |-
-          An Ed25519-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
+          An ML-DSA-65-signed JWT. For an enrollment returning `client_id: publisher-web`, `key_id: key-1`, and `grant_id: grant-web`, the decoded header is:
 
           ```json
-          {"alg":"EdDSA","typ":"JWT","kid":"key-1"}
+          {"alg":"ML-DSA-65","typ":"JWT","kid":"key-1"}
           ```
 
           Decoded payload:
@@ -124,16 +122,17 @@ schemas:
         description: The identifier of the signing or verification key.
       public_key:
         type: string
-        minLength: 43
-        maxLength: 43
-        description: The public signing or verification key in the encoding required by this operation.
+        minLength: 2603
+        maxLength: 2603
+        pattern: "^[A-Za-z0-9_-]+$"
+        description: The replacement 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
       proof:
         type: string
-        maxLength: 8192
+        maxLength: 16384
         description: The signed proof required to authorize the key replacement.
       current_proof:
         type: string
-        maxLength: 8192
-        description: Current-key assertion whose audience binds the replacement key ID and public key
+        maxLength: 16384
+        description: Current ML-DSA-65 key assertion whose audience binds the replacement key ID and SHA-256 digest of its public key.
     description: Replacement signing key material and proofs authorizing the change.
     title: Rotate Publisher Key Request

@@ -1,7 +1,6 @@
 package state
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"strings"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationPostQuantumAppliedServicePolicy(t *testing.T) {
@@ -55,7 +55,7 @@ func TestIntegrationPostQuantumAppliedServicePolicy(t *testing.T) {
 	enroll := func(id string) PublisherIdentity {
 		t.Helper()
 		enrollment := publisherEnrollment(t, database, request, PublisherScope{TeamID: request.TeamID, Kind: "service", ServiceID: id}, now)
-		public, _, err := ed25519.GenerateKey(rand.Reader)
+		public, _, err := publisherproof.GenerateKey(rand.Reader)
 		if err != nil {
 			t.Fatal(err)
 		}

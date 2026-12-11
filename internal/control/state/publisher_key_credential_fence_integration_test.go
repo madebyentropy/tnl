@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
 	"testing"
@@ -28,7 +27,7 @@ func TestIntegrationPublisherKeyRotationFencesAdmissionWithoutTeamQueue(t *testi
 			base := servicePublicationFixture{database: d, service: ServiceRecord{ID: f.run.ServiceID, TeamID: f.scope.TeamID}}
 			sibling := base.sibling(t, "key-rotation-sibling", f.now)
 			sibling.start(t, "continuing", f.now)
-			public, next, err := ed25519.GenerateKey(rand.Reader)
+			public, next, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +117,7 @@ func TestIntegrationPublisherKeyRotationWaitPreservesRollbackAndOriginalDeadline
 			if _, err := d.pool.Exec(t.Context(), `UPDATE control.publisher_access_tokens SET expires_at=$2 WHERE publisher_identity_id=$1`, publisher.ID, now.Add(time.Second)); err != nil {
 				t.Fatal(err)
 			}
-			public, next, err := ed25519.GenerateKey(rand.Reader)
+			public, next, err := publisherproof.GenerateKey(rand.Reader)
 			if err != nil {
 				t.Fatal(err)
 			}

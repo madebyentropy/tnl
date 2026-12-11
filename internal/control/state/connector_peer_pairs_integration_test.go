@@ -21,10 +21,11 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-func testConnectorLegProof(t *testing.T, pair ConnectorPeerPair, slot int, at time.Time, key ed25519.PrivateKey) tunnelv1.ConnectorPairLegProof {
+func testConnectorLegProof(t *testing.T, pair ConnectorPeerPair, slot int, at time.Time, key any) tunnelv1.ConnectorPairLegProof {
 	t.Helper()
 	leg := pair.Relays[slot]
 	p := tunnelv1.ConnectorPairLegProof{PairID: pair.ID, DeliveryGeneration: pair.DeliveryGeneration,
@@ -41,7 +42,7 @@ func testConnectorLegProof(t *testing.T, pair ConnectorPeerPair, slot int, at ti
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.Signature = ed25519.Sign(key, message)
+	p.Signature = signConnectorTestProof(t, key, message)
 	return p
 }
 
@@ -178,7 +179,7 @@ func TestIntegrationConnectorPeerPairExactAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	enrollment := publisherEnrollment(t, d, actor, PublisherScope{TeamID: actor.TeamID, Kind: "service", ServiceID: service.ID}, now)
-	publisherKey, _, err := ed25519.GenerateKey(rand.Reader)
+	publisherKey, _, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

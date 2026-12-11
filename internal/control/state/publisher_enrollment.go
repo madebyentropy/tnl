@@ -2,7 +2,6 @@ package state
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -17,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func (d *Database) IssuePublisherEnrollment(ctx context.Context, r CreatePublisherEnrollmentRequest) (result PublisherEnrollment, retErr error) {
@@ -102,7 +102,7 @@ func insertPublisherGrant(ctx context.Context, q *controlstatedb.Queries, publis
 	return grant, err
 }
 
-func insertPublisher(ctx context.Context, q *controlstatedb.Queries, resolved resolvedPublisherScope, name, kind, creator, guest, ownership, owner string, public ed25519.PublicKey, expires *time.Time, now time.Time) (PublisherIdentity, error) {
+func insertPublisher(ctx context.Context, q *controlstatedb.Queries, resolved resolvedPublisherScope, name, kind, creator, guest, ownership, owner string, public publisherproof.PublicKey, expires *time.Time, now time.Time) (PublisherIdentity, error) {
 	if resolved == nil {
 		return PublisherIdentity{}, ErrPublisherIdentity
 	}
@@ -131,9 +131,9 @@ func insertPublisher(ctx context.Context, q *controlstatedb.Queries, resolved re
 	return PublisherIdentity{ID: id, KeyID: kid, GrantID: g.ID, CreatorID: creator, Kind: kind, GuestID: guest, Scope: s, Ownership: ownership, OwnerMembershipID: owner, ExpiresAt: optionalTime(g.ExpiresAt)}, nil
 }
 
-func (d *Database) RedeemPublisherEnrollment(ctx context.Context, secret string, public ed25519.PublicKey, now time.Time) (result PublisherIdentity, retErr error) {
+func (d *Database) RedeemPublisherEnrollment(ctx context.Context, secret string, public publisherproof.PublicKey, now time.Time) (result PublisherIdentity, retErr error) {
 	p := strings.Split(secret, ".")
-	if len(secret) > 256 || len(p) != 2 || !opaqueid.Valid(p[0], opaqueid.PublisherEnrollmentPrefix) || len(public) != 32 {
+	if len(secret) > 256 || len(p) != 2 || !opaqueid.Valid(p[0], opaqueid.PublisherEnrollmentPrefix) || len(public) != publisherproof.PublicKeySize {
 		return result, ErrPublisherEnrollment
 	}
 	b, err := base64.RawURLEncoding.Strict().DecodeString(p[1])
@@ -196,9 +196,9 @@ func (d *Database) RedeemPublisherEnrollment(ctx context.Context, secret string,
 
 // enroll a guest only after its demo service exists. the trial credential is a
 // bootstrap credential, never a publisher namespace or run credential.
-func (d *Database) EnrollGuestPublisher(ctx context.Context, credential GuestCredential, serviceID string, public ed25519.PublicKey, now time.Time) (result PublisherIdentity, retErr error) {
+func (d *Database) EnrollGuestPublisher(ctx context.Context, credential GuestCredential, serviceID string, public publisherproof.PublicKey, now time.Time) (result PublisherIdentity, retErr error) {
 	clock := newAuthorizationClock(now)
-	if len(public) != ed25519.PublicKeySize || !opaqueid.Valid(serviceID, opaqueid.ServicePrefix) {
+	if len(public) != publisherproof.PublicKeySize || !opaqueid.Valid(serviceID, opaqueid.ServicePrefix) {
 		return result, ErrPublisherIdentity
 	}
 	tx, err := d.pool.Begin(ctx)

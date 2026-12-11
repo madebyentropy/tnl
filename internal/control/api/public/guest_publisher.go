@@ -2,18 +2,18 @@ package public
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/base64"
 	"net/http"
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type GuestPublisherStore interface {
-	EnrollGuestPublisher(context.Context, controlstate.GuestCredential, string, ed25519.PublicKey, time.Time) (controlstate.PublisherIdentity, error)
+	EnrollGuestPublisher(context.Context, controlstate.GuestCredential, string, publisherproof.PublicKey, time.Time) (controlstate.PublisherIdentity, error)
 }
 
 func (h *handler) EnrollGuestPublisher(w http.ResponseWriter, r *http.Request) {
@@ -37,8 +37,8 @@ func (h *handler) EnrollGuestPublisher(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, err := base64.RawURLEncoding.Strict().DecodeString(b.PublicKey)
-	if err != nil || len(key) != ed25519.PublicKeySize {
-		writeProblem(w, 400, controlv1.InvalidRequest, "invalid Ed25519 public key")
+	if err != nil || len(key) != publisherproof.PublicKeySize || base64.RawURLEncoding.EncodeToString(key) != b.PublicKey {
+		writeProblem(w, 400, controlv1.InvalidRequest, "invalid ML-DSA-65 public key")
 		return
 	}
 	p, err := store.EnrollGuestPublisher(r.Context(), credential, b.ServiceId, key, time.Now())

@@ -173,8 +173,8 @@ func TestConnectorOpeningPreparationExpiryIsNotResourceCleanup(t *testing.T) {
 				originalUntil, originalOpening := p.until, p.openings[0]
 				var signing context.Context
 				sign := p.signer.Sign
-				p.signer.Sign = func(message []byte) []byte {
-					signature := sign(message)
+				p.signer.Sign = func(message []byte) ([]byte, error) {
+					signature, err := sign(message)
 					if signing != nil {
 						if kind == "caller stop" {
 							p.cancel(context.Canceled)
@@ -186,7 +186,7 @@ func TestConnectorOpeningPreparationExpiryIsNotResourceCleanup(t *testing.T) {
 							signature[0] ^= 1
 						}
 					}
-					return signature
+					return signature, err
 				}
 				calls := 0
 				p.config.Control = renewalControl{renew: func(ctx context.Context, _ string, _ controlv1.ConnectorPeerPairRequest) (controlv1.ConnectorPeerPairRenewal, error) {

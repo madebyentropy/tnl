@@ -3,7 +3,6 @@ package identity
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -18,7 +17,7 @@ import (
 type deploymentFixtureControl struct {
 	DeploymentControl
 	member       controlv1.DeploymentPublisherIdentity
-	public       ed25519.PublicKey
+	public       publisherproof.PublicKey
 	assignment   controlv1.DeploymentPublisherServiceAssignment
 	leases, acks int
 }
@@ -26,7 +25,7 @@ type deploymentFixtureControl struct {
 func deploymentIdentityFixture(t *testing.T, protocol controlv1.ServiceProtocol) (*Deployment, *deploymentFixtureControl) {
 	t.Helper()
 	native, control := privateScopeFixture(t)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +193,7 @@ func (c *deploymentFixtureControl) AcknowledgeDeploymentPublisherConfiguration(_
 
 func TestDeploymentUsesReplicaKeyAndOnlyLatestExactAssignments(t *testing.T) {
 	native, control := privateScopeFixture(t)
-	public, private, err := ed25519.GenerateKey(rand.Reader)
+	public, private, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}

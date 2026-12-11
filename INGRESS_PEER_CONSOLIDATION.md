@@ -936,6 +936,61 @@ and the evidence recorded below; an audit recommendation alone does not complete
   This fixes the demonstrated body-abort provenance gap; it does not establish
   the cause of every retained portable failure or change native connector
   retirement, terminal acknowledgments, authority, or packet lifetimes.
+- Current #220 `cd57fb44d` and #222 `190d624a8` both failed relay-kill
+  without request failures or timeouts. #220 missed 62 steady, 545 fault,
+  and 124 shutdown offers; #222 missed zero steady, 652 fault, and 164
+  shutdown offers. All eight held streams survived in both runs. Preserve
+  runs `48814848222`/`48814849304`, jobs `150087838470`/`150087829173`,
+  and exact artifacts `16539285582`/`16538076718`. Raw logs and extracted
+  evidence use `native220-cd57-relay-kill-*` and `native222-190d-relay-kill-*`.
+- Receiver counter maxima reached 15226/14306 non-QUIC drops on #220's
+  ingress A/B and 14838/17411 on #222's. Every observed ICE drop count was
+  zero. Publisher socket maxima were four and 27 respectively. These are
+  socket-wide cumulative counts, not per-request attribution. Relay-kill
+  resource snapshots show essentially no ingress/publisher cgroup throttling;
+  that does not measure host scheduling pressure. Preserve the allowlisted
+  comparison in `native-c733-relay-kill-comparison.json`. No queue, worker,
+  workload, deadline, or CPU limit was changed in response.
+- #214 `c733fc668` passed all 101 checks with two intended skips. Its
+  relay-kill workload passed 12800/12800 fault requests, with no missed offers
+  in any phase and eight surviving held streams. Preserve run `48814847964`,
+  job `150087826606`, artifact `16538361667`, and `native214-c733-checks.ndjson`.
+  Its ingress A/B receive-drop maxima were still 4691/7588, with no observed
+  ICE or publisher receive drops. A nonzero drop count alone does not explain
+  a failure. #220 has identical serving sources; its additions define benchmark
+  functions and flags, with no benchmark work started by the separated workload.
+  The successful and failed snapshots both show essentially no ingress or
+  publisher cgroup throttling. Do not substitute an unchanged rerun for a
+  demonstrated native fix; all three PRs remain drafts.
+- The completed upper-layer checks found more than the early relay-kill
+  failures. #220 `cd57fb44d` failed Linux unit tests in
+  `TestSDKPublisherRecoversThroughPrivatePipeAndReleasesSlotOnEOF`: EOF cleanup
+  returned `close tcp4 ...: use of closed network connection`. Preserve run
+  `48814848527`, job `150087894482`, and `native220-cd57-go-linux-ci.log`.
+  #222 `190d624a8` failed portable qualification in run `48814849393`, job
+  `150091963152`: Chrome's `close-open`/cleanup included an inner QUIC idle
+  timeout, then workerd's HTTP service selection returned 403. Preserve
+  `native222-190d-connector-wasm-ci.log`; this is not declared fixed by the
+  earlier response-body abort change. The reporting failures are aggregates;
+  three cancelled checks on each upper layer are not passes.
+- Reproduced the local publisher's listener race independently of scheduling.
+  Hold the real HTTP server's entered accept after the local owner closes its
+  listener, then start HTTP shutdown before allowing `Serve` to leave its
+  listener registry. The original code closes the physical listener twice and
+  returns the same spurious error as CI. Preserve
+  `native-local-listener-close-before.log`. Both paths now join one physical
+  close and retain its first result; a real close failure, including one
+  joined with cancellation or an initial `net.ErrClosed`, remains an error.
+  The original registration fence, publication drain, deadline, and HTTP
+  serving join remain in place.
+- The listener regression passed 1000 race/shuffled repetitions. The original
+  SDK recovery/EOF case passed 100 race/shuffled repetitions; both cases passed
+  100 shuffled repetitions in the digest-pinned, network-isolated Linux
+  container. The complete local publisher owner suite passed three
+  race/shuffled repetitions. Formatting, generation, and Go lint passed.
+  Preserve `native-local-listener-close-*`. This fixes the reproduced local
+  listener lifecycle bug, not the public receive pressure or portable inner
+  QUIC idle timeout.
 
 ### implementation notes
 

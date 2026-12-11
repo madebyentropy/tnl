@@ -70,12 +70,15 @@ func (c *installedCarrier) close() error {
 		return nil
 	}
 	c.cancel()
-	err := c.carrier.Close()
+	err := CloseCarrier(c.carrier)
 	c.work.Wait()
-	return carrierCloseError(err)
+	return err
 }
 
-func carrierCloseError(err error) error {
+// CloseCarrier closes packet delivery and reports cleanup failures, not prior
+// remote termination. the caller still owns cancellation and joining entered work.
+func CloseCarrier(carrier Carrier) error {
+	err := carrier.Close()
 	if carrierClosePropagation(err) {
 		return nil
 	}
@@ -139,7 +142,7 @@ func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
 	if s.closed {
 		s.mu.Unlock()
 		if next != nil {
-			return errors.Join(net.ErrClosed, carrierCloseError(next.Close()))
+			return errors.Join(net.ErrClosed, CloseCarrier(next))
 		}
 		return net.ErrClosed
 	}
@@ -156,7 +159,7 @@ func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
 	if s.closed {
 		s.mu.Unlock()
 		if next != nil {
-			return errors.Join(net.ErrClosed, carrierCloseError(next.Close()))
+			return errors.Join(net.ErrClosed, CloseCarrier(next))
 		}
 		return net.ErrClosed
 	}

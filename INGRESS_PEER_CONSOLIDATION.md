@@ -1080,6 +1080,47 @@ and the evidence recorded below; an audit recommendation alone does not complete
   seconds. PostgreSQL observations also retained their own cgroup and host
   totals. Preserve `native-peer-idle-cpu-pressure-relay-kill*`. These local
   results do not explain or waive the failed CI run.
+- Focus is now #214 only; leave #220/#222 and their branch heads unchanged.
+  At `4e90e8891`, runtime shard 10 failed
+  `TestIntegrationPublisherFallsBackAfterQUICConnectionFails` after original
+  target/visitor delivery and the new visitor both succeeded. Standalone
+  cleanup returned `tunnel: session cleanup failed: stream 4 canceled by remote
+  with error code 1`. Preserve run `48830384615`, job `150147537096`, and
+  `native214-4e90-runtime10-ci.log`. The earlier interrupted local ten-repeat
+  command also recorded that exact cleanup twice; it is reproduction evidence,
+  not an uninterrupted qualification run.
+- Failed shared-peer candidates closed their outer stream directly, while
+  installed carriers used the peer owner's existing retirement classification.
+  A prior remote reset therefore poisoned eventual ingress shutdown only on
+  the candidate path. Reuse one carrier-close operation before and after
+  installation. Keep the actual bootstrap/activation failure, no-downgrade
+  boundary, physical-close join, survivor, independent joined cleanup errors,
+  local resets, idle failures, and transport-close failures.
+  The gated regression failed before the change with the same remote-reset
+  cleanup shape, then passed 1000 race/shuffled repetitions. Preserve
+  `native214-candidate-cleanup-*`; uninterrupted current/baseline runtime
+  comparisons and complete affected owner checks are separate.
+  Afterward the complete ingress and peer race/shuffled suites passed three,
+  the regression passed 100 Linux repetitions, and the unchanged real fallback
+  composition passed ten uninterrupted repetitions. Formatting, generation,
+  and Go lint passed. Keep the native continuity suite and fresh CI separate
+  from this local result.
+  The fresh detached `4e90e8891` baseline then failed the same cleanup in
+  three of ten uninterrupted repetitions; every failure retained the exact
+  remote stream-4/code-1 cause. Its original visitor bytes, final bytes,
+  new visitor, target ownership, and recovery observation assertions were
+  unchanged. Preserve `native214-candidate-cleanup-baseline-runtime.log`
+  beside the fixed run and the baseline worktree.
+- The isolated one-CPU-affinity diagnostic at `bc4633b50` reproduced the load
+  failure family without lowering the offer: steady had one request failure
+  and 511 missed offers; relay-kill had 281 failures and 3670 missed offers;
+  shutdown missed 318 offers. All eight held streams survived. Preserve
+  `native214-bc463-load-profile-one-cpu*` and
+  `native214-ci-one-cpu-comparison.json`. Both this diagnostic and failed CI
+  retained partial response bodies, multi-second peer acceptance waits, and
+  non-QUIC receive drops with zero ICE queue drops. This deliberately constrained
+  run is not qualification or proof of one CI cause; no qualification limit,
+  queue, deadline, workload, authentication, or assertion changed.
 
 ### implementation notes
 

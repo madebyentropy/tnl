@@ -194,7 +194,10 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		}
 		return err
 	}
-	closeOuter := sync.OnceValue(outer.Close)
+	// a rejected candidate has the same retirement semantics as an installed
+	// carrier: retain its operation failure, but do not invent failed physical
+	// cleanup from the relay's earlier reset. independent close failures remain.
+	closeOuter := sync.OnceValue(func() error { return peer.CloseCarrier(&peer.StreamCarrier{Conn: outer}) })
 	interrupted := make(chan struct{})
 	var interruptErr error
 	stop := context.AfterFunc(ctx, func() {

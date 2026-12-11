@@ -56,7 +56,7 @@ func TestSharedPeerRepairReconcilesAdmissionsAndClosuresOutsideGate(t *testing.T
 		// spend more than the old whole-repair budget while the first batch is
 		// held. new admission and retirement must finish on the survivor.
 		time.Sleep(3 * time.Second)
-		h := f.visitorHeader(t)
+		h := f.visitorHeader(t, 0)
 		visitor, err := f.p.openVisitor(f.ctx, h, func(context.Context) error { return nil })
 		if err != nil {
 			t.Fatal("held restoration blocked survivor admission", err)
@@ -109,7 +109,7 @@ func TestSharedPeerRepairCapacityFailurePreservesSurvivor(t *testing.T) {
 			t.Fatal("failed restoration leaked charges or touched the survivor", remaining, old)
 		}
 		f.assertSurvivor(t)
-		h := f.visitorHeader(t)
+		h := f.visitorHeader(t, 0)
 		connection, err := f.p.openVisitor(f.ctx, h, func(context.Context) error { return nil })
 		if err != nil {
 			t.Fatal("absent replacement blocked later survivor admission", err)
@@ -131,21 +131,13 @@ func TestSharedPeerSelectedRelayReservationLeavesSurvivorBudget(t *testing.T) {
 				<-f.start(t).done
 				f.assertInstalled(t, 1)
 				f.stalledReservation = &stalled
-				header := func(slot uint8) tunnelv1.ServiceForwardingHeader {
-					h := f.p.carriers[slot].header
-					h.Kind, h.SourceIP, h.VisitorConnectionID = tunnelv1.ServiceForwardingStream, "192.0.2.1", publicServiceTestID(t, "vc_")
-					admission := *h.PublicService
-					admission.DestinationPort = 443
-					h.PublicService = &admission
-					h.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.state.Hostname}
-					return h
-				}
+				selected, survivor := f.visitorHeader(t, stalled), f.visitorHeader(t, 1-stalled)
 				call, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 				defer cancel()
 				diagnostic := &visitorDiagnostic{}
 				call = context.WithValue(call, visitorDiagnosticKey{}, diagnostic)
 				started := time.Now()
-				connection, err := f.p.openVisitor(call, header(stalled), func(context.Context) error { return nil })
+				connection, err := f.p.openVisitor(call, selected, func(context.Context) error { return nil })
 				if connection != nil || err == nil || call.Err() != nil || time.Since(started) > alternateAttemptTimeout {
 					t.Fatal("selected relay spent the survivor's admission budget", time.Since(started), err)
 				}
@@ -155,7 +147,7 @@ func TestSharedPeerSelectedRelayReservationLeavesSurvivorBudget(t *testing.T) {
 				if f.p.carriers[stalled] != nil || f.p.carriers[1-stalled] == nil || f.p.session.Err() != nil {
 					t.Fatal("failed reservation retained the dead carrier or closed the peer")
 				}
-				connection, err = f.p.openVisitor(call, header(1-stalled), func(context.Context) error { return nil })
+				connection, err = f.p.openVisitor(call, survivor, func(context.Context) error { return nil })
 				if err != nil {
 					t.Fatal("survivor could not admit after selected relay stopped replying", err)
 				}
@@ -188,7 +180,7 @@ func TestSharedPeerAdmissionTimingsSeparateGateAndInnerStreams(t *testing.T) {
 			f.p.session = delayedPeerOpeningSession{MeasuredSession: f.p.session, delay: 10 * time.Millisecond}
 			diagnostic := &visitorDiagnostic{}
 			call := context.WithValue(f.ctx, visitorDiagnosticKey{}, diagnostic)
-			connection, err := f.p.openVisitor(call, f.visitorHeader(t), nil)
+			connection, err := f.p.openVisitor(call, f.visitorHeader(t, 0), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -483,7 +475,7 @@ func TestSharedPeerSetupFallbackRequiresEveryAttemptUnsupported(t *testing.T) {
 				owner := f.p.owner
 				owner.peerState = func(context.Context, string, string) (ServicePeerState, error) { return f.state, nil }
 				owner.peerVisitorCapacity = 512
-				h := f.visitorHeader(t)
+				h := f.visitorHeader(t, 0)
 				_, err := owner.openSharedServicePeer(f.ctx, f.state.Relays[0], h, nil)
 				owner.workers.Wait()
 				if err == nil || errors.Is(err, errSharedPeerUnsupported) != (outcome == "unsupported") {
@@ -506,7 +498,7 @@ func TestSharedPeerSetupFallbackRequiresEveryAttemptUnsupported(t *testing.T) {
 func TestSharedPeerPoolSaturationKeepsExistingPeerAdmission(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newPeerRepairFixture(t, 0)
-		h := f.visitorHeader(t)
+		h := f.visitorHeader(t, 0)
 		key := servicePeerKey{h.PublicService.IngressRunID, h.ServiceRunID}
 		f.p.owner.peerLimit = 1
 		f.p.owner.sharedPeers = map[servicePeerKey]*ingressPeer{key: f.p}
@@ -586,7 +578,7 @@ func TestSharedPeerPoolRetirementHoldsCapacityThroughPhysicalClose(t *testing.T)
 		state := f.state
 		state.Relays = state.Relays[1:]
 		owner.peerState = func(context.Context, string, string) (ServicePeerState, error) { return state, nil }
-		h := f.visitorHeader(t)
+		h := f.visitorHeader(t, 0)
 		result := make(chan error, 1)
 		go func() {
 			_, err := owner.openSharedServicePeer(f.ctx, state.Relays[0], h, nil)
@@ -787,9 +779,9 @@ func (f *peerRepairFixture) start(t *testing.T) *ingressPeerRepair {
 	return repair
 }
 
-func (f *peerRepairFixture) visitorHeader(t *testing.T) tunnelv1.ServiceForwardingHeader {
+func (f *peerRepairFixture) visitorHeader(t *testing.T, slot uint8) tunnelv1.ServiceForwardingHeader {
 	t.Helper()
-	h := f.p.carriers[0].header
+	h := f.p.carriers[slot].header
 	h.Kind, h.SourceIP, h.VisitorConnectionID = tunnelv1.ServiceForwardingStream, "192.0.2.1", publicServiceTestID(t, "vc_")
 	admission := *h.PublicService
 	admission.DestinationPort = 443

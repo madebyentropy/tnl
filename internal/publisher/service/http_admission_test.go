@@ -31,6 +31,12 @@ type httpAdmissionTestConn struct {
 	closeErr error
 }
 
+func blockedHTTPAdmissionTestConn(conn net.Conn, closeErr error) (*httpAdmissionTestConn, func()) {
+	release := make(chan struct{})
+	return &httpAdmissionTestConn{Conn: conn, entered: make(chan struct{}), release: release, closeErr: closeErr},
+		sync.OnceFunc(func() { close(release) })
+}
+
 func (c *httpAdmissionTestConn) Close() error {
 	c.closes.Add(1)
 	err := c.Conn.Close()

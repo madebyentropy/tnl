@@ -65,16 +65,14 @@ func testPublicVisitorRetirement(t *testing.T, protocol config.ProtocolName, mod
 	}
 	dataClient, dataServer := net.Pipe()
 	defer dataClient.Close()
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
 	var physicalErr, capacityErr error
 	if mode == "physical-failure" || mode == "canceled" {
 		physicalErr = errors.New("visitor physical close failed")
 	} else if mode == "physical-marker" {
 		physicalErr = &muxsession.QUICTransportCloseError{Err: context.Canceled}
 	}
-	physical := &httpAdmissionTestConn{Conn: dataServer, entered: make(chan struct{}), release: release}
+	physical, unblock := blockedHTTPAdmissionTestConn(dataServer, nil)
+	defer unblock()
 	if physicalErr != nil {
 		physical.closeErr = errors.Join(context.Canceled, physicalErr)
 	}
@@ -220,12 +218,10 @@ func TestPublicVisitorFailedAcceptanceClosesBeforeReturningCredit(t *testing.T) 
 			}
 			client, server := net.Pipe()
 			defer client.Close()
-			release := make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(release) })
-			defer unblock()
 			acceptErr := errors.New("visitor acceptance failed")
 			closeErr := &muxsession.QUICTransportCloseError{Err: net.ErrClosed}
-			physical := &httpAdmissionTestConn{Conn: server, entered: make(chan struct{}), release: release, closeErr: closeErr}
+			physical, unblock := blockedHTTPAdmissionTestConn(server, closeErr)
+			defer unblock()
 			done := make(chan error, 1)
 			go func() {
 				serve, err := bound.admitPublicVisitor(t.Context(), ref, header, publicVisitorDelivery{

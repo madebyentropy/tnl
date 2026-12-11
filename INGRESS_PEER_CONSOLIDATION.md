@@ -109,7 +109,7 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
 - [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
 - [ ] Q9: diagnose the two-control TCP sibling-preparation reset from CI.
-- [ ] Q10: qualify direct-publisher cleanup with native control-call deadlines.
+- [x] Q10: qualify direct-publisher cleanup with native control-call deadlines.
 
 ## execution record
 
@@ -343,6 +343,100 @@ and the evidence recorded below; an audit recommendation alone does not complete
   stream-opening time without changing deadlines, retries, or forwarding results.
   Synthetic-clock phase checks passed five race/shuffled runs; complete ingress
   (18.750s) and daemon (22.404s) race suites and repository formatting passed.
+- Pushed `b110bc48e` and `89d84a423` to the existing native draft and refreshed both
+  PR descriptions with the six CI NAT successes and all three runtime blockers.
+  Final Go lint passed. New CI runs are Load `48722866462`, Integration
+  `48722866383`, and Checks `48722866368`; completion watchers are attached.
+- The timed local relay-kill campaign passed in 133.01s: complete 160-request/second
+  offers in every phase, no request failures or missed offers, original held
+  streams surviving, and zero final sessions/connections/reservations. Its logs
+  contain the new gate/reservation/inner-opening fields. Q8 remains open because
+  this still does not reproduce or explain CI's stalls.
+- Five additional race/shuffled repetitions of the exact `controls=2/tcp`
+  sibling-preparation case passed: 3,763 offered and completed requests, no
+  failures/cancellations/retries, and zero final open runs or reserved assignments
+  in every repetition. Preparation stayed held for 25–29 seconds across real
+  watches and renewals. This narrows reproduction evidence but does not close Q9.
+- CI Load `48722866462` on `89d84a423` passed every scheduled job: relay-kill,
+  smoke, UDP fallback, connector traffic, both database shards, and transaction
+  pooling. The extended opt-in workload was skipped as intended. Original and
+  replay failures remain evidence for Q8; successful qualification is not its cause.
+- That CI relay-kill campaign completed in 134.10s: 1,600 steady, 12,800 fault,
+  and 1,600 shutdown requests, with no failures or missed offers. All eight held
+  streams survived; first body after relay exit took 1.267s and verified recovery
+  took 34.169s. Sampled admission diagnostics show at most 5ms gate, 18ms
+  reservation, and 57ms inner opening; these are sampled values, not tail bounds.
+- CI Checks `48722866368` passed Linux/macOS Go, both race groups, JavaScript,
+  Python, workflow lint, container, framework-version, and macOS keychain jobs.
+  The explicit Route 53/ACME staging job remained skipped. The current native
+  PR has 97 successful checks, two intended skips, and three integration jobs
+  still running; no current failures. This is a snapshot, not final qualification.
+- Native `89d84a423` changes 370 files, +24,745/-2,300 lines, against the current
+  `origin/main` merge base (`git diff --shortstat origin/main...HEAD`). The earlier
+  376-file snapshot used a direct tip-to-tip comparison; these are different
+  comparisons, not evidence of a six-file reduction. The companion worktree is clean.
+- Q10 passed CI's exact direct-continuity test and strict publisher cleanup:
+  `direct` 12.22s and `revoked` 9.71s, in successful runtime shard 10/16
+  (`149774684106`). Native control-call deadlines are now qualified locally and
+  in CI. Runtime shard 5/16 (`149774684000`) also passed all four sibling
+  compositions, including `controls=2/tcp` in 75.69s. That pass still does not
+  establish a cause for Q9's earlier reset.
+- CI Integration `48722866383` completed all 72 jobs successfully. Across the
+  native PR, all 101 checks passed with two intended skips and nothing pending
+  on `89d84a423`. This includes both complete NAT inventories, public/portable
+  consumers, state/runtime shards, CLI boundaries, and reusable build consumers.
+- With passing logs/artifacts retained, requested one targeted diagnostic replay
+  of relay-kill and runtime shard 5/16 on the same commit. These are unchanged
+  diagnostic repetitions for Q8/Q9, not fixes or replacements for prior failures;
+  the remaining workloads are not being repeated.
+- GitHub's integration replay watcher twice stopped on HTTP 502 while fetching
+  jobs. This is a monitor failure, not a workload result; checking the replay's
+  explicit run attempt before reconnecting its watcher.
+
+### 2026-12-11 — bounded test overlap pass
+
+- Compatibility now shares the real admission transport and one ordinary traffic
+  transcript. Explicit publisher rejection, missing shared state, and all three
+  released-participant combinations retain their selectors. Each checks exact
+  source/authority, PROXY metadata, initial/later bytes, both half-closes, final
+  bytes, relay release, and authenticated-session reuse. Scripted relay rejection
+  remains in `TestSharedPeerSetupFallbackRequiresEveryAttemptUnsupported`; its
+  mixed-attempt matrix still fences substantive and physical-cleanup failures.
+- Publisher fixtures share immediate signed carrier activation and the blocked
+  physical-close constructor. Custom held activation and failed-setup callbacks
+  remain explicit. Ordinary/paired retirement, failed acceptance, introduction,
+  unpaired/late halves, distinct-peer exhaustion, joined reuse, and sibling
+  progress keep every existing assertion and test case.
+- Repair headers now use one slot-explicit fixture constructor instead of
+  repeating the selected/surviving-relay transcript. The scripted transport stays
+  local: its physical-close injection and virtual-time command scheduling are
+  different from visitor-setup deadline/reset instrumentation.
+- Reviewed diagnostic conformance against projection and middleware tests. Keep
+  the independent exact encoder matrix: a shared encode/decode roundtrip alone
+  can accept a matching bug. Wire RTT bounds, tolerant HTTP/JSON values, all 256
+  slots, freshness equality, request freezing, spoof removal, browser aging, and
+  historical persistence remain distinct boundaries, not duplicate matrices.
+- Daemon continuity already shares the verified-TLS upgrade target and PostgreSQL
+  probe. Keep all compositions: their fault, authority, and target-socket evidence
+  differs. No daemon fixture or application proof was deleted. The SDK/harness
+  review likewise retains runtime-specific workflows, separate portable/native
+  artifacts, Linux campaign instrumentation, 44 connector and seven ingress NAT
+  cases, and their existing Task tiers and selectors.
+- This pass changes nine test files by +135/-242 (107 fewer lines), measured
+  against `89d84a423`, excluding this execution record. It removes repeated setup,
+  not test cases; no qualification expansion or production changes are included.
+- Before the additional fixture reductions, affected compatibility, repair,
+  publisher, and HTTP diagnostic tests passed three race/shuffled repetitions
+  (ingress 2.668s, publisher service 11.006s, HTTP 1.540s). Go lint passed after
+  the reductions. Ten final race/shuffled repetitions passed (ingress 4.848s,
+  publisher service 28.807s). Complete race/shuffled owner suites passed: ingress
+  18.797s, publisher service 166.298s, HTTP 7.384s. No test selectors or tiers changed.
+- Recovered the actual diagnostic replays on `89d84a423`: integration attempt 2
+  passed; relay-kill attempt 2 failed steady traffic with 1,481 successes, two
+  failures, and 117 missed offers. Fault traffic passed 12,800/12,800 and shutdown
+  passed 1,600/1,600; final resources were zero. One admission spent 0ms at the
+  gate, 19ms reserving, and 4,328ms in inner-stream setup. Q8 remains open; that
+  last measurement includes stream creation, introductions, and acceptance.
 
 ### implementation notes
 
@@ -378,7 +472,6 @@ and the evidence recorded below; an audit recommendation alone does not complete
   historical storage retain their distinct contracts.
 - Shared connection setup retains a process/run lifetime; individual visitor
   tracing and reports retain their exact visitor scope.
-- Three follow-up agents stopped at a usage limit. Their existing edits are retained;
-  parent completed explicit claim provenance, tooling review, and qualification of
-  the retained lost-reply application edits. Connector NAT and final CI qualification
-  remain open; Q8 tracks the new steady-phase stall.
+- Connector and ingress NAT qualification passed locally and in CI. Final
+  qualification remains open because Q8's diagnostic replay failed; Q9's passing
+  repetitions have not yet explained the original reset.

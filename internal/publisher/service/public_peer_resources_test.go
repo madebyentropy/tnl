@@ -125,9 +125,7 @@ func TestPublicPeerResourcesConcurrentSetupChargesDistinctPeers(t *testing.T) {
 	// refreshing an admitted peer does not consume another distinct-peer slot.
 	if len(admitted) != 0 {
 		next := admitted[0]
-		result := claimedAwait(t, next.open(ctx, 2, func(exchange io.ReadWriter) error {
-			return activatePublicCarrier(exchange, next.header.Peer.PeerID, 2)
-		}))
+		result := claimedAwait(t, next.activate(ctx, 2))
 		if result.err != nil {
 			t.Fatal("full peer budget rejected an existing peer's carrier", result.err)
 		}
@@ -138,13 +136,9 @@ func TestPublicPeerResourcesConcurrentSetupChargesDistinctPeers(t *testing.T) {
 func TestPublicPeerResourcesRetirementJoinsBeforeReuseAndKeepsSiblingLive(t *testing.T) {
 	f, ctx := publicPeerResourceFixture(t)
 	first, sibling := nextPublicPeerResource(t, f), nextPublicPeerResource(t, f)
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
+	physical, unblock := blockedHTTPAdmissionTestConn(nil, nil)
 	defer unblock()
-	physical := &httpAdmissionTestConn{entered: make(chan struct{}), release: release}
-	a := claimedAwait(t, first.open(ctx, 1, func(exchange io.ReadWriter) error {
-		return activatePublicCarrier(exchange, first.header.Peer.PeerID, 1)
-	}, func(conn net.Conn) net.Conn {
+	a := claimedAwait(t, first.activate(ctx, 1, func(conn net.Conn) net.Conn {
 		physical.Conn = conn
 		return &publicPeerCleanupStream{Conn: physical}
 	}))
@@ -152,9 +146,7 @@ func TestPublicPeerResourcesRetirementJoinsBeforeReuseAndKeepsSiblingLive(t *tes
 		t.Fatal(a.err)
 	}
 	defer a.connection.Close()
-	b := claimedAwait(t, sibling.open(ctx, 1, func(exchange io.ReadWriter) error {
-		return activatePublicCarrier(exchange, sibling.header.Peer.PeerID, 1)
-	}))
+	b := claimedAwait(t, sibling.activate(ctx, 1))
 	if b.err != nil {
 		t.Fatal(b.err)
 	}
@@ -168,19 +160,13 @@ func TestPublicPeerResourcesRetirementJoinsBeforeReuseAndKeepsSiblingLive(t *tes
 	go func() { joined <- retiring.Close() }()
 	claimedAwait(t, physical.entered)
 	next := nextPublicPeerResource(t, f)
-	open := func(f publicCarrierFixture, revision uint64) publicCarrierResult {
-		t.Helper()
-		return claimedAwait(t, f.open(ctx, revision, func(exchange io.ReadWriter) error {
-			return activatePublicCarrier(exchange, f.header.Peer.PeerID, revision)
-		}))
-	}
-	requirePublicPeerCapacity(t, open(next, 1))
+	requirePublicPeerCapacity(t, claimedAwait(t, next.activate(ctx, 1)))
 	select {
 	case err := <-joined:
 		t.Fatal("peer returned capacity before physical retirement joined", err)
 	default:
 	}
-	repaired := open(sibling, 2)
+	repaired := claimedAwait(t, sibling.activate(ctx, 2))
 	if repaired.err != nil || live.ctx.Err() != nil {
 		t.Fatal("retirement or excess setup blocked an existing sibling", repaired.err)
 	}
@@ -189,12 +175,12 @@ func TestPublicPeerResourcesRetirementJoinsBeforeReuseAndKeepsSiblingLive(t *tes
 	if err := claimedAwait(t, joined); err != nil {
 		t.Fatal("retirement cleanup failed", err)
 	}
-	reused := open(next, 1)
+	reused := claimedAwait(t, next.activate(ctx, 1))
 	if reused.err != nil {
 		t.Fatal("joined retirement did not release distinct peer capacity", reused.err)
 	}
 	defer reused.connection.Close()
-	if replay := open(first, 2); replay.err == nil {
+	if replay := claimedAwait(t, first.activate(ctx, 2)); replay.err == nil {
 		_ = replay.connection.Close()
 		t.Fatal("retired peer identity reopened before its authority expired")
 	}
@@ -205,7 +191,7 @@ func TestPublicPeerResourcesRetirementJoinsBeforeReuseAndKeepsSiblingLive(t *tes
 	if !retained || !sameSibling {
 		t.Fatal("reusing capacity evicted replay evidence or a live sibling")
 	}
-	requirePublicPeerCapacity(t, open(nextPublicPeerResource(t, f), 1))
+	requirePublicPeerCapacity(t, claimedAwait(t, nextPublicPeerResource(t, f).activate(ctx, 1)))
 }
 
 func TestPublicPeerResourcesFailedTransportSetupReleasesJoinedCharge(t *testing.T) {
@@ -237,9 +223,7 @@ func TestPublicPeerResourcesFailedTransportSetupReleasesJoinedCharge(t *testing.
 	}
 	for range 2 {
 		next := nextPublicPeerResource(t, f)
-		result := claimedAwait(t, next.open(ctx, 1, func(exchange io.ReadWriter) error {
-			return activatePublicCarrier(exchange, next.header.Peer.PeerID, 1)
-		}))
+		result := claimedAwait(t, next.activate(ctx, 1))
 		if result.err != nil {
 			t.Fatal("failed setup leaked distinct peer capacity", result.err)
 		}

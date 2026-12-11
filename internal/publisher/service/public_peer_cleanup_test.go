@@ -57,10 +57,8 @@ func TestPublicPeerIntroductionJoinsAndRetainsResetCleanup(t *testing.T) {
 			client, server := net.Pipe()
 			defer client.Close()
 			independent := errors.New("introduction reset failed")
-			release := make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(release) })
+			physical, unblock := blockedHTTPAdmissionTestConn(server, errors.Join(context.Canceled, independent))
 			defer unblock()
-			physical := &httpAdmissionTestConn{Conn: server, entered: make(chan struct{}), release: release, closeErr: errors.Join(context.Canceled, independent)}
 			raw := &publicPeerCleanupStream{Conn: physical}
 			startPublicPeerCleanupWorker(t, p, func() { p.introduce(raw) })
 			if canceled {
@@ -91,10 +89,8 @@ func TestPublicPeerUnpairedVisitorRetainsCapacityUntilPhysicalClose(t *testing.T
 	client, server := net.Pipe()
 	defer client.Close()
 	independent := errors.New("unpaired stream close failed")
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
+	physical, unblock := blockedHTTPAdmissionTestConn(server, errors.Join(context.Canceled, independent))
 	defer unblock()
-	physical := &httpAdmissionTestConn{Conn: server, entered: make(chan struct{}), release: release, closeErr: errors.Join(context.Canceled, independent)}
 	v := &publicPeerVisitor{data: &publicPeerCleanupStream{Conn: physical}, header: header, ready: make(chan struct{}), until: time.Now().Add(time.Minute)}
 	p.visitors[header.VisitorConnectionID] = v
 	startPublicPeerCleanupWorker(t, p, func() { p.serveVisitor(header.VisitorConnectionID, v) })
@@ -117,11 +113,9 @@ func TestPublicPeerRetiringUnpairedVisitorRejectsLateHalf(t *testing.T) {
 	p, header := newPublicPeerCleanupOwner(t)
 	client, server := net.Pipe()
 	defer client.Close()
-	release := make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(release) })
-	defer unblock()
 	firstErr, lateErr := errors.New("expired finish cleanup"), errors.New("late data cleanup")
-	physical := &httpAdmissionTestConn{Conn: server, entered: make(chan struct{}), release: release, closeErr: firstErr}
+	physical, unblock := blockedHTTPAdmissionTestConn(server, firstErr)
+	defer unblock()
 	v := &publicPeerVisitor{finish: &publicPeerCleanupStream{Conn: physical}, ready: make(chan struct{}), until: time.Now().Add(-time.Second)}
 	p.visitors[header.VisitorConnectionID] = v
 	startPublicPeerCleanupWorker(t, p, func() { p.serveVisitor(header.VisitorConnectionID, v) })

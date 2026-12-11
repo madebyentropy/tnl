@@ -19,127 +19,23 @@ import (
 )
 
 func TestServicePeerExplicitUnsupportedFallsBackBeforeVisitorBytes(t *testing.T) {
-	servicePeerCompatibility(t)
-}
-
-func servicePeerCompatibility(t *testing.T) {
-	t.Helper()
-	material := newForwardingTestMaterial(t)
-	var visitor string
-	completed := make(chan error, 1)
-	server := startForwardingTestServer(t, material, func(ctx context.Context, transport muxsession.Session) (result error) {
-		defer func() { completed <- result }()
-		session, err := restorationAcceptIngress(ctx, transport)
-		if err != nil {
-			return err
-		}
-		defer session.Close()
-		for attempt := range 2 {
-			incoming, err := session.AcceptServiceForwardingStream(ctx)
-			if err != nil {
-				return err
-			}
-			if attempt == 0 {
-				if incoming.Header.Peer == nil || incoming.Header.Peer.Mode != tunnelv1.ServicePeerCarrier || incoming.Header.VisitorConnectionID != "" {
-					return errors.New("missing shared carrier offer or borrowed visitor identity")
-				}
-				if err := incoming.Reject(tunnelv1.ServicePeerUnsupported); err != nil {
-					return err
-				}
-				continue
-			}
-			defer incoming.Stream().Close()
-			if incoming.Header.Peer != nil || incoming.Header.VisitorConnectionID != visitor {
-				return errors.New("fallback changed visitor admission")
-			}
-			if err := incoming.Accept(); err != nil {
-				return err
-			}
-			var payload [4]byte
-			if _, err := io.ReadFull(incoming.Stream(), payload[:]); err != nil || string(payload[:]) != "ping" {
-				return errors.Join(err, errors.New("ordinary visitor data changed"))
-			}
-			_, err = incoming.Stream().Write([]byte("pong"))
-			if err != nil {
-				return err
-			}
-			if err := incoming.CloseWrite(ctx); err != nil {
-				return err
-			}
-			_, err = io.Copy(io.Discard, incoming.Stream())
-			return err
-		}
-		return nil
-	})
-	forwarder := newTestForwarder(t, material)
-	relay, header := restorationPoolTuple(t, server.address(), material.serverName)
-	header.Peer = &tunnelv1.ServicePeerOffer{ServerName: "app.example"}
-	visitor = header.VisitorConnectionID
-	configureFixtureSharedPeerForwarder(t, forwarder, &tls.Config{RootCAs: material.roots}, relay, header)
-	ingress := &Server{config: Config{SharedPeerDelivery: true, Forwarder: forwarder}, backends: make(map[net.Conn]struct{})}
-	ctx := ingressContext(t)
-	until, _ := ctx.Deadline()
-	connection, err := ingress.openPrivateRelay(ctx, ctx, relay, header, nil, nil, until, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
-	if _, err := io.WriteString(connection, "ping"); err != nil {
-		t.Fatal(err)
-	}
-	var reply [4]byte
-	if _, err := io.ReadFull(connection, reply[:]); err != nil || string(reply[:]) != "pong" {
-		t.Fatalf("legacy fallback: %q %v", reply, err)
-	}
-	if err := connection.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
-	if err := ingressAwait(t, completed); err != nil {
-		t.Fatal(err)
-	}
+	f := newAdmissionTransportFixture(t)
+	f.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: "app.example"}
+	configureFixtureSharedPeerForwarder(t, f.forwarder, &tls.Config{}, f.relay, f.header)
+	f.assertOrdinaryTraffic(t, true, f.openPeerFallback)
 }
 
 func TestServicePeerMissingSharedStateUsesOrdinaryForwarding(t *testing.T) {
-	material := newForwardingTestMaterial(t)
-	completed := make(chan error, 1)
-	server := startForwardingTestServer(t, material, func(ctx context.Context, transport muxsession.Session) (result error) {
-		defer func() { completed <- result }()
-		session, err := restorationAcceptIngress(ctx, transport)
-		if err != nil {
-			return err
+	f := newAdmissionTransportFixture(t)
+	f.forwarder.peerTLS = &tls.Config{}
+	f.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: "app.example"}
+	f.assertOrdinaryTraffic(t, false, func(ctx context.Context, proxy, initial []byte) (net.Conn, error) {
+		connection, err := f.forwarder.OpenService(ctx, f.relay, f.header, nil)
+		if err == nil {
+			_, err = connection.Write(append(proxy, initial...))
 		}
-		defer session.Close()
-		incoming, err := session.AcceptServiceForwardingStream(ctx)
-		if err != nil {
-			return err
-		}
-		if incoming.Header.Peer != nil {
-			return errors.New("missing shared state offered a peer")
-		}
-		if err := incoming.Accept(); err != nil {
-			return err
-		}
-		var payload [4]byte
-		if _, err := io.ReadFull(incoming.Stream(), payload[:]); err != nil || string(payload[:]) != "ping" {
-			return errors.Join(err, errors.New("ordinary forwarding failed"))
-		}
-		return nil
+		return connection, err
 	})
-	forwarder := newTestForwarder(t, material)
-	forwarder.peerTLS = &tls.Config{RootCAs: material.roots}
-	relay, header := restorationPoolTuple(t, server.address(), material.serverName)
-	header.Peer = &tunnelv1.ServicePeerOffer{ServerName: "app.example"}
-	connection, err := forwarder.OpenService(ingressContext(t), relay, header, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer connection.Close()
-	if _, err := io.WriteString(connection, "ping"); err != nil {
-		t.Fatal(err)
-	}
-	if err := ingressAwait(t, completed); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func configureFixtureSharedPeerForwarder(t *testing.T, f *Forwarder, roots *tls.Config, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader) {

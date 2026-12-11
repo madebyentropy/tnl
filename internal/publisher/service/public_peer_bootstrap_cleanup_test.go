@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"io"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -115,9 +114,7 @@ func TestPublicPeerPruningTransfersJoinedCleanupToDrainOnce(t *testing.T) {
 	b.publicPeers[retired.id] = retired
 	for range 2 {
 		next := nextPublicPeerResource(t, f)
-		result := claimedAwait(t, next.open(ctx, 1, func(exchange io.ReadWriter) error {
-			return activatePublicCarrier(exchange, next.header.Peer.PeerID, 1)
-		}))
+		result := claimedAwait(t, next.activate(ctx, 1))
 		if result.err != nil {
 			t.Fatal(result.err)
 		}

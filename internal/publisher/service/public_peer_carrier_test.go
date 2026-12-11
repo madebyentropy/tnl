@@ -65,6 +65,12 @@ type publicCarrierResult struct {
 	err        error
 }
 
+func (f publicCarrierFixture) activate(ctx context.Context, revision uint64, wrap ...func(net.Conn) net.Conn) <-chan publicCarrierResult {
+	return f.open(ctx, revision, func(exchange io.ReadWriter) error {
+		return activatePublicCarrier(exchange, f.header.Peer.PeerID, revision)
+	}, wrap...)
+}
+
 func (f publicCarrierFixture) open(ctx context.Context, revision uint64, ready func(io.ReadWriter) error, wrap ...func(net.Conn) net.Conn) <-chan publicCarrierResult {
 	result := make(chan publicCarrierResult, 1)
 	go func() {
@@ -164,9 +170,7 @@ func TestPublicPeerCarrierInstallationSerializesRevisions(t *testing.T) {
 		}
 		defer a.connection.Close()
 		defer b.connection.Close()
-		stale := <-f.open(ctx, 1, func(exchange io.ReadWriter) error {
-			return activatePublicCarrier(exchange, f.peer.id, 1)
-		})
+		stale := <-f.activate(ctx, 1)
 		if stale.err == nil {
 			t.Fatal("stale revision was accepted")
 		}

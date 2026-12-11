@@ -18,8 +18,25 @@ test("PR smoke, daily deep, and manual fuzz campaigns share automatic discovery"
   expect(workflow.permissions).toEqual({ contents: "read" });
   const jobs = record(workflow.jobs);
   const fuzz = record(jobs.fuzz);
+  expect(fuzz.if).toBe(
+    "github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true')",
+  );
+  expect(fuzz["runs-on"]).toBe(
+    '${{ fromJSON(github.event_name == \'pull_request\' && \'["ubuntu-latest"]\' || \'["self-hosted","macOS","tnl-benchmark"]\') }}',
+  );
   expect(record(record(fuzz.strategy).matrix).shard).toEqual([1, 2, 3, 4]);
   expect(record(fuzz.strategy)["fail-fast"]).toBe(false);
+  expect(record(fuzz.strategy)["max-parallel"]).toBe(
+    "${{ github.event_name == 'pull_request' && 4 || 1 }}",
+  );
+  expect(workflow.concurrency).toEqual({
+    group:
+      "${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'tnl-performance-machine' }}",
+    "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+  });
+  expect(record(jobs.gate).if).toBe(
+    "${{ !cancelled() && (github.event_name == 'pull_request' || needs.fuzz.result != 'skipped') }}",
+  );
   const steps = fuzz.steps;
   if (!Array.isArray(steps)) throw new Error("missing fuzz steps");
   const run = record(steps.find((step: unknown) => record(step).id === "fuzz"));
@@ -41,6 +58,7 @@ test("PR smoke, daily deep, and manual fuzz campaigns share automatic discovery"
   expect(report.if).toContain("always()");
   expect(report.if).toContain("github.event_name == 'schedule'");
   expect(report.if).toContain("needs.fuzz.result != 'success'");
+  expect(report.if).toContain("needs.fuzz.result != 'skipped'");
   expect(report.permissions).toEqual({ actions: "read", contents: "read", issues: "write" });
   expect(fuzz).not.toHaveProperty("permissions");
   const task = readFileSync("tasks/go.yml", "utf8");

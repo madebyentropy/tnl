@@ -16,16 +16,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'tnl-performance-machine' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fuzz:
     name: Go fuzz (${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true')
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted","macOS","tnl-benchmark"]') }}
     timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || github.event_name == 'schedule' && 60 || 20 }}
     strategy:
       fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 1 }}
       matrix:
         shard: [1, 2, 3, 4]
     steps:
@@ -76,7 +78,7 @@ jobs:
 
   gate:
     name: Go fuzz
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.fuzz.result != 'skipped') }}
     needs: [fuzz]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -92,7 +94,7 @@ jobs:
   report:
     name: Report daily fuzz failure
     needs: fuzz
-    if: always() && github.event_name == 'schedule' && needs.fuzz.result != 'success'
+    if: always() && github.event_name == 'schedule' && needs.fuzz.result != 'success' && needs.fuzz.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -55,10 +55,16 @@ a default of `15s`. `SHARD=1/4` selects one of four target shards. An empty
 selection or failed target fails the command; independent targets still run.
 Use `REPORT=/absolute/path` to retain target logs, progress, and saved inputs.
 
-Pull requests run every target for 15 seconds. Daily runs use two minutes per
-target at 08:00 UTC on the default branch; GitHub may delay the start. The Fuzz
-workflow also supports manual runs, defaulting to ten minutes per target.
-Normal Go tests replay seeds without generating mutations.
+Pull requests run every target for 15 seconds across four GitHub-hosted Linux
+shards. Daily runs use two minutes per target at 08:00 UTC; manual campaigns
+default to ten minutes per target. Both use the shared macOS runner on `main`,
+one shard at a time. Normal Go tests replay seeds without generating mutations.
+
+Register one macOS runner with the `tnl-benchmark` label and set
+`BENCHMARK_RUNNER_ENABLED=true` to enable trusted nightly and manual campaigns.
+They share the `tnl-performance-machine` workflow concurrency group with
+benchmarks and never cancel a running campaign. PR runs use a separate group;
+PR code never runs on this machine. GitHub may delay scheduled starts.
 
 Scheduled runs retain exploration corpora for later campaigns. PRs can restore
 those trusted caches but cannot publish them. Run artifacts retain logs and any

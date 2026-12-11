@@ -35,8 +35,14 @@ describe("superseded pull request runs", () => {
       (typeof workflow.on === "object" && "pull_request" in workflow.on);
     if (!pullRequest) continue;
     test(`${path} cancels only earlier runs of the same PR and workflow`, () => {
-      expect(workflow.concurrency?.group).toContain("${{ github.workflow }}");
-      expect(workflow.concurrency?.group).toContain("${{ github.ref }}");
+      if (path === "fuzz.yml") {
+        expect(workflow.concurrency?.group).toBe(
+          "${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'tnl-performance-machine' }}",
+        );
+      } else {
+        expect(workflow.concurrency?.group).toContain("${{ github.workflow }}");
+        expect(workflow.concurrency?.group).toContain("${{ github.ref }}");
+      }
       expect(workflow.concurrency?.["cancel-in-progress"]).toBe(
         "${{ github.event_name == 'pull_request' }}",
       );
@@ -56,12 +62,16 @@ describe("superseded pull request runs", () => {
         if (job.if === undefined) continue;
         if (path === "fuzz.yml" && id === "report") {
           expect(job.if).toBe(
-            "always() && github.event_name == 'schedule' && needs.fuzz.result != 'success'",
+            "always() && github.event_name == 'schedule' && needs.fuzz.result != 'success' && needs.fuzz.result != 'skipped'",
           );
           continue;
         }
         gates.push(`${path}:${id}`);
-        expect(job.if, `${path}:${id}`).toBe("${{ !cancelled() }}");
+        expect(job.if, `${path}:${id}`).toBe(
+          path === "fuzz.yml" && id === "gate"
+            ? "${{ !cancelled() && (github.event_name == 'pull_request' || needs.fuzz.result != 'skipped') }}"
+            : "${{ !cancelled() }}",
+        );
       }
     }
     expect(gates.sort()).toEqual([

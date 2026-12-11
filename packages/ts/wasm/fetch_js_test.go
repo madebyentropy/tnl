@@ -202,6 +202,136 @@ func TestFetchTransportRetainsIndependentRejectionAfterCancellation(t *testing.T
 	}
 }
 
+func TestFetchResponseBodyRetainsAbortOwnershipAfterHeaders(t *testing.T) {
+	for _, test := range []struct {
+		name, rejection string
+		owned           bool
+	}{
+		{"same reason", "signal.reason", true},
+		{"cloned reason", "structuredClone(signal.reason)", true},
+		{"another request", "({tnlFetchAbortNonce: 'another-request'})", false},
+		{"independent abort", "Object.assign(new Error('private host failure'), {name: 'AbortError'})", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, cancel, entered, aborted := fetchResponseBodyAbortFixture(t, test.rejection)
+			read := make(chan error, 1)
+			go func() {
+				_, err := body.Read(make([]byte, 1))
+				read <- err
+			}()
+			<-entered
+			cancel()
+			<-aborted
+			readErr := <-read
+			closeErr := body.Close()
+			if test.owned {
+				if !failure.Only(readErr, context.Canceled) || closeErr != nil {
+					t.Fatal("response body lost the request's exact abort after headers", readErr, closeErr)
+				}
+			} else if readErr == nil || failure.Only(readErr, context.Canceled) || closeErr == nil {
+				t.Fatal("response body discarded an independent host failure", readErr, closeErr)
+			}
+			if closeErr != body.Close() {
+				t.Fatal("response body did not retain its first joined close result")
+			}
+			for _, err := range []error{readErr, closeErr} {
+				if err != nil && strings.Contains(err.Error(), "private host failure") {
+					t.Fatal("response body exposed host error text")
+				}
+			}
+		})
+	}
+}
+
+func TestFetchResponseBodyCloseJoinsItsOwnAbort(t *testing.T) {
+	body, _, entered, aborted := fetchResponseBodyAbortFixture(t, "signal.reason")
+	read := make(chan error, 1)
+	go func() {
+		_, err := body.Read(make([]byte, 1))
+		read <- err
+	}()
+	<-entered
+	if err := body.Close(); err != nil {
+		t.Fatal("response body close manufactured a failure from its own abort", err)
+	}
+	<-aborted
+	if err := <-read; err != io.ErrClosedPipe {
+		t.Fatal("response body close did not join and settle its entered read", err)
+	}
+	if err := body.Close(); err != nil {
+		t.Fatal("repeated response body close changed its joined result", err)
+	}
+}
+
+func TestFetchResponseBodyRetainsIndependentCloseAfterOwnedReadAbort(t *testing.T) {
+	body, cancel, entered, aborted := fetchResponseBodyAbortFixture(t, "signal.reason")
+	read := make(chan error, 1)
+	go func() {
+		_, err := body.Read(make([]byte, 1))
+		read <- err
+	}()
+	<-entered
+	cancel()
+	<-aborted
+	if err := <-read; !failure.Only(err, context.Canceled) {
+		t.Fatal("response read lost its owned cancellation", err)
+	}
+	body.reader = js.Global().Get("Function").New("reader", `
+		return {
+			cancel() { return Promise.reject(new Error("private close failure")); },
+			releaseLock() { reader.releaseLock(); },
+		};
+	`).Invoke(body.reader)
+	err := body.Close()
+	if err == nil || failure.Only(err, context.Canceled) {
+		t.Fatal("response body hid a failed close behind an earlier owned read abort", err)
+	}
+	if strings.Contains(err.Error(), "private close failure") {
+		t.Fatal("response body exposed private close failure text")
+	}
+}
+
+func fetchResponseBodyAbortFixture(t *testing.T, rejection string) (*jsReader, context.CancelFunc, <-chan struct{}, <-chan struct{}) {
+	t.Helper()
+	entered, aborted := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	onRead := js.FuncOf(func(js.Value, []js.Value) any {
+		if reads.Add(1) == 1 {
+			close(entered)
+		}
+		return nil
+	})
+	onAbort := js.FuncOf(func(js.Value, []js.Value) any { close(aborted); return nil })
+	fetch := js.Global().Get("Function").New("onRead", "onAbort", `
+		return request => {
+			const signal = request.signal;
+			const body = new ReadableStream({
+				start(controller) {
+					signal.addEventListener("abort", () => {
+						controller.error(`+rejection+`);
+						onAbort();
+					}, {once: true});
+				},
+				pull() { onRead(); },
+			}, {highWaterMark: 0});
+			return Promise.resolve(new Response(body));
+		};
+	`).Invoke(onRead, onAbort)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() { cancel(); onRead.Release(); onAbort.Release() })
+	request, err := http.NewRequestWithContext(ctx, "GET", "https://control.example.test", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := (&fetchTransport{fetch: fetch}).RoundTrip(request)
+	if err != nil {
+		t.Fatal("Fetch did not deliver response headers before cancellation", err)
+	}
+	body := response.Body.(*jsReader)
+	t.Cleanup(func() { _ = body.Close() })
+	return body, cancel, entered, aborted
+}
+
 func TestRetiredBridgeMethodsReleaseClosuresAndCloseRemainsIdempotent(t *testing.T) {
 	initializeDispatcher()
 	object := js.Global().Get("Object").New()

@@ -113,6 +113,29 @@ func TestYamuxTerminalCloseRequiresExactCauseAndKeepsJoinedFailures(t *testing.T
 	}
 }
 
+func TestYamuxStreamCleanupRequiresAnExactOwnedTerminalCause(t *testing.T) {
+	read := fmt.Errorf("owned reader: %w", io.EOF)
+	write := fmt.Errorf("owned writer: %w", io.ErrClosedPipe)
+	session := &yamuxSession{owned: &yamuxNetwork{readErr: read, writeErr: write}}
+	for _, cause := range []error{read, write, yamux.ErrSessionShutdown} {
+		reset := fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, cause)
+		for _, propagated := range []error{cause, reset, fmt.Errorf("stream: %w", reset)} {
+			if !session.streamCloseCauseOnly(propagated, write) {
+				t.Fatal("stream cleanup lost an exact owned terminal cause", propagated)
+			}
+			for _, independent := range []error{
+				io.EOF, io.ErrClosedPipe, net.ErrClosed, errors.New(cause.Error()),
+				errors.New("independent cleanup"), &yamux.StreamError{Remote: true, ErrorCode: 71},
+				normalCloseTimeout{cause},
+			} {
+				if session.streamCloseCauseOnly(errors.Join(propagated, independent), write) {
+					t.Fatal("an owned I/O cause hid independent stream cleanup", independent)
+				}
+			}
+		}
+	}
+}
+
 func TestYamuxCloseNormalizationKeepsIndependentFailures(t *testing.T) {
 	for _, terminal := range []error{yamux.ErrSessionShutdown, yamux.ErrRemoteGoAway, yamux.ErrStreamClosed, net.ErrClosed} {
 		if normalizeYamuxError(terminal) != ErrClosed {

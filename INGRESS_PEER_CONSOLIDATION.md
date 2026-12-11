@@ -991,6 +991,40 @@ and the evidence recorded below; an audit recommendation alone does not complete
   Preserve `native-local-listener-close-*`. This fixes the reproduced local
   listener lifecycle bug, not the public receive pressure or portable inner
   QUIC idle timeout.
+- At the next heads, #214 `bc4633b50` failed relay-kill with 279 missed
+  steady offers, 133 failed fault requests and 1706 missed fault offers, then
+  208 missed shutdown offers; all eight held streams survived. Preserve run
+  `48821545730`, job `150111445406`, exact artifact `16543707092`, and
+  `native214-bc463-relay-kill-*`. #220 `5f8386d` and #222 `f60cdff` passed
+  their relay-kill and portable connector checks. These different outcomes
+  do not establish a native traffic fix.
+- #220's container build failed before source compilation while downloading
+  `golang.org/x/sys` and protobuf from the Go proxy: both HTTP/2 streams
+  returned `INTERNAL_ERROR`. Preserve `native220-5f838-container-ci.log`,
+  run `48821545771`, and job `150111462284`. Reran only that infrastructure
+  failure with its evidence retained; no download policy or source changed.
+- #222 `f60cdff` failed `TestYamuxLocalShutdownJoinsPhysicalClose/peer_close`
+  in macOS shard 1/2. Preserve run `48821544274`, job `150111460630`, and
+  `native222-f60cd-macos-ci.log`. The exact existing regression failed locally
+  in the 1000-repeat race/shuffled run. A 10000-repeat failure-before run
+  additionally recorded the raw stream and session causes: local shutdown
+  versus closed pipe, and reader EOF versus writer closed pipe.
+- Yamux records its writer's failure before its final close; another close
+  can stamp streams with a different cause. Record the first exact read and
+  write failures at the existing socket owner. Stream cleanup can match one
+  whole result to its selected session cause, an exact owned I/O cause, or
+  its explicit local shutdown marker, then must join the socket and workers.
+  `Read`, `Err`, and `JoinedLocalClose` retain the peer failure; independent
+  resets, timeouts, lookalike errors, joins, physical failures, and cleanup
+  aborts remain failures. Preserve `native-yamux-peer-close-*`.
+- The three focused yamux cases passed 10000 race/shuffled repetitions, including
+  the added peer-loss plus independent physical-close failure case. The complete
+  muxsession suite passed three race/shuffled repetitions; focused Linux checks
+  passed 1000, and publisher service and real Chrome/workerd integration passed.
+  The complete peer suite passed three. The combined connector/peer command hit
+  its five-minute whole-suite limit while the active reconnect case had run for
+  two seconds; that case passed three focused repetitions. Retain the timed-out
+  command and check the complete connector suite in separate normal-budget runs.
 
 ### implementation notes
 

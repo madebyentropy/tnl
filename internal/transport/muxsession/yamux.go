@@ -138,6 +138,33 @@ type yamuxNetwork struct {
 	net.Conn
 	closeOnce sync.Once
 	closeErr  error
+	mu        sync.Mutex
+	readErr   error
+	writeErr  error
+}
+
+func (c *yamuxNetwork) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.mu.Lock()
+		if c.readErr == nil {
+			c.readErr = err
+		}
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *yamuxNetwork) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		c.mu.Lock()
+		if c.writeErr == nil {
+			c.writeErr = err
+		}
+		c.mu.Unlock()
+	}
+	return n, err
 }
 
 func (c *yamuxNetwork) Close() error {
@@ -319,11 +346,11 @@ func (s *yamuxStream) Close() error {
 	default:
 		return normalizeYamuxError(err)
 	}
-	// CloseWrite can return the session's earlier send failure directly or its
-	// forceClose reset wrapper. neither proves failed cleanup. require the exact
-	// unnormalized session cause, then join its socket and workers before success.
+	// yamux can record a writer failure before a reader or local close wins
+	// forceClose. retain those exact owned causes, then join physical cleanup;
+	// the session's selected operation failure remains available through Err.
 	_, terminal := s.owner.session.OpenStream(context.Background())
-	if err != nil && !yamuxTerminalCloseOnly(err, terminal) {
+	if err != nil && !s.owner.streamCloseCauseOnly(err, terminal) {
 		return normalizeYamuxError(err)
 	}
 	if cleanup := s.owner.Close(); cleanup != nil {
@@ -336,6 +363,18 @@ func (s *yamuxStream) Close() error {
 		return errors.Join(err, aborted)
 	}
 	return nil
+}
+
+func (s *yamuxSession) streamCloseCauseOnly(err, terminal error) bool {
+	if yamuxTerminalCloseOnly(err, terminal) || yamuxTerminalCloseOnly(err, yamux.ErrSessionShutdown) {
+		return true
+	}
+	s.owned.mu.Lock()
+	read, write := s.owned.readErr, s.owned.writeErr
+	s.owned.mu.Unlock()
+	// match the whole result to one exact producer, never an arbitrary EOF,
+	// equal-looking error, or a join containing an independent failure.
+	return yamuxTerminalCloseOnly(err, read) || yamuxTerminalCloseOnly(err, write)
 }
 
 func yamuxTerminalCloseOnly(err, terminal error) bool {

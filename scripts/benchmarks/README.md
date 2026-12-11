@@ -39,8 +39,11 @@ overwriting other runs. The website reads `results.json` at request time with a
 five-minute cache; publishing does not redeploy it.
 
 The `bench` GitHub ruleset requires signed commits and blocks deletion and force
-pushes. It does not require pull requests or CI checks; the hosted publishing job
-updates history through GitHub's Contents API.
+pushes. A separate writer ruleset permits only the benchmark publisher app to
+update the branch; its exception does not bypass those protections. The app key
+lives in the main-only `benchmark-publishing` environment, used only by the hosted
+publishing job. The job requests a repository-scoped token and updates history
+through GitHub's Contents API, without pull requests or CI checks on the data branch.
 
 Keep metric IDs stable. Change the suite version when a workload or its
 measurement meaning changes. Qualify changes on the reference Mac before

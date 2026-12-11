@@ -7,6 +7,14 @@ const source = readFileSync(
   new URL("../../.github/workflows/benchmarks.yml", import.meta.url),
   "utf8",
 );
+const stepSchema = z.object({
+  name: z.string().optional(),
+  id: z.string().optional(),
+  uses: z.string().optional(),
+  run: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  with: z.record(z.string(), z.union([z.string(), z.boolean(), z.number().finite()])).optional(),
+});
 const workflow = z
   .object({
     permissions: z.object({ contents: z.literal("read") }),
@@ -15,19 +23,14 @@ const workflow = z
         if: z.string(),
         environment: z.literal("benchmarks"),
         "runs-on": z.array(z.string()),
-        steps: z.array(
-          z.object({
-            name: z.string().optional(),
-            uses: z.string().optional(),
-            run: z.string().optional(),
-            env: z.record(z.string(), z.string()).optional(),
-          }),
-        ),
+        steps: z.array(stepSchema),
       }),
       publish: z.object({
         if: z.string(),
-        permissions: z.object({ contents: z.literal("write") }),
+        permissions: z.object({ contents: z.literal("read") }),
         "runs-on": z.literal("ubuntu-latest"),
+        environment: z.literal("benchmark-publishing"),
+        steps: z.array(stepSchema),
       }),
     }),
   })
@@ -45,6 +48,7 @@ test("the Mac is opt-in and never runs fork pull requests automatically", () => 
   expect(
     workflow.jobs.measure.steps.find((step) => step.name === "Measure reference workloads")?.run,
   ).toBe("task bench RESULTS=bench-results/ci");
+  expect(JSON.stringify(workflow.jobs.measure)).not.toContain("BENCHMARK_APP");
 });
 
 test("only a separate hosted main job can write benchmark history", () => {
@@ -53,4 +57,21 @@ test("only a separate hosted main job can write benchmark history", () => {
   expect(workflow.jobs.publish.if).toContain("needs.measure.outputs.measured == 'true'");
   expect(source).not.toContain("pull_request_target");
   expect(source).not.toContain("persist-credentials: true");
+});
+
+test("the hosted publisher uses a repository-scoped app token from its own environment", () => {
+  const token = workflow.jobs.publish.steps.find((step) => step.id === "publisher-token");
+  expect(token?.uses).toBe(
+    "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
+  );
+  expect(token?.with).toEqual({
+    "client-id": "${{ vars.BENCHMARK_APP_CLIENT_ID }}",
+    "private-key": "${{ secrets.BENCHMARK_APP_PRIVATE_KEY }}",
+    owner: "${{ github.repository_owner }}",
+    repositories: "${{ github.event.repository.name }}",
+    "permission-contents": "write",
+  });
+  expect(
+    workflow.jobs.publish.steps.find((step) => step.name === "Publish reference history")?.env,
+  ).toEqual({ GH_TOKEN: "${{ steps.publisher-token.outputs.token }}" });
 });

@@ -59,9 +59,10 @@ jobs:
     needs: measure
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.measure.outputs.measured == 'true' }}
     runs-on: ubuntu-latest
+    environment: benchmark-publishing
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +81,17 @@ jobs:
           name: benchmark-results
           path: benchmark-results
 
+      - name: Create history publisher token
+        id: publisher-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.BENCHMARK_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BENCHMARK_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+
       - name: Publish reference history
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.publisher-token.outputs.token }}
         run: node scripts/benchmarks/publish.ts benchmark-results/run.json

@@ -274,6 +274,13 @@ CPU/memory settings fixed, and register one GitHub runner with the
 maintainer approval, isolate the runner from your home network, and keep secrets
 off it. Fork PRs never run there automatically.
 
+Install a private benchmark publisher GitHub App on this repository with
+contents-write permission. In the `benchmark-publishing` environment, allow only
+the `main` branch, set `BENCHMARK_APP_CLIENT_ID`, and store the app key as
+`BENCHMARK_APP_PRIVATE_KEY`. A writer ruleset for `bench` must allow only that app;
+keep signed-commit, deletion, and force-push protections in a separate ruleset
+with no bypass.
+
 Set the repository variable `BENCHMARK_RUNNER_ENABLED=true`, run the Benchmarks
 workflow on `main` once, then require its `Performance` check in branch protection.
 PRs compare with the latest passing main measurement from the same environment;

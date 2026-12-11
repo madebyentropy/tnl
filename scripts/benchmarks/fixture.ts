@@ -1,11 +1,22 @@
-import { benchmarkMetrics, benchmarkRunSchema, type BenchmarkRun } from "./schema.ts";
+import {
+  benchmarkMetrics,
+  benchmarkRunSchema,
+  benchmarkSummary,
+  type BenchmarkRun,
+} from "./schema.ts";
 
 export function run(commit = "a", value = 100): BenchmarkRun {
+  const observations = Object.fromEntries(
+    benchmarkMetrics.map((metric) => {
+      const observation = metric.id.includes(".failures") ? 0 : value;
+      return [metric.id, [observation, observation, observation]];
+    }),
+  );
   return benchmarkRunSchema.parse({
     commit: commit.repeat(40),
     measured_at: "2026-12-10T12:00:00.000Z",
-    suite_version: 1,
-    samples: 5,
+    suite_version: 2,
+    samples: 3,
     runner: {
       name: "reference-mac",
       os: "darwin",
@@ -17,7 +28,22 @@ export function run(commit = "a", value = 100): BenchmarkRun {
       docker_version: "29.9.3",
       docker_cpus: 8,
       docker_memory_bytes: 8 * 2 ** 30,
+      docker_kernel: "6.12.0-linuxkit",
     },
-    metrics: Object.fromEntries(benchmarkMetrics.map((metric) => [metric.id, value])),
+    metrics: Object.fromEntries(
+      benchmarkMetrics.map((metric) => [
+        metric.id,
+        benchmarkSummary(metric.id, observations[metric.id] ?? []),
+      ]),
+    ),
+    observations,
   });
+}
+
+export function setMetric(run: BenchmarkRun, id: string, value: number) {
+  run.observations[id] =
+    benchmarkMetrics.find((metric) => metric.id === id)?.aggregate === "sum"
+      ? [value, 0, 0]
+      : [value, value, value];
+  run.metrics[id] = value;
 }

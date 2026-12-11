@@ -3,6 +3,7 @@ import {
   benchmarkMetrics,
   benchmarkRunSchema,
   benchmarkSeries,
+  benchmarkSummary,
   type BenchmarkHistory,
   type BenchmarkRun,
 } from "./schema.ts";
@@ -22,11 +23,7 @@ export function median(values: readonly number[]): number {
 }
 
 export function summarizeSamples(id: string, values: readonly number[]): number {
-  const middle = median(values);
-  // failures must not disappear into the median of otherwise healthy repetitions.
-  return id.startsWith("recovery.failures.")
-    ? values.reduce((sum, value) => sum + value, 0)
-    : middle;
+  return benchmarkSummary(id, values);
 }
 
 export function compareBenchmarks(
@@ -43,8 +40,24 @@ export function compareBenchmarks(
   const baseline = history.runs.findLast(
     (run) => run.passed && run.commit !== candidate.commit && benchmarkSeries(run) === series,
   );
-  if (!baseline) return { baseline, regressions: [] };
+  const unhealthy = new Set(
+    benchmarkMetrics
+      .filter(
+        (metric) =>
+          metric.id.includes(".failures") &&
+          metric.id !== "relay.failures" &&
+          (candidate.metrics[metric.id] ?? 0) > 0,
+      )
+      .map((metric) => metric.id),
+  );
+  const failures = [...unhealthy].map(
+    (id) => `${id}: ${candidate.metrics[id]} failed or missed offers (requires zero)`,
+  );
+  if (candidate.metrics["load.rate"] === 0)
+    failures.push("load.rate: no tested rate met the zero-error, 250 ms p99 limit");
+  if (!baseline) return { baseline, regressions: failures };
   const regressions = benchmarkMetrics.flatMap((metric) => {
+    if (!metric.gate || unhealthy.has(metric.id)) return [];
     const before = baseline.metrics[metric.id];
     const after = candidate.metrics[metric.id];
     if (before === undefined || after === undefined) {
@@ -57,7 +70,7 @@ export function compareBenchmarks(
       `${metric.id}: ${before.toFixed(3)} → ${after.toFixed(3)} ${metric.unit} (${change} worse)`,
     ];
   });
-  return { baseline, regressions };
+  return { baseline, regressions: [...failures, ...regressions] };
 }
 
 export function appendBenchmark(
@@ -68,7 +81,7 @@ export function appendBenchmark(
   // rerunning a commit replaces only that commit's entry in the same environment.
   const series = benchmarkSeries(run);
   return benchmarkHistorySchema.parse({
-    schema_version: 1,
+    schema_version: 2,
     runs: [
       ...history.runs.filter(
         (previous) => previous.commit !== run.commit || benchmarkSeries(previous) !== series,
@@ -76,6 +89,6 @@ export function appendBenchmark(
       { ...run, passed },
     ]
       .toSorted((a, b) => a.measured_at.localeCompare(b.measured_at))
-      .slice(-2000),
+      .slice(-200),
   });
 }

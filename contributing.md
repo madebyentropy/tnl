@@ -263,9 +263,9 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-`bench` needs Docker and the pinned Pebble binary. It runs native control,
-ingress, relay, publisher, and connector owners against disposable PostgreSQL
-and a local CA, without the race detector. Results appear under `bench-results/`;
+`bench` needs Docker. It runs separated, resource-limited Linux processes against
+disposable PostgreSQL and a local CA, without the race detector. Allow roughly
+two hours with no competing builds. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
 For the dedicated Mac, install the pinned tools and Docker, keep its Docker
@@ -281,8 +281,10 @@ the `main` branch, set `BENCHMARK_APP_CLIENT_ID`, and store the app key as
 keep signed-commit, deletion, and force-push protections in a separate ruleset
 with no bypass.
 
-Set the repository variable `BENCHMARK_RUNNER_ENABLED=true`, run the Benchmarks
-workflow on `main` once, then require its `Performance` check in branch protection.
+Set `BENCHMARK_RUNNER_ENABLED=true` to collect report-only measurements. Qualify
+at least three unchanged-commit full runs against the 10% budget before setting
+`BENCHMARK_GATE_ENABLED=true` and requiring `Performance` in branch protection.
+See [the workloads and qualification rules](scripts/benchmarks/README.md).
 PRs compare with the latest passing main measurement from the same environment;
 regressions above 10% fail. Failed main measurements remain visible but never
 become a passing baseline. A changed machine or toolchain needs a new main run.

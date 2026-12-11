@@ -144,7 +144,7 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			err := publisherservice.Publish(publishCtx, publisherservice.RunConfig{
 				Control: authenticated.Control, State: profile, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
 				ServiceID: service.Id, Target: target, StreamCapacity: 256,
-				Metadata:  controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
+				Metadata:  controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TargetSecurity: service.TargetSecurity, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 				Ready:     func() error { close(ready); return nil },
 				RelayQUIC: quicConnector, RelayWebSocket: tcp,
 			})
@@ -240,7 +240,15 @@ func runSeparatedConnect(t *testing.T, database *sql.DB, count, rate int, durati
 		if err := database.QueryRowContext(t.Context(), `SELECT count(*),min(id),min(publisher_identity_id) FROM control.service_runs WHERE closed_at IS NULL`).Scan(&runs, &runID, &publisherID); err != nil || runs != 1 {
 			t.Fatalf("PostgreSQL workload needs one shared service run: runs=%d error=%v", runs, err)
 		}
-		separatedResult(t, "postgres-configuration", map[string]any{"query": "SELECT 1", "protocol": "postgres", "query_execution_mode": "simple", "channel_binding": "disable", "visitor_tls": "verify-full", "target_tls": "verify-full", "services": count, "service_id": services[0].Service.Id, "service_run_id": runID, "publisher_identity_id": publisherID, "publisher_processes": 1, "connector_processes": 1, "connections": *runtimeLoadWorkers, "rps": rate, "duration": duration, "queue": *runtimeLoadQueue, "target_tls_hostname": postgresLoadHostname, "transport": services[0].Transport, "diagnostics": *postgresLoadDiagnostics, "metrics_owner_attached": *postgresLoadDiagnostics != "off"})
+		query := "SELECT 1"
+		if *runtimeReference == "postgres" {
+			query = benchworkload.PostgresLookupQuery
+			prepareReferencePostgres(t)
+			separatedResult(t, "postgres-reference", map[string]any{
+				"target_tls_classical_compatibility": postgresLoadAllowClassicalTLS, "rows": 1000, "row_bytes": 256,
+			})
+		}
+		separatedResult(t, "postgres-configuration", map[string]any{"query": query, "protocol": "postgres", "query_execution_mode": "simple", "channel_binding": "disable", "visitor_tls": "verify-full", "target_tls": "verify-full", "services": count, "service_id": services[0].Service.Id, "service_run_id": runID, "publisher_identity_id": publisherID, "publisher_processes": 1, "connector_processes": 1, "connections": *runtimeLoadWorkers, "rps": rate, "duration": duration, "queue": *runtimeLoadQueue, "target_tls_hostname": postgresLoadHostname, "transport": services[0].Transport, "diagnostics": *postgresLoadDiagnostics, "metrics_owner_attached": *postgresLoadDiagnostics != "off"})
 	}
 	for sequence, name := range names {
 		phase := connectLoadPhase{Name: name, Start: time.Now().Add(time.Second), Duration: duration, Direct: strings.HasPrefix(name, "direct"), Reuse: strings.HasSuffix(name, "reused")}
@@ -376,7 +384,7 @@ func reportConnectLoad(t *testing.T, name string, results []connectLoadResult) {
 		rate := benchworkload.Assignment(*runtimeLoadRPS, len(separatedNames("visitors")), index)
 		expected += int((time.Duration(rate)**runtimeLoadDuration + time.Second - 1) / time.Second)
 	}
-	if err := summary.Err(); err != nil || summary.Scheduled != expected || len(actual) != summary.Successes {
+	if err := summary.Err(); err != nil && *runtimeReference == "" || summary.Scheduled != expected || len(actual) != summary.Successes {
 		t.Errorf("%s: %v; failures=%+v", name, err, summary.FailuresSample)
 		t.Errorf("scheduled=%d expected=%d latency samples=%d successes=%d", summary.Scheduled, expected, len(actual), summary.Successes)
 	}

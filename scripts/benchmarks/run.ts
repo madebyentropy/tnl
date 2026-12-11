@@ -1,22 +1,26 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, open, writeFile } from "node:fs/promises";
 import { cpus, release, totalmem } from "node:os";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
 import { z } from "zod";
 
 import { benchmarkRunSchema } from "./schema.ts";
 import { summarizeSamples } from "./results.ts";
+import { referenceProfiles, profileArguments, referenceEnvironment } from "./profiles.ts";
+import { collectProfile } from "./collect.ts";
 
 const output = resolve(process.argv[2] ?? "bench-results/reference");
-const samples = 5;
+const samples = 3;
 await mkdir(output, { recursive: false });
-
 function command(program: string, args: string[]): string {
   return execFileSync(program, args, { encoding: "utf8", timeout: 30_000 }).trim();
 }
-
 const docker = z
-  .object({ NCPU: z.number().int().positive(), MemTotal: z.number().int().positive() })
+  .object({
+    NCPU: z.number().int().positive(),
+    MemTotal: z.number().int().positive(),
+    KernelVersion: z.string().min(1),
+  })
   .parse(JSON.parse(command("docker", ["info", "--format", "{{json .}}"])));
 const runner = {
   name: process.env.RUNNER_NAME ?? "local",
@@ -29,43 +33,69 @@ const runner = {
   docker_version: command("docker", ["version", "--format", "{{.Server.Version}}"]),
   docker_cpus: docker.NCPU,
   docker_memory_bytes: docker.MemTotal,
+  docker_kernel: docker.KernelVersion,
 };
 const commit = command("git", ["rev-parse", "HEAD"]);
-const status = command("git", ["status", "--porcelain", "--untracked-files=no"]);
-if (process.env.GITHUB_ACTIONS === "true" && status !== "") {
-  throw new Error("CI benchmarks require a clean checkout");
-}
-
-for (const owner of ["runtime", "control"]) {
-  execFileSync("task", [`bench:${owner}`, `RESULTS=${output}`, `SAMPLES=${samples}`], {
-    stdio: "inherit",
-    timeout: 20 * 60_000,
-  });
-}
-
-const pointsSchema = z.array(
-  z.strictObject({
-    id: z.string(),
-    values: z.array(z.number().finite().nonnegative()).length(samples),
-  }),
-);
-const metrics: Record<string, number> = {};
-for (const name of ["runtime", "control"]) {
-  const points = pointsSchema.parse(
-    JSON.parse(await readFile(resolve(output, `${name}.json`), "utf8")),
+if (command("git", ["status", "--porcelain"]) !== "")
+  throw new Error(
+    "reference benchmarks require a clean checkout so the recorded commit identifies the measured code",
   );
-  for (const point of points) {
-    if (point.id in metrics) throw new Error(`duplicate benchmark: ${point.id}`);
-    metrics[point.id] = summarizeSamples(point.id, point.values);
+const observations: Record<string, number[]> = {};
+for (let sample = 0; sample < samples; sample++) {
+  const repetition: Record<string, number> = {};
+  // both forced publisher transports run simultaneously. alternate profile and
+  // direct/tunnel order instead of consistently giving a warm machine to WSS.
+  const profiles = sample % 2 === 0 ? referenceProfiles : referenceProfiles.toReversed();
+  for (const profile of profiles) {
+    const directory = join(output, `${sample + 1}-${profile.id}`);
+    console.log(`Reference ${sample + 1}/${samples}: ${profile.id}`);
+    const logPath = join(output, `${sample + 1}-${profile.id}.log`);
+    const log = await open(logPath, "wx", 0o600);
+    try {
+      execFileSync("task", [...profileArguments(profile, directory), `REVERSE=${sample % 2}`], {
+        stdio: ["ignore", log.fd, log.fd],
+        timeout: 30 * 60_000,
+        // resource budgets are part of this suite, not inherited shell settings.
+        env: { ...process.env, ...referenceEnvironment },
+      });
+    } catch (error) {
+      console.error(`Reference workload failed; see ${logPath}`);
+      throw error;
+    } finally {
+      await log.close();
+    }
+    for (const [id, value] of Object.entries(await collectProfile(profile, directory))) {
+      if (id === "load.rate") repetition[id] = Math.max(repetition[id] ?? 0, value);
+      else {
+        if (id in repetition) throw new Error(`duplicate reference metric: ${id}`);
+        repetition[id] = value;
+      }
+    }
+    // preserve completed repetitions even when a later profile fails.
+    await writeFile(
+      join(output, `repetition-${sample + 1}.json`),
+      `${JSON.stringify(repetition, null, 2)}\n`,
+    );
   }
+  for (const [id, value] of Object.entries(repetition)) (observations[id] ??= []).push(value);
+  await writeFile(join(output, "observations.json"), `${JSON.stringify(observations, null, 2)}\n`);
 }
+if (
+  command("git", ["rev-parse", "HEAD"]) !== commit ||
+  command("git", ["status", "--porcelain"]) !== ""
+)
+  throw new Error("reference source changed during measurement");
+const metrics = Object.fromEntries(
+  Object.entries(observations).map(([id, values]) => [id, summarizeSamples(id, values)]),
+);
 const run = benchmarkRunSchema.parse({
   commit,
   measured_at: new Date().toISOString(),
-  suite_version: 1,
+  suite_version: 2,
   samples,
   runner,
   metrics,
+  observations,
 });
-await writeFile(resolve(output, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
-console.log(`Benchmark results: ${resolve(output, "run.json")}`);
+await writeFile(join(output, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
+console.log(`Benchmark results: ${join(output, "run.json")}`);

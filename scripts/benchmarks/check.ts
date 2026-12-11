@@ -11,7 +11,7 @@ import { compareBenchmarks } from "./results.ts";
 
 const path = z.string().min(1).parse(process.argv[2]);
 const run = benchmarkRunSchema.parse(JSON.parse(await readFile(path, "utf8")));
-let history: BenchmarkHistory = { schema_version: 1, runs: [] };
+let history: BenchmarkHistory = { schema_version: 2, runs: [] };
 const response = await fetch(benchmarkHistoryURL, { signal: AbortSignal.timeout(15_000) });
 if (response.status !== 404) {
   if (!response.ok) throw new Error(`benchmark history returned HTTP ${response.status}`);
@@ -22,9 +22,11 @@ const bootstrap =
   process.env.GITHUB_REF === "refs/heads/main" &&
   ["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME ?? "");
 const missing = !baseline && !bootstrap;
+const enforce = process.env.BENCHMARK_GATE_ENABLED === "true";
 const summary = [
   "### Benchmarks",
   "",
+  ...(!enforce ? ["Report only: the 10% gate is not qualified for this runner yet.", ""] : []),
   baseline
     ? `Compared with \`${baseline.commit.slice(0, 7)}\` on the same reference machine.`
     : "No matching reference measurement yet.",
@@ -44,4 +46,4 @@ console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) {
   await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
 }
-if (missing || regressions.length !== 0) process.exitCode = 1;
+if (enforce && (missing || regressions.length !== 0)) process.exitCode = 1;

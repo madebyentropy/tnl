@@ -14,7 +14,7 @@ const context = {
   ref: "refs/heads/main",
   event: "push",
 };
-const initial = appendBenchmark({ schema_version: 1, runs: [] }, run(), true);
+const initial = appendBenchmark({ schema_version: 2, runs: [] }, run(), true);
 const encoded = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64");
 const historyResponse = (sha: string, value: unknown = initial) =>
   Response.json({ sha, encoding: "base64", content: encoded(value) });
@@ -108,7 +108,7 @@ test.each([{ ref: "refs/pull/1/merge" }, { event: "pull_request" }, { sha: "c".r
 test("never replaces history when reading it fails or validation fails", async () => {
   for (const response of [
     new Response(null, { status: 503 }),
-    historyResponse("broken", { schema_version: 2, runs: [] }),
+    historyResponse("broken", { schema_version: 1, runs: [] }),
   ]) {
     const fetcher = vi
       .fn<typeof fetch>()

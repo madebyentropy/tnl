@@ -5,35 +5,94 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-Each run records five repetitions and their medians, except failed probes,
-which are totaled across all repetitions. The native runtime uses
-the same control, ingress, relay, publisher, and connector owners as the
-integration tests. PostgreSQL is disposable and digest-pinned. Certificates come
-from a local CA. No public service or production server is measured.
+Suite 2 asks what visitors see under load and through failures. It reuses
+`go:test:load:runtime`, including its publishers, fixed-offer visitors, resource
+observers, fault owner, and joined shutdown. It replaces the unmerged in-process
+reference suite; its measurements are not comparable with suite 1.
 
-| Measurement                  | Work                                                                                                                                                                                                                                |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Publish readiness            | Enroll a publisher, start a service run, obtain a certificate, connect both slots, and complete a verified HTTPS request.                                                                                                           |
-| HTTP latency                 | 64 verified 1 KiB responses per repetition, with new visitor connections or one reused connection; p50 and p95.                                                                                                                     |
-| PostgreSQL connector latency | 64 `SELECT 1` calls through a relay-only connector, including connection and authentication for new connections, or using one warm connection; p50 and p95.                                                                         |
-| Transfers                    | One unpaced 16 MiB upload and download per repetition on a warm HTTPS connection; every byte is checked.                                                                                                                            |
-| Resources                    | Live Go heap after GC and process CPU over one second, idle or with 32 held streams and 32 requests/second. All native owners and the visitor share the measured process; PostgreSQL and the CA do not. This is not per-binary RSS. |
-| Control                      | Prepare/start and renew 1 or 32 services concurrently, or authorize one watch batch. Record wall time divided by service count and actual database round trips per service, excluding a warmup.                                     |
-| Relay recovery               | Abruptly interrupt one connected relay with a spare already ready. Probe HTTPS until two current publisher connections are restored; record elapsed time and failed probes.                                                         |
+## workloads
 
-QUIC and WSS run separately. Direct connector paths are disabled. Compilation,
-database setup, and daemon startup are outside the measurement windows. Default
-lease and publisher renewal timings stay in force. Results are local reference
-measurements, not Internet latency or a capacity promise.
+| Workload            | Offered work                                                                                                                                                                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Application traffic | Eight protected HTTP services, 32 KiB verified responses, 32/128/256 requests/s for 30 seconds per path. Reused HTTP/1.1 connections; the 128 requests/s case also measures new HTTPS connections.                                                               |
+| Network conditions  | The 128 requests/s workload with 20 ms added publisher RTT or 0.1% packet loss in each direction, active before publication. Direct traffic does not cross that impaired path.                                                                                   |
+| Database            | 256 indexed reads/s for 30 seconds against 1,000 rows. Verify each 256-byte result through eight warm TLS/SCRAM sessions, direct and through a native connector. Session PIDs and dial counts must stay unchanged. One QUIC publisher, no connector direct path. |
+| Faults              | Offer 128 requests/s for 100 seconds, with 32 progressing streams. After five seconds, kill one relay process for 31 seconds or restart one of two controls.                                                                                                     |
+| Competing traffic   | 128 interactive requests/s, 32 progressing streams, and 32 Mbit/s in each direction for 30 seconds. Busy and interactive services use different application listeners but share infrastructure.                                                                  |
+| Sustained traffic   | 128 requests/s and 32 progressing streams for ten minutes. Record latency drift, the resource curve, first/last-minute mean memory, and open-file change.                                                                                                        |
+| Quiet fleet         | Eight or 32 ready services for one minute. Count control's observed SQL commands with normal maintenance workers and renewal timings.                                                                                                                            |
 
-The gate compares against the latest passing main result with the same suite
-version, sample count, runner, hardware, OS, Go, and Docker settings. A result more
-than 10% worse fails. CPU changes also need to exceed one percentage point so
-near-zero idle usage does not fail on tiny absolute changes. Any failed recovery
-probe regresses from a zero-failure baseline. A failed main result is saved but
-does not become the next baseline.
+Each repetition creates disposable PostgreSQL and a separated Linux topology:
+two controls, two ingress processes behind HAProxy, two relay services, four
+publisher processes, four application listeners, and four visitors. Each tnl
+process has one CPU and 512 MiB; controls have 1 GiB. Targets, visitors, and
+PostgreSQL have separate limits. The database workload selects one publisher,
+one target, and one built native connector.
 
-The history keeps the latest 2,000 main runs on `bench`.
+HTTP services alternate forced QUIC and WSS publisher connections, running both
+cohorts together. Each receives half the total offered HTTP rate. Internal
+forwarding keeps its normal QUIC-first/WSS-fallback policy. The labels do not
+mean every hop uses that transport. Direct HTTPS reaches the same application
+listeners with the same payload and rate, but without tnl visitor authorization.
+Do not subtract direct and tunneled percentiles as if they were paired requests.
+
+The stock PostgreSQL target uses the explicit classical-target TLS compatibility
+policy, as the database integration suite does. Publisher-to-target TLS still
+requires TLS 1.3 and verifies the CA and hostname. This exception does not change
+publisher connections or visitor TLS policy.
+
+The default network is a local Docker bridge, including on the reference Mac.
+Images are digest-pinned; certificates use a local CA. Builds, startup, credential
+creation, and connection preparation are outside measured windows. Both paths
+warm for ten seconds. Alternate profile order and reused direct/tunnel order
+between repetitions. Three repetitions retain all observations; charts use their
+median, except failures (sum), fault/resource-growth tails (maximum), and verified
+load (minimum).
+
+## what the numbers mean
+
+Request time begins at the scheduled offer, including queue delay. Failed,
+queue-expired, and missed offers count as failures, never as successful latency
+samples. Missing artifacts or inconsistent counts invalidate the measurement.
+No successful samples means latency is unavailable, not zero.
+
+Fault timing starts at the observed process-exit boundary for each service's
+next successful request started after that exit. The largest service response gap includes the normal
+request interval. Neither is automatically an outage duration. Restored
+redundancy ends only when current publisher connections and ingress routing have
+recovered without replacing the service run. Retain interrupted streams and every
+failed request; do not hide them in a median.
+
+The load ladder reports the highest tested offered rate with no failures and
+p99 at or below 250 ms on both publisher transports and the direct control.
+Its ceiling is 256 requests/s, not maximum capacity. CPU is the busiest process
+per role over the observation interval. Memory is the largest sampled cgroup
+usage per role, not Go heap, per-binary RSS, or total fleet cost.
+The native role owners run in test-driver processes; their resource/metrics
+endpoints and driver overhead remain in each container's measurements.
+
+These are bounded local checks, not Internet transport rankings, an overnight
+soak, or production-readiness certification. Larger capacity/fault sweeps remain
+explicit `go:test:load:*` runs. Production qualification also needs independent
+machines, deployment-specific network conditions, longer soaks, and failure
+boundaries beyond this reference topology. Preview restart is not measured.
+
+## regression history
+
+The workflow is disabled until the dedicated runner is registered. With
+`BENCHMARK_RUNNER_ENABLED=true`, measurements and comparisons are report-only.
+Before setting `BENCHMARK_GATE_ENABLED=true` or requiring `Performance`, run at
+least three complete unchanged-commit suites with no competing builds. Review
+every gated measurement's between-run spread against the unchanged 10% budget;
+investigate unstable measurements rather than widening it.
+
+Comparisons require the same suite, repetition count, runner, hardware, OS, Go,
+Docker resources, and Docker kernel. Diagnostic resource/fleet/throughput figures
+are not gated. Failures regress from zero. A failed main comparison is retained
+but does not become the next passing baseline. Environment changes need a new
+main reference.
+
+The history keeps the latest 200 main runs on `bench`.
 Publishing validates the main commit and retries conflicting writes without
 overwriting other runs. The website reads `results.json` at request time with a
 five-minute cache; publishing does not redeploy it.
@@ -45,6 +104,6 @@ lives in the main-only `benchmark-publishing` environment, used only by the host
 publishing job. The job requests a repository-scoped token and updates history
 through GitHub's Contents API, without pull requests or CI checks on the data branch.
 
-Keep metric IDs stable. Change the suite version when a workload or its
-measurement meaning changes. Qualify changes on the reference Mac before
-replacing its baseline.
+Keep metric IDs stable after merge. Change the suite version when a workload or
+measurement meaning changes. Keep local result files ignored; put reviewed local
+numbers in the PR description, never in published reference history.

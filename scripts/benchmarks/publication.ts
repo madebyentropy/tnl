@@ -61,7 +61,7 @@ export async function publishBenchmarkHistory(
 
   for (let attempt = 0; attempt < 3; attempt++) {
     let previousSHA: string | undefined;
-    let history: BenchmarkHistory = { schema_version: 1, runs: [] };
+    let history: BenchmarkHistory = { schema_version: 2, runs: [] };
     const previous = await request(`contents/results.json?ref=${encodeURIComponent(branch)}`);
     if (previous.status !== 404) {
       if (!previous.ok) throw new Error(`read benchmark history: HTTP ${previous.status}`);

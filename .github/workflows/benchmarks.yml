@@ -19,7 +19,7 @@ jobs:
     if: vars.BENCHMARK_RUNNER_ENABLED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, tnl-benchmark]
     environment: benchmarks
-    timeout-minutes: 45
+    timeout-minutes: 180
     outputs:
       measured: ${{ steps.measured.outputs.complete }}
     steps:
@@ -43,6 +43,8 @@ jobs:
         run: echo 'complete=true' >> "$GITHUB_OUTPUT"
 
       - name: Check for regressions
+        env:
+          BENCHMARK_GATE_ENABLED: ${{ vars.BENCHMARK_GATE_ENABLED }}
         run: node scripts/benchmarks/check.ts bench-results/ci/run.json
 
       - name: Retain measurements

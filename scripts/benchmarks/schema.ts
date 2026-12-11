@@ -1,146 +1,316 @@
 import { z } from "zod";
 
-export type BenchmarkMetric = {
-  id: string;
-  label: string;
-};
-
+export type BenchmarkMetric = { id: string; label: string };
 export type BenchmarkChart = {
   id: string;
   label: string;
-  unit: "ms" | "MiB/s" | "bytes" | "%" | "round trips" | "requests";
+  unit:
+    | "ms"
+    | "MiB/s"
+    | "bytes"
+    | "%"
+    | "requests"
+    | "requests/s"
+    | "SQL commands/s"
+    | "files"
+    | "streams";
   better: "lower" | "higher";
+  gate?: boolean;
+  aggregate?: "median" | "min" | "max" | "sum";
   floor?: number;
   series: readonly BenchmarkMetric[];
 };
 
+const paths = (prefix: string): BenchmarkMetric[] => [
+  { id: `${prefix}.direct`, label: "Direct HTTPS" },
+  { id: `${prefix}.quic`, label: "QUIC publisher connection" },
+  { id: `${prefix}.wss`, label: "WSS publisher connection" },
+];
+const single = (id: string, label = "Through tnl"): BenchmarkMetric[] => [{ id, label }];
+const roles = (prefix: string): BenchmarkMetric[] =>
+  ["control", "ingress", "relay", "publisher"].map((role) => ({
+    id: `${prefix}.${role}`,
+    label: role,
+  }));
+
 export const benchmarkGroups: readonly {
   id: string;
   title: string;
+  description: string;
   charts: readonly BenchmarkChart[];
 }[] = [
   {
-    id: "publishing",
-    title: "publishing",
+    id: "traffic",
+    title: "application traffic",
+    description:
+      "Verified 32 KiB protected HTTP responses at fixed offered rates. The rate is total, split evenly between QUIC and WSS publisher connections. Direct HTTPS is a control, not a percentile subtraction. Internal forwarding keeps its normal transport policy.",
     charts: [
-      {
-        id: "publish.ready",
-        label: "time to ready",
+      ...[128, 32, 256].map((rate): BenchmarkChart => ({
+        id: `web${rate}.p95`,
+        label: `${rate} requests/s · p95`,
         unit: "ms",
         better: "lower",
-        series: transports("publish.ready"),
+        series: paths(`web${rate}.p95`),
+      })),
+      {
+        id: "web128.p99",
+        label: "128 requests/s · p99",
+        unit: "ms",
+        better: "lower",
+        series: paths("web128.p99"),
+      },
+      {
+        id: "web128.new.p95",
+        label: "128 new HTTPS connections/s · p95",
+        unit: "ms",
+        better: "lower",
+        series: paths("web128.new.p95"),
+      },
+      {
+        id: "web128.new.failures",
+        label: "128 new HTTPS connections/s · failed or missed requests",
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: [
+          { id: "web128.new.failures.direct", label: "Direct HTTPS" },
+          { id: "web128.new.failures.tunnel", label: "Through tnl" },
+        ],
+      },
+      {
+        id: "latency.p95",
+        label: "20 ms added publisher RTT · p95",
+        unit: "ms",
+        better: "lower",
+        series: paths("latency.p95"),
+      },
+      {
+        id: "loss.p95",
+        label: "0.1% publisher packet loss · p95",
+        unit: "ms",
+        better: "lower",
+        series: paths("loss.p95"),
+      },
+      ...["web32", "web128", "web256", "latency", "loss"].map((id): BenchmarkChart => ({
+        id: `${id}.failures`,
+        label: `${id} · failed or missed requests`,
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: [
+          { id: `${id}.failures.direct`, label: "Direct HTTPS" },
+          { id: `${id}.failures.tunnel`, label: "Through tnl" },
+        ],
+      })),
+      {
+        id: "postgres.p95",
+        label: "256 indexed PostgreSQL reads/s · p95",
+        unit: "ms",
+        better: "lower",
+        series: [
+          { id: "postgres.p95.direct", label: "Direct PostgreSQL" },
+          { id: "postgres.p95.tunnel", label: "Native connector" },
+        ],
+      },
+      {
+        id: "postgres.failures",
+        label: "256 indexed PostgreSQL reads/s · failed or missed queries",
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: [
+          { id: "postgres.failures.direct", label: "Direct PostgreSQL" },
+          { id: "postgres.failures.tunnel", label: "Native connector" },
+        ],
       },
     ],
   },
   {
-    id: "http",
-    title: "http",
-    charts: latencyCharts("http"),
-  },
-  {
-    id: "connector",
-    title: "postgresql connector",
-    charts: latencyCharts("postgres"),
-  },
-  {
-    id: "transfers",
-    title: "transfers",
-    charts: (["download", "upload"] as const).map((direction) => ({
-      id: `transfer.${direction}`,
-      label: direction,
-      unit: "MiB/s",
-      better: "higher",
-      series: transports(`transfer.${direction}`),
-    })),
-  },
-  {
-    id: "resources",
-    title: "native process resources",
-    charts: (["idle", "active"] as const).flatMap((phase): BenchmarkChart[] => [
+    id: "continuity",
+    title: "failure behavior",
+    description:
+      "Visitors keep opening new connections while one relay process is killed for 31 seconds, or one of two controls restarts. Existing streams on the killed relay may end. Next new-request response and restored redundancy are separate boundaries. Timings show the worst service and repetition; failures are totaled.",
+    charts: (["relay", "control"] as const).flatMap((fault): BenchmarkChart[] => [
       {
-        id: `resources.${phase}.heap`,
-        label: `${phase} · live go heap`,
-        unit: "bytes",
-        better: "lower",
-        series: transports(`resources.${phase}.heap`),
-      },
-      {
-        id: `resources.${phase}.cpu`,
-        label: `${phase} · process cpu`,
-        unit: "%",
-        better: "lower",
-        floor: 1,
-        series: transports(`resources.${phase}.cpu`),
-      },
-    ]),
-  },
-  {
-    id: "control",
-    title: "control",
-    charts: (["startup", "renewal", "watch"] as const).flatMap((operation): BenchmarkChart[] => [
-      {
-        id: `control.${operation}.latency`,
-        label: `${operation} · per-service time`,
+        id: `${fault}.first`,
+        label: `${fault} fault · next successful response per service`,
         unit: "ms",
         better: "lower",
-        series: populations(`control.${operation}.latency`),
+        aggregate: "max",
+        series: single(`${fault}.first`),
       },
       {
-        id: `control.${operation}.exchanges`,
-        label: `${operation} · round trips per service`,
-        unit: "round trips",
-        better: "lower",
-        series: populations(`control.${operation}.exchanges`),
-      },
-    ]),
-  },
-  {
-    id: "recovery",
-    title: "relay recovery",
-    charts: [
-      {
-        id: "recovery.redundancy",
-        label: "time to restore two publisher connections",
+        id: `${fault}.repair`,
+        label: `${fault} fault · restore ready connections`,
         unit: "ms",
         better: "lower",
-        series: transports("recovery.redundancy"),
+        aggregate: "max",
+        series: single(`${fault}.repair`),
       },
       {
-        id: "recovery.failures",
-        label: "failed requests during relay loss",
+        id: `${fault}.failures`,
+        label: `${fault} fault · failed or missed requests`,
         unit: "requests",
         better: "lower",
-        series: transports("recovery.failures"),
+        aggregate: "sum",
+        series: single(`${fault}.failures`),
+      },
+      {
+        id: `${fault}.gap`,
+        label: `${fault} fault · largest service response gap`,
+        unit: "ms",
+        better: "lower",
+        aggregate: "max",
+        series: single(`${fault}.gap`),
+      },
+      {
+        id: `${fault}.streams`,
+        label: `${fault} fault · interrupted held streams`,
+        unit: "streams",
+        better: "lower",
+        gate: false,
+        aggregate: "sum",
+        series: single(`${fault}.streams`),
+      },
+    ]),
+  },
+  {
+    id: "load",
+    title: "tested load and cost",
+    description:
+      "A bounded load ladder, not maximum capacity: 32, 128, and 256 requests/s, with zero failures and a 250 ms p99 limit. Memory is measured per role's Linux container, including its runtime; target, visitors, and PostgreSQL are excluded.",
+    charts: [
+      {
+        id: "load.rate",
+        label: "verified offered load (ceiling: 256 requests/s)",
+        unit: "requests/s",
+        better: "higher",
+        aggregate: "min",
+        series: single("load.rate"),
+      },
+      {
+        id: "load.cpu",
+        label: "CPU at 256 requests/s · busiest process per role",
+        unit: "%",
+        better: "lower",
+        gate: false,
+        floor: 1,
+        series: roles("load.cpu"),
+      },
+      {
+        id: "load.memory",
+        label: "peak sampled container memory at 256 requests/s · largest process per role",
+        unit: "bytes",
+        better: "lower",
+        gate: false,
+        series: roles("load.memory"),
+      },
+    ],
+  },
+  {
+    id: "isolation",
+    title: "competing traffic",
+    description:
+      "Interactive services share infrastructure with separate busy services carrying 32 Mbit/s in each direction and 32 progressing streams. This tests responsiveness under a declared workload, not unrestricted link speed.",
+    charts: [
+      {
+        id: "mixed.p95",
+        label: "interactive requests · p95",
+        unit: "ms",
+        better: "lower",
+        series: paths("mixed.p95"),
+      },
+      {
+        id: "mixed.failures",
+        label: "failed or missed interactive requests",
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: single("mixed.failures"),
+      },
+      {
+        id: "mixed.bandwidth",
+        label: "verified application throughput",
+        unit: "MiB/s",
+        better: "higher",
+        gate: false,
+        series: [
+          { id: "mixed.upload", label: "Upload" },
+          { id: "mixed.download", label: "Download" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "stability",
+    title: "sustained traffic",
+    description:
+      "Ten minutes at 128 requests/s with 32 progressing streams, spanning normal renewal cycles. This is a bounded stability check, not an overnight soak or a proof that memory cannot grow later.",
+    charts: [
+      {
+        id: "stability.p95",
+        label: "request time · p95",
+        unit: "ms",
+        better: "lower",
+        series: paths("stability.p95").slice(1),
+      },
+      {
+        id: "stability.failures",
+        label: "failed or missed requests",
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: single("stability.failures"),
+      },
+      {
+        id: "stability.drift",
+        label: "first-to-last-minute p95 increase",
+        unit: "ms",
+        better: "lower",
+        gate: false,
+        aggregate: "max",
+        series: paths("stability.drift").slice(1),
+      },
+      {
+        id: "stability.memory",
+        label: "first-to-last-minute mean memory growth · worst process per role",
+        unit: "bytes",
+        better: "lower",
+        gate: false,
+        aggregate: "max",
+        series: roles("stability.memory"),
+      },
+      {
+        id: "stability.files",
+        label: "open-file growth · worst process per role",
+        unit: "files",
+        better: "lower",
+        gate: false,
+        aggregate: "max",
+        series: roles("stability.files"),
+      },
+    ],
+  },
+  {
+    id: "fleet",
+    title: "keeping services alive",
+    description:
+      "Quiet ready services observed for a minute with normal DNS, certificate, lease, and publisher renewal cadences. Counts include control's observed SQL commands, not just isolated state-method calls.",
+    charts: [
+      {
+        id: "fleet.sql",
+        label: "quiet fleet · database work",
+        unit: "SQL commands/s",
+        better: "lower",
+        gate: false,
+        series: [
+          { id: "fleet8.sql", label: "8 services" },
+          { id: "fleet32.sql", label: "32 services" },
+        ],
       },
     ],
   },
 ];
-
-function transports(prefix: string): BenchmarkMetric[] {
-  return [
-    { id: `${prefix}.quic`, label: "QUIC" },
-    { id: `${prefix}.wss`, label: "WSS" },
-  ];
-}
-
-function populations(prefix: string): BenchmarkMetric[] {
-  return [1, 32].map((count) => ({
-    id: `${prefix}.${count}`,
-    label: `${count} service${count === 1 ? "" : "s"}`,
-  }));
-}
-
-function latencyCharts(prefix: string): BenchmarkChart[] {
-  return (["new", "reused"] as const).flatMap((connection) =>
-    (["p95", "p50"] as const).map((percentile) => ({
-      id: `${prefix}.${connection}.${percentile}`,
-      label: `${connection === "new" ? "new" : "reused"} connections · ${percentile}`,
-      unit: "ms",
-      better: "lower",
-      series: transports(`${prefix}.${connection}.${percentile}`),
-    })),
-  );
-}
 
 export const benchmarkMetrics = benchmarkGroups.flatMap((group) =>
   group.charts.flatMap((chart) =>
@@ -148,56 +318,93 @@ export const benchmarkMetrics = benchmarkGroups.flatMap((group) =>
       ...series,
       unit: chart.unit,
       better: chart.better,
+      gate: chart.gate ?? true,
+      aggregate: chart.aggregate ?? "median",
       floor: chart.floor ?? 0,
     })),
   ),
 );
+
+export function benchmarkSummary(id: string, values: readonly number[]): number {
+  const metric = benchmarkMetrics.find((metric) => metric.id === id);
+  if (!metric) throw new Error(`unknown benchmark: ${id}`);
+  if (values.length === 0 || values.some((value) => !Number.isFinite(value) || value < 0))
+    throw new Error("benchmark samples must be finite nonnegative numbers");
+  if (metric.aggregate === "sum") return values.reduce((sum, value) => sum + value, 0);
+  if (metric.aggregate === "min") return Math.min(...values);
+  if (metric.aggregate === "max") return Math.max(...values);
+  const ordered = values.toSorted((a, b) => a - b);
+  const middle = Math.floor(ordered.length / 2);
+  const upper = ordered[middle];
+  if (upper === undefined) throw new Error("benchmark samples are empty");
+  if (ordered.length % 2) return upper;
+  const lower = ordered[middle - 1];
+  if (lower === undefined) throw new Error("benchmark samples have no middle pair");
+  return (lower + upper) / 2;
+}
 
 const valuesSchema = z
   .record(z.string(), z.number().finite().nonnegative())
   .superRefine((values, context) => {
     const expected = new Set(benchmarkMetrics.map((metric) => metric.id));
     for (const id of Object.keys(values)) {
-      if (!expected.delete(id)) {
+      if (!expected.delete(id))
         context.addIssue({ code: "custom", message: `unknown benchmark: ${id}` });
+    }
+    for (const id of expected)
+      context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
+  });
+
+export const benchmarkRunSchema = z
+  .strictObject({
+    commit: z.string().regex(/^[a-f0-9]{40}$/),
+    measured_at: z.iso.datetime(),
+    suite_version: z.literal(2),
+    samples: z.number().int().min(3).max(15),
+    runner: z.strictObject({
+      name: z.string().min(1).max(120),
+      os: z.enum(["darwin", "linux"]),
+      arch: z.enum(["arm64", "amd64"]),
+      cpu: z.string().min(1).max(200),
+      memory_bytes: z.number().int().positive(),
+      os_version: z.string().min(1).max(200),
+      go_version: z.string().min(1).max(100),
+      docker_version: z.string().min(1).max(100),
+      docker_cpus: z.number().int().positive(),
+      docker_memory_bytes: z.number().int().positive(),
+      docker_kernel: z.string().min(1).max(200),
+    }),
+    metrics: valuesSchema,
+    // retain every repetition, including lifecycle outliers. charts show these
+    // bounds instead of presenting a median as the complete observation.
+    observations: z.record(z.string(), z.array(z.number().finite().nonnegative()).min(3).max(15)),
+  })
+  .superRefine((run, context) => {
+    for (const { id } of benchmarkMetrics) {
+      const observations = run.observations[id];
+      if (!observations || observations.length !== run.samples) {
+        context.addIssue({ code: "custom", message: `incomplete repetitions: ${id}` });
+      } else if (run.metrics[id] !== benchmarkSummary(id, observations)) {
+        context.addIssue({ code: "custom", message: `summary does not match repetitions: ${id}` });
       }
     }
-    for (const id of expected) {
-      context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
+    if (Object.keys(run.observations).some((id) => !(id in run.metrics))) {
+      context.addIssue({ code: "custom", message: "unknown benchmark observations" });
     }
   });
 
-export const benchmarkRunSchema = z.strictObject({
-  commit: z.string().regex(/^[a-f0-9]{40}$/),
-  measured_at: z.iso.datetime(),
-  suite_version: z.literal(1),
-  samples: z.number().int().min(3).max(15),
-  runner: z.strictObject({
-    name: z.string().min(1).max(120),
-    os: z.enum(["darwin", "linux"]),
-    arch: z.enum(["arm64", "amd64"]),
-    cpu: z.string().min(1).max(200),
-    memory_bytes: z.number().int().positive(),
-    os_version: z.string().min(1).max(200),
-    go_version: z.string().min(1).max(100),
-    docker_version: z.string().min(1).max(100),
-    docker_cpus: z.number().int().positive(),
-    docker_memory_bytes: z.number().int().positive(),
-  }),
-  metrics: valuesSchema,
-});
-
 export const benchmarkHistorySchema = z.strictObject({
-  schema_version: z.literal(1),
-  runs: z.array(benchmarkRunSchema.extend({ passed: z.boolean() })).max(2000),
+  schema_version: z.literal(2),
+  runs: z.array(benchmarkRunSchema.safeExtend({ passed: z.boolean() })).max(200),
 });
-
 export type BenchmarkRun = z.infer<typeof benchmarkRunSchema>;
 export type BenchmarkHistory = z.infer<typeof benchmarkHistorySchema>;
-
 export const benchmarkHistoryURL =
   "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/bench/results.json";
-
 export function benchmarkSeries(run: BenchmarkRun): string {
-  return JSON.stringify([run.suite_version, run.samples, run.runner]);
+  return JSON.stringify([
+    run.suite_version,
+    run.samples,
+    Object.entries(run.runner).toSorted(([a], [b]) => a.localeCompare(b)),
+  ]);
 }

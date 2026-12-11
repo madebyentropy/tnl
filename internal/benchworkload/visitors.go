@@ -25,6 +25,11 @@ type Visitor struct {
 	Network       string
 	SourceAddress *net.TCPAddr
 	PayloadBytes  int
+	// visitor credentials are scoped to exact HTTPS origins, never forwarded to
+	// a direct target or included in a result record.
+	Tokens    map[string]string
+	Addresses map[string]string
+	prepared  *http.Client
 }
 
 func (v Visitor) client() (*http.Client, *http.Transport) {
@@ -38,6 +43,9 @@ func (v Visitor) bandwidthClient() (*http.Client, *http.Transport) {
 func (v Visitor) httpClient(disableKeepAlives bool) (*http.Client, *http.Transport) {
 	dialer := &net.Dialer{Resolver: v.Resolver, LocalAddr: v.SourceAddress}
 	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if selected := v.Addresses[address]; selected != "" {
+			address = selected
+		}
 		if v.Network != "" {
 			network = v.Network
 		}
@@ -50,11 +58,28 @@ func (v Visitor) httpClient(disableKeepAlives bool) (*http.Client, *http.Transpo
 		TLSClientConfig:   &tls.Config{RootCAs: v.Roots, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}},
 		DisableKeepAlives: disableKeepAlives, DisableCompression: true, ForceAttemptHTTP2: false,
 	}
-	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport
+	var roundTripper http.RoundTripper = transport
+	if len(v.Tokens) != 0 {
+		roundTripper = visitorTokenTransport{base: transport, tokens: v.Tokens}
+	}
+	return &http.Client{Transport: roundTripper, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport
+}
+
+type visitorTokenTransport struct {
+	base   http.RoundTripper
+	tokens map[string]string
+}
+
+func (t visitorTokenTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if token := t.tokens[request.URL.Scheme+"://"+request.URL.Host]; token != "" && request.URL.Scheme == "https" {
+		request = request.Clone(request.Context())
+		request.Header.Set("Tnl-Visitor-Token", token)
+	}
+	return t.base.RoundTrip(request)
 }
 
 func (v Visitor) Request(parent context.Context, url string, scheduled time.Time) (result RequestResult) {
-	return v.request(parent, url, scheduled, nil)
+	return v.request(parent, url, scheduled, v.prepared)
 }
 
 // HTTPSession retains verified visitor connections across measured requests.
@@ -76,6 +101,14 @@ func (v Visitor) PrepareHTTP(ctx context.Context, urls []string) (*HTTPSession, 
 }
 
 func (s *HTTPSession) Close() { s.transport.CloseIdleConnections() }
+
+// Visitor borrows the session's prepared connections; the session owner closes
+// them only after the fixed-rate workers have joined.
+func (s *HTTPSession) Visitor() Visitor {
+	v := s.visitor
+	v.prepared = s.client
+	return v
+}
 
 func (s *HTTPSession) Request(ctx context.Context, url string, scheduled time.Time) RequestResult {
 	return s.visitor.request(ctx, url, scheduled, s.client)

@@ -51,6 +51,12 @@ test("the Mac is opt-in and never runs fork pull requests automatically", () => 
   expect(JSON.stringify(workflow.jobs.measure)).not.toContain("BENCHMARK_APP");
 });
 
+test("a required regression gate is separate from enabling the runner", () => {
+  expect(
+    workflow.jobs.measure.steps.find((step) => step.name === "Check for regressions")?.env,
+  ).toEqual({ BENCHMARK_GATE_ENABLED: "${{ vars.BENCHMARK_GATE_ENABLED }}" });
+});
+
 test("only a separate hosted main job can write benchmark history", () => {
   expect(workflow.jobs.publish.if).toContain("!cancelled()");
   expect(workflow.jobs.publish.if).toContain("github.ref == 'refs/heads/main'");

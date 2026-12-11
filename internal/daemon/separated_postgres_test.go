@@ -24,6 +24,7 @@ import (
 const postgresLoadTarget = "postgres-target:5432"
 const postgresLoadHostname = "db.fixture.test"
 const postgresLoadMaxSamples = 1_000_000
+const postgresLoadAllowClassicalTLS = true
 
 func postgresLoadMetadata(t *testing.T) controlv1.ServiceMetadata {
 	t.Helper()
@@ -35,7 +36,11 @@ func postgresLoadMetadata(t *testing.T) controlv1.ServiceMetadata {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return controlv1.ServiceMetadata{Protocol: controlv1.Postgres, TargetTls: &controlv1.ServiceTargetTLS{Hostname: trust.Hostname, Digest: trust.Digest, Pem: new(string(trust.PEM)), System: trust.System}}
+	// the stock target has classical-only TLS. declare its explicit compatibility
+	// policy through control, retaining TLS 1.3, CA, and hostname verification.
+	return controlv1.ServiceMetadata{Protocol: controlv1.Postgres,
+		TargetSecurity: &controlv1.TargetSecurity{AllowClassicalTls: postgresLoadAllowClassicalTLS},
+		TargetTls:      &controlv1.ServiceTargetTLS{Hostname: trust.Hostname, Digest: trust.Digest, Pem: new(string(trust.PEM)), System: trust.System}}
 }
 
 func postgresLoadConfig(t *testing.T, service connectLoadService, local string, direct bool) *pgx.ConnConfig {
@@ -101,7 +106,7 @@ func runSeparatedPostgresVisitor(t *testing.T, ctx context.Context, component st
 		if !separatedRead(t, ctx, fmt.Sprintf("connect.prepare-%d", sequence), &phase) {
 			return
 		}
-		visitor := &benchworkload.PostgresVisitor{}
+		visitor := &benchworkload.PostgresVisitor{LookupRows: *runtimeReference == "postgres"}
 		setup, err := visitor.Prepare(ctx, postgresLoadConfig(t, service, local, phase.Direct), *runtimeLoadWorkers)
 		if err != nil {
 			t.Fatal(err)

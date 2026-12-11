@@ -212,6 +212,11 @@ func runRuntime(ctx context.Context, root string) (retErr error) {
 		return err
 	}
 	if err := stack.Up(ctx, compose.RunServices(slices.Clone(h.plan["start"])...)); err != nil {
+		// compose can report a dead shared network namespace instead of the
+		// component's validation error. retain its logs before cleanup removes it.
+		if logs, logErr := h.compose(ctx, "logs", "--no-color", "--tail", "200"); logErr == nil {
+			_ = os.WriteFile(filepath.Join(results, "startup.log"), []byte(logs), 0o644)
+		}
 		return fmt.Errorf("start runtime components: %w", err)
 	}
 	if err := h.startLogWatcher(ctx); err != nil {

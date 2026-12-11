@@ -14,6 +14,7 @@ import (
 	"syscall/js"
 
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 )
 
 // fetchTransport uses a request-owned Fetch function. it is independent of
@@ -63,12 +64,14 @@ func (t *fetchTransport) RoundTrip(request *http.Request) (_ *http.Response, res
 		"redirect": "manual", "credentials": "omit",
 	}
 	if request.Body != nil {
-		data, err := io.ReadAll(io.LimitReader(request.Body, chunkBytes+1))
+		// a valid control audit batch can span several stream bridge chunks.
+		// retain the audit wire bound for this buffered request, not chunkBytes.
+		data, err := io.ReadAll(io.LimitReader(request.Body, serviceaudit.MaxPayloadBytes+1))
 		closeErr := request.Body.Close()
 		if err != nil || closeErr != nil {
 			return nil, errors.Join(err, closeErr)
 		}
-		if len(data) > chunkBytes {
+		if len(data) > serviceaudit.MaxPayloadBytes {
 			return nil, errCapacity
 		}
 		options["body"] = jsBytes(data)

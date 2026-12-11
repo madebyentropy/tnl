@@ -260,7 +260,11 @@ func TestServiceCLIFallbackRestorationStaleAcceptedTLSNeverReports(t *testing.T)
 			return nil, ctx.Err()
 		}
 		bounds <- bound
-		claimed, err := bound.ConnectSlot(ctx, slot, options)
+		// hold this entered handshake across invalidation so the stale-state
+		// check runs after acceptance, rather than racing caller cancellation.
+		handshake, finish := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer finish()
+		claimed, err := bound.ConnectSlot(handshake, slot, options)
 		attempted <- err
 		return claimed, err
 	}

@@ -598,6 +598,18 @@ and the evidence recorded below; an audit recommendation alone does not complete
   the archived benchmark `_test.go` under ignored `bench-results`; renamed the
   archive to `.go.txt` without changing its bytes so Go no longer discovers it
   as a separate package. This was an evidence-layout failure, not serving code.
+- CI at `b2b788b0d` failed its race-enabled runtime smoke before steady load:
+  visitor-1's first `/hold` request returned EOF. Both bootstrap carriers for
+  peer `ipp_xwTSF9raKLbddxGpc2H98O` closed after 29ms/18ms, and its two ingress
+  attempts failed without forwarding a visitor byte. Raw job log and all 27
+  workload artifacts are retained under the private temporary directory.
+- The exact race-enabled Linux smoke replay at `1a21fd276` passed with no queue
+  proposal or authentication optimization. This does not explain the CI failure.
+  The first diagnostic commit kept fence categories only in private causes;
+  safe operator reporting deliberately does not format those strings. Added a
+  typed category accessor and `peer_carrier_rejection` fields per relay attempt,
+  preserving private causes and every admission check. Focused fence and
+  operational-report race/shuffled tests passed five repetitions.
 
 ### implementation notes
 

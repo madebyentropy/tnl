@@ -3,7 +3,6 @@ package ingress
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -34,6 +33,24 @@ type unsupportedPeerCarrierError struct{ err error }
 
 func (e *unsupportedPeerCarrierError) Error() string { return e.err.Error() }
 func (e *unsupportedPeerCarrierError) Unwrap() error { return e.err }
+
+type peerCarrierRejection struct {
+	reason string
+	cause  error
+}
+
+func (e *peerCarrierRejection) Error() string { return "ingress: peer carrier rejected: " + e.reason }
+func (e *peerCarrierRejection) Unwrap() error { return e.cause }
+
+// PeerCarrierRejection returns only the fixed category recorded by the carrier
+// fence. underlying error text, authority proofs, and endpoint facts stay private.
+func PeerCarrierRejection(err error) string {
+	var rejection *peerCarrierRejection
+	if errors.As(err, &rejection) {
+		return rejection.reason
+	}
+	return ""
+}
 
 func peerRepairUntil(state ServicePeerState, relay ingressv1.ServiceRelay) time.Time {
 	return privateMinTime(privateMinTime(state.Until, relay.ServingUntil), time.Unix(state.Authority.ValidUntil, 0))
@@ -293,7 +310,7 @@ func (p *ingressPeer) carrierRepairFence(h tunnelv1.ServiceForwardingHeader, rep
 	defer cancel()
 	state, err := p.owner.peerState(call, h.ServiceRunID, h.PublicService.IngressRunID)
 	if err != nil {
-		return fmt.Errorf("peer carrier routing lookup: %w", errors.Join(ErrServiceAdmission, err))
+		return &peerCarrierRejection{"routing_lookup", errors.Join(ErrServiceAdmission, err)}
 	}
 	p.mu.Lock()
 	closed := p.closed
@@ -301,21 +318,21 @@ func (p *ingressPeer) carrierRepairFence(h tunnelv1.ServiceForwardingHeader, rep
 	if closed || p.ctx.Err() != nil || call.Err() != nil || !h.ExpiresAt.After(time.Now()) || !h.ServingUntil.After(time.Now()) ||
 		h.Peer.Authority.ValidUntil <= time.Now().Unix() || p.revisions[h.ConnectionSlot] != h.Peer.Revision ||
 		p.carriers[h.ConnectionSlot] != nil || repair != nil && (p.repairs[h.ConnectionSlot] != repair || repair.ctx.Err() != nil) {
-		return fmt.Errorf("peer carrier lifetime or revision changed: %w", ErrServiceAdmission)
+		return &peerCarrierRejection{"lifetime_or_revision_changed", ErrServiceAdmission}
 	}
 	if state.ServiceID != h.ServiceID || state.RunID != h.ServiceRunID || state.RunNumber != h.RunNumber ||
 		state.Hostname != h.Peer.ServerName || state.Ingress != *h.PublicService {
-		return fmt.Errorf("peer carrier run or ingress changed: %w", ErrServiceAdmission)
+		return &peerCarrierRejection{"run_or_ingress_changed", ErrServiceAdmission}
 	}
 	if state.Authority.EndpointRevision != h.Peer.Authority.EndpointRevision ||
 		state.Authority.VisitorPolicyRevision != h.Peer.Authority.VisitorPolicyRevision {
-		return fmt.Errorf("peer carrier endpoint or policy changed: %w", ErrServiceAdmission)
+		return &peerCarrierRejection{"endpoint_or_policy_changed", ErrServiceAdmission}
 	}
 	if state.Authority.ValidUntil < h.Peer.Authority.ValidUntil {
-		return fmt.Errorf("peer carrier authority lifetime shortened: %w", ErrServiceAdmission)
+		return &peerCarrierRejection{"authority_lifetime_shortened", ErrServiceAdmission}
 	}
 	if state.Until.Before(h.ExpiresAt) {
-		return fmt.Errorf("peer carrier routing lifetime shortened: %w", ErrServiceAdmission)
+		return &peerCarrierRejection{"routing_lifetime_shortened", ErrServiceAdmission}
 	}
 	for _, relay := range state.Relays {
 		if relay.ConnectionSlot == int(h.ConnectionSlot) && relay.PublisherConnectionId == h.PublisherConnectionID &&
@@ -326,7 +343,7 @@ func (p *ingressPeer) carrierRepairFence(h tunnelv1.ServiceForwardingHeader, rep
 			return nil
 		}
 	}
-	return fmt.Errorf("peer carrier connected relay changed or expired: %w", ErrServiceAdmission)
+	return &peerCarrierRejection{"connected_relay_changed_or_expired", ErrServiceAdmission}
 }
 
 func (p *ingressPeer) livePeerVisitors() map[string]struct{} {

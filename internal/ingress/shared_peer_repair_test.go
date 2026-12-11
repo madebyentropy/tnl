@@ -386,14 +386,14 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 
 func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
 	for change, reason := range map[string]string{
-		"endpoint":          "endpoint or policy changed",
-		"policy":            "endpoint or policy changed",
-		"assignment":        "connected relay changed or expired",
-		"relay absent":      "connected relay changed or expired",
-		"ingress lease":     "run or ingress changed",
-		"shorter authority": "authority lifetime shortened",
-		"shorter routing":   "routing lifetime shortened",
-		"unavailable":       "routing lookup",
+		"endpoint":          "endpoint_or_policy_changed",
+		"policy":            "endpoint_or_policy_changed",
+		"assignment":        "connected_relay_changed_or_expired",
+		"relay absent":      "connected_relay_changed_or_expired",
+		"ingress lease":     "run_or_ingress_changed",
+		"shorter authority": "authority_lifetime_shortened",
+		"shorter routing":   "routing_lifetime_shortened",
+		"unavailable":       "routing_lookup",
 		"renewal":           "",
 	} {
 		t.Run(change, func(t *testing.T) {
@@ -415,7 +415,7 @@ func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
 				if (err == nil) != (change == "renewal") {
 					t.Fatal("repair fence accepted changed authority or rejected its renewal", err)
 				}
-				if err != nil && (!errors.Is(err, ErrServiceAdmission) || !strings.Contains(err.Error(), reason)) {
+				if PeerCarrierRejection(err) != reason || err != nil && !errors.Is(err, ErrServiceAdmission) {
 					t.Fatal("repair fence lost its stable admission cause or diagnostic reason", err)
 				}
 				if change == "unavailable" && !errors.Is(err, context.DeadlineExceeded) {
@@ -423,6 +423,20 @@ func TestSharedPeerRepairFenceChecksCurrentRouting(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestPeerCarrierRejectionKeepsPrivateCauses(t *testing.T) {
+	private := errors.New("private authority material")
+	cause := errors.Join(ErrServiceAdmission, private)
+	rejection := &peerCarrierRejection{"routing_lookup", cause}
+	wrapped := fmt.Errorf("opening: %w", errors.Join(context.Canceled, rejection))
+	if PeerCarrierRejection(wrapped) != "routing_lookup" || !errors.Is(wrapped, private) ||
+		!errors.Is(wrapped, ErrServiceAdmission) || strings.Contains(rejection.Error(), private.Error()) {
+		t.Fatal("carrier rejection lost its safe category or private cause")
+	}
+	if PeerCarrierRejection(private) != "" || PeerCarrierRejection(nil) != "" {
+		t.Fatal("ordinary errors acquired a carrier rejection category")
 	}
 }
 

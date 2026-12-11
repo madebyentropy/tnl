@@ -35,6 +35,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		}
 	}
 	addCause := func(prefix string, err error) {
+		if rejection := ingress.PeerCarrierRejection(err); rejection != "" {
+			fields = append(fields, slog.String(prefix+"peer_carrier_rejection", rejection))
+		}
 		if code := operatorlog.NativeCode(err); code != "" {
 			fields = append(fields, slog.String(prefix+"native_code", code))
 		}

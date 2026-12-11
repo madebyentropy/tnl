@@ -17,11 +17,21 @@ const stepSchema = z.object({
 });
 const workflow = z
   .object({
+    on: z.strictObject({
+      schedule: z.array(z.object({ cron: z.literal("0 9 * * *") })).length(1),
+      workflow_dispatch: z.null(),
+    }),
+    concurrency: z.object({
+      group: z.literal("tnl-performance-machine"),
+      "cancel-in-progress": z.literal(false),
+    }),
     permissions: z.object({ contents: z.literal("read") }),
     jobs: z.object({
       measure: z.object({
         if: z.string(),
-        environment: z.literal("benchmarks"),
+        environment: z.never().optional(),
+        permissions: z.never().optional(),
+        "timeout-minutes": z.literal(180),
         "runs-on": z.array(z.string()),
         steps: z.array(stepSchema),
       }),
@@ -32,15 +42,27 @@ const workflow = z
         environment: z.literal("benchmark-publishing"),
         steps: z.array(stepSchema),
       }),
+      report: z.object({
+        if: z.string(),
+        needs: z.array(z.string()),
+        "runs-on": z.literal("ubuntu-latest"),
+        "timeout-minutes": z.literal(5),
+        permissions: z.strictObject({
+          actions: z.literal("read"),
+          contents: z.literal("read"),
+          issues: z.literal("write"),
+        }),
+        steps: z.array(stepSchema),
+      }),
     }),
   })
   .parse(parseDocument(source).toJS());
 
-test("the Mac is opt-in and never runs fork pull requests automatically", () => {
-  expect(workflow.jobs.measure.if).toContain("vars.BENCHMARK_RUNNER_ENABLED == 'true'");
-  expect(workflow.jobs.measure.if).toContain(
-    "github.event.pull_request.head.repo.full_name == github.repository",
+test("only trusted nightly or manual main runs can use the opt-in Mac", () => {
+  expect(workflow.jobs.measure.if).toBe(
+    "github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true'",
   );
+  expect(Object.keys(workflow.on)).toEqual(["schedule", "workflow_dispatch"]);
   expect(workflow.jobs.measure["runs-on"]).toEqual(["self-hosted", "macOS", "tnl-benchmark"]);
   expect(workflow.jobs.measure.steps.flatMap((step) => Object.keys(step.env ?? {}))).not.toContain(
     "GH_TOKEN",
@@ -49,6 +71,49 @@ test("the Mac is opt-in and never runs fork pull requests automatically", () => 
     workflow.jobs.measure.steps.find((step) => step.name === "Measure reference workloads")?.run,
   ).toBe("task bench RESULTS=bench-results/ci");
   expect(JSON.stringify(workflow.jobs.measure)).not.toContain("BENCHMARK_APP");
+});
+
+test("nightly and manual workflows share the fuzz machine lock without cancelling live work", () => {
+  const fuzz = z
+    .object({
+      concurrency: z.object({ group: z.string(), "cancel-in-progress": z.string() }),
+    })
+    .parse(
+      parseDocument(
+        readFileSync(new URL("../../.github/workflows/fuzz.yml", import.meta.url), "utf8"),
+      ).toJS(),
+    );
+  expect(fuzz.concurrency.group).toBe(
+    "${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'tnl-performance-machine' }}",
+  );
+  expect(fuzz.concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
+  expect(workflow.concurrency).toEqual({
+    group: "tnl-performance-machine",
+    "cancel-in-progress": false,
+  });
+});
+
+test("preserves attempt-specific evidence even if setup or measurement fails", () => {
+  const upload = workflow.jobs.measure.steps.find((step) => step.name === "Retain measurements");
+  expect(upload?.with).toMatchObject({
+    name: "benchmark-results-${{ github.run_attempt }}",
+    "retention-days": 30,
+  });
+  expect(
+    workflow.jobs.publish.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"))
+      ?.with?.name,
+  ).toBe(upload?.with?.name);
+});
+
+test("reports nightly measurement and publishing failures only from a hosted job", () => {
+  const report = workflow.jobs.report;
+  expect(report.needs).toEqual(["measure", "publish"]);
+  expect(report.if).toBe(
+    "always() && github.event_name == 'schedule' && needs.measure.result != 'skipped' && (needs.measure.result != 'success' || needs.publish.result != 'success')",
+  );
+  expect(report.steps.find((step) => step.name === "Open or update assigned issue")?.run).toBe(
+    'node scripts/benchmarks/report.ts "$RUNNER_TEMP/benchmark-reports"',
+  );
 });
 
 test("a required regression gate is separate from enabling the runner", () => {

@@ -1,16 +1,13 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import {
+  reportDailyFailure,
+  type DailyFailure,
+  type DailyFailureReport,
+} from "../ci/daily-failure.ts";
 
-const marker = "<!-- tnl-daily-fuzz-failure:v1 -->";
-const title = "Daily fuzzing failed";
-
-interface Failure {
-  target: string;
-  detail: string;
-}
-
-export function readFuzzFailures(directory: string): Failure[] {
-  const failures: Failure[] = [];
+export function readFuzzFailures(directory: string): DailyFailure[] {
+  const failures: DailyFailure[] = [];
   let reports = 0;
   function visit(path: string): void {
     for (const entry of readdirSync(path, { withFileTypes: true })) {
@@ -92,77 +89,12 @@ export function readFuzzFailures(directory: string): Failure[] {
   return failures;
 }
 
-export type IssueRequest = (path: string, method?: string, body?: object) => Promise<unknown>;
-
-export async function publishFuzzFailure(
-  request: IssueRequest,
-  repository: string,
-  body: string,
-): Promise<void> {
-  // list rather than search: newly created issues must be visible immediately.
-  for (let page = 1; ; page++) {
-    const issues = await request(
-      `/repos/${repository}/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100&page=${page}`,
-    );
-    if (!Array.isArray(issues)) throw new Error("invalid issue response");
-    const existing = issues.find(
-      (issue: unknown): issue is { number: number } =>
-        typeof issue === "object" &&
-        issue !== null &&
-        "title" in issue &&
-        issue.title === title &&
-        "body" in issue &&
-        typeof issue.body === "string" &&
-        issue.body.includes(marker) &&
-        "number" in issue &&
-        Number.isSafeInteger(issue.number),
-    );
-    if (existing) {
-      await request(`/repos/${repository}/issues/${existing.number}/comments`, "POST", { body });
-      return;
-    }
-    if (issues.length < 100) break;
-  }
-  await request(`/repos/${repository}/issues`, "POST", {
-    title,
-    body: `${marker}\n\n${body}`,
-    assignees: ["0xcadams"],
-  });
-}
-
-function safeText(value: string): string {
-  return value
-    .slice(0, 2000)
-    .replaceAll("`", "'")
-    .replaceAll("@", "@\u200b")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .slice(0, 2000);
-}
-
-export function fuzzFailureBody(
-  runURL: string,
-  sha: string,
-  failures: Failure[],
-  jobs: string,
-): string {
-  return [
-    `The scheduled fuzz campaign failed at commit \`${sha}\`.`,
-    "",
-    `[Open the run and its artifacts](${runURL}). Artifacts are retained for 30 days.`,
-    "",
-    jobs.slice(0, 4000),
-    "",
-    ...failures
-      .slice(0, 12)
-      .map(
-        (failure) =>
-          `### ${safeText(failure.target).slice(0, 512)}\n\n\`\`\`text\n${safeText(failure.detail)}\n\`\`\``,
-      ),
-    ...(failures.length > 12
-      ? [`${failures.length - 12} additional failures are recorded in the run artifacts.`]
-      : []),
-    "",
+export const fuzzFailureReport: DailyFailureReport = {
+  marker: "<!-- tnl-daily-fuzz-failure:v1 -->",
+  title: "Daily fuzzing failed",
+  campaign: "fuzz campaign",
+  jobPrefixes: ["Go fuzz"],
+  reproduction: [
     "Target logs and any minimized inputs are in the `fuzz-<attempt>-<shard>` artifacts. Reproduce a target with:",
     "",
     "```sh",
@@ -170,85 +102,8 @@ export function fuzzFailureBody(
     "```",
     "",
     "For a saved input, copy it to the package's `testdata/fuzz/<target>/` directory and run its seed with `task go:test:focused PACKAGES=./path/to/package RUN='^FuzzTarget/<input-hash>$'`.",
-    "",
-    "A later green run does not close this issue: confirm the failure and retain a regression seed or explain the infrastructure failure before closing it.",
-  ].join("\n");
-}
+  ],
+};
 
-async function main(): Promise<void> {
-  const repository = process.env.GITHUB_REPOSITORY ?? "";
-  const run = process.env.GITHUB_RUN_ID ?? "";
-  const attempt = process.env.GITHUB_RUN_ATTEMPT ?? "";
-  const sha = process.env.GITHUB_SHA ?? "";
-  const token = process.env.GITHUB_TOKEN;
-  if (
-    !/^[\w.-]+\/[\w.-]+$/.test(repository) ||
-    !/^\d+$/.test(run) ||
-    !/^\d+$/.test(attempt) ||
-    !/^[a-f0-9]{40}$/.test(sha) ||
-    !token
-  )
-    throw new Error("missing GitHub fuzz report context");
-  const request: IssueRequest = async (path, method = "GET", body) => {
-    const response = await fetch(`https://api.github.com${path}`, {
-      method,
-      redirect: "error",
-      signal: AbortSignal.timeout(30_000),
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json",
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    });
-    if (!response.ok)
-      throw new Error(`GitHub fuzz reporting failed: ${method} ${path}: ${response.status}`);
-    return response.json();
-  };
-  let failures: Failure[];
-  try {
-    failures = readFuzzFailures(process.argv[2] ?? "");
-  } catch (error) {
-    failures = [{ target: "Campaign evidence unavailable", detail: String(error) }];
-  }
-  const response = await request(
-    `/repos/${repository}/actions/runs/${run}/attempts/${attempt}/jobs?per_page=100`,
-  );
-  let jobs = "Check the failed job steps for setup failures and timeouts.";
-  if (
-    typeof response === "object" &&
-    response !== null &&
-    "jobs" in response &&
-    Array.isArray(response.jobs)
-  ) {
-    jobs =
-      response.jobs
-        .filter(
-          (job: unknown) =>
-            typeof job === "object" &&
-            job !== null &&
-            "name" in job &&
-            typeof job.name === "string" &&
-            job.name.startsWith("Go fuzz") &&
-            "conclusion" in job &&
-            job.conclusion !== "success",
-        )
-        .map(
-          (job) =>
-            `- ${safeText(String(job.name))}: **${safeText(String(job.conclusion ?? "in progress"))}**`,
-        )
-        .join("\n") || jobs;
-  }
-  await publishFuzzFailure(
-    request,
-    repository,
-    fuzzFailureBody(
-      `https://github.com/${repository}/actions/runs/${run}/attempts/${attempt}`,
-      sha,
-      failures,
-      jobs,
-    ),
-  );
-}
-
-if (import.meta.main) await main();
+if (import.meta.main)
+  await reportDailyFailure(fuzzFailureReport, () => readFuzzFailures(process.argv[2] ?? ""));

@@ -85,12 +85,29 @@ boundaries beyond this reference topology. Preview restart is not measured.
 
 ## regression history
 
-The workflow is disabled until the dedicated runner is registered. With
-`BENCHMARK_RUNNER_ENABLED=true`, measurements and comparisons are report-only.
-Before setting `BENCHMARK_GATE_ENABLED=true` or requiring `Performance`, run at
+The full suite runs nightly at 09:00 UTC, or manually, on `main` only. PRs and
+main pushes do not start reference measurements. Register one macOS runner with
+the `tnl-benchmark` label, then set `BENCHMARK_RUNNER_ENABLED=true`; this also
+enables the daily 08:00 UTC fuzz campaign on that machine.
+
+Both workflows hold the `tnl-performance-machine` concurrency group for their
+whole run, including manual campaigns. They cannot overlap or cancel live work.
+The schedules request fuzz first, but GitHub can delay or reorder queued runs.
+This lock covers Actions workflows, not commands run in a terminal: keep local
+builds and experiments off the reference machine during either campaign.
+
+Measurements and comparisons start report-only.
+Before setting `BENCHMARK_GATE_ENABLED=true`, run at
 least three complete unchanged-commit suites with no competing builds. Review
 every gated measurement's between-run spread against the unchanged 10% budget;
 investigate unstable measurements rather than widening it.
+
+Every attempt retains profile logs, partial repetitions, and any complete results
+for 30 days. Scheduled setup, workload, timeout, comparison, or publishing failures
+open an issue assigned to `0xcadams`, or comment on the existing open issue.
+Disabled runs are quiet, and a later green run does not close an issue. Reporting
+and history publication run on hosted Linux workers; the Mac has no issue-writing
+or history-publishing credentials.
 
 Comparisons require the same suite, repetition count, runner, hardware, OS, Go,
 Docker resources, Docker kernel, and exact fixture image. Diagnostic resource,

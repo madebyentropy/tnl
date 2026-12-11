@@ -72,6 +72,16 @@ test("keeps failed main measurements without promoting their baseline", async ()
   expect(writtenHistory(fetcher).sha).toBe("old-content");
 });
 
+test("publishes scheduled main measurements through the same protected history writer", async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(historyResponse("old-content"))
+    .mockResolvedValueOnce(Response.json({}));
+  await publishBenchmarkHistory(run("b"), { ...context, event: "schedule" }, fetcher);
+  expect(writtenHistory(fetcher).history.runs.at(-1)?.commit).toBe("b".repeat(40));
+});
+
 test("reads a large history through its blob and retries a conflicting writer", async () => {
   const concurrent = appendBenchmark(initial, run("c"), true);
   const fetcher = vi
@@ -94,16 +104,18 @@ test("reads a large history through its blob and retries a conflicting writer", 
   ]);
 });
 
-test.each([{ ref: "refs/pull/1/merge" }, { event: "pull_request" }, { sha: "c".repeat(40) }])(
-  "refuses untrusted or mismatched publication before making requests: %j",
-  async (change) => {
-    const fetcher = vi.fn<typeof fetch>();
-    await expect(
-      publishBenchmarkHistory(run("b"), { ...context, ...change }, fetcher),
-    ).rejects.toThrow();
-    expect(fetcher).not.toHaveBeenCalled();
-  },
-);
+test.each([
+  { ref: "refs/pull/1/merge" },
+  { event: "pull_request" },
+  { sha: "c".repeat(40) },
+  { ref: "refs/heads/other", event: "schedule" },
+])("refuses untrusted or mismatched publication before making requests: %j", async (change) => {
+  const fetcher = vi.fn<typeof fetch>();
+  await expect(
+    publishBenchmarkHistory(run("b"), { ...context, ...change }, fetcher),
+  ).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+});
 
 test("never replaces history when reading it fails or validation fails", async () => {
   for (const response of [

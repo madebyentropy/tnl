@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { appendBenchmark, compareBenchmarks, median, summarizeSamples } from "./results.ts";
+import {
+  appendBenchmark,
+  compareBenchmarks,
+  isMainBenchmarkRun,
+  median,
+  summarizeSamples,
+} from "./results.ts";
 import { run, setMetric } from "./fixture.ts";
 import {
   benchmarkHistorySchema,
@@ -8,6 +14,15 @@ import {
   benchmarkRunSchema,
   benchmarkSeries,
 } from "./schema.ts";
+
+test("scheduled and manual main runs can initialize a reference, never PRs or other branches", () => {
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    expect(isMainBenchmarkRun("refs/heads/main", event)).toBe(true);
+    expect(isMainBenchmarkRun("refs/heads/other", event)).toBe(false);
+  }
+  expect(isMainBenchmarkRun("refs/heads/main", "pull_request")).toBe(false);
+  expect(isMainBenchmarkRun(undefined, undefined)).toBe(false);
+});
 
 test("uses medians and rejects missing or invalid samples", () => {
   expect(median([100, 10, 11, 12, 1000])).toBe(12);

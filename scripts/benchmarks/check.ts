@@ -1,4 +1,5 @@
-import { appendFile, readFile } from "node:fs/promises";
+import { appendFile, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 
 import {
@@ -7,7 +8,7 @@ import {
   benchmarkRunSchema,
   type BenchmarkHistory,
 } from "./schema.ts";
-import { compareBenchmarks } from "./results.ts";
+import { benchmarkComparisonSchema, compareBenchmarks, isMainBenchmarkRun } from "./results.ts";
 
 const path = z.string().min(1).parse(process.argv[2]);
 const run = benchmarkRunSchema.parse(JSON.parse(await readFile(path, "utf8")));
@@ -18,11 +19,22 @@ if (response.status !== 404) {
   history = benchmarkHistorySchema.parse(await response.json());
 }
 const { baseline, regressions } = compareBenchmarks(run, history);
-const bootstrap =
-  process.env.GITHUB_REF === "refs/heads/main" &&
-  ["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME ?? "");
+const bootstrap = isMainBenchmarkRun(process.env.GITHUB_REF, process.env.GITHUB_EVENT_NAME);
 const missing = !baseline && !bootstrap;
 const enforce = process.env.BENCHMARK_GATE_ENABLED === "true";
+await writeFile(
+  join(dirname(path), "comparison.json"),
+  `${JSON.stringify(
+    benchmarkComparisonSchema.parse({
+      commit: run.commit,
+      baseline: baseline?.commit,
+      regressions,
+      enforced: enforce,
+    }),
+    null,
+    2,
+  )}\n`,
+);
 const summary = [
   "### Benchmarks",
   "",

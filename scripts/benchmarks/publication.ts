@@ -1,7 +1,7 @@
 import { Buffer } from "node:buffer";
 import { z } from "zod";
 
-import { appendBenchmark, compareBenchmarks } from "./results.ts";
+import { appendBenchmark, compareBenchmarks, isMainBenchmarkRun } from "./results.ts";
 import { benchmarkHistorySchema, benchmarkRunSchema, type BenchmarkHistory } from "./schema.ts";
 
 export async function publishBenchmarkHistory(
@@ -25,10 +25,7 @@ export async function publishBenchmarkHistory(
     .string()
     .regex(/^[a-f0-9]{40}$/)
     .parse(context.sha);
-  if (
-    context.ref !== "refs/heads/main" ||
-    !["push", "workflow_dispatch"].includes(context.event ?? "")
-  ) {
+  if (!isMainBenchmarkRun(context.ref, context.event)) {
     throw new Error("only main benchmark runs may publish history");
   }
   const run = benchmarkRunSchema.parse(input);

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   benchmarkHistorySchema,
   benchmarkMetrics,
@@ -7,6 +8,22 @@ import {
   type BenchmarkHistory,
   type BenchmarkRun,
 } from "./schema.ts";
+
+export function isMainBenchmarkRun(ref: string | undefined, event: string | undefined): boolean {
+  return (
+    ref === "refs/heads/main" && ["push", "schedule", "workflow_dispatch"].includes(event ?? "")
+  );
+}
+
+export const benchmarkComparisonSchema = z.strictObject({
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+  baseline: z
+    .string()
+    .regex(/^[a-f0-9]{40}$/)
+    .optional(),
+  regressions: z.array(z.string().max(2000)).max(benchmarkMetrics.length),
+  enforced: z.boolean(),
+});
 
 export function median(values: readonly number[]): number {
   if (values.length === 0 || values.some((value) => !Number.isFinite(value) || value < 0)) {

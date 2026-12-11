@@ -74,6 +74,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		addID("ingress_run_id", v.IngressRunID(), opaqueid.IngressRunPrefix)
 		sent, returned := v.Forwarded()
 		fields = append(fields, slog.Int64("visitor_bytes_to_relay", sent), slog.Int64("bytes_to_visitor", returned))
+		if packets, ok := v.PeerPackets(); ok {
+			fields = appendPeerPacketLogFields(fields, packets)
+		}
 		if id := v.ClientHelloID(); id != [16]byte{} {
 			fields = append(fields, slog.String("client_hello_id", hex.EncodeToString(id[:])))
 		}
@@ -164,6 +167,24 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		fields = append(fields, slog.String("last_progress", lastProgress), slog.String("close_trigger", trigger))
 	}
 	return ctx, fields
+}
+
+func appendPeerPacketLogFields(fields []slog.Attr, packets ingress.PeerPacketStats) []slog.Attr {
+	names := [...]string{"relay_a", "relay_b", "direct"}
+	fields = append(fields, slog.String("peer_selected_path", names[packets.SelectedPath]),
+		slog.Uint64("socket_non_quic_queue_drops", packets.Socket.NonQUICQueueDrops),
+		slog.Uint64("socket_ice_queue_drops", packets.Socket.ICEQueueDrops))
+	for index, name := range names {
+		stats, prefix := packets.Paths[index], "peer_"+name+"_"
+		fields = append(fields,
+			slog.Bool(prefix+"healthy", packets.Healthy[index]),
+			slog.Uint64(prefix+"sent_frames", stats.SentFrames),
+			slog.Uint64(prefix+"received_frames", stats.ReceivedFrames),
+			slog.Uint64(prefix+"dropped_frames", stats.DroppedFrames),
+			slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
+			slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
+	}
+	return fields
 }
 
 type copyCauseMarker struct {

@@ -33,6 +33,7 @@ type publicVisitorDiagnostic struct {
 	used, limit                                           int
 	summaryBudget                                         *operatorlog.Budget
 	packets                                               *peer.Endpoint
+	socket                                                *peer.Socket
 	httpReceived, capacityRequested, capacityAcknowledged atomic.Bool
 }
 
@@ -185,6 +186,12 @@ func (d *publicVisitorDiagnostic) finish(ctx context.Context, err error) {
 				slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
 				slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
 		}
+	}
+	if d.socket != nil {
+		stats := d.socket.Stats()
+		fields = append(fields,
+			slog.Uint64("socket_non_quic_queue_drops", stats.NonQUICQueueDrops),
+			slog.Uint64("socket_ice_queue_drops", stats.ICEQueueDrops))
 	}
 	operatorlog.ClientLine(ctx, summary, "publisher visitor", fields...)
 }

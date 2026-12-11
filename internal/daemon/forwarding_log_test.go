@@ -12,14 +12,49 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/relay"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
+
+func TestPeerPacketLogFieldsKeepPeerAndSocketCountersSeparate(t *testing.T) {
+	packets := ingress.PeerPacketStats{SelectedPath: peer.Direct,
+		Socket: peer.SocketStats{NonQUICQueueDrops: 7, ICEQueueDrops: 11}}
+	packets.Healthy[peer.Direct] = true
+	packets.Paths[peer.Direct] = peer.PathStats{SentFrames: 13, ReceivedFrames: 17,
+		DroppedFrames: 19, QueueDrops: 23, UnansweredProbes: 29}
+	fields := appendPeerPacketLogFields(nil, packets)
+	if len(fields) != 21 {
+		t.Fatal("peer diagnostics grew beyond their fixed field set", len(fields))
+	}
+	got := make(map[string]string)
+	for _, field := range fields {
+		got[field.Key] = field.Value.String()
+	}
+	for key, value := range map[string]string{
+		"peer_selected_path":            "direct",
+		"socket_non_quic_queue_drops":   "7",
+		"socket_ice_queue_drops":        "11",
+		"peer_direct_healthy":           "true",
+		"peer_direct_sent_frames":       "13",
+		"peer_direct_received_frames":   "17",
+		"peer_direct_dropped_frames":    "19",
+		"peer_direct_queue_drops":       "23",
+		"peer_direct_unanswered_probes": "29",
+		"peer_relay_a_healthy":          "false",
+		"peer_relay_b_dropped_frames":   "0",
+	} {
+		if got[key] != value {
+			t.Error("peer diagnostic lost its exact counter", key, got[key], value)
+		}
+	}
+}
 
 func TestRelayPeerForwardingReportKeepsScopeBudgetAndObserverOrder(t *testing.T) {
 	cause, header, physical := peerCommandDiagnostic(t)

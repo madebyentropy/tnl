@@ -22,7 +22,8 @@ func ListenSocket(context.Context, string, string) (*Socket, error) { return nil
 func (*Socket) DialQUIC(context.Context, net.Addr, *tls.Config, *quic.Config) (*quic.Conn, error) {
 	return nil, errHostUDP
 }
-func (*Socket) Close() error { return nil }
+func (*Socket) Close() error       { return nil }
+func (*Socket) Stats() SocketStats { return SocketStats{} }
 
 type Connectivity struct{}
 

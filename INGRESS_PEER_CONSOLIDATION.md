@@ -810,6 +810,58 @@ and the evidence recorded below; an audit recommendation alone does not complete
   race/shuffled repetitions, the complete deployment suite passed three
   race/shuffled repetitions, and formatting, generation and Go lint passed.
 
+### 2026-12-11 — receiver diagnostics
+
+- #214 at `eed562162` failed relay-kill again: steady traffic had three
+  failures and 78 missed offers; fault traffic had 65 failures and 702 missed
+  offers; shutdown missed 180 offers. All eight held streams survived. Preserve
+  run `48804596884`, job `150051429846`, and exact artifact `16534947424`.
+  Many failed responses were partial. This is below #222's allocation change.
+- #222 at `f004f2bdc` passed the complete JavaScript suite locally, with
+  deadlines unchanged. Its binary CI then failed binding wildcard TCP 443 and
+  `127.0.0.2:443`, while the preceding built-process cases passed. Preserve
+  run `48804599248` and job `150056611788`. The conflicting socket owner is
+  unknown; do not add waits, change ports, or blame daemon cleanup without
+  establishing that owner.
+- A separate diagnostic worktree at `0xcadams/ingress-peer-packet-trace` keeps
+  an uncommitted trace overlay on `eed562162`. Its unchanged 160-RPS relay-kill
+  replay passed all 12,800 fault requests with no missed offers and eight held
+  streams, but recorded 403 drops in ingress's shared non-QUIC receive queues
+  and none in ICE input queues. No trace events were dropped. The trace records
+  only packet numbers, stream offsets, recovery metrics, and queue counts; it
+  records no payloads, keys, credentials, tokens, or addresses. Preserve
+  `native-peer-packet-trace-replay1`, `native-peer-packet-trace-overlay`, their
+  source hashes, and `packet-trace-summary.json` in the external evidence
+  directory. This perturbed diagnostic is not qualification and does not
+  establish the cause of CI's stalls.
+- Add fixed-size socket receive-drop counters and detached ingress peer
+  snapshots to existing budgeted logs. The non-QUIC and ICE counters are
+  socket-wide, not attributed to a visitor. A real UDP saturation test checks
+  the non-QUIC counter; the existing ICE bound test checks its exact drop count
+  and retention across replacement. No queue, scheduling, authority, workload,
+  retry, or deadline changes are included.
+- Receiver diagnostic regressions passed ten race/shuffled repetitions.
+  Complete peer, ingress, and daemon suites passed three race/shuffled
+  repetitions; selected publisher diagnostics and peer lifecycle cases also
+  passed three. The complete publisher race/shuffled suite and real
+  Chrome/workerd integration passed. Formatting, generation, and Go lint passed.
+  The unchanged local Linux relay-kill workload also passed all 12,800 fault
+  requests, with no missed offers and eight held streams. Existing budgeted
+  ingress logs contain the new receive-drop counters. These passes do not
+  explain or supersede the failed CI runs above.
+- An attempted whole-package Node Go/WASM run failed native WSS-server and
+  TCP-buffer fixtures with `host_options_unsupported` and unsupported socket
+  operations. Keep `native-receiver-diagnostics-wasm.log`; do not call that
+  run a pass or remove those assertions. Use the existing real portable SDK
+  integration target for supported Chrome/workerd host paths.
+- #220 at `2360706ff` failed workerd's `close-deployment` phase with
+  `sdk.cleanup_failed`. The retained tree contains a connector stream cleanup
+  marker, cancellation, and an independent untyped cleanup result; it contains
+  no QUIC stream reset or deadline marker. Preserve run `48804599088`, job
+  `150056973968`, and `native220-236-connector-wasm-ci.log`. The successful local
+  Chrome/workerd replay does not establish the cause, and the cleanup assertion
+  remains unchanged.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

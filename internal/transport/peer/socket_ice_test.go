@@ -208,6 +208,9 @@ func TestSocketICEBoundsQueuesTransactionsRemotesAndSessions(t *testing.T) {
 	if len(c.queue) != iceSocketQueue {
 		t.Fatal("ICE input queue is not bounded")
 	}
+	if got := (&Socket{mux: m}).Stats(); got != (SocketStats{ICEQueueDrops: 3 * iceSocketQueue}) {
+		t.Fatal("ICE queue exhaustion was not counted at its owner", got)
+	}
 	oldest := stunRequest(t, "peer:bounded")
 	if _, err := c.WriteTo(oldest.Raw, net.UDPAddrFromAddrPort(remote)); err != nil {
 		t.Fatal(err)
@@ -267,6 +270,9 @@ func TestSocketICEBoundsQueuesTransactionsRemotesAndSessions(t *testing.T) {
 		t.Fatal("closed agent retained queues or transaction state")
 	}
 	unitICEConn(t, mux, "replacement")
+	if m.queueDrops.Load() != 3*iceSocketQueue {
+		t.Fatal("ICE replacement reset socket-scoped drop evidence")
+	}
 }
 
 func TestSocketICEAuthenticatedPacketsKeepSiblingQueuesSeparate(t *testing.T) {

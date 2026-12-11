@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -57,6 +58,7 @@ type socketICEMux struct {
 	writeDone      chan struct{}
 	once           sync.Once
 	err            error
+	queueDrops     atomic.Uint64
 }
 
 type iceTransactionKey struct {
@@ -557,7 +559,11 @@ func (s *iceSession) candidateForFamily(remote netip.AddrPort) *icePacketConn {
 }
 
 func (c *icePacketConn) enqueueLocked(b []byte, remote netip.AddrPort) {
-	if c.closed || c.session.queued >= iceSocketQueue {
+	if c.closed {
+		return
+	}
+	if c.session.queued >= iceSocketQueue {
+		c.mux.queueDrops.Add(1)
 		return
 	}
 	select {
@@ -565,6 +571,7 @@ func (c *icePacketConn) enqueueLocked(b []byte, remote netip.AddrPort) {
 		c.session.queued++
 		c.notifyLocked()
 	default:
+		c.mux.queueDrops.Add(1)
 	}
 }
 

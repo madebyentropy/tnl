@@ -489,6 +489,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			// response. observe it without changing forwarding or its result.
 			if result == nil && ctx.Err() == nil && selected.access == httpRequestAccess && diagnostic.sent > 0 &&
 				(diagnostic.returned == 0 || observability.ForwardingDiagnosticSample(selected.visitorID)) && p.config.ObserveVisitorClose != nil {
+				diagnostic.peerPackets = diagnostic.samplePeerPackets()
 				p.config.ObserveVisitorClose(&diagnostic.VisitorError)
 			}
 		}

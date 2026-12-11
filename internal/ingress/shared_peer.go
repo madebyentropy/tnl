@@ -386,6 +386,10 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 	var gated, reservedAt time.Time
 	defer func() {
 		if diagnostic := visitorDiagnosticFrom(ctx); diagnostic != nil {
+			diagnostic.packets = p.packets
+			if p.owner != nil {
+				diagnostic.socket = p.owner.peerSocket
+			}
 			finished := time.Now()
 			if gated.IsZero() {
 				gated = finished

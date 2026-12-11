@@ -263,6 +263,18 @@ func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	var socket *peer.Socket
+	if peer.HostUDP {
+		socket, err = peer.ListenSocket(t.Context(), "udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := socket.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	var output bytes.Buffer
 	previous := log.Writer()
 	previousBudget := publicVisitorLogBudget
@@ -276,7 +288,7 @@ func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
 		ServiceStreamHeader: tunnelv1.ServiceStreamHeader{
 			VisitorConnectionID: "vc_test", PublicService: &tunnelv1.PublicServiceAdmission{},
 		},
-	}, started: time.Now(), step: "visitor_tls", transport: tunnel.TransportWSS, packets: packets}
+	}, started: time.Now(), step: "visitor_tls", transport: tunnel.TransportWSS, packets: packets, socket: socket}
 	d.finish(t.Context(), nil)
 	if output.Len() != 0 {
 		t.Fatal("a normal visitor emitted new log lines")
@@ -291,6 +303,10 @@ func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
 	}
 	if !strings.Contains(text, "peer_selected_path=relay_a") {
 		t.Fatal("publisher log lost the peer's selected path", text)
+	}
+	if socket != nil && (!strings.Contains(text, "socket_non_quic_queue_drops=0") ||
+		!strings.Contains(text, "socket_ice_queue_drops=0")) {
+		t.Fatal("publisher log lost socket-scoped receive drops", text)
 	}
 	for _, name := range []string{"relay_a", "relay_b", "direct"} {
 		for _, field := range []string{"healthy=false", "sent_frames=0", "received_frames=0", "dropped_frames=0", "queue_drops=0", "unanswered_probes=0"} {

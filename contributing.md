@@ -280,7 +280,8 @@ PRs compare with the latest passing main measurement from the same environment;
 regressions above 10% fail. Failed main measurements remain visible but never
 become a passing baseline. A changed machine or toolchain needs a new main run.
 The Mac has read-only GitHub access; a separate hosted main job publishes
-`results.json` on `0xcadams/benchmark-results`.
+`results.json` on `bench`. Its GitHub ruleset requires signed commits and blocks
+deletion and force pushes without blocking the publishing job's direct updates.
 
 ## edit generated sources
 

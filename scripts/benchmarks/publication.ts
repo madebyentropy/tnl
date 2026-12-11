@@ -15,7 +15,7 @@ export async function publishBenchmarkHistory(
   },
   fetcher: typeof fetch = fetch,
 ): Promise<void> {
-  const branch = "0xcadams/benchmark-results";
+  const branch = "bench";
   const repository = z
     .string()
     .regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/)

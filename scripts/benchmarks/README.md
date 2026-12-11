@@ -33,10 +33,14 @@ near-zero idle usage does not fail on tiny absolute changes. Any failed recovery
 probe regresses from a zero-failure baseline. A failed main result is saved but
 does not become the next baseline.
 
-The history keeps the latest 2,000 main runs on `0xcadams/benchmark-results`.
+The history keeps the latest 2,000 main runs on `bench`.
 Publishing validates the main commit and retries conflicting writes without
 overwriting other runs. The website reads `results.json` at request time with a
 five-minute cache; publishing does not redeploy it.
+
+The `bench` GitHub ruleset requires signed commits and blocks deletion and force
+pushes. It does not require pull requests or CI checks; the hosted publishing job
+updates history through GitHub's Contents API.
 
 Keep metric IDs stable. Change the suite version when a workload or its
 measurement meaning changes. Qualify changes on the reference Mac before

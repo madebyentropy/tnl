@@ -196,7 +196,7 @@ export type BenchmarkRun = z.infer<typeof benchmarkRunSchema>;
 export type BenchmarkHistory = z.infer<typeof benchmarkHistorySchema>;
 
 export const benchmarkHistoryURL =
-  "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/0xcadams/benchmark-results/results.json";
+  "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/bench/results.json";
 
 export function benchmarkSeries(run: BenchmarkRun): string {
   return JSON.stringify([run.suite_version, run.samples, run.runner]);

@@ -23,7 +23,7 @@ function writtenHistory(fetcher: ReturnType<typeof vi.fn<typeof fetch>>) {
   const request = fetcher.mock.calls.findLast(([, options]) => options?.method === "PUT");
   const body = z
     .object({
-      branch: z.literal("0xcadams/benchmark-results"),
+      branch: z.literal("bench"),
       content: z.string(),
       sha: z.string().optional(),
     })
@@ -45,7 +45,17 @@ test("creates the history branch and publishes the first complete main run", asy
     .mockResolvedValueOnce(Response.json({}));
   await publishBenchmarkHistory(run("b"), context, fetcher);
   expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher.mock.calls[0]?.[0]).toBe(
+    "https://api.github.com/repos/madebyentropy/tnl/git/ref/heads/bench",
+  );
   expect(fetcher.mock.calls[1]?.[1]?.method).toBe("POST");
+  expect(JSON.parse(String(fetcher.mock.calls[1]?.[1]?.body))).toEqual({
+    ref: "refs/heads/bench",
+    sha: context.sha,
+  });
+  expect(fetcher.mock.calls[2]?.[0]).toBe(
+    "https://api.github.com/repos/madebyentropy/tnl/contents/results.json?ref=bench",
+  );
   const written = writtenHistory(fetcher);
   expect(written.sha).toBeUndefined();
   expect(written.history.runs).toEqual([{ ...run("b"), passed: true }]);

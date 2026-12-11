@@ -220,7 +220,7 @@ func (p PeerPacket) AuthenticatedBytes() ([]byte, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	b := make([]byte, 25+len(p.Payload))
+	b := make([]byte, 25+len(p.Payload), PeerPacketOverhead+len(p.Payload))
 	b[0], b[1], b[2], b[3], b[4] = Version, byte(p.Kind), p.Sender, p.Path, p.Fragment
 	binary.BigEndian.PutUint64(b[5:13], p.Sequence)
 	binary.BigEndian.PutUint16(b[13:15], p.Total)
@@ -260,11 +260,8 @@ func SignPeerPacketFrame(packet PeerPacket, key [32]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	mac := hmac.New(sha256.New, key[:])
-	_, _ = mac.Write([]byte("connector_peer\x00"))
-	_, _ = mac.Write(unsigned)
-	copy(packet.MAC[:], mac.Sum(nil))
-	return packet.MarshalBinary()
+	tag := peerPacketTag(unsigned, key)
+	return append(unsigned, tag[:]...), nil
 }
 
 func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
@@ -272,11 +269,23 @@ func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
 	if err != nil || key == [32]byte{} {
 		return PeerPacket{}, ErrPeerPacket
 	}
-	signed, err := SignPeerPacketFrame(packet, key)
-	if err != nil || !hmac.Equal(signed[len(signed)-32:], packet.MAC[:]) {
+	// ParsePeerPacket already checked the canonical header and payload bounds.
+	// authenticate the received bytes, rather than allocating another unsigned
+	// packet and reconstructing a signed frame only to compare its final tag.
+	tag := peerPacketTag(frame[:len(frame)-sha256.Size], key)
+	if !hmac.Equal(tag[:], packet.MAC[:]) {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	return packet, nil
+}
+
+func peerPacketTag(unsigned []byte, key [32]byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, key[:])
+	_, _ = mac.Write([]byte("connector_peer\x00"))
+	_, _ = mac.Write(unsigned)
+	var tag [sha256.Size]byte
+	mac.Sum(tag[:0])
+	return tag
 }
 
 // ConnectorPeerBindingProbe binds one role-initiated round trip to the exact

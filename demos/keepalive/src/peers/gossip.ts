@@ -7,6 +7,7 @@ import {
   REPLACE_BEFORE_MS,
   admissionBudget,
   admissionPriority,
+  canInvite,
 } from "../policy.ts";
 import { REMOTE_TAB_REPORT_MS } from "./presence.ts";
 import { certificateReport, newerCertificate } from "../hosting/certificate.ts";
@@ -14,6 +15,7 @@ import { type Host, sameRun, hostIdentity } from "./host.ts";
 import {
   MAX_PEERS,
   MAX_CHANGES,
+  MAX_MESSAGE_BYTES,
   FRESH_REPORT_MS,
   reportedHost,
   peerReport,
@@ -27,9 +29,12 @@ const PRIORITY_CHANGES = 8;
 const PRIORITY_SENDS = 3;
 const FRESH_CHANGES = 8;
 const FRESH_QUEUE_LIMIT = 128;
+// reserve space for a helper target and the audience added by the HTTP owner.
+const MESSAGE_ENVELOPE_BYTES = 1024;
 const COOLDOWN_MS = 30_000;
 import { HOST_PARENT, runIDSchema } from "./host.ts";
 const changeSchema = z.extend(reportedHost, {
+  joinedAt: z.optional(z.int().check(z.positive())),
   name: z.optional(hostNameSchema),
   copyFrom: z.optional(runIDSchema),
   certificate: z.optional(certificateReport),
@@ -62,7 +67,14 @@ export function parseMessage(
   parent = HOST_PARENT,
 ): GossipMessage | undefined {
   const parsed = messageSchema.safeParse(value);
-  if (parsed.success && validReport(parsed.data, releaseID, now, parent)) return parsed.data;
+  if (
+    parsed.success &&
+    validReport(parsed.data, releaseID, now, parent) &&
+    [parsed.data.from, ...parsed.data.changes].every(
+      ({ joinedAt }) => joinedAt === undefined || joinedAt <= now + 30_000,
+    )
+  )
+    return parsed.data;
   return undefined;
 }
 
@@ -207,6 +219,7 @@ export class Gossip {
     this.#self = {
       ...host,
       ...details,
+      joinedAt: startedAt,
       seq: 1,
       reportedAt: startedAt,
       left: false,
@@ -414,6 +427,23 @@ export class Gossip {
     }
     const selected = new Set<string>();
     const changes: Change[] = [];
+    const envelope = {
+      releaseID: this.releaseID,
+      startedAt: this.#startedAt,
+      from: this.#self,
+      changes,
+    };
+    const encoder = new TextEncoder();
+    let remaining =
+      MAX_MESSAGE_BYTES - MESSAGE_ENVELOPE_BYTES - encoder.encode(JSON.stringify(envelope)).length;
+    const include = (change: Change) => {
+      const bytes = encoder.encode(JSON.stringify(change)).length + 1;
+      if (bytes > remaining) return false;
+      selected.add(change.publisherID);
+      changes.push(change);
+      remaining -= bytes;
+      return true;
+    };
     const pending: PriorityReport[] = [];
     while (changes.length < PRIORITY_CHANGES) {
       const report = this.#priority.take();
@@ -425,8 +455,10 @@ export class Gossip {
       }
       const peer = this.#peers.get(id);
       if (peer === undefined) continue;
-      selected.add(id);
-      changes.push(peer.change);
+      if (!include(peer.change)) {
+        pending.push(report);
+        break;
+      }
       report.sent++;
       pending.push(report);
     }
@@ -436,12 +468,17 @@ export class Gossip {
     for (const id of this.#fresh) {
       if (fresh >= FRESH_CHANGES) break;
       if (excluded?.has(id)) continue;
-      this.#fresh.delete(id);
       const peer = this.#peers.get(id);
-      if (peer === undefined || selected.has(id) || now - peer.change.reportedAt >= FRESH_REPORT_MS)
+      if (
+        peer === undefined ||
+        selected.has(id) ||
+        now - peer.change.reportedAt >= FRESH_REPORT_MS
+      ) {
+        this.#fresh.delete(id);
         continue;
-      selected.add(id);
-      changes.push(peer.change);
+      }
+      if (!include(peer.change)) break;
+      this.#fresh.delete(id);
       fresh++;
     }
     // even during churn, reserve space for ordinary reports.
@@ -455,8 +492,7 @@ export class Gossip {
         !selected.has(holder.publisherID) &&
         !excluded?.has(holder.publisherID)
       ) {
-        selected.add(holder.publisherID);
-        changes.push(holder);
+        include(holder);
       }
     }
     for (let scanned = 0; scanned < this.#slots.length && changes.length < limit; scanned++) {
@@ -468,10 +504,9 @@ export class Gossip {
         excluded?.has(peer.change.publisherID)
       )
         continue;
-      selected.add(peer.change.publisherID);
-      changes.push(peer.change);
+      include(peer.change);
     }
-    return { releaseID: this.releaseID, startedAt: this.#startedAt, from: this.#self, changes };
+    return envelope;
   }
 
   leave(now: number): GossipMessage {
@@ -642,9 +677,10 @@ export class Gossip {
     if (starting >= budget.starting) return false;
     const window = Math.floor(now / ADMISSION_WINDOW_MS);
     if (window <= this.#admissionWindow) return false;
+    const windowStart = window * ADMISSION_WINDOW_MS;
     donors.sort((left, right) => {
       const replacement = (host: Change) =>
-        Number((host.endsAt ?? Infinity) <= now + REPLACE_BEFORE_MS);
+        Number((host.endsAt ?? Infinity) <= windowStart + REPLACE_BEFORE_MS);
       return (
         replacement(right) - replacement(left) ||
         admissionPriority(left.publisherID, window) -
@@ -652,11 +688,27 @@ export class Gossip {
         (left.publisherID < right.publisherID ? -1 : left.publisherID > right.publisherID ? 1 : 0)
       );
     });
-    const rank = donors.findIndex((host) => host.publisherID === this.#self.publisherID);
+    let selectedAt: number | undefined;
+    let rank = 0;
+    for (const donor of donors) {
+      const at = Math.max(
+        windowStart + (rank * ADMISSION_WINDOW_MS) / budget.starts,
+        donor.joinedAt === undefined ? -Infinity : donor.joinedAt + ADMISSION_WINDOW_MS,
+      );
+      // use the fixed slot time, not poll time: aging or expiring mid-window
+      // must not hand an already spent position to another donor.
+      if (at >= windowStart + ADMISSION_WINDOW_MS || !canInvite(at, donor.endsAt ?? Infinity))
+        continue;
+      if (donor.publisherID === this.#self.publisherID) {
+        selectedAt = at;
+        break;
+      }
+      if (++rank >= budget.starts) break;
+    }
     if (
-      rank < 0 ||
-      rank >= budget.starts ||
-      now < window * ADMISSION_WINDOW_MS + (rank * ADMISSION_WINDOW_MS) / budget.starts ||
+      selectedAt === undefined ||
+      now < selectedAt ||
+      !canInvite(now, this.#self.endsAt ?? Infinity) ||
       !offer()
     )
       return false;

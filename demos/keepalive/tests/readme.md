@@ -24,6 +24,8 @@ minimum of three. Admission is a separate decision in `Gossip.maybeStart`:
 - growth demand must remain unmet for 30 seconds; minimum redundancy and a
   donor's own replacement do not wait for that growth check;
 - each one-minute window rotates eligible donors and spreads their start times;
+- a donor needs to have served for a minute and have enough time left for
+  startup at its assigned slot; unusable donors do not occupy a slot;
 - each donor can spend its opportunity once, including an abandoned or failed
   start; cancellation releases the invitation, not the time budget;
 - known starts consume a separate concurrency allowance.
@@ -43,8 +45,22 @@ replacements as unlimited growth.
 This is backpressure over each publisher's gossip view, not a strict global
 quota. Incomplete or partitioned rosters can choose different donors. Tests cover
 the coherent-view budget, sustained demand, startup overlap, failed-attempt
-accounting, replacement priority, clock rollback, and turnover. No coordinator,
-new wire fields, or publisher identity resets are needed.
+accounting, replacement priority, clock rollback, and turnover.
+
+Publishers report their own `joinedAt` time in gossip. It is separate from the
+fleet's earlier `startedAt`; neither a normal turn nor a bootstrap expiry can
+establish when a remote publisher joined. The optional field preserves older
+reports, whose age remains unknown and competes as before.
+
+Slot eligibility and replacement priority use fixed times within the minute.
+Otherwise a donor aging out of its slot, becoming old enough, or crossing the
+replacement warning could hand an already spent position to another donor.
+A late poll still checks the donor's actual remaining startup time. Missed
+positions are not reassigned in that window. These checks do not change the
+growth or concurrency budgets, startup deadlines, or publisher identities.
+Gossip still caps messages at 24 KiB and 40 changes, reserving room for the
+helper target and audience envelope. Reports with every optional field may send
+fewer changes; the remaining reports keep their send opportunities.
 
 `task go:test:integration:keepalive` starts actual Go/WASM publishers in Chrome
 against disposable control, ingress, relays, and PostgreSQL. It holds a peer copy

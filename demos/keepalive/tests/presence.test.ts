@@ -369,7 +369,9 @@ it("retains a retiring host's audience until the sample's original expiry, not a
 });
 
 it("keeps capacity for expiring turns but does not replace surplus hosts", () => {
-  const a = new Gossip(releaseID, host("a", 1), now, { endsAt: now + REPLACE_BEFORE_MS });
+  const a = new Gossip(releaseID, host("a", 1), now - 60_000, {
+    endsAt: now + REPLACE_BEFORE_MS,
+  });
   const b = new Gossip(releaseID, host("b", 2), now);
   const c = new Gossip(releaseID, host("c", 3), now);
   a.receive(b.message(now), now);
@@ -384,7 +386,7 @@ it("keeps capacity for expiring turns but does not replace surplus hosts", () =>
   expect(a.tabs(now + FRESH_REPORT_MS)).toBe(50);
   expect(a.canRetire(now + FRESH_REPORT_MS, 2, a.hosts(now + FRESH_REPORT_MS))).toBe(false);
   expect(a.canRetire(now, 3, a.hosts(now))).toBe(false);
-  const admissionAt = now + 60_000;
+  const admissionAt = now;
   expect(a.maybeStart(admissionAt, 2, () => true)).toBe(false);
   expect(a.maybeStart(admissionAt, 3, () => true)).toBe(true);
   expect(a.maybeStart(admissionAt, 3, () => true)).toBe(false);

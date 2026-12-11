@@ -43,7 +43,7 @@ func prepareOpaqueService(ctx context.Context, services publisherServices, flags
 			return nil, saved, plan, publisheridentity.ErrScope
 		}
 		if policy.explicit || flags.Limits.Requests != 0 || flags.Limits.Concurrency != 0 || flags.Limits.RateRequests != 0 ||
-			flags.Limits.RateBurst != 0 || flags.RequirePostQuantum != nil {
+			flags.Limits.RateBurst != 0 || flags.RequirePostQuantum != nil || targetSecuritySelected(flags) {
 			return nil, saved, plan, failure.Wrap("resume preview", failure.InvalidTunnelFlags, errors.New("resuming a saved preview keeps its visitor policy; change it with tnl url"))
 		}
 		if !foregroundTrustSelected(flags) {
@@ -55,6 +55,7 @@ func prepareOpaqueService(ctx context.Context, services publisherServices, flags
 				plan.Target = "https://" + strings.TrimPrefix(plan.Target, "http://")
 			}
 		}
+		plan.Security = publisheridentity.TargetSecurity(saved.TargetSecurity)
 		return selectSavedPreview(ctx, services.state, client, services.context, saved, plan)
 	}
 	native, identity, err := previewPublisher(ctx, services.state, client, services.context)
@@ -75,7 +76,7 @@ func prepareOpaqueService(ctx context.Context, services publisherServices, flags
 	for range 3 {
 		saved, err = client.Control.CreateServiceAt(ctx, services.teamID, name, random,
 			&controlv1.ServicePlacement{DomainId: &services.domainID, PreviewPublisherId: &identity.ClientId},
-			controlv1.ServiceMetadata{Protocol: controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(plan.Trust)}, &declaration)
+			controlv1.ServiceMetadata{Protocol: controlv1.ServiceProtocolHTTP, TargetTls: publisheridentity.ServiceTargetTLS(plan.Trust), TargetSecurity: declaration.TargetSecurity}, &declaration)
 		if err == nil || !retryServiceReservation(ctx, err) {
 			break
 		}

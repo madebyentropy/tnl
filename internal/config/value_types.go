@@ -32,6 +32,9 @@ func validateYAMLValueTypes(node *yaml.Node, typ reflect.Type, active map[*yaml.
 	if typ == reflect.TypeOf(TNLDSection{}) {
 		return nil
 	}
+	if typ == reflect.TypeOf(TargetTLS{}) && node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
+		return nil
+	}
 	if typ == reflect.TypeOf(Target("")) {
 		if node.Kind == yaml.ScalarNode && (node.Tag == "!!str" || node.Tag == "!!int") {
 			return nil
@@ -80,6 +83,8 @@ func validateYAMLValueTypes(node *yaml.Node, typ reflect.Type, active map[*yaml.
 				if err := validateYAMLValueTypes(value, fieldType, active); err != nil {
 					return fmt.Errorf("%s: %w", key.Value, err)
 				}
+			} else if typ == reflect.TypeOf(TargetTLS{}) {
+				return fmt.Errorf("unknown tls field %q", key.Value)
 			}
 		}
 	case reflect.Map:

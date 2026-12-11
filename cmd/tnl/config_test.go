@@ -589,6 +589,35 @@ func TestNamedTargetTrustContradictionsFailBeforePublisherSetup(t *testing.T) {
 	}
 }
 
+func TestNamedPlaintextTargetPreservesExplicitFalseWithoutTrustOverrides(t *testing.T) {
+	project := projectConfiguration{Project: clientproject.Project{Config: config.TNL{Services: config.Services{
+		"db": {Protocol: new("postgres"), Target: &config.ServiceTarget{Type: "address", Address: new(config.Target("db.internal:5432")), TLS: &config.TargetTLS{Disabled: true}}},
+	}}}}
+	for _, install := range []bool{false, true} {
+		for _, selected := range []*bool{nil, new(false), new(true)} {
+			flags := publishCommand{Target: "db", TargetTLS: selected}
+			var err error
+			if install {
+				err = project.applyInstalledService(&flags)
+			} else {
+				err = project.applyPublish(&flags)
+			}
+			if selected != nil && *selected {
+				if err == nil {
+					t.Fatal("named plaintext target accepted a TLS override")
+				}
+				continue
+			}
+			if err != nil || flags.TargetTLS == nil || *flags.TargetTLS || flags.TargetTLSName != "" || flags.TargetCAFile != "" {
+				t.Fatal("named plaintext target lost explicit false or acquired trust", install, selected, err)
+			}
+			if got := config.ServiceTargetSecurity(flags.project.Config.Services["db"]); got != (config.TargetSecurity{AllowPlaintext: true}) {
+				t.Fatal("named plaintext target approved classical TLS or lost plaintext permission", got)
+			}
+		}
+	}
+}
+
 func TestServicePublicationKeepsHTTPBudgetSeparateFromIngressTraffic(t *testing.T) {
 	total, connections := 17, 8
 	target := config.Target("http://127.0.0.1:3000")

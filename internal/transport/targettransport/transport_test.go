@@ -25,8 +25,20 @@ func TestPreflightNegotiatesOnceWithoutApplicationBytes(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(certificateSource.Certificate())
 	for _, protocol := range []config.ProtocolName{config.ProtocolHTTP, config.ProtocolTCP, config.ProtocolPostgres, config.ProtocolMySQL, config.ProtocolKubernetes} {
-		for _, valid := range []bool{true, false} {
-			t.Run(string(protocol)+map[bool]string{true: "/verified", false: "/wrong-name"}[valid], func(t *testing.T) {
+		for _, test := range []struct {
+			name      string
+			wrongName bool
+			classical bool
+			exception bool
+			valid     bool
+		}{
+			{name: "hybrid", valid: true},
+			{name: "wrong name", wrongName: true},
+			{name: "classical refused", classical: true},
+			{name: "classical exception", classical: true, exception: true, valid: true},
+			{name: "exception wrong name", classical: true, exception: true, wrongName: true},
+		} {
+			t.Run(string(protocol)+"/"+test.name, func(t *testing.T) {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
 				if err != nil {
 					t.Fatal(err)
@@ -65,9 +77,13 @@ func TestPreflightNegotiatesOnceWithoutApplicationBytes(t *testing.T) {
 						done <- err
 						return
 					}
-					secured := tls.Server(backend, &tls.Config{Certificates: []tls.Certificate{certificate}})
+					group := tls.X25519MLKEM768
+					if test.classical {
+						group = tls.X25519
+					}
+					secured := tls.Server(backend, &tls.Config{Certificates: []tls.Certificate{certificate}, CurvePreferences: []tls.CurveID{group}})
 					if err := secured.Handshake(); err != nil {
-						if valid {
+						if test.valid {
 							done <- err
 						} else {
 							done <- nil
@@ -82,16 +98,20 @@ func TestPreflightNegotiatesOnceWithoutApplicationBytes(t *testing.T) {
 					done <- nil
 				}()
 				name := certificateSource.Certificate().DNSNames[0]
-				if !valid {
+				if test.wrongName {
 					name = "wrong.target.test"
 				}
 				metrics := observability.New("publisher")
 				defer metrics.Shutdown(context.Background())
-				err = (Transport{Protocol: protocol, TLS: &tls.Config{RootCAs: roots, ServerName: name}}).Preflight(observability.WithMetrics(t.Context(), metrics), listener.Addr().String())
-				if valid && err != nil {
+				err = (Transport{Protocol: protocol, TLS: &tls.Config{RootCAs: roots, ServerName: name},
+					Security: config.TargetSecurity{AllowClassicalTLS: test.exception}}).Preflight(observability.WithMetrics(t.Context(), metrics), listener.Addr().String())
+				if test.valid && err != nil {
 					t.Fatal(err)
 				}
-				if !valid {
+				if !test.valid && err == nil {
+					t.Fatal("target preflight accepted a refused TLS policy")
+				}
+				if test.wrongName {
 					reason, definition, ok := failure.Describe(err)
 					var cause *tls.CertificateVerificationError
 					if !ok || reason != failure.TargetTLSRejected || definition.Retry != failure.RetryAfterChange || !errors.As(err, &cause) {
@@ -119,9 +139,11 @@ func TestPreflightNegotiatesOnceWithoutApplicationBytes(t *testing.T) {
 							t.Fatal("real preflight or handshake omitted its known protocol", family.GetName(), labels)
 						}
 						if family.GetName() == "tnl_publisher_tls_handshakes_total" {
-							wantOutcome := "rejected"
-							if valid {
+							wantOutcome := "error"
+							if test.valid {
 								wantOutcome = "success"
+							} else if test.wrongName {
+								wantOutcome = "rejected"
 							}
 							if labels["tnl_outcome"] != wantOutcome || labels["tnl_tls_leg"] != "target" {
 								t.Fatal("TLS facts lost their owned trust outcome", labels)

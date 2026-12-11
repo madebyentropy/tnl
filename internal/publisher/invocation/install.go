@@ -77,14 +77,14 @@ func InstallHTTP(ctx context.Context, flags InstallationOptions, presentation se
 	if err != nil {
 		return err
 	}
-	plan := target.TargetPlan{Protocol: config.ProtocolHTTP, Target: address, Trust: trust}
+	plan := target.TargetPlan{Protocol: config.ProtocolHTTP, Target: address, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}
 	if trust != nil && !strings.Contains(flags.Target, "://") {
 		plan.Target = "https://" + strings.TrimPrefix(address, "http://")
 	}
 	if err := plan.Normalize(); err != nil {
 		return err
 	}
-	if err := target.PreflightPrivate(ctx, plan); err != nil {
+	if err := preflightBeforeTargetPolicy(ctx, plan, flags.PublicOptions, true); err != nil {
 		return err
 	}
 	server, database, err := resolveServer(ctx, flags.StateDir, flags.ServerURL)
@@ -165,11 +165,18 @@ func InstallHTTP(ctx context.Context, flags InstallationOptions, presentation se
 	if err := publisheridentity.MatchServiceDeclaration(service, "http", trust); err != nil {
 		return err
 	}
+	plan.Security = publisheridentity.TargetSecurity(service.TargetSecurity)
+	if applyTargetSecurity(flags.PublicOptions, plan.Security) != plan.Security {
+		return installedjobs.ErrScope
+	}
+	if err := target.PreflightPrivate(ctx, plan); err != nil {
+		return err
+	}
 	name := flags.ServiceName
 	if name == "" {
 		name = service.Name
 	}
-	job := installedjobs.Job{TelemetryDisabled: flags.TelemetryDisabled, Name: name, Target: plan.Target, Protocol: config.ProtocolHTTP, Trust: trust,
+	job := installedjobs.Job{TelemetryDisabled: flags.TelemetryDisabled, Name: name, Target: plan.Target, Protocol: config.ProtocolHTTP, Trust: trust, TargetSecurity: plan.Security,
 		ReadinessPath: flags.ReadinessPath, PreferredRegions: slices.Clone(flags.PreferredRegions), StreamCapacity: flags.StreamCapacity, Traffic: flags.Traffic}
 	job.PathSelection = flags.PathSelection
 	if flags.Service != "" {

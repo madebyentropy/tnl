@@ -1082,6 +1082,7 @@ type ControlService struct {
 	CreatedAt               pgtype.Timestamptz
 	UpdatedAt               pgtype.Timestamptz
 	DeletedAt               pgtype.Timestamptz
+	TargetSecurity          []byte
 }
 
 type ControlServiceAuditEvent struct {

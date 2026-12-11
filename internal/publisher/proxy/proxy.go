@@ -20,12 +20,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure/diagnostic"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	targetsyntax "github.com/madebyentropy/tnl/internal/policy/target"
 	"github.com/madebyentropy/tnl/internal/publisher/httpcache"
 	"github.com/madebyentropy/tnl/internal/transport/httpstream"
+	"github.com/madebyentropy/tnl/internal/transport/targettransport"
 )
 
 const maxHeaderFields = 100
@@ -41,6 +43,7 @@ func Preflight(ctx context.Context, target string) error {
 type TargetOptions struct {
 	RootCAs    *x509.CertPool
 	ServerName string
+	Security   config.TargetSecurity
 }
 
 // transport owns a captured target's requests, connections, and joined shutdown.
@@ -90,22 +93,19 @@ func PreflightWithOptions(ctx context.Context, target string, options TargetOpti
 	if err != nil {
 		return diagnostic.Wrap(diagnostic.TargetUnavailable, fmt.Errorf("localproxy: connect to target: %w", err))
 	}
+	transport := targettransport.Transport{Protocol: config.ProtocolHTTP, Security: options.Security}
 	if parsed.Scheme == "https" {
 		name := options.ServerName
 		if name == "" {
 			name = parsed.Hostname()
 		}
-		secured := tls.Client(connection, &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: options.RootCAs, ServerName: name})
-		tlsCtx, finish := observability.PublisherOperation(setup, "target_tls")
-		err = secured.HandshakeContext(tlsCtx)
-		observability.PublisherTLS(tlsCtx, "target", secured.ConnectionState(), err)
-		finish(err)
-		if err != nil {
-			_ = connection.Close()
-			return diagnostic.Wrap(diagnostic.TargetUnavailable, fmt.Errorf("localproxy: connect to target: %w", err))
-		}
-		connection = secured
+		transport.TLS = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: options.RootCAs, ServerName: name}
 	}
+	secured, err := transport.Secure(setup, connection)
+	if err != nil {
+		return errors.Join(diagnostic.Wrap(diagnostic.TargetUnavailable, err), connection.Close())
+	}
+	connection = secured
 	if err := connection.Close(); err != nil {
 		return diagnostic.Wrap(diagnostic.TargetUnavailable, fmt.Errorf("localproxy: close target connection: %w", err))
 	}
@@ -473,24 +473,43 @@ func (t *pooledTransport) Close() error {
 func newPooledTransport(targetURL *url.URL, maxConnsPerHost int, options TargetOptions) Transport {
 	targetAddress := targetURL.Host
 	dialer := &net.Dialer{Timeout: 3 * time.Second, KeepAlive: 30 * time.Second}
+	transport := targettransport.Transport{Protocol: config.ProtocolHTTP, Security: options.Security}
+	if targetURL.Scheme == "https" {
+		name := options.ServerName
+		if name == "" {
+			name = targetURL.Hostname()
+		}
+		transport.TLS = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: options.RootCAs, ServerName: name}
+	}
+	dial := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if network != "tcp" || address != targetAddress {
+			return nil, errors.New("localproxy: refused unexpected upstream")
+		}
+		setup, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		dialCtx, finish := observability.PublisherOperation(setup, "target_connect")
+		connection, err := dialer.DialContext(dialCtx, "tcp", targetAddress)
+		finish(err)
+		if err != nil {
+			return nil, err
+		}
+		secured, err := transport.Secure(setup, connection)
+		if err != nil {
+			return nil, errors.Join(err, connection.Close())
+		}
+		return secured, nil
+	}
 	return &pooledTransport{&http.Transport{
 		Proxy:               nil,
 		DisableCompression:  true,
 		ForceAttemptHTTP2:   false,
-		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: options.RootCAs, ServerName: options.ServerName},
+		TLSClientConfig:     transport.TLS,
 		MaxIdleConns:        16,
 		MaxIdleConnsPerHost: 16,
 		MaxConnsPerHost:     maxConnsPerHost,
 		IdleConnTimeout:     90 * time.Second,
-		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
-			if network != "tcp" || address != targetAddress {
-				return nil, errors.New("localproxy: refused unexpected upstream")
-			}
-			ctx, finish := observability.PublisherOperation(ctx, "target_connect")
-			connection, err := dialer.DialContext(ctx, "tcp", targetAddress)
-			finish(err)
-			return connection, err
-		},
+		DialContext:         dial,
+		DialTLSContext:      dial,
 	}}
 }
 
@@ -551,7 +570,8 @@ func (p *Proxy) newReverseProxy(target string, maxConnsPerHost int, hooks httpst
 		Rewrite: func(request *httputil.ProxyRequest) {
 			httpstream.ForwardTrailers(request.In, request.Out)
 			observability.PublisherHTTPForward(request.Out.Context())
-			request.Out = observability.TargetRequest(request.Out)
+			// the captured transport owns target TLS and its observations.
+			// net/http may report an already-complete custom TLS dial again.
 			host := request.In.Host
 			hooks.Rewrite(request)
 			// remove client forwarding identity before deriving trusted headers.

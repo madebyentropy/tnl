@@ -69,6 +69,7 @@ type ProjectServiceConfiguration struct {
 	Traffic            *trafficlimits.Selection `json:"traffic,omitempty"`
 	Public             *bool                    `json:"public,omitempty"`
 	TargetTLS          *ProjectTargetTLS        `json:"target_tls,omitempty"`
+	TargetSecurity     config.TargetSecurity    `json:"target_security,omitzero"`
 	Access             *ProjectServiceAccess    `json:"access,omitempty"`
 	HTTP               *config.HTTPService      `json:"http,omitempty"`
 }

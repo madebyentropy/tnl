@@ -52,7 +52,8 @@ func (e Engine) publishJob(ctx context.Context, job Job, attempts uint64, runtim
 	if err := publisheridentity.MatchServiceDeclaration(service, string(job.Protocol), job.Trust); err != nil {
 		return false, err
 	}
-	if service.TrustRevision != job.TrustRevision || service.PublisherPool != job.PublisherPool || service.Endpoint == nil {
+	if service.TrustRevision != job.TrustRevision || publisheridentity.TargetSecurity(service.TargetSecurity) != job.TargetSecurity ||
+		service.PublisherPool != job.PublisherPool || service.Endpoint == nil {
 		return false, ErrScope
 	}
 	if !serviceendpoint.Valid(string(service.Protocol), service.Endpoint.Hostname, service.Endpoint.Port, service.Endpoint.Public) {

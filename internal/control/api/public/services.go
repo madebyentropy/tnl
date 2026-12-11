@@ -150,6 +150,7 @@ func (h *handler) ConfigureService(w http.ResponseWriter, r *http.Request, id co
 		Protocol                    controlv1.ServiceProtocol `json:"protocol"`
 		PublisherPool               *bool                     `json:"publisher_pool"`
 		TargetTLS                   json.RawMessage           `json:"target_tls"`
+		TargetSecurity              *controlv1.TargetSecurity `json:"target_security"`
 		Configuration               json.RawMessage           `json:"configuration"`
 		ExpectedConfigurationDigest json.RawMessage           `json:"expected_configuration_digest"`
 		UnconditionalConfiguration  json.RawMessage           `json:"unconditional_configuration"`
@@ -173,7 +174,7 @@ func (h *handler) ConfigureService(w http.ResponseWriter, r *http.Request, id co
 		return
 	}
 	metadata := controlstate.ServiceMetadata{Protocol: string(body.Protocol), PublisherPool: *body.PublisherPool,
-		TLS: targetTLSInput(trust), TrustRevision: body.ExpectedTrustRevision}
+		TLS: targetTLSInput(trust), TargetSecurity: targetSecurityInput(body.TargetSecurity), TrustRevision: body.ExpectedTrustRevision}
 	if metadata.Validate() != nil {
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid service protocol or TLS trust")
 		return
@@ -249,7 +250,7 @@ func (h *handler) CreateService(w http.ResponseWriter, r *http.Request, _ contro
 		}
 		configuration = decoded
 	}
-	metadata := controlstate.ServiceMetadata{TLS: targetTLSInput(body.TargetTls)}
+	metadata := controlstate.ServiceMetadata{TLS: targetTLSInput(body.TargetTls), TargetSecurity: targetSecurityInput(body.TargetSecurity)}
 	if configuration == nil {
 		metadata.Protocol = "tcp"
 	}
@@ -258,6 +259,10 @@ func (h *handler) CreateService(w http.ResponseWriter, r *http.Request, _ contro
 	}
 	if body.PublisherPool != nil {
 		metadata.PublisherPool = *body.PublisherPool
+	}
+	if body.TargetSecurity != nil && configuration != nil && metadata.TargetSecurity != configuration.TargetSecurity {
+		writeProblem(w, http.StatusConflict, controlv1.Conflict, "target security differs from the service declaration")
+		return
 	}
 	if configuration == nil && metadata.Validate() != nil {
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid service protocol or TLS trust")

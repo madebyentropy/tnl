@@ -117,6 +117,7 @@ func newManagedPrepared(preparation controlv1.ServiceRunPreparation, approved co
 		prepared.httpCacheSettings.MaxEntries = new(entries)
 	}
 	prepared.runHostname = runHostname
+	prepared.managedTargetSecurity = targetSecurity(approved.TargetSecurity)
 	prepared.visitorTLS = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return prepared.currentCertificate() }}
 	if preparation.RequirePostQuantum {
 		prepared.visitorTLS = tlspolicy.RequirePostQuantum(prepared.visitorTLS)
@@ -215,6 +216,13 @@ func targetTrust(approved controlv1.Service) (*targettrust.Snapshot, error) {
 	return trust, err
 }
 
+func targetSecurity(value *controlv1.TargetSecurity) serviceconfig.TargetSecurity {
+	if value == nil {
+		return serviceconfig.TargetSecurity{}
+	}
+	return serviceconfig.TargetSecurity{AllowPlaintext: value.AllowPlaintext, AllowClassicalTLS: value.AllowClassicalTls}
+}
+
 func (p *Prepared) installManagedCertificate(certificate tls.Certificate) error {
 	if p == nil || p.Preparation.CertificatePlan == nil {
 		return ErrPrivateStream
@@ -303,7 +311,7 @@ func configureServiceRun(ctx context.Context, config RunConfig, prepared *Prepar
 		prepared.httpResponseHooks = httpFrontend.ResponseHooks
 		if !servicestream.HandlerOnly && prepared.handler == nil && prepared.targetResolver == nil {
 			target := servicestream.HTTPTarget{Address: prepared.target, Mounts: prepared.mounts, ResolveTarget: prepared.resolveHTTPTarget,
-				Transport:   targettransport.Transport{Protocol: prepared.managedProtocol, TLS: prepared.managedTargetTLS},
+				Transport:   targettransport.Transport{Protocol: prepared.managedProtocol, TLS: prepared.managedTargetTLS, Security: prepared.managedTargetSecurity},
 				Connections: prepared.serviceHTTPRequests.Limits().Concurrency, Cache: prepared.httpCache}
 			prepared.httpProxy, err = target.NewHTTPProxy(ctx, prepared.managedHostname, prepared.httpResponseHooks)
 			if err != nil {

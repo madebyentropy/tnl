@@ -49,6 +49,9 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 		savedName, protocol := config.ServiceName(name, service), controlv1.ServiceProtocol(config.Protocol(service))
 		entry := controlv1.ProjectServiceConfiguration{Name: &savedName, Protocol: &protocol, Public: service.Public,
 			Hostname: service.Hostname, PublisherAliasParent: service.RunAliasParent, CertificateScope: service.CertificateScope, Ephemeral: service.Ephemeral, RequirePostQuantum: service.RequirePostQuantum}
+		if security := config.ServiceTargetSecurity(service); security != (config.TargetSecurity{}) {
+			entry.TargetSecurity = &controlv1.TargetSecurity{AllowPlaintext: security.AllowPlaintext, AllowClassicalTls: security.AllowClassicalTLS}
+		}
 		if service.Domain != nil {
 			domain, err := current.ReadyDomain(*service.Domain)
 			if err != nil {
@@ -119,7 +122,7 @@ func Declaration(ctx context.Context, project clientproject.Project, current tea
 		if service.Access != nil {
 			entry.Access = &controlv1.ProjectServiceAccess{Team: controlv1.ProjectServiceAccessTeam(service.Access.Team)}
 		}
-		if !cloud && service.Target != nil && service.Target.TLS != nil {
+		if !cloud && service.Target != nil && service.Target.TLS.Enabled() {
 			discovered := ""
 			if config.TargetType(service) != "address" && config.TargetType(service) != "app" {
 				if discover == nil {

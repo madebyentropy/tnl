@@ -14,6 +14,8 @@ import (
 
 func TestIntegrationStorageKeyRotation(t *testing.T) {
 	database, databaseURL, now := newControlStateIntegrationDatabaseWithURL(t, "storage_rotation")
+	// setup timestamps are not the start of a later worker claim's lease.
+	now = now.Add(-2 * time.Second)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	// seed every recoverable secret kind using the old key. no read through a
@@ -37,7 +39,7 @@ func TestIntegrationStorageKeyRotation(t *testing.T) {
 	if created, err := database.PrepareRelayCertificateOrder(ctx, account.ID, now, time.Hour); err != nil || !created {
 		t.Fatalf("seed relay order: created %t, %v", created, err)
 	}
-	order, found, err := database.ClaimRelayCertificateOrderWork(ctx, "old-key-worker", now, time.Second)
+	order, found, err := database.ClaimRelayCertificateOrderWork(ctx, "old-key-worker", time.Now().UTC(), time.Second)
 	if err != nil || !found {
 		t.Fatalf("seed relay order key: found %t, %v", found, err)
 	}
@@ -167,7 +169,7 @@ func TestIntegrationStorageKeyRotation(t *testing.T) {
 	if err != nil || recoveredCertificate.CertificatePEM != string(certificate) || recoveredCertificate.PrivateKeyPEM != string(privateKey) {
 		t.Fatalf("recover relay certificate: %v", err)
 	}
-	recoveredOrder, found, err := reopened.ClaimRelayCertificateOrderWork(ctx, "new-key-worker", now.Add(time.Second), time.Minute)
+	recoveredOrder, found, err := reopened.ClaimRelayCertificateOrderWork(ctx, "new-key-worker", order.WorkExpiresAt, time.Minute)
 	if err != nil || !found || recoveredOrder.ID != order.ID || !bytes.Equal(recoveredOrder.PrivateKeyPEM, order.PrivateKeyPEM) {
 		t.Fatalf("recover relay order key: found %t, %v", found, err)
 	}

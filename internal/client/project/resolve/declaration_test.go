@@ -180,6 +180,39 @@ func TestDeclarationPreservesDefaultAndExplicitTargetTLSHostname(t *testing.T) {
 	}
 }
 
+func TestDeclarationTargetPolicyReplacementIsIndependentOfTrust(t *testing.T) {
+	for _, deployment := range []string{"local", "production"} {
+		project := clientproject.Project{Config: config.TNL{Deployment: deployment, Services: config.Services{
+			"web": {Target: &config.ServiceTarget{Type: "address", Address: new(config.Target("http://web.internal:3000")), TLS: &config.TargetTLS{Disabled: true}}},
+		}}}
+		for _, selection := range []*config.TargetTLS{{Disabled: true}, nil, {AllowClassical: true}, {}} {
+			target := project.Config.Services["web"].Target
+			target.TLS = selection
+			address := "http://web.internal:3000"
+			if selection.Enabled() {
+				address = "https://web.internal:3000"
+			}
+			target.Address = new(config.Target(address))
+			declaration, err := Declaration(t.Context(), project, appliedTestContext(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := declaration.Services["web"]
+			want := config.ServiceTargetSecurity(project.Config.Services["web"])
+			if want == (config.TargetSecurity{}) {
+				if entry.TargetSecurity != nil {
+					t.Fatal("replacement kept a removed exception", entry.TargetSecurity)
+				}
+			} else if entry.TargetSecurity == nil || entry.TargetSecurity.AllowPlaintext != want.AllowPlaintext || entry.TargetSecurity.AllowClassicalTls != want.AllowClassicalTLS {
+				t.Fatal("replacement changed an independent exception", entry.TargetSecurity, want)
+			}
+			if (entry.TargetTls != nil) != selection.Enabled() {
+				t.Fatal("replacement confused plaintext with certificate trust", entry.TargetTls)
+			}
+		}
+	}
+}
+
 func TestProjectDeclarationPreservesDirectSettingsPolicyLimitsAndGrantIntent(t *testing.T) {
 	deployment := "cloud"
 	remote := config.Target("http://api.internal:8080")

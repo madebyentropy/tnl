@@ -78,6 +78,8 @@ type openOptions struct {
 
 type tunnelFlags struct {
 	AllowClassicalVisitorTLS *bool `name:"allow-classical-visitor-tls" help:"Allow classical visitor TLS 1.3; hybrid remains preferred. Defaults to false."`
+	AllowPlaintextTarget     *bool `name:"allow-plaintext-target" help:"Explicitly permit plaintext to a non-loopback target. Does not weaken visitor TLS."`
+	AllowClassicalTargetTLS  *bool `name:"allow-classical-target-tls" help:"Explicitly permit classical target TLS with certificate and hostname verification."`
 
 	teamSelectionFlags `embed:""`
 	Domain             string                `name:"domain" env:"TNL_DOMAIN" help:"Ready team domain for the public URL. Defaults to the team's default domain."`

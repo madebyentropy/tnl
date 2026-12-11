@@ -60,7 +60,7 @@ func (p *controlHTTPPending) observe(conn net.Conn, state http.ConnState) {
 	if state != http.StateNew {
 		delete(p.connections, conn)
 	} else if p.stopped {
-		closePendingControlHTTP(conn)
+		_ = closeHTTPConnection(conn)
 	} else {
 		p.connections[conn] = struct{}{}
 	}
@@ -73,18 +73,18 @@ func (p *controlHTTPPending) close() {
 	// close under the state lock so a pending connection cannot enter its
 	// request handler between selection and closure.
 	for conn := range p.connections {
-		closePendingControlHTTP(conn)
+		_ = closeHTTPConnection(conn)
 		delete(p.connections, conn)
 	}
 }
 
-func closePendingControlHTTP(conn net.Conn) {
+func closeHTTPConnection(conn net.Conn) error {
 	if secure, ok := conn.(*tls.Conn); ok {
 		// no application request needs a graceful tls close notification,
 		// which can itself block waiting for a peer that never reads.
 		conn = secure.NetConn()
 	}
-	_ = conn.Close()
+	return closeNetworkListener(conn)
 }
 
 func serveTLS(server *http.Server, listener net.Listener) error {

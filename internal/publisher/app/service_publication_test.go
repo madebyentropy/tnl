@@ -822,3 +822,47 @@ func TestPrivateReadinessKeepsHTTPAuthorityIndependentOfTLSTrust(t *testing.T) {
 		t.Fatal("TLS certificate identity changed HTTP target authority", observation, authority.Load())
 	}
 }
+
+func TestPrivateReadinessEnforcesTargetTLSBeforeHTTPBytes(t *testing.T) {
+	for _, test := range []struct {
+		name                string
+		group               tls.CurveID
+		version             uint16
+		exception, accepted bool
+	}{
+		{"strict hybrid", tls.X25519MLKEM768, tls.VersionTLS13, false, true},
+		{"strict classical refused", tls.X25519, tls.VersionTLS13, false, false},
+		{"classical exception", tls.X25519, tls.VersionTLS13, true, true},
+		{"exception tls12 refused", tls.X25519, tls.VersionTLS12, true, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var requests atomic.Int32
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || r.TLS.CurveID != test.group {
+					t.Error("readiness lost approved target TLS")
+				}
+				requests.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			target.TLS = &tls.Config{MinVersion: test.version, MaxVersion: test.version, CurvePreferences: []tls.CurveID{test.group}}
+			target.StartTLS()
+			defer target.Close()
+			roots := x509.NewCertPool()
+			roots.AddCert(target.Certificate())
+			transport := targettransport.Transport{Protocol: config.ProtocolHTTP,
+				TLS:      &tls.Config{RootCAs: roots, ServerName: target.Certificate().DNSNames[0]},
+				Security: config.TargetSecurity{AllowClassicalTLS: test.exception}}
+			observation := ProbeServiceTarget(t.Context(), Service{Target: target.URL, ServiceProtocol: "http"}, transport)
+			if observation.Ready != test.accepted || (requests.Load() == 1) != test.accepted {
+				t.Fatal("readiness bypassed target policy", observation, requests.Load())
+			}
+			before := requests.Load()
+			transport.TLS = nil
+			transport.Security.AllowPlaintext = true
+			observation = ProbeServiceTarget(t.Context(), Service{Target: target.URL, ServiceProtocol: "http"}, transport)
+			if observation.Ready || requests.Load() != before {
+				t.Fatal("readiness silently downgraded an explicit HTTPS address")
+			}
+		})
+	}
+}

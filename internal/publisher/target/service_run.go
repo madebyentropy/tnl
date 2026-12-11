@@ -28,7 +28,8 @@ func PublishPrivate(ctx context.Context, plan TargetPlan, config publisherservic
 	if err := plan.Normalize(); err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(config.Metadata.TargetTls, publisheridentity.ServiceTargetTLS(plan.Trust)) {
+	if !reflect.DeepEqual(config.Metadata.TargetTls, publisheridentity.ServiceTargetTLS(plan.Trust)) ||
+		publisheridentity.TargetSecurity(config.Metadata.TargetSecurity) != plan.Security {
 		return ErrScope
 	}
 	var hook TargetHooks

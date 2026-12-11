@@ -14,6 +14,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/policy/authorization"
@@ -31,6 +32,7 @@ type Options struct {
 	Telemetry           *clienttelemetry.Collector
 	RequirePostQuantum  bool
 	PathSelection       pathselection.Mode
+	TargetSecurity      config.TargetSecurity
 	ControlURL          string
 	HTTPClient          *http.Client
 	State               *clientstate.Store
@@ -105,7 +107,8 @@ func allocationRequest(options Options) (controlv1.AllocateServiceRequest, strin
 	body.Configuration = controlv1.ProjectServiceConfiguration{
 		Protocol: new(controlv1.ServiceProtocolHTTP), Target: target.Host,
 		Public: new(public), Ephemeral: new(true), RequirePostQuantum: new(options.RequirePostQuantum),
-		Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}},
+		TargetSecurity: publisheridentity.TargetSecurityDeclaration(options.TargetSecurity),
+		Http:           &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}},
 	}
 	if len(ips) != 0 {
 		body.Configuration.Http.Access.Ip = &ips

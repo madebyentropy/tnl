@@ -81,7 +81,15 @@ func expiredRuntimeCursor() error {
 
 // ReadRuntimeSnapshot reads services, publications, and the current cursor
 // in one transaction. an empty project is initialized under SQLite's writer lock.
-func (d *Database) ReadRuntimeSnapshot(ctx context.Context, project string) (RuntimeSnapshot, error) {
+func (d *Database) ReadRuntimeSnapshot(ctx context.Context, project string) (_ RuntimeSnapshot, resultErr error) {
+	defer func() {
+		// database/sql can finish its cancellation rollback before a query or
+		// Commit sees the cancelled context. only translate that rollback
+		// marker; independent read failures must remain visible.
+		if ctx.Err() != nil && failure.Only(resultErr, sql.ErrTxDone) {
+			resultErr = ctx.Err()
+		}
+	}()
 	project, err := runtimeProject(project)
 	if err != nil {
 		return RuntimeSnapshot{}, err

@@ -65,8 +65,9 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 			const hostname = "orders.production.storefront.example.test"
 			deadline := time.Now().Add(4 * time.Minute)
 			server := servicestream.Stream{Protocol: setting.protocol, Hostname: hostname, Target: *setting.address,
-				TLS:       &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
-				TargetTLS: &tls.Config{RootCAs: roots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
+				TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},
+				TLS:            &tls.Config{Certificates: []tls.Certificate{certificates.server}, MinVersion: tls.VersionTLS12},
+				TargetTLS:      &tls.Config{RootCAs: roots, ServerName: *setting.hostname, MinVersion: tls.VersionTLS12},
 				Visitor: servicestream.ConnectorVisitor{Admission: servicestream.AdmissionFixture{Check: func(context.Context) (servicestream.Decision, error) {
 					return servicestream.Decision{Allowed: true, ValidUntil: deadline}, nil
 				}}},

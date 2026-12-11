@@ -2933,7 +2933,7 @@ type CreateDeploymentPublisherEnrollmentRequest struct {
 
 // CreateDeploymentRequest A deployment name and targets for existing project service declarations.
 //
-// Examples: {"name":"staging","targets":{"web":{"address":"http://web.internal:3000"}}}
+// Examples: {"name":"staging","targets":{"web":{"address":"http://web.internal:3000","target_security":{"allow_plaintext":true}}}}
 type CreateDeploymentRequest struct {
 	// Name Project-unique name; local is reserved for client-side selection.
 	Name string `json:"name"`
@@ -3104,6 +3104,16 @@ type CreateServiceRequest struct {
 	// Members may reserve HTTP services in their namespace; shared names require team administration. Recovery keeps existing settings. This flag does not select ownership or grant visitor or publisher permission.
 	Reserve *bool `json:"reserve,omitempty"`
 
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
+
 	// TargetTls Approved publisher-to-target trust. This never selects or disables visitor TLS.
 	TargetTls *ServiceTargetTLS `json:"target_tls,omitempty"`
 
@@ -3140,7 +3150,7 @@ type CreateVisitorCredentialRequestKind string
 
 // Deployment A saved deployment with its target settings and service bindings.
 //
-// Examples: {"id":"deployment-staging","name":"staging","project_key":"example-app","revision":1,"services":{"web":{"id":"svc_0123456789ABCDEFGHIJKL","protocol":"http","trust_revision":1}},"targets":{"web":{"address":"http://web.internal:3000"}},"team_id":"team-acme"}
+// Examples: {"id":"deployment-staging","name":"staging","project_key":"example-app","revision":1,"services":{"web":{"id":"svc_0123456789ABCDEFGHIJKL","protocol":"http","trust_revision":1}},"targets":{"web":{"address":"http://web.internal:3000","target_security":{"allow_plaintext":true}}},"team_id":"team-acme"}
 type Deployment struct {
 	// Id The stable identifier of this record. Treat it as opaque.
 	Id string `json:"id"`
@@ -3518,6 +3528,16 @@ type DeploymentTarget struct {
 	// Address Explicit host:port, or an HTTP origin for a declared HTTP service. Does not evaluate local configuration or discover cloud resources.
 	Address string `json:"address"`
 
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
+
 	// Tls TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
 	//
 	// `aws-rds` selects the endpoint's regional roots locally and requires its hostname. Reads return the saved CA material. File paths, URLs, and discovery credentials are not accepted.
@@ -3534,6 +3554,16 @@ type DeploymentTargetStatus struct {
 
 	// Discovery An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
 	Discovery *ProjectTargetDiscovery `json:"discovery,omitempty"`
+
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
 
 	// Tls TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
 	//
@@ -4468,6 +4498,16 @@ type ProjectServiceConfiguration struct {
 
 	// TargetDiscovery An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
 	TargetDiscovery *ProjectTargetDiscovery `json:"target_discovery,omitempty"`
+
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
 
 	// TargetTls TLS trust for the publisher-to-target connection, separate from visitor TLS. `ca_pem` adds certificate authorities to system trust.
 	//
@@ -5463,6 +5503,16 @@ type Service struct {
 	// Source The project source and worktree that own a local service.
 	Source *LocalServiceSource `json:"source,omitempty"`
 
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
+
 	// TargetTls Approved publisher-to-target trust. This never selects or disables visitor TLS.
 	TargetTls *ServiceTargetTLS `json:"target_tls,omitempty"`
 
@@ -5785,6 +5835,16 @@ type ServiceMetadata struct {
 	// PublisherPool Whether this service may use multiple publishers.
 	PublisherPool bool `json:"publisher_pool"`
 
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
+
 	// TargetTls Approved publisher-to-target trust. This never selects or disables visitor TLS.
 	TargetTls *ServiceTargetTLS `json:"target_tls,omitempty"`
 
@@ -5911,6 +5971,16 @@ type ServiceRunDeclaration struct {
 
 	// Protocol The application protocol served by the service.
 	Protocol ServiceProtocol `json:"protocol"`
+
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
 
 	// TargetTls Approved publisher-to-target trust. This never selects or disables visitor TLS.
 	TargetTls *ServiceTargetTLS `json:"target_tls,omitempty"`
@@ -6407,6 +6477,22 @@ type SuppliedServiceCertificateInstalledRequest struct {
 	RunNumber int64 `json:"run_number,string"`
 }
 
+// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+//
+// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+//
+// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+//
+// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+type TargetSecurity struct {
+	// AllowClassicalTls Allow classical key agreement for target TLS while still verifying its certificate and hostname. Omission uses false. This does not allow plaintext or change visitor TLS.
+	AllowClassicalTls bool `json:"allow_classical_tls,omitempty"`
+
+	// AllowPlaintext Allow an unencrypted connection to a non-loopback target. Omission uses false. This does not allow classical TLS or change visitor TLS.
+	AllowPlaintext bool `json:"allow_plaintext,omitempty"`
+}
+
 // TeamID An opaque resource identifier. Pass it unchanged between requests.
 type TeamID = ResourceID
 
@@ -6470,9 +6556,9 @@ type TrafficSelection struct {
 	UploadBytes *int64 `json:"upload_bytes,omitempty"`
 }
 
-// UpdateDeploymentRequest Replace address and TLS settings for selected existing services. Omitted services and policies keep their values. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
+// UpdateDeploymentRequest Replace address, TLS trust, and target encryption exceptions for selected existing services. Omitted services keep their values. Within a submitted target, omit target_security to restore strict encryption. Visitor policies stay unchanged. This cannot add or remove services or change their names, protocols, hostname ownership, or publisher permission.
 //
-// Examples: {"targets":{"web":{"address":"http://web.internal:3001"}}}
+// Examples: {"targets":{"web":{"address":"http://web.internal:3001","target_security":{"allow_plaintext":true}}}}
 type UpdateDeploymentRequest struct {
 	// Targets Explicit target addresses and TLS settings, keyed by service name.
 	Targets DeploymentTargets `json:"targets"`
@@ -6485,6 +6571,8 @@ type UpdateDeploymentRequest struct {
 // - To replace `configuration`, send either its unquoted `ETag` as `expected_configuration_digest` or `unconditional_configuration: true`.
 //
 // Each condition is checked independently before writes. A supplied configuration replaces the whole standalone declaration; omitted settings return to defaults, including restricted HTTP access and no IP or request-limit overrides. Omit `configuration` to keep it. Protocol and target TLS must agree with the saved declaration. Allocated and project-managed declarations cannot be changed here.
+//
+// Send the target encryption exceptions you want to keep in `target_security`. Omission selects strict target encryption, even for a metadata-only update. The exceptions must agree with the saved or replacement configuration.
 type UpdateServiceRequest struct {
 	// Configuration A service's target, public endpoint, access rules, and protocol settings.
 	Configuration *ProjectServiceConfiguration `json:"configuration,omitempty"`
@@ -6505,6 +6593,16 @@ type UpdateServiceRequest struct {
 
 	// PublisherPool Whether this service may use multiple publishers.
 	PublisherPool bool `json:"publisher_pool"`
+
+	// TargetSecurity Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+	//
+	// - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+	// - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+	//
+	// These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+	//
+	// Examples: {}, {"allow_plaintext":true}, {"allow_classical_tls":true}
+	TargetSecurity *TargetSecurity `json:"target_security,omitempty"`
 
 	// TargetTls Approved publisher-to-target trust. This never selects or disables visitor TLS.
 	TargetTls *ServiceTargetTLS `json:"target_tls,omitempty"`
@@ -8342,7 +8440,9 @@ type ClientInterface interface {
 	//
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
-	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+	//
+	// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 	//
 	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 	//
@@ -8352,7 +8452,14 @@ type ClientInterface interface {
 	// ```
 	//
 	// ```json
-	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// {
+	//   "targets": {
+	//     "web": {
+	//       "address": "http://web.internal:3001",
+	//       "target_security": {"allow_plaintext": true}
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -8366,7 +8473,9 @@ type ClientInterface interface {
 	//
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
-	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+	//
+	// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 	//
 	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 	//
@@ -8376,7 +8485,14 @@ type ClientInterface interface {
 	// ```
 	//
 	// ```json
-	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// {
+	//   "targets": {
+	//     "web": {
+	//       "address": "http://web.internal:3001",
+	//       "target_security": {"allow_plaintext": true}
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -10694,7 +10810,9 @@ func (c *Client) GetDeployment(ctx context.Context, projectKey string, deploymen
 //
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
-// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+//
+// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 //
 // If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 //
@@ -10704,7 +10822,16 @@ func (c *Client) GetDeployment(ctx context.Context, projectKey string, deploymen
 // ```
 //
 // ```json
-// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+//
+//	{
+//	  "targets": {
+//	    "web": {
+//	      "address": "http://web.internal:3001",
+//	      "target_security": {"allow_plaintext": true}
+//	    }
+//	  }
+//	}
+//
 // ```
 //
 // Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -10728,7 +10855,9 @@ func (c *Client) UpdateDeploymentWithBody(ctx context.Context, projectKey string
 //
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
-// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+//
+// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 //
 // If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 //
@@ -10738,7 +10867,16 @@ func (c *Client) UpdateDeploymentWithBody(ctx context.Context, projectKey string
 // ```
 //
 // ```json
-// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+//
+//	{
+//	  "targets": {
+//	    "web": {
+//	      "address": "http://web.internal:3001",
+//	      "target_security": {"allow_plaintext": true}
+//	    }
+//	  }
+//	}
+//
 // ```
 //
 // Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -20713,7 +20851,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
-	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+	//
+	// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 	//
 	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 	//
@@ -20723,7 +20863,14 @@ type ClientWithResponsesInterface interface {
 	// ```
 	//
 	// ```json
-	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// {
+	//   "targets": {
+	//     "web": {
+	//       "address": "http://web.internal:3001",
+	//       "target_security": {"allow_plaintext": true}
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -20737,7 +20884,9 @@ type ClientWithResponsesInterface interface {
 	//
 	// Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 	//
-	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+	// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+	//
+	// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 	//
 	// If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 	//
@@ -20747,7 +20896,14 @@ type ClientWithResponsesInterface interface {
 	// ```
 	//
 	// ```json
-	// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+	// {
+	//   "targets": {
+	//     "web": {
+	//       "address": "http://web.internal:3001",
+	//       "target_security": {"allow_plaintext": true}
+	//     }
+	//   }
+	// }
 	// ```
 	//
 	// Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -28969,7 +29125,9 @@ func (c *ClientWithResponses) GetDeploymentWithResponse(ctx context.Context, pro
 //
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
-// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+//
+// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 //
 // If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 //
@@ -28979,7 +29137,16 @@ func (c *ClientWithResponses) GetDeploymentWithResponse(ctx context.Context, pro
 // ```
 //
 // ```json
-// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+//
+//	{
+//	  "targets": {
+//	    "web": {
+//	      "address": "http://web.internal:3001",
+//	      "target_security": {"allow_plaintext": true}
+//	    }
+//	  }
+//	}
+//
 // ```
 //
 // Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.
@@ -28999,7 +29166,9 @@ func (c *ClientWithResponses) UpdateDeploymentWithBodyWithResponse(ctx context.C
 //
 // Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
 //
-// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+// Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+//
+// For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
 //
 // If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
 //
@@ -29009,7 +29178,16 @@ func (c *ClientWithResponses) UpdateDeploymentWithBodyWithResponse(ctx context.C
 // ```
 //
 // ```json
-// {"targets":{"web":{"address":"http://web.internal:3001"}}}
+//
+//	{
+//	  "targets": {
+//	    "web": {
+//	      "address": "http://web.internal:3001",
+//	      "target_security": {"allow_plaintext": true}
+//	    }
+//	  }
+//	}
+//
 // ```
 //
 // Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.

@@ -87,7 +87,8 @@ func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.D
 	if err != nil {
 		return err
 	}
-	if service.Id != assignment.ServiceId || service.TrustRevision != assignment.TrustRevision || service.Protocol != *assignment.Configuration.Protocol {
+	if service.Id != assignment.ServiceId || service.TrustRevision != assignment.TrustRevision || service.Protocol != *assignment.Configuration.Protocol ||
+		publisheridentity.TargetSecurity(service.TargetSecurity) != publisheridentity.TargetSecurity(assignment.Configuration.TargetSecurity) {
 		return ErrAssignment
 	}
 	if health != nil {
@@ -132,7 +133,8 @@ func (p AssignmentPublisher) Publish(ctx context.Context, assignment controlv1.D
 		}
 		return PublishCloudAssignment(ctx, p.Discovery, request, run)
 	}
-	plan := targetplan.TargetPlan{Protocol: config.ProtocolName(service.Protocol), Target: assignment.Configuration.Target}
+	plan := targetplan.TargetPlan{Protocol: config.ProtocolName(service.Protocol), Target: assignment.Configuration.Target,
+		Security: publisheridentity.TargetSecurity(assignment.Configuration.TargetSecurity)}
 	if trust := assignment.Configuration.TargetTls; trust != nil {
 		snapshot := targettrust.Declaration{Hostname: trust.Hostname, Digest: trust.Digest}
 		if trust.CaPem != nil {

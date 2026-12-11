@@ -285,10 +285,14 @@ jobs:
           jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
           jq --exit-status 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
 
-  go-macos:
-    name: Go (macOS)
+  go-macos-tests:
+    name: Go tests (macOS, ${{ matrix.shard }})
     runs-on: macos-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -300,18 +304,56 @@ jobs:
         with:
           tools: go node pnpm task
           go-cache: build
-          save-cache: true
+          save-cache: ${{ matrix.shard == '1/2' }}
           pnpm: true
+
+      - name: Run Go tests
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: task go:test:shard SHARD="$SHARD"
+
+      - name: Prune Go build cache before saving
+        if: matrix.shard == '1/2' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: ./.github/actions/prune-go-cache # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+
+  go-macos-keychain:
+    name: Go Keychain (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: go node task
+          go-cache: race
+          save-cache: true
 
       - name: Check real Keychain subprocess state
         run: task go:test:integration:state-keychain
 
-      - name: Run Go tests
-        run: task go:test
-
       - name: Prune Go build cache before saving
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: ./.github/actions/prune-go-cache # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+
+  go-macos:
+    name: Go (macOS)
+    if: ${{ !cancelled() }}
+    needs: [go-macos-tests, go-macos-keychain]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify macOS tests and Keychain checks passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq --exit-status 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
 
   go-race-tests:
     name: Go race (${{ matrix.partition }})

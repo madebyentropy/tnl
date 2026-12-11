@@ -1,4 +1,5 @@
 {
+  "allow_classical": "allowClassical",
   "certificate_scope": "certificateScope",
   "download_bytes": "downloadBytes",
   "expose_path": "exposePath",

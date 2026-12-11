@@ -45,7 +45,9 @@ func ServiceTarget(ctx context.Context, plan TargetPlan) (string, func(), error)
 // PrivateTransport resolves only the publisher's approved target trust. visitor
 // certificates and service names cannot substitute for target identity.
 func PrivateTransport(plan TargetPlan) (targettransport.Transport, error) {
-	return targettransport.FromTrust(plan.Protocol, plan.Trust)
+	transport, err := targettransport.FromTrust(plan.Protocol, plan.Trust)
+	transport.Security = plan.Security
+	return transport, err
 }
 
 func PreflightPrivate(ctx context.Context, plan TargetPlan) error {

@@ -78,6 +78,7 @@ type Job struct {
 	Project             *clientproject.Project                 `json:"project,omitempty"`
 	ProjectService      string                                 `json:"project_service,omitempty"`
 	Trust               *targettrust.Snapshot                  `json:"trust,omitempty"`
+	TargetSecurity      config.TargetSecurity                  `json:"target_security,omitzero"`
 	Endpoint            *controlv1.ServiceEndpoint             `json:"endpoint,omitempty"`
 	ID                  string                                 `json:"job_id"`
 	Name                string                                 `json:"name,omitempty"`
@@ -651,7 +652,7 @@ func validateJob(job *Job) error {
 		job.Kind != KindDeployment && job.IdentityDir != "" ||
 		job.Kind != KindConnector && (job.IdentityID != "" || job.StateDir != "") ||
 		job.Kind != KindService && job.Kind != KindConnector && job.Endpoint != nil ||
-		job.Kind != KindService && (job.Project != nil || job.ProjectService != "" || job.PublisherPool) ||
+		job.Kind != KindService && (job.Project != nil || job.ProjectService != "" || job.PublisherPool || job.TargetSecurity != (config.TargetSecurity{})) ||
 		job.Kind == KindDeployment && (job.Trust != nil || job.TrustRevision != 0) ||
 		job.Kind != KindService && (job.StreamCapacity != 0 || job.Traffic != nil) {
 		return ErrScope

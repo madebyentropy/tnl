@@ -1,10 +1,40 @@
 package project
 
 import (
+	json "encoding/json/v2"
+	"reflect"
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/config"
 )
+
+func TestTargetTLSSelectionsPreserveTrustSnapshots(t *testing.T) {
+	var strict any
+	for _, source := range []string{"true", "{}", `{"allow_classical":true}`, "false"} {
+		var selection config.TargetTLS
+		if err := json.Unmarshal([]byte(source), &selection); err != nil {
+			t.Fatal(err)
+		}
+		project := Project{Config: config.TNL{Services: config.Services{
+			"db": {Protocol: new("postgres"), Target: &config.ServiceTarget{Type: "address", Address: new(config.Target("db.internal:5432")), TLS: &selection}},
+		}}}
+		trust, err := project.CaptureTargetTrust(t.Context(), "db", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if source == "false" {
+			if trust != nil {
+				t.Fatal("explicit plaintext captured certificate trust")
+			}
+			continue
+		}
+		if strict == nil {
+			strict = trust
+		} else if !reflect.DeepEqual(strict, trust) {
+			t.Fatal("TLS syntax or compatibility changed the CA snapshot or digest", source, trust)
+		}
+	}
+}
 
 func TestPrivateTrustCaptureUsesTargetOrExplicitCertificateHostname(t *testing.T) {
 	protocol, host, serviceName, port := "postgres", "provider.example", "db", 5432

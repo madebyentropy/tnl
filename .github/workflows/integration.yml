@@ -344,6 +344,7 @@ jobs:
       - name: Set up tools
         uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
         with:
+          tools: go node task
           go-cache: race
 
       - name: Check Compose target discovery

@@ -348,6 +348,7 @@ var typeScriptKeyMappings = map[string]string{
 	"token_file":                "tokenFile",
 	"reusable_workflow":         "reusableWorkflow",
 	"require_post_quantum":      "requirePostQuantum",
+	"allow_classical":           "allowClassical",
 	"publisher_alias_parent":    "publisherAliasParent",
 	"preferred_regions":         "preferredRegions",
 	"path_selection":            "pathSelection",

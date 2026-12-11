@@ -186,7 +186,9 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
  *
  * Update selected existing targets and target TLS settings. Requires a team manager or management permission for the deployment and every submitted service.
  *
- * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted targets and policies keep their current values.
+ * Send the latest strong `ETag` as the update condition. A stale condition returns `412`; a missing condition returns `428`. Omitted services keep their targets and policies.
+ *
+ * For each submitted service, send its complete target address, TLS trust, and encryption exceptions. Omitting `target_security` restores strict target encryption; include any exception you want to keep. Visitor access and visitor TLS policy stay unchanged.
  *
  * If [Get a deployment](#tag/deployments/GET/v1/projects/{project_key}/deployments/{deployment}) returns `ETag: "7"`, send:
  *
@@ -196,7 +198,14 @@ export const getDeployment = <ThrowOnError extends boolean = false>(
  * ```
  *
  * ```json
- * {"targets":{"web":{"address":"http://web.internal:3001"}}}
+ * {
+ * "targets": {
+ * "web": {
+ * "address": "http://web.internal:3001",
+ * "target_security": {"allow_plaintext": true}
+ * }
+ * }
+ * }
  * ```
  *
  * Keep the quotes around `7`. On `412`, read the deployment again, review the current targets, and retry with its new ETag.

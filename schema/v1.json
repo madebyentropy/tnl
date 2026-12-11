@@ -109,23 +109,34 @@
                           "const": "app"
                         },
                         "tls": {
-                          "properties": {
-                            "hostname": {
-                              "type": "string",
-                              "maxLength": 253,
-                              "minLength": 1,
-                              "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                          "oneOf": [
+                            {
+                              "type": "boolean"
                             },
-                            "ca": {
-                              "type": "string",
-                              "maxLength": 1048576,
-                              "minLength": 1,
-                              "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                            {
+                              "properties": {
+                                "hostname": {
+                                  "type": "string",
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                                },
+                                "ca": {
+                                  "type": "string",
+                                  "maxLength": 1048576,
+                                  "minLength": 1,
+                                  "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                                },
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
                             }
-                          },
-                          "additionalProperties": false,
-                          "type": "object",
-                          "description": "Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS."
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
                         },
                         "address": false,
                         "project": false,
@@ -426,23 +437,34 @@
                           ]
                         },
                         "tls": {
-                          "properties": {
-                            "hostname": {
-                              "type": "string",
-                              "maxLength": 253,
-                              "minLength": 1,
-                              "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                          "oneOf": [
+                            {
+                              "type": "boolean"
                             },
-                            "ca": {
-                              "type": "string",
-                              "maxLength": 1048576,
-                              "minLength": 1,
-                              "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                            {
+                              "properties": {
+                                "hostname": {
+                                  "type": "string",
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                                },
+                                "ca": {
+                                  "type": "string",
+                                  "maxLength": 1048576,
+                                  "minLength": 1,
+                                  "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                                },
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
                             }
-                          },
-                          "additionalProperties": false,
-                          "type": "object",
-                          "description": "Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS."
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
                         },
                         "project": false,
                         "file": false,
@@ -748,23 +770,34 @@
                           "minimum": 1
                         },
                         "tls": {
-                          "properties": {
-                            "hostname": {
-                              "type": "string",
-                              "maxLength": 253,
-                              "minLength": 1,
-                              "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                          "oneOf": [
+                            {
+                              "type": "boolean"
                             },
-                            "ca": {
-                              "type": "string",
-                              "maxLength": 1048576,
-                              "minLength": 1,
-                              "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                            {
+                              "properties": {
+                                "hostname": {
+                                  "type": "string",
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                                },
+                                "ca": {
+                                  "type": "string",
+                                  "maxLength": 1048576,
+                                  "minLength": 1,
+                                  "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                                },
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
                             }
-                          },
-                          "additionalProperties": false,
-                          "type": "object",
-                          "description": "Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS."
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
                         },
                         "address": false,
                         "container": false,
@@ -1058,23 +1091,34 @@
                           "minimum": 1
                         },
                         "tls": {
-                          "properties": {
-                            "hostname": {
-                              "type": "string",
-                              "maxLength": 253,
-                              "minLength": 1,
-                              "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                          "oneOf": [
+                            {
+                              "type": "boolean"
                             },
-                            "ca": {
-                              "type": "string",
-                              "maxLength": 1048576,
-                              "minLength": 1,
-                              "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                            {
+                              "properties": {
+                                "hostname": {
+                                  "type": "string",
+                                  "maxLength": 253,
+                                  "minLength": 1,
+                                  "description": "Verified target certificate hostname or IP; defaults to the resolved target host. Required when applying an app target before its listener is known."
+                                },
+                                "ca": {
+                                  "type": "string",
+                                  "maxLength": 1048576,
+                                  "minLength": 1,
+                                  "description": "system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."
+                                },
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
                             }
-                          },
-                          "additionalProperties": false,
-                          "type": "object",
-                          "description": "Verified publisher-to-target TLS. The protocol selects PostgreSQL or MySQL native negotiation, or direct TLS for HTTP/TCP. Independent of mandatory managed visitor TLS; never falls back to plaintext or unverified TLS."
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
                         },
                         "address": false,
                         "project": false,
@@ -1369,7 +1413,25 @@
                           "type": "string",
                           "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,99}$"
                         },
-                        "tls": false,
+                        "tls": {
+                          "oneOf": [
+                            {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            {
+                              "properties": {
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
+                            }
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
+                        },
                         "address": false,
                         "project": false,
                         "file": false,
@@ -1671,7 +1733,25 @@
                           "type": "string",
                           "const": "writer"
                         },
-                        "tls": false,
+                        "tls": {
+                          "oneOf": [
+                            {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            {
+                              "properties": {
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
+                            }
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
+                        },
                         "address": false,
                         "project": false,
                         "file": false,
@@ -1972,7 +2052,25 @@
                           "enum": ["writer", "reader"],
                           "default": "writer"
                         },
-                        "tls": false,
+                        "tls": {
+                          "oneOf": [
+                            {
+                              "type": "boolean",
+                              "const": true
+                            },
+                            {
+                              "properties": {
+                                "allow_classical": {
+                                  "type": "boolean",
+                                  "description": "Allow classical key agreement while preferring hybrid. Still requires verified TLS 1.3; never permits plaintext."
+                                }
+                              },
+                              "additionalProperties": false,
+                              "type": "object"
+                            }
+                          ],
+                          "description": "true and {} require verified hybrid TLS 1.3 with default trust. An object selects certificate trust and optional classical compatibility. false explicitly selects and approves plaintext; omission never approves remote plaintext. Cloud targets discover their own trust and cannot use plaintext. Independent of visitor TLS; never downgrades after a failed handshake."
+                        },
                         "address": false,
                         "project": false,
                         "file": false,

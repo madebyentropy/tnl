@@ -18,6 +18,7 @@ type TargetPlan struct {
 	Protocol       config.ProtocolName
 	Target         string
 	Trust          *targettrust.Snapshot
+	Security       config.TargetSecurity
 	Project        *clientproject.Project
 	ProjectService string
 }
@@ -32,7 +33,8 @@ func (p *TargetPlan) Normalize() error {
 	}
 	if p.Project != nil {
 		definition, found := p.Project.Config.Services[p.ProjectService]
-		if !found || !filepath.IsAbs(p.Project.Root) || config.Protocol(definition) != string(p.Protocol) || config.TargetType(definition) == "app" {
+		if !found || !filepath.IsAbs(p.Project.Root) || config.Protocol(definition) != string(p.Protocol) ||
+			config.ServiceTargetSecurity(definition) != p.Security || config.TargetType(definition) == "app" {
 			return ErrScope
 		}
 	} else if p.ProjectService != "" {

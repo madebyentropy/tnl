@@ -113,7 +113,9 @@ func TestCloudSelectorPresenceAndRegion(t *testing.T) {
 		func(s *config.ServiceTarget) { s.Cluster = new("") },
 		func(s *config.ServiceTarget) { s.Instance = new("") },
 		func(s *config.ServiceTarget) { s.Endpoint = new("") },
-		func(s *config.ServiceTarget) { s.TLS = &config.TargetTLS{} },
+		func(s *config.ServiceTarget) { s.TLS = &config.TargetTLS{CA: new("system")} },
+		func(s *config.ServiceTarget) { s.TLS = &config.TargetTLS{Hostname: new("other.internal")} },
+		func(s *config.ServiceTarget) { s.TLS = &config.TargetTLS{Disabled: true} },
 		func(s *config.ServiceTarget) { s.Address = new(config.Target("localhost:5432")) },
 	} {
 		source := config.ServiceTarget{Type: "rds", Region: new("us-east-1"), Cluster: new("orders")}
@@ -129,6 +131,13 @@ func TestCloudSelectorPresenceAndRegion(t *testing.T) {
 			if descriptor.Validate("postgres") == nil {
 				t.Fatal("invalid control selector accepted")
 			}
+		}
+	}
+	for _, selection := range []*config.TargetTLS{{}, {AllowClassical: true}} {
+		source := config.ServiceTarget{Type: "rds", Region: new("us-east-1"), Cluster: new("orders"), TLS: selection}
+		request, err := publisherdiscovery.FromServiceTarget(source, config.ProtocolPostgres)
+		if err != nil || request.Cluster != "orders" || request.Endpoint != "writer" {
+			t.Fatal("TLS policy changed the cloud resource selector", request, err)
 		}
 	}
 	request := publisherdiscovery.Request{Type: "rds", Region: "us-east-1", Instance: "orders", Protocol: "postgres", Account: "*"}

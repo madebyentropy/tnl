@@ -211,6 +211,7 @@ func (f *serviceSetupFixture) serve(r *http.Request) (*http.Response, error) {
 		f.created, f.saved.Name = true, body.Name
 		f.declaration = *body.Configuration
 		f.saved.TargetTls = body.TargetTls
+		f.saved.TargetSecurity = body.TargetSecurity
 		f.applyDeclaration()
 		f.creates++
 		f.creations[key] = struct{ request, service string }{string(encoded), f.saved.Id}
@@ -255,6 +256,7 @@ func (f *serviceSetupFixture) serve(r *http.Request) (*http.Response, error) {
 		}
 		f.declaration = *body.Configuration
 		f.saved.TargetTls, f.saved.PublisherPool = body.TargetTls, body.PublisherPool
+		f.saved.TargetSecurity = body.TargetSecurity
 		f.applyDeclaration()
 		if f.afterUpdate != nil {
 			if err := f.afterUpdate(); err != nil {
@@ -326,6 +328,7 @@ func (f *serviceSetupFixture) serve(r *http.Request) (*http.Response, error) {
 }
 
 func (f *serviceSetupFixture) applyDeclaration() {
+	f.saved.TargetSecurity = f.declaration.TargetSecurity
 	if f.declaration.RequirePostQuantum != nil {
 		f.saved.RequirePostQuantum = *f.declaration.RequirePostQuantum
 	}

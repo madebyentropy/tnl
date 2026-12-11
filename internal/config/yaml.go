@@ -55,6 +55,41 @@ func (t *Target) UnmarshalYAML(node *yaml.Node) error {
 	return nil
 }
 
+func (t *TargetTLS) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!bool" {
+		var enabled bool
+		if err := node.Decode(&enabled); err != nil {
+			return err
+		}
+		*t = TargetTLS{Disabled: !enabled}
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return errors.New("tls must be a boolean or an object")
+	}
+	if err := validateYAMLValueTypes(node, reflect.TypeOf(TargetTLS{}), make(map[*yaml.Node]bool)); err != nil {
+		return err
+	}
+	type object TargetTLS
+	var value object
+	if err := node.Decode(&value); err != nil {
+		return err
+	}
+	*t = TargetTLS(value)
+	return nil
+}
+
+func (t TargetTLS) MarshalYAML() (any, error) {
+	if t.Disabled {
+		if t.Hostname != nil || t.CA != nil || t.AllowClassical {
+			return nil, errors.New("tls: false cannot select certificate trust or classical TLS")
+		}
+		return false, nil
+	}
+	type object TargetTLS
+	return object(t), nil
+}
+
 func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
 		return errors.New("duration must be a string")

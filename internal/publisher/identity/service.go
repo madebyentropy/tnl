@@ -159,11 +159,11 @@ func ServiceTrust(service controlv1.Service) (*targettrust.Snapshot, error) {
 }
 
 func ServiceDeclaration(service controlv1.Service) controlv1.ServiceRunDeclaration {
-	return controlv1.ServiceRunDeclaration{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision}
+	return controlv1.ServiceRunDeclaration{Protocol: service.Protocol, TargetTls: service.TargetTls, TargetSecurity: service.TargetSecurity, TrustRevision: service.TrustRevision}
 }
 
 func ServiceMetadata(service controlv1.Service) controlv1.ServiceMetadata {
-	return controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool}
+	return controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TargetSecurity: service.TargetSecurity, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool}
 }
 
 func ServiceTargetTLS(trust *targettrust.Snapshot) *controlv1.ServiceTargetTLS {
@@ -203,6 +203,8 @@ func sameServiceDeclaration(a, b controlv1.ServiceRunDeclaration) bool {
 	// placement and traffic are run-local choices, not saved target trust.
 	a.PreferredRegions, b.PreferredRegions = nil, nil
 	a.Traffic, b.Traffic = nil, nil
+	a.TargetSecurity = TargetSecurityDeclaration(TargetSecurity(a.TargetSecurity))
+	b.TargetSecurity = TargetSecurityDeclaration(TargetSecurity(b.TargetSecurity))
 	x, err := json.Marshal(a)
 	if err != nil {
 		return false

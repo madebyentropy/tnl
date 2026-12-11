@@ -37,6 +37,13 @@ mise exec -- task go:test:focused PACKAGES=./internal/publisher/target RUN=Test
 For a race-sensitive test, add `FLAGS='-race -shuffle=on' COUNT=10`.
 Keep tests beside the code they check.
 
+`task go:test:shard SHARD=1/2` and `SHARD=2/2` divide routine Go packages,
+including the public SDK example. Each package runs once across both shards.
+The macOS Keychain integration remains a separate Task target.
+
+Database load tests accept the same `SHARD=1/2` and `SHARD=2/2` selections.
+Each shard creates and removes its own PostgreSQL instance.
+
 Test, integration, load, and package-check tasks disable client telemetry with
 `TNL_NO_TELEMETRY=1`. Disposable client state must not report to production.
 Telemetry tests explicitly enable reporting only with an injected local receiver.
@@ -147,6 +154,8 @@ mise exec -- task go:test:integration:runtime:shard SHARD=1/16
 ```
 
 Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
+For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
+it also accepts `COUNT` and `FLAGS`.
 
 For complete shared-service publisher workflows:
 

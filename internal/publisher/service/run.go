@@ -67,6 +67,7 @@ type Prepared struct {
 	runHostname            string
 	managedProtocol        config.ProtocolName
 	managedTargetTLS       *tls.Config
+	managedTargetSecurity  config.TargetSecurity
 	visitorTLS             *tls.Config
 	managedVisitor         func(tunnelv1.ServiceForwardingHeader, netip.AddrPort, func(context.Context) error) servicestream.Authentication
 	sourceKey              [32]byte
@@ -953,7 +954,7 @@ func (b *Bound) forwardManaged(ctx context.Context, stream net.Conn, visitor ser
 		HTTPProxy: b.prepared.httpProxy,
 		HTTPCache: b.prepared.httpCache,
 		Authority: authority,
-		TLS:       b.prepared.visitorTLS, TargetTLS: targetTLS, Visitor: visitor}
+		TLS:       b.prepared.visitorTLS, TargetTLS: targetTLS, TargetSecurity: b.prepared.managedTargetSecurity, Visitor: visitor}
 	if path, ok := observability.NetworkPathFromContext(ctx); ok && managed.ObserveSummary != nil {
 		observe := managed.ObserveSummary
 		managed.ObserveSummary = func(summary inspection.Summary) {

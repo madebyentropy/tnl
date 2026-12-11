@@ -85,6 +85,19 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &value); err != nil {
 			t.Fatal(err)
 		}
+		// the pinned PostgreSQL target has verified classical TLS. record the
+		// owner's explicit compatibility exception before enrolling a publisher.
+		target := value.Targets["orders"]
+		if target.Address == nil || target.Tls == nil {
+			t.Fatal("database deployment lost its verified TLS target")
+		}
+		value, err = control.UpdateDeployment(t.Context(), team, applied.ProjectKey, value.Id, value.Revision,
+			controlv1.UpdateDeploymentRequest{Targets: controlv1.DeploymentTargets{
+				"orders": {Address: *target.Address, Tls: target.Tls, TargetSecurity: &controlv1.TargetSecurity{AllowClassicalTls: true}},
+			}})
+		if err != nil {
+			t.Fatal("approve disposable classical database target", err)
+		}
 		return value
 	}
 	staging, sibling := create("staging"), create("sibling")

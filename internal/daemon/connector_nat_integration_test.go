@@ -87,7 +87,13 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, "nat-proof", key, controlv1.ServiceMetadata{Protocol: controlv1.Tcp}, nil)
+	metadata := controlv1.ServiceMetadata{Protocol: controlv1.Tcp}
+	if scenario.Fault == "postgres" {
+		// the application database intentionally stays plaintext across the lab
+		// network; this suite proves retained sessions, not database TLS.
+		metadata.TargetSecurity = &controlv1.TargetSecurity{AllowPlaintext: true}
+	}
+	service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, "nat-proof", key, metadata, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +119,7 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 		PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
 		ServiceID: service.Id, Target: target, TransportTLS: connectorNATTLS(t),
 		PathSelection: scenario.PathSelection,
-		Metadata:      controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
+		Metadata:      publisheridentity.ServiceMetadata(service),
 		Connectivity:  observation.options(t, "publisher"),
 		Prepared: func(run controlv1.ServiceRunPreparation) error {
 			names := []string{run.Hostname}

@@ -265,11 +265,13 @@ func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, k
 		}
 		if metadata.Protocol != "" && metadata.Protocol != normalized.Protocol ||
 			metadata.TLS != nil && !reflect.DeepEqual(metadata.TLS, trust) ||
+			metadata.TargetSecurity != (config.TargetSecurity{}) && metadata.TargetSecurity != normalized.TargetSecurity ||
 			placement.Hostname != "" && normalized.Hostname != "" && placement.Hostname != normalized.Hostname ||
 			placement.DomainID != "" && normalized.DomainID != "" && placement.DomainID != normalized.DomainID {
 			return result, ErrServiceConflict
 		}
 		metadata.Protocol, metadata.TLS = normalized.Protocol, trust
+		metadata.TargetSecurity = normalized.TargetSecurity
 		placement.RunAliasParent = normalized.RunAliasParent
 		if normalized.Hostname != "" {
 			placement.Hostname = normalized.Hostname
@@ -300,7 +302,7 @@ func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, k
 		Metadata      ServiceMetadata
 		Configuration *ProjectServiceConfiguration
 		Reserve       bool
-	}{teamID, name, placement, ServiceMetadata{Protocol: metadata.Protocol, TLS: metadata.TLS, PublisherPool: metadata.PublisherPool}, configuration, placement.Reserve})
+	}{teamID, name, placement, ServiceMetadata{Protocol: metadata.Protocol, TLS: metadata.TLS, TargetSecurity: metadata.TargetSecurity, PublisherPool: metadata.PublisherPool}, configuration, placement.Reserve})
 	if err != nil {
 		return result, err
 	}
@@ -519,8 +521,12 @@ func (d *Database) CreateServiceAt(ctx context.Context, teamID, actorID, name, k
 			return result, err
 		}
 	}
+	security, err := json.Marshal(metadata.TargetSecurity)
+	if err != nil {
+		return result, err
+	}
 	if _, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2, tls_metadata=convert_from($3::bytea,'UTF8')::jsonb, publisher_pool=$4,
-	    ephemeral=$5,require_post_quantum=$6 WHERE id=$1`, id, metadata.Protocol, encoded, metadata.PublisherPool, ephemeral, postQuantum); err != nil {
+	    ephemeral=$5,require_post_quantum=$6,target_security=$7::jsonb WHERE id=$1`, id, metadata.Protocol, encoded, metadata.PublisherPool, ephemeral, postQuantum, string(security)); err != nil {
 		return result, err
 	}
 	if configuration != nil {

@@ -226,6 +226,17 @@ type webSocketNetwork struct {
 	peer      net.Conn
 }
 
+func (c *webSocketNetwork) SetWriteDeadline(deadline time.Time) error {
+	// NetConn's idle deadline timer can cancel its permanent write context
+	// after yamux refreshes that deadline. socket deadlines are resettable
+	// and cannot poison the next write when the old idle timer fires.
+	return c.peer.SetWriteDeadline(deadline)
+}
+
+func (c *webSocketNetwork) SetDeadline(deadline time.Time) error {
+	return errors.Join(c.Conn.SetReadDeadline(deadline), c.SetWriteDeadline(deadline))
+}
+
 func (c *webSocketNetwork) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {

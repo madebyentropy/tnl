@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -285,8 +286,26 @@ func TestIntegrationPublisherNamespaceMemberOwnershipAndRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	retry, err := d.AllocatePublisherService(t.Context(), p, request, now)
-	if err != nil || retry.ID != u.ID || !retry.RequirePostQuantum {
+	if err != nil || retry.ID != u.ID || !retry.RequirePostQuantum || retry.TargetSecurity != (config.TargetSecurity{}) {
 		t.Fatalf("allocation retry = %+v, %v", retry, err)
+	}
+	exception := request
+	exception.Invocation = mustOpaqueID(t, opaqueid.InvocationPrefix)
+	exception.Configuration.TargetSecurity = config.TargetSecurity{AllowPlaintext: true}
+	compatible, err := d.AllocatePublisherService(t.Context(), p, exception, now)
+	if err != nil || compatible.TargetSecurity != exception.Configuration.TargetSecurity || !compatible.RequirePostQuantum {
+		t.Fatal("temporary allocation lost its independent target exception", err)
+	}
+	recovered, err := d.AllocatePublisherService(t.Context(), p, exception, now)
+	if err != nil || recovered.ID != compatible.ID || recovered.TargetSecurity != compatible.TargetSecurity {
+		t.Fatal("temporary allocation retry changed target policy", err)
+	}
+	exception.Configuration.TargetSecurity = config.TargetSecurity{}
+	if _, err := d.AllocatePublisherService(t.Context(), p, exception, now); !errors.Is(err, ErrServiceConflict) {
+		t.Fatal("same invocation replaced its target exception", err)
+	}
+	if err := d.DeletePublisherService(t.Context(), p, compatible.ID, now); err != nil {
+		t.Fatal(err)
 	}
 	changed := request
 	changed.Configuration.Target = "http://other.internal:3000"

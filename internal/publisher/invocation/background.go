@@ -110,11 +110,12 @@ func InstallEnrolled(ctx context.Context, flags BackgroundOptions, selection Enr
 		if err != nil {
 			return err
 		}
-		plan := targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: flags.Target, Trust: trust}
+		plan := targetplan.TargetPlan{Protocol: config.ProtocolName(protocol), Target: flags.Target, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}
 		if err := plan.Normalize(); err != nil {
 			return err
 		}
-		if err := targetplan.PreflightPrivate(ctx, plan); err != nil {
+		existing := selection.PublisherIdentityID != "" || selection.PublisherCredentialFile != ""
+		if err := preflightBeforeTargetPolicy(ctx, plan, flags.PublicOptions, existing); err != nil {
 			return err
 		}
 	}
@@ -280,6 +281,10 @@ func PrepareBackgroundInstallation(ctx context.Context, journal func(context.Con
 		return setup.Installation{}, installedjobs.ErrScope
 	}
 	job.Protocol = config.ProtocolName(service.Protocol)
+	job.TargetSecurity = publisheridentity.TargetSecurity(service.TargetSecurity)
+	if applyTargetSecurity(flags.PublicOptions, job.TargetSecurity) != job.TargetSecurity {
+		return setup.Installation{}, failure.Wrap("select target security", failure.PublisherGrantMismatch, errors.New("target security differs from the saved service; update it with a manager sign-in"))
+	}
 	if flags.RequirePostQuantum != nil && *flags.RequirePostQuantum != service.RequirePostQuantum {
 		return setup.Installation{}, failure.Wrap("select visitor TLS policy", failure.PublisherGrantMismatch, errors.New("saved service post-quantum requirement differs; update it with a manager sign-in"))
 	}

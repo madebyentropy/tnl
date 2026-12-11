@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -17,6 +19,53 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 )
+
+func TestIngressRTTCloseDoesNotWaitForUnusedTLS(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const host = "ingress.example.test"
+		ca := newTestCertificateAuthority(t)
+		material := ca.issue(t, host)
+		rawServer, rawClient := net.Pipe()
+		defer rawServer.Close()
+		defer rawClient.Close()
+		source := newConnectionListener(rawServer.LocalAddr())
+		defer source.Close()
+		runtime, err := (&daemon{}).newIngressRTT(t.Context(), ingressSettings{
+			rttURL: "https://" + host, ingressPoolID: "ingress-a", rttConnections: 4, rttSourceConnections: 2,
+		}, ingressRuntimeConfig{listener: source, ingressID: "ingress-test"}, "run", nil, &ingress.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runtime.Close()
+		if err := runtime.install(ingressv1.IngressRTTCertificate{
+			Origin: runtime.origin, Hostname: host, IngressPoolId: "ingress-a",
+			CertificatePem: string(material.certificatePEM), PrivateKeyPem: string(material.privateKeyPEM), NotAfter: material.leaf.NotAfter,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		served := make(chan error, 1)
+		go func() { served <- runtime.server.Serve(tls.NewListener(runtime.listener, runtime.server.TLSConfig)) }()
+		go runtime.listener.Enqueue(rawServer)
+		client := tls.Client(rawClient, &tls.Config{RootCAs: ca.roots, ServerName: host, MinVersion: tls.VersionTLS13})
+		if err := client.HandshakeContext(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// an unfinished request owns no measurement. the peer does not read
+		// tls close notifications, just like a stalled pre-request socket.
+		if _, err := io.WriteString(client, "G"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		start := time.Now()
+		if err := runtime.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != 0 {
+			t.Fatalf("unused measurement TLS consumed shutdown time: %s", elapsed)
+		}
+		<-served
+	})
+}
 
 func (w *wiringControl) GetIngressRTTCertificate(context.Context, ingressv1.IngressID, ingressv1.GetIngressRTTCertificateParams) (ingressv1.IngressRTTCertificate, error) {
 	return ingressv1.IngressRTTCertificate{}, nil

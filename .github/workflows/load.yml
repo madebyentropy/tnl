@@ -23,9 +23,13 @@ concurrency:
 
 jobs:
   database:
-    name: Database workload
+    name: Database workload (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,9 +46,11 @@ jobs:
           DELAY: ${{ github.event_name == 'schedule' && '5ms' || inputs.delay || '0ms' }}
           PUBLIC_URLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1000' || '32' }}
           WORKFLOWS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '64' || '32' }}
-        run: task go:test:load:database DELAY="$DELAY" PUBLIC_URLS="$PUBLIC_URLS" WORKFLOWS="$WORKFLOWS"
+          SHARD: ${{ matrix.shard }}
+        run: task go:test:load:database SHARD="$SHARD" DELAY="$DELAY" PUBLIC_URLS="$PUBLIC_URLS" WORKFLOWS="$WORKFLOWS"
 
       - name: Profile shared-service endpoint readiness
+        if: matrix.shard == '1/2'
         env:
           PUBLIC_URLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1000' || '32' }}
         run: task go:test:load:database RUN='^TestProfileServiceRunEndpointReadiness$' DELAY=0ms PUBLIC_URLS="$PUBLIC_URLS"

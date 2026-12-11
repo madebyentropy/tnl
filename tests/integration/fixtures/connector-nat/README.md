@@ -44,7 +44,9 @@ Application bytes travel through sockets, not shared files.
 
 Control-state PostgreSQL uses a Unix socket mounted only into the infrastructure
 container; its TCP listener is disabled. The separate application PostgreSQL target
-still uses the publisher's TCP connection and the tested visitor path.
+still uses the publisher's TCP connection and the tested visitor path. That target
+intentionally stays plaintext, with an explicit saved target exception; the lab
+does not qualify database TLS.
 
 Setup commands configure the routers and firewalls. The native processes then
 run as an unprivileged user with no capabilities; the tests check `/proc` to

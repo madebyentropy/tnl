@@ -4,12 +4,14 @@ import (
 	"context"
 	"strings"
 
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 )
 
 type DeploymentTarget struct {
-	Address string               `json:"address"`
-	TLS     *DeploymentTargetTLS `json:"tls,omitempty"`
+	Address        string                `json:"address"`
+	TLS            *DeploymentTargetTLS  `json:"tls,omitempty"`
+	TargetSecurity config.TargetSecurity `json:"target_security,omitzero"`
 }
 
 type DeploymentTargetTLS struct {
@@ -20,16 +22,17 @@ type DeploymentTargetTLS struct {
 // reads preserve publisher-side discovery for deployments declared by apply;
 // runtime writes still accept only the narrower explicit-address input above.
 type DeploymentTargetStatus struct {
-	App       bool                    `json:"app,omitempty"`
-	Address   string                  `json:"address,omitempty"`
-	TLS       *DeploymentTargetTLS    `json:"tls,omitempty"`
-	Discovery *ProjectTargetDiscovery `json:"discovery,omitempty"`
+	App            bool                    `json:"app,omitempty"`
+	Address        string                  `json:"address,omitempty"`
+	TLS            *DeploymentTargetTLS    `json:"tls,omitempty"`
+	Discovery      *ProjectTargetDiscovery `json:"discovery,omitempty"`
+	TargetSecurity config.TargetSecurity   `json:"target_security,omitzero"`
 }
 
 // runtime input is an address and portable trust, never a file, bundle URL,
 // discovery instruction, declaration, visitor policy, or caller-supplied digest.
 func normalizeDeploymentTarget(ctx context.Context, name, protocol string, input DeploymentTarget) (ProjectServiceConfiguration, error) {
-	s := ProjectServiceConfiguration{Name: name, Protocol: protocol}
+	s := ProjectServiceConfiguration{Name: name, Protocol: protocol, TargetSecurity: input.TargetSecurity}
 	if len(input.Address) > 8192 {
 		return s, ErrProjectConfigurationInvalid
 	}
@@ -66,7 +69,7 @@ func normalizeDeploymentTarget(ctx context.Context, name, protocol string, input
 }
 
 func deploymentTarget(s ProjectServiceConfiguration) DeploymentTargetStatus {
-	result := DeploymentTargetStatus{Address: s.Target, Discovery: s.TargetDiscovery}
+	result := DeploymentTargetStatus{Address: s.Target, Discovery: s.TargetDiscovery, TargetSecurity: s.TargetSecurity}
 	if s.Target == "app" {
 		result.App, result.Address = true, ""
 	}

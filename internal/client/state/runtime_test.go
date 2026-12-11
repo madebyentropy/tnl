@@ -17,6 +17,58 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 )
 
+func TestRuntimeSnapshotCancellationAfterAutomaticRollback(t *testing.T) {
+	database := openFileDatabase(t, filepath.Join(t.TempDir(), "state"))
+	project := t.TempDir()
+	before, err := database.ReadRuntimeSnapshot(t.Context(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	database.db.SetMaxOpenConns(1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	now := database.now
+	database.now = func() time.Time {
+		// cancel after the snapshot queries. acquiring the only connection
+		// waits for database/sql's automatic rollback before Commit runs.
+		cancel()
+		connection, err := database.db.Conn(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := connection.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return now()
+	}
+	_, err = database.ReadRuntimeSnapshot(ctx, project)
+	database.now = now
+	if !failure.Only(err, context.Canceled) {
+		t.Fatalf("automatic rollback hid the read cancellation: %v", err)
+	}
+	after, err := database.ReadRuntimeSnapshot(t.Context(), project)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatal("cancelled read changed the saved snapshot", err)
+	}
+}
+
+func TestRuntimeSnapshotCancellationPreservesIndependentReadFailure(t *testing.T) {
+	database := openFileDatabase(t, filepath.Join(t.TempDir(), "state"))
+	project := t.TempDir()
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := database.ReadRuntimeSnapshot(t.Context(), project)
+	if readErr == nil {
+		t.Fatal("closed database did not fail the snapshot read")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := database.ReadRuntimeSnapshot(ctx, project); !errors.Is(err, readErr) || errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation hid an independent read failure", err)
+	}
+}
+
 func TestRuntimeJournalUnifiesAppNamedAndDirectPublications(t *testing.T) {
 	database := openFileDatabase(t, filepath.Join(t.TempDir(), "state"))
 	project := t.TempDir()

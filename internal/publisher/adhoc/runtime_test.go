@@ -15,6 +15,7 @@ import (
 	"time"
 
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
+	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/publishingtest"
@@ -74,8 +75,9 @@ func TestRunTargetTLSKeepsRelayAndVisitorTrustSeparate(t *testing.T) {
 			EnrollmentKey: enrollment, InvocationID: invocation, Target: target.URL,
 			TargetTLS:          &controlv1.ProjectTargetTLS{Hostname: "target.example.test", CaPem: new(string(root))},
 			RequirePostQuantum: true, AccessMode: controlv1.Anonymous, Limits: applicationlimits.Limits{Requests: 1},
-			OnAllocated: func(service controlv1.Service) error { allocated <- service; return nil },
-			Ready:       func() error { ready <- struct{}{}; return nil }})
+			TargetSecurity: config.TargetSecurity{AllowClassicalTLS: true},
+			OnAllocated:    func(service controlv1.Service) error { allocated <- service; return nil },
+			Ready:          func() error { ready <- struct{}{}; return nil }})
 	}()
 	defer func() { cancel(); <-joined }()
 	select {
@@ -98,7 +100,9 @@ func TestRunTargetTLSKeepsRelayAndVisitorTrustSeparate(t *testing.T) {
 	if service.TargetTls == nil || service.TargetTls.System || service.TargetTls.Pem == nil ||
 		*service.TargetTls.Pem != string(root) || service.TargetTls.Digest != trust.Digest ||
 		!service.RequirePostQuantum || !run.Preparation.RequirePostQuantum || run.Service.Id != service.Id ||
-		run.Service.TargetTls == nil || run.Service.TargetTls.Digest != trust.Digest {
+		run.Service.TargetTls == nil || run.Service.TargetTls.Digest != trust.Digest ||
+		service.TargetSecurity == nil || !service.TargetSecurity.AllowClassicalTls ||
+		run.Service.TargetSecurity == nil || !run.Service.TargetSecurity.AllowClassicalTls {
 		t.Fatal("saved service, target trust, and visitor PQ facts were not retained")
 	}
 	if service.Endpoint == nil || service.Endpoint.Port != 443 || !service.Endpoint.Public ||

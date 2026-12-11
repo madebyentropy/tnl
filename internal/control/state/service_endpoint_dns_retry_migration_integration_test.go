@@ -114,7 +114,7 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 		t.Helper()
 		var value string
 		if err := pool.QueryRow(ctx, `SELECT jsonb_build_array(
-		    (SELECT to_jsonb(s) FROM control.services s WHERE id=$1),
+		    (SELECT to_jsonb(s)-'target_security' FROM control.services s WHERE id=$1),
 		    (SELECT jsonb_agg(to_jsonb(e)-'dns_consecutive_errors'-'wildcard_dns' ORDER BY hostname)
 		     FROM control.service_endpoints e WHERE service_id=$1),
 		    (SELECT jsonb_agg(to_jsonb(e) ORDER BY cursor) FROM control.service_audit_events e WHERE service_id=$1),

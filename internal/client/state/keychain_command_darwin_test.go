@@ -103,6 +103,7 @@ func TestKeychainCommandClassifiesStatusWithoutRetainingOutput(t *testing.T) {
 	}{
 		{29, failure.KeychainAccess}, {36, failure.KeychainAccess},
 		{51, failure.KeychainAccess}, {128, failure.KeychainAccess},
+		{152, failure.KeychainAccess},
 		{21, failure.KeychainUnavailable},
 		{53, failure.KeychainUnavailable}, {1, failure.KeychainUnavailable},
 		{44, failure.KeychainMissing},

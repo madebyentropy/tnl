@@ -691,6 +691,8 @@ components:
       $ref: "./schemas/publishers.yaml#/schemas/PublisherServiceProtocols"
     ServiceTargetTLS:
       $ref: "./schemas/services.yaml#/schemas/ServiceTargetTLS"
+    TargetSecurity:
+      $ref: "./schemas/services.yaml#/schemas/TargetSecurity"
     ServiceMetadata:
       $ref: "./schemas/services.yaml#/schemas/ServiceMetadata"
     ServiceEndpoint:

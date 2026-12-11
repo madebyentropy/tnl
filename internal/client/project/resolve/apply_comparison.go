@@ -54,6 +54,7 @@ func mergeApplyTargets(ctx context.Context, saved map[string]controlv1.ProjectSe
 			binding.Name, binding.Protocol = new(name), new(service.Protocol)
 		}
 		binding.Target, binding.TargetDiscovery, binding.TargetTls = "", target.Discovery, nil
+		binding.TargetSecurity = target.TargetSecurity
 		if target.App != nil && *target.App {
 			binding.Target = "app"
 		} else if target.Address != nil {

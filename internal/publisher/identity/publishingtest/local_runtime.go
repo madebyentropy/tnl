@@ -120,7 +120,7 @@ func (f *Fixture) serveLocal(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		metadata := controlv1.ServiceMetadata{Endpoint: saved.Endpoint, Protocol: saved.Protocol,
-			PublisherPool: saved.PublisherPool, TrustRevision: saved.TrustRevision, TargetTls: saved.TargetTls}
+			PublisherPool: saved.PublisherPool, TrustRevision: saved.TrustRevision, TargetTls: saved.TargetTls, TargetSecurity: saved.TargetSecurity}
 		selected := controlv1.LocalProjectService{Service: parts[4], ServiceId: saved.Id, WorktreeKey: pinned.Worktree, Metadata: &metadata}
 		if saved.Endpoint != nil {
 			selected.Hostname = &saved.Endpoint.Hostname

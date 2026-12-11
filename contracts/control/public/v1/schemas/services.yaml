@@ -55,6 +55,8 @@ schemas:
       - To replace `configuration`, send either its unquoted `ETag` as `expected_configuration_digest` or `unconditional_configuration: true`.
 
       Each condition is checked independently before writes. A supplied configuration replaces the whole standalone declaration; omitted settings return to defaults, including restricted HTTP access and no IP or request-limit overrides. Omit `configuration` to keep it. Protocol and target TLS must agree with the saved declaration. Allocated and project-managed declarations cannot be changed here.
+
+      Send the target encryption exceptions you want to keep in `target_security`. Omission selects strict target encryption, even for a metadata-only update. The exceptions must agree with the saved or replacement configuration.
     properties:
       expected_trust_revision:
         type: string
@@ -69,6 +71,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       publisher_pool:
         type: boolean
         description: Whether this service may use multiple publishers.
@@ -197,6 +201,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       publisher_pool:
         type: boolean
         default: false
@@ -252,6 +258,32 @@ schemas:
       - Kubernetes
     description: The application protocol served by the service.
     title: Service Protocol
+  TargetSecurity:
+    type: object
+    additionalProperties: false
+    title: Target Encryption Exceptions
+    description: |-
+      Choose exceptions for the publisher's connection to a target outside loopback. Omit this object, or send an empty object, to require verified TLS with hybrid post-quantum key agreement. Each omitted flag defaults to false.
+
+      - For an HTTP target such as `http://web.internal:3000`, set `allow_plaintext: true`.
+      - For a TLS target that supports only classical key agreement, set `allow_classical_tls: true`. Its certificate and hostname must still verify.
+
+      These flags are independent: allowing plaintext does not allow classical TLS, and allowing classical TLS does not allow plaintext. Neither changes visitor TLS. Set certificate trust separately with `target_tls` on a service or `tls` on a deployment target.
+    properties:
+      allow_plaintext:
+        type: boolean
+        default: false
+        x-go-type-skip-optional-pointer: true
+        description: Allow an unencrypted connection to a non-loopback target. Omission uses false. This does not allow classical TLS or change visitor TLS.
+      allow_classical_tls:
+        type: boolean
+        default: false
+        x-go-type-skip-optional-pointer: true
+        description: Allow classical key agreement for target TLS while still verifying its certificate and hostname. Omission uses false. This does not allow plaintext or change visitor TLS.
+    examples:
+      - {}
+      - allow_plaintext: true
+      - allow_classical_tls: true
   ServiceTargetTLS:
     type: object
     additionalProperties: false
@@ -290,6 +322,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       publisher_pool:
         type: boolean
         description: Whether this service may use multiple publishers.
@@ -321,6 +355,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/ServiceProtocol"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       trust_revision:
         type: string
         pattern: "^[0-9]+$"
@@ -423,6 +459,8 @@ schemas:
         $ref: "../openapi.yaml#/components/schemas/KubernetesAuth"
       target_tls:
         $ref: "../openapi.yaml#/components/schemas/ServiceTargetTLS"
+      target_security:
+        $ref: "../openapi.yaml#/components/schemas/TargetSecurity"
       publisher_pool:
         type: boolean
         description: Whether this service may use multiple publishers.

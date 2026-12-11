@@ -52,8 +52,12 @@ func (d *Database) createAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 	if err != nil {
 		return "", err
 	}
+	security, err := json.Marshal(s.TargetSecurity)
+	if err != nil {
+		return "", err
+	}
 	_, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2,tls_metadata=$3::jsonb,publisher_pool=$4,
-	    ephemeral=$5,require_post_quantum=$6 WHERE id=$1`, id, s.Protocol, string(encoded), publisherPool, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum))
+	    ephemeral=$5,require_post_quantum=$6,target_security=$7::jsonb WHERE id=$1`, id, s.Protocol, string(encoded), publisherPool, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum), string(security))
 	if err != nil {
 		return "", err
 	}
@@ -77,7 +81,7 @@ func (d *Database) updateAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 	if err != nil {
 		return err
 	}
-	metadata := ServiceMetadata{Protocol: s.Protocol, TLS: trust, PublisherPool: publisherPool}
+	metadata := ServiceMetadata{Protocol: s.Protocol, TLS: trust, TargetSecurity: s.TargetSecurity, PublisherPool: publisherPool}
 	saved, err := checkedServiceMetadata(row)
 	if err != nil {
 		return err
@@ -99,9 +103,13 @@ func (d *Database) updateAppliedService(ctx context.Context, tx pgx.Tx, q *contr
 	if err != nil {
 		return err
 	}
+	security, err := json.Marshal(s.TargetSecurity)
+	if err != nil {
+		return err
+	}
 	_, err = tx.Exec(ctx, `UPDATE control.services SET protocol=$2,tls_metadata=$3::jsonb,publisher_pool=$4,trust_revision=trust_revision+CASE WHEN $5 THEN 1 ELSE 0 END,
 	    service_port=CASE WHEN protocol<>$2 THEN CASE WHEN $2='http' THEN 443 ELSE 0 END ELSE service_port END,
-	    updated_at=$6,name=$7,name_scope=$8,ephemeral=$9,require_post_quantum=$10 WHERE id=$1`, id, s.Protocol, string(encoded), metadata.PublisherPool, changed, now, s.Name, scope, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum))
+	    updated_at=$6,name=$7,name_scope=$8,ephemeral=$9,require_post_quantum=$10,target_security=$11::jsonb WHERE id=$1`, id, s.Protocol, string(encoded), metadata.PublisherPool, changed, now, s.Name, scope, s.Ephemeral, config.VisitorPostQuantumRequired(s.RequirePostQuantum), string(security))
 	return projectConstraintError(err)
 }
 

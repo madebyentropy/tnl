@@ -221,7 +221,7 @@ func PublishEnrolled(ctx context.Context, flags EnrolledOptions, selection Enrol
 		if err != nil {
 			return err
 		}
-		plan = targetplan.TargetPlan{Protocol: config.ProtocolHTTP, Target: target, Trust: trust}
+		plan = targetplan.TargetPlan{Protocol: config.ProtocolHTTP, Target: target, Trust: trust, Security: selectedTargetSecurity(flags.PublicOptions)}
 		if err := targetplan.PreflightPrivate(ctx, plan); err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func PublishEnrolled(ctx context.Context, flags EnrolledOptions, selection Enrol
 			return err
 		}
 		options := publisheradhoc.Options{ControlURL: server, State: profile, InvocationID: invocation, Target: target, Limits: flags.Limits,
-			AccessMode: policy.access, IP: policy.prefixes, RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum)}
+			AccessMode: policy.access, IP: policy.prefixes, RequirePostQuantum: config.VisitorPostQuantumRequired(flags.RequirePostQuantum), TargetSecurity: plan.Security}
 		if trust != nil {
 			declaration, err := trust.Declaration()
 			if err != nil {
@@ -372,6 +372,9 @@ func enrolledServicePlan(ctx context.Context, flags EnrolledOptions, saved contr
 	if flags.RequirePostQuantum != nil && *flags.RequirePostQuantum != saved.RequirePostQuantum {
 		return plan, failure.Wrap("select visitor TLS policy", failure.PublisherGrantMismatch, errors.New("saved service post-quantum requirement differs; update it with a manager sign-in"))
 	}
+	if security := publisheridentity.TargetSecurity(saved.TargetSecurity); applyTargetSecurity(flags.PublicOptions, security) != security {
+		return plan, failure.Wrap("select target security", failure.PublisherGrantMismatch, errors.New("target security differs from the saved service; update it with a manager sign-in"))
+	}
 	if flags.Service != "" {
 		source := flags.Project.LocalPublicationIdentity()
 		if saved.Source == nil || saved.Source.ProjectKey != source.Key || saved.Source.SourceFingerprint != source.Fingerprint ||
@@ -411,6 +414,7 @@ func enrolledServicePlan(ctx context.Context, flags EnrolledOptions, saved contr
 		return plan, failure.Wrap("match service declaration", failure.PublisherGrantMismatch, err)
 	}
 	plan.Protocol, plan.Target, plan.Trust = config.ProtocolName(saved.Protocol), target, trust
+	plan.Security = publisheridentity.TargetSecurity(saved.TargetSecurity)
 	if err := plan.Normalize(); err != nil {
 		return plan, err
 	}

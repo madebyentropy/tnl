@@ -112,11 +112,6 @@ type ServiceTarget struct {
 	Endpoint  *string    `json:"endpoint,omitempty" yaml:"endpoint,omitempty" jsonschema:"enum=writer,enum=reader"`
 }
 
-type TargetTLS struct {
-	Hostname *string `json:"hostname,omitempty" yaml:"hostname,omitempty" jsonschema_description:"Verified target certificate hostname or IP; defaults to the resolved target host. Independent of visitor TLS."`
-	CA       *string `json:"ca,omitempty" yaml:"ca,omitempty" jsonschema_description:"system (the default), aws-rds, or CA-only PEM certificates. Never a path or URL. aws-rds selects pinned regional roots offline and verifies the exact database hostname."`
-}
-
 type HTTPService struct {
 	Routing                *string                      `json:"routing,omitempty" yaml:"routing,omitempty" jsonschema:"enum=round-robin,enum=regional,default=regional" jsonschema_description:"Public HTTP publisher selection for new visitor connections. Defaults to regional: prefer ready connections in the accepting ingress region, with remote fallback. round-robin spreads connections across all eligible runs. Exact publisher hostnames still select one run."`
 	ExposePath             *bool                        `json:"expose_path,omitempty" yaml:"expose_path,omitempty" jsonschema:"default=false" jsonschema_description:"Expose full tnl response-path headers to every allowed HTTP visitor, including anonymous visitors. Off by default. Does not bypass visitor access or IP policy."`
@@ -183,7 +178,7 @@ func ServicePublish(service Service) *Publish {
 	result.Target = service.Target.Address
 	if tls := service.Target.TLS; tls != nil {
 		result.TargetTLSName = tls.Hostname
-		enabled := true
+		enabled := tls.Enabled()
 		result.TargetTLS = &enabled
 	}
 	return result

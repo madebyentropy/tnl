@@ -143,7 +143,7 @@ func updateServiceDeclaration(ctx context.Context, control serviceDeclarationCli
 		}
 		body := controlv1.UpdateServiceRequest{Configuration: declaration, ExpectedConfigurationDigest: &digest,
 			ExpectedPublisherPool: new(current.PublisherPool),
-			ExpectedTrustRevision: current.TrustRevision, Protocol: current.Protocol, PublisherPool: current.PublisherPool, TargetTls: current.TargetTls}
+			ExpectedTrustRevision: current.TrustRevision, Protocol: current.Protocol, PublisherPool: current.PublisherPool, TargetTls: current.TargetTls, TargetSecurity: current.TargetSecurity}
 		if err := change(declaration, &body); err != nil {
 			return controlv1.Service{}, nil, err
 		}

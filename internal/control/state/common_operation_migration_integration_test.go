@@ -360,7 +360,7 @@ func commonOperationMigrationSnapshot(t *testing.T, ctx context.Context, pool *p
 	    (SELECT to_jsonb(record) FROM control.teams record WHERE id=$2),
 	    (SELECT to_jsonb(record) FROM control.team_memberships record WHERE id=$3),
 	    (SELECT to_jsonb(record) FROM control.domains record WHERE id=$4),
-	    (SELECT jsonb_agg(to_jsonb(record) ORDER BY id) FROM control.services record WHERE id=ANY($5::text[])),
+	    (SELECT jsonb_agg(to_jsonb(record)-'target_security' ORDER BY id) FROM control.services record WHERE id=ANY($5::text[])),
 	    (SELECT to_jsonb(record) FROM control.publisher_identities record WHERE id=$6),
 	    (SELECT to_jsonb(record) FROM control.publisher_identity_keys record WHERE id=$7),
 	    (SELECT to_jsonb(record) FROM control.publisher_grants record WHERE id=$8),

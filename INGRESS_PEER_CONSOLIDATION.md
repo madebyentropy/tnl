@@ -764,6 +764,34 @@ and the evidence recorded below; an audit recommendation alone does not complete
   publisher race/shuffled invocation was terminated by its outer 300-second
   command budget; the same three repetitions are running with more outer
   command headroom and the unchanged five-minute Go test deadline.
+- At `bab1327ac` / `c088b6752` / `11283cb38`, #222's relay-kill job
+  failed again: 12,774 completed requests, one truncated response and 26 missed
+  offers. The failed visitor `vc_rbykFfyKPyZIeJzcFWVLzb` received 29,888 of
+  32,768 bytes. Its publisher selected direct delivery, reported all three
+  paths healthy and no direct-path queue drops; relay counters are cumulative
+  and do not attribute their earlier drops to this visitor. The root cause is
+  still open. Preserve job `150027549217`, run `48797816977`, and artifact
+  `16529103277`. A separate local diagnostic with the same 160-RPS workload,
+  publisher CPU capped at one and ingress/relay CPU capped at half a core,
+  passed. These tighter diagnostic limits are not qualification settings and
+  changed no committed configuration.
+- #214's macOS shard failed the held-activation routing-change test. Its
+  synchronous fixture refresh can finish a healthy carrier renewal after the
+  repair takes the activation gate, then wait for that gate before returning
+  to the test that must release activation. Forcing that ordering reproduced
+  both original assertions failing before correction. Run refresh under the
+  fixture's joined worker owner, so the test can observe and release activation
+  while renewal waits. Preserve the gate, complete reservations, exact captured
+  authority, stale-state rejection, expiry and surviving-carrier assertions.
+  Include the same forced ordering in both activation tests. Both tests passed
+  1,000 repetitions after correction, the complete ingress race/shuffled suite
+  passed three times, and formatting, generation and Go lint passed.
+- The complete publisher command with three repetitions exceeded its five-minute
+  whole-command deadline after 715 passing cases and no assertion failures.
+  Three separate complete invocations retain that same five-minute deadline
+  per invocation; all three passed in 193s, 197s and 201s. No test or repetition
+  was removed. Latest-head peer/protocol race/shuffled suites passed three
+  repetitions, and Chrome/workerd passed.
 
 ### implementation notes
 

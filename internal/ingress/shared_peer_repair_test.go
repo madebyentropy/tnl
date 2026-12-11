@@ -319,12 +319,16 @@ func TestSharedPeerRepairOwnerJoinsPhysicalCleanupFailure(t *testing.T) {
 func TestSharedPeerRepairExpiryDuringActivationCannotInstall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newPeerRepairFixture(t, 4)
-		f.activationHold = make(chan struct{})
 		f.state.Until = time.Now().Add(time.Second)
-		repair := f.start(t)
-		<-f.activated
+		repair, refreshed := f.startHeldActivation(t)
+		if repair.ctx.Err() != nil {
+			t.Fatal("activation expired before its deadline was exercised")
+		}
 		time.Sleep(time.Second)
 		<-repair.done
+		if err := <-refreshed; err != nil {
+			t.Fatal(err)
+		}
 		if f.p.carriers[1] != nil || f.p.packets.Stats(1).SentFrames != 0 {
 			t.Fatal("expired activation installed packet delivery")
 		}
@@ -386,7 +390,6 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newPeerRepairFixture(t, 4)
-				f.activationHold = make(chan struct{})
 				var current atomic.Pointer[ServicePeerState]
 				current.Store(&f.state)
 				f.p.owner.peerState = func(ctx context.Context, _, _ string) (ServicePeerState, error) {
@@ -397,8 +400,7 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 					return ServicePeerState{}, context.Cause(ctx)
 				}
 				generation := f.p.paths[1].Generation()
-				repair := f.start(t)
-				<-f.activated
+				repair, refreshed := f.startHeldActivation(t)
 				select {
 				case f.p.gate <- struct{}{}:
 					<-f.p.gate
@@ -413,6 +415,9 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 				}
 				close(f.activationHold)
 				<-repair.done
+				if err := <-refreshed; err != nil {
+					t.Fatal(err)
+				}
 				if change == "renewal" {
 					f.assertInstalled(t, 4)
 					header := f.p.carriers[1].header
@@ -743,6 +748,7 @@ type peerRepairFixture struct {
 	attempts                   [2]atomic.Int32
 	activationReject           bool
 	activated, activationHold  chan struct{}
+	renewAfterActivation       bool
 	stalledReservation         *uint8
 }
 
@@ -889,6 +895,22 @@ func (f *peerRepairFixture) start(t *testing.T) *ingressPeerRepair {
 	return repair
 }
 
+func (f *peerRepairFixture) startHeldActivation(t *testing.T) (*ingressPeerRepair, <-chan error) {
+	t.Helper()
+	f.activationHold = make(chan struct{})
+	// force renewal's final gate acquisition to follow activation. synchronous
+	// refresh would prevent the test from releasing activation before its timer.
+	f.renewAfterActivation = true
+	refreshed := make(chan error, 1)
+	f.p.workers.Go(func() { refreshed <- f.p.refreshCarriers(f.state) })
+	<-f.activated
+	repair := f.p.repairs[1]
+	if repair == nil {
+		t.Fatal("missing restoration worker at activation")
+	}
+	return repair, refreshed
+}
+
 func (f *peerRepairFixture) visitorHeader(t *testing.T, slot uint8) tunnelv1.ServiceForwardingHeader {
 	t.Helper()
 	h := f.p.carriers[slot].header
@@ -1010,6 +1032,9 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 		return
 	}
 	reply := tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted}
+	if h.Peer.Mode == tunnelv1.ServicePeerRenew && f.renewAfterActivation {
+		<-f.activated
+	}
 	if h.Peer.Mode == tunnelv1.ServicePeerReserve && f.stalledReservation != nil && h.ConnectionSlot == *f.stalledReservation {
 		_, _ = io.Copy(io.Discard, stream)
 		return

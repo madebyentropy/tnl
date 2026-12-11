@@ -41,12 +41,17 @@ const (
 )
 
 type ClientHelloError struct {
-	Code ClientHelloErrorCode
+	Code  ClientHelloErrorCode
+	cause error
 }
 
 func (e *ClientHelloError) Error() string {
 	return string(e.Code)
 }
+
+// preserve the native cause for classification without printing its text.
+func (e *ClientHelloError) Unwrap() error    { return e.cause }
+func (e *ClientHelloError) GoString() string { return e.Error() }
 
 type ClientHello struct {
 	ServerName string
@@ -64,7 +69,7 @@ func (h ClientHello) Replay() io.Reader {
 
 func InspectClientHello(connection net.Conn) (ClientHello, error) {
 	if err := connection.SetReadDeadline(time.Now().Add(ClientHelloReadTimeout)); err != nil {
-		return ClientHello{}, clientHelloError(ErrorMalformedClientHello)
+		return ClientHello{}, &ClientHelloError{Code: ErrorMalformedClientHello, cause: err}
 	}
 	defer connection.SetReadDeadline(time.Time{})
 	return inspectClientHello(connection)
@@ -241,12 +246,12 @@ func clientHelloError(code ClientHelloErrorCode) error {
 }
 
 func clientHelloReadError(err error) error {
+	code := ErrorMalformedClientHello
 	var networkError net.Error
 	if errors.As(err, &networkError) && networkError.Timeout() {
-		return clientHelloError(ErrorClientHelloTimeout)
+		code = ErrorClientHelloTimeout
+	} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		code = ErrorIncompleteClientHello
 	}
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-		return clientHelloError(ErrorIncompleteClientHello)
-	}
-	return clientHelloError(ErrorMalformedClientHello)
+	return &ClientHelloError{Code: code, cause: err}
 }

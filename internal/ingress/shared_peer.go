@@ -382,9 +382,26 @@ func (p *ingressPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControl
 }
 
 func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (net.Conn, error) {
+	started := time.Now()
+	var gated, reservedAt time.Time
+	defer func() {
+		if diagnostic := visitorDiagnosticFrom(ctx); diagnostic != nil {
+			finished := time.Now()
+			if gated.IsZero() {
+				gated = finished
+			}
+			if reservedAt.IsZero() {
+				reservedAt = finished
+			}
+			diagnostic.peerAdmission = PeerAdmissionTimings{
+				Gate: gated.Sub(started), Reservation: reservedAt.Sub(gated), Streams: finished.Sub(reservedAt),
+			}
+		}
+	}()
 	if err := p.peerGate(ctx); err != nil {
 		return nil, errors.Join(ErrServiceAdmission, err)
 	}
+	gated = time.Now()
 	selected := p.carriers[h.ConnectionSlot]
 	if selected == nil || tunnel.ServiceForwardingRef(selected.header) != tunnel.ServiceForwardingRef(h) {
 		<-p.gate
@@ -460,6 +477,7 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		return nil, errors.Join(ErrServiceAdmission, err)
 	}
 	h.Peer = &tunnelv1.ServicePeerOffer{Mode: tunnelv1.ServicePeerVisitor, PeerID: p.id, ServerName: h.Peer.ServerName}
+	reservedAt = time.Now()
 	connection, err := openPeerVisitorDelivery(ctx, life, p.session, h)
 	if err != nil {
 		p.releaseVisitor(h.VisitorConnectionID, v)

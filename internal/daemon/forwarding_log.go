@@ -88,6 +88,12 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 				slog.String(prefix+"attempt_result", operatorlog.CauseClass(a.Err)), slog.Int64(prefix+"attempt_ms", a.Elapsed.Milliseconds()),
 				slog.Int64(prefix+"budget_ms", a.Budget.Milliseconds()), slog.Bool(prefix+"visitor_committed", a.Committed))
 			addCause(prefix, a.Err)
+			if timing := a.PeerAdmission; timing != (ingress.PeerAdmissionTimings{}) {
+				fields = append(fields,
+					slog.Int64(prefix+"peer_gate_ms", timing.Gate.Milliseconds()),
+					slog.Int64(prefix+"peer_reservation_ms", timing.Reservation.Milliseconds()),
+					slog.Int64(prefix+"peer_stream_open_ms", timing.Streams.Milliseconds()))
+			}
 		}
 	case errors.As(cause, &r):
 		service, run, visitor, number = r.ForwardingScope()

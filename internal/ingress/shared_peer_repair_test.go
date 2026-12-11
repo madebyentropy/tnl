@@ -142,10 +142,15 @@ func TestSharedPeerSelectedRelayReservationLeavesSurvivorBudget(t *testing.T) {
 				}
 				call, cancel := context.WithTimeout(f.ctx, 10*time.Second)
 				defer cancel()
+				diagnostic := &visitorDiagnostic{}
+				call = context.WithValue(call, visitorDiagnosticKey{}, diagnostic)
 				started := time.Now()
 				connection, err := f.p.openVisitor(call, header(stalled), func(context.Context) error { return nil })
 				if connection != nil || err == nil || call.Err() != nil || time.Since(started) > alternateAttemptTimeout {
 					t.Fatal("selected relay spent the survivor's admission budget", time.Since(started), err)
+				}
+				if got := diagnostic.peerAdmission; got.Gate != 0 || got.Reservation != alternateAttemptTimeout || got.Streams != 0 {
+					t.Fatal("reservation delay was attributed to another opening phase", got)
 				}
 				if f.p.carriers[stalled] != nil || f.p.carriers[1-stalled] == nil || f.p.session.Err() != nil {
 					t.Fatal("failed reservation retained the dead carrier or closed the peer")
@@ -159,6 +164,52 @@ func TestSharedPeerSelectedRelayReservationLeavesSurvivorBudget(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestSharedPeerAdmissionTimingsSeparateGateAndInnerStreams(t *testing.T) {
+	t.Run("gate", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			p := &ingressPeer{ctx: t.Context(), gate: make(chan struct{}, 1)}
+			p.gate <- struct{}{}
+			diagnostic := &visitorDiagnostic{}
+			call, cancel := context.WithTimeout(context.WithValue(t.Context(), visitorDiagnosticKey{}, diagnostic), 100*time.Millisecond)
+			defer cancel()
+			connection, err := p.openVisitor(call, tunnelv1.ServiceForwardingHeader{}, nil)
+			if connection != nil || !errors.Is(err, context.DeadlineExceeded) ||
+				diagnostic.peerAdmission != (PeerAdmissionTimings{Gate: 100 * time.Millisecond}) {
+				t.Fatal("gate wait changed admission or timing", diagnostic.peerAdmission, err)
+			}
+		})
+	})
+	t.Run("inner streams", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newPeerRepairFixture(t, 0)
+			<-f.start(t).done
+			f.p.session = delayedPeerOpeningSession{MeasuredSession: f.p.session, delay: 10 * time.Millisecond}
+			diagnostic := &visitorDiagnostic{}
+			call := context.WithValue(f.ctx, visitorDiagnosticKey{}, diagnostic)
+			connection, err := f.p.openVisitor(call, f.visitorHeader(t), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.cancel()
+			_ = connection.Close()
+			if diagnostic.peerAdmission != (PeerAdmissionTimings{Streams: 20 * time.Millisecond}) {
+				t.Fatal("inner stream delay was attributed to reservations", diagnostic.peerAdmission)
+			}
+		})
+	})
+}
+
+type delayedPeerOpeningSession struct {
+	muxsession.MeasuredSession
+	delay time.Duration
+}
+
+func (s delayedPeerOpeningSession) OpenStream(ctx context.Context) (muxsession.Stream, error) {
+	// simulated stream-credit latency, not fixture readiness synchronization.
+	time.Sleep(s.delay)
+	return s.MeasuredSession.OpenStream(ctx)
 }
 
 func TestSharedPeerRepairCancelsStaleAndExpiredAttempts(t *testing.T) {

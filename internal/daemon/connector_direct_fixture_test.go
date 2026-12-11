@@ -311,10 +311,11 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 	if err != nil {
 		t.Fatal(err)
 	}
+	publisherControl := f.publisherControlClient(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() {
-		config := publisherservice.RunConfig{Control: f.identity.routes, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
+		config := publisherservice.RunConfig{Control: publisherControl, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
 			Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
 			PathSelection: mode,

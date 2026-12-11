@@ -302,6 +302,9 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		attemptCtx, stopAttempt := backendAttemptContext(setup, len(relays)-attempt)
 		attemptStarted := time.Now()
 		attemptUntil, _ := attemptCtx.Deadline()
+		if diagnostic != nil {
+			diagnostic.peerAdmission = PeerAdmissionTimings{}
+		}
 		backend, err := p.openPrivateRelay(setup, attemptCtx, relay, header, proxy, initial, deadline, func(call context.Context) error {
 			return reserveCapacity(call, relay)
 		})
@@ -309,6 +312,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		if diagnostic != nil {
 			a := RelayAttempt{RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, PublisherConnectionID: relay.PublisherConnectionId, Slot: relay.ConnectionSlot,
 				AssignmentRevision: relay.ConnectionAssignmentRevision,
+				PeerAdmission:      diagnostic.peerAdmission,
 				Elapsed:            time.Since(attemptStarted), Budget: attemptUntil.Sub(attemptStarted), Err: err, Step: "open_relay", Committed: err == nil && len(initial) > 0}
 			var opening *tunnel.OpeningError
 			if errors.As(err, &opening) {

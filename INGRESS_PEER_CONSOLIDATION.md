@@ -108,6 +108,8 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q6: run formatting, generation, lint, type checks, and remaining required CI checks.
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
 - [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
+- [ ] Q9: diagnose the two-control TCP sibling-preparation reset from CI.
+- [ ] Q10: qualify direct-publisher cleanup with native control-call deadlines.
 
 ## execution record
 
@@ -312,6 +314,35 @@ and the evidence recorded below; an audit recommendation alone does not complete
   1,397 tests, four intentional skips, 31.55s. Typechecks and scoped lint also
   passed; contributor instructions now show separate native load and portable
   fixture reuse without changing the normal compile path.
+- Build-reuse evidence and checks are committed locally as `b110bc48e`; this
+  follow-up has not been pushed while the existing CI diagnostics complete.
+- CI integration on `4cf331e1d` completed all four unchanged connector NAT shards
+  and both new ingress NAT shards successfully. Two runtime shards failed:
+  `controls=2/tcp` sibling preparation had one reset in 300 visitor requests, and
+  direct-only both-relay recovery passed traffic but returned a publisher-watch
+  timeout at cleanup. All other integration jobs passed.
+- Q10's fixture used the ordinary ten-second HTTP client for the native publisher's
+  twenty-second watch (client call budget: 25 seconds). The sibling-preparation
+  fixture already avoided that mismatch. Both now use one fixture constructor
+  with native per-call deadlines; strict cleanup error checks remain unchanged.
+- Q9's error was printed only after collecting all phases, without its start
+  timestamp. Failed visitor diagnostics now include that timestamp to distinguish
+  held preparation from deliberate replacement/retirement. All four sibling
+  compositions and both direct-outage endings passed three race/shuffled
+  repetitions. Q9 still lacks a reproduced cause; Q10 awaits CI confirmation.
+- The complete unchanged connector NAT Task passed all 44 cases locally in
+  31m3.301s, including traversal, mapping/conntrack/idle continuity, UDP-blocked WSS,
+  PostgreSQL, and both quality policies. Together with CI's six successful NAT
+  shards, this completes the preserved connector and new ingress NAT inventories.
+- Q8's unchanged CI replay failed again, now in the fault phase: 12,792 successful
+  requests, no request failures, eight missed offers, and all eight held streams
+  surviving. Steady and shutdown each passed 1,600/1,600. Service 0 stalled about
+  3.5 seconds, roughly 20 seconds after relay restoration; neither replay explains
+  the cause. Original and replay evidence are retained separately.
+- Shared admission diagnostics now separate gate, relay-reservation, and inner
+  stream-opening time without changing deadlines, retries, or forwarding results.
+  Synthetic-clock phase checks passed five race/shuffled runs; complete ingress
+  (18.750s) and daemon (22.404s) race suites and repository formatting passed.
 
 ### implementation notes
 

@@ -44,6 +44,13 @@ type RelayAttempt struct {
 	Step                                       string
 	Committed                                  bool
 	Err                                        error
+	PeerAdmission                              PeerAdmissionTimings
+}
+
+// PeerAdmissionTimings separates shared-peer setup waits. stream opening includes
+// the publisher's introduction acknowledgments and any failed-opening cleanup.
+type PeerAdmissionTimings struct {
+	Gate, Reservation, Streams time.Duration
 }
 
 func (e *VisitorError) ClientHelloID() [16]byte         { return e.hello }
@@ -93,6 +100,7 @@ type visitorDiagnostic struct {
 	VisitorError
 	admitted       atomic.Bool
 	routingStopped atomic.Bool
+	peerAdmission  PeerAdmissionTimings
 }
 
 type visitorDiagnosticKey struct{}

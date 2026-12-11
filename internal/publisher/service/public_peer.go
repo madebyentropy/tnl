@@ -287,7 +287,8 @@ func (p *publicPeer) enterCarrier(ctx context.Context, slot uint8) (func(), erro
 
 func (p *publicPeer) carrierCurrent(ctx context.Context, h tunnelv1.ServiceForwardingHeader) error {
 	now := p.bound.peerAuthorityTime()
-	if ctx.Err() != nil || now.IsZero() || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) || h.Peer.Authority.ValidUntil <= now.Unix() {
+	local := time.Now()
+	if ctx.Err() != nil || now.IsZero() || !h.ExpiresAt.After(local) || !h.ServingUntil.After(local) || h.Peer.Authority.ValidUntil <= now.Unix() {
 		return errors.Join(ErrPrivateStream, context.Cause(ctx))
 	}
 	p.bound.mu.Lock()
@@ -604,24 +605,38 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 	}
 	life, cancel := context.WithCancel(p.ctx)
 	defer cancel()
-	connection, err := peer.NewDeliveryConn(life, v.data, v.finish, true)
+	delivery, err := p.visitorDelivery(life, id, v)
 	if err != nil {
 		p.recordVisitorCleanup(reject(tunnelv1.InvalidMessage))
 		return
 	}
 	deliveryOwned = true
-	reserve := func(ctx context.Context) error {
-		return p.control.Request(ctx, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlCapacity, VisitorConnectionID: id})
-	}
 	ctx := withPeerPathSource(life, func() observability.NetworkPath { return p.networkPath(life, h) })
-	serve, cleanup := p.bound.admitPublicVisitor(ctx, ref, h, publicVisitorDelivery{
-		connection: connection, packets: p.packets, accept: func() error { return acceptPublicPeerVisitor(v) }, reject: reject,
-		closeWrite: func(context.Context) error { return connection.CloseWrite() }, reserveCapacity: reserve,
-	})
+	serve, cleanup := p.bound.admitPublicVisitor(ctx, ref, h, delivery)
 	p.recordVisitorCleanup(cleanup)
 	if serve != nil {
 		p.recordVisitorCleanup(serve())
 	}
+}
+
+func (p *publicPeer) visitorDelivery(ctx context.Context, id string, v *publicPeerVisitor) (publicVisitorDelivery, error) {
+	connection, err := peer.NewDeliveryConn(ctx, v.data, v.finish, true, p.packets.DeliveryDrainTimeout())
+	if err != nil {
+		return publicVisitorDelivery{}, err
+	}
+	// full close owns bounded half-close and completion. a preceding CloseWrite
+	// would wait behind an active writer before that interruption can start.
+	return publicVisitorDelivery{
+		connection: connection, packets: p.packets,
+		interrupt: connection.Abort,
+		accept:    func() error { return acceptPublicPeerVisitor(v) },
+		reject: func(code tunnelv1.ErrorCode) error {
+			return errors.Join(tunnelv1.WriteReturnFrame(v.data, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: code}), v.finish.Reset(0))
+		},
+		reserveCapacity: func(call context.Context) error {
+			return p.control.Request(call, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlCapacity, VisitorConnectionID: id})
+		},
+	}, nil
 }
 
 func acceptPublicPeerVisitor(v *publicPeerVisitor) error {

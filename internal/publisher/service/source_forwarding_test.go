@@ -258,7 +258,7 @@ func (p *resourceRepairPeer) visitor(t *testing.T, ctx context.Context, h tunnel
 			t.Fatal("public peer visitor admission", reply, err)
 		}
 	}
-	connection, err := peer.NewDeliveryConn(ctx, streams[0], streams[1], false)
+	connection, err := peer.NewDeliveryConn(ctx, streams[0], streams[1], false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

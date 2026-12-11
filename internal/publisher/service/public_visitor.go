@@ -19,6 +19,7 @@ type publicVisitorDelivery struct {
 	accept          func() error
 	reject          func(tunnelv1.ErrorCode) error
 	closeWrite      func(context.Context) error
+	interrupt       func()
 	reserveCapacity func(context.Context) error
 	transport       tunnel.Transport
 	packets         *peer.Endpoint
@@ -40,7 +41,7 @@ func (b *Bound) admitPublicVisitor(ctx context.Context, ref tunnelv1.ServicePubl
 	if b.prepared.managedProtocol == config.ProtocolHTTP && header.PublicService != nil {
 		diagnostic := &publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: header, transport: delivery.transport, packets: delivery.packets, socket: b.peerSocket, summaryBudget: b.diagnosticBudget}
 		ctx = context.WithValue(ctx, publicVisitorDiagnosticKey{}, diagnostic)
-		visitor, code := b.reserveHTTP(ctx, ref, delivery.connection, header)
+		visitor, code := b.reserveHTTP(ctx, ref, delivery.connection, header, delivery.interrupt)
 		if visitor == nil {
 			err := delivery.reject(code)
 			cleanup := delivery.connection.Close()

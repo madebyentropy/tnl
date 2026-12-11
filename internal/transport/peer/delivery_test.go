@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -42,7 +43,7 @@ func deliveryTestConns(t *testing.T, ctx context.Context, p *sessionTestPair) [2
 	var connections [2]*DeliveryConn
 	for side := range connections {
 		var err error
-		connections[side], err = NewDeliveryConn(ctx, data[side], finish[side], side == 1)
+		connections[side], err = NewDeliveryConn(ctx, data[side], finish[side], side == 1, p.packets[side].DeliveryDrainTimeout())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +158,7 @@ func TestPeerDeliveryCloseJoinsBlockedReaderWithLiveParent(t *testing.T) {
 	p := newSessionTestPair(t, ctx, 8)
 	data, finish := deliveryTestStreams(t, ctx, p), deliveryTestStreams(t, ctx, p)
 	reader := &deliveryReadObserver{Stream: data[0], entered: make(chan struct{}), returned: make(chan struct{})}
-	first, err := NewDeliveryConn(ctx, reader, finish[0], false)
+	first, err := NewDeliveryConn(ctx, reader, finish[0], false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +305,7 @@ func testDeliveryCloseJoinsInterruption(t *testing.T, newConn func(context.Conte
 
 func TestPeerDeliveryCloseJoinsDeadlineInterruptionAndAcknowledgment(t *testing.T) {
 	testDeliveryCloseJoinsInterruption(t, func(ctx context.Context, data, finish muxsession.Stream) (io.Closer, error) {
-		return NewDeliveryConn(ctx, data, finish, false)
+		return NewDeliveryConn(ctx, data, finish, false, 0)
 	})
 }
 
@@ -316,7 +317,7 @@ func TestPeerDeliveryGracefulCloseRetainsIndependentCleanupFailures(t *testing.T
 	dataErr, finishErr := errors.New("data close failed"), errors.New("finish close failed")
 	connection, err := NewDeliveryConn(t.Context(),
 		&deliveryCleanupStream{Conn: data, closeErr: errors.Join(context.Canceled, dataErr)},
-		&deliveryCleanupStream{Conn: finish, closeErr: errors.Join(context.Canceled, finishErr)}, true)
+		&deliveryCleanupStream{Conn: finish, closeErr: errors.Join(context.Canceled, finishErr)}, true, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,5 +369,69 @@ func TestPeerDeliveryFullCloseDoesNotWaitForVisitorTCPFIN(t *testing.T) {
 	}
 	if err := connections[0].Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPeerDeliveryRecoveryDrainCannotExtendAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		data, otherData := net.Pipe()
+		defer otherData.Close()
+		finish, otherFinish := net.Pipe()
+		defer otherFinish.Close()
+		failure := errors.New("delivery reset cleanup failed")
+		connection, err := NewDeliveryConn(ctx,
+			&deliveryCleanupStream{Conn: data, resetErr: failure},
+			&deliveryCleanupStream{Conn: finish}, true, 7*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := time.Now()
+		err = connection.Close()
+		if time.Since(started) != 200*time.Millisecond || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, failure) {
+			t.Fatal("recovery extended authority or discarded reset cleanup", time.Since(started), err)
+		}
+	})
+}
+
+type deliveryDeadlineStream struct{ *deliveryCleanupStream }
+
+func (s deliveryDeadlineStream) SetReadDeadline(until time.Time) error {
+	return s.Conn.SetReadDeadline(until)
+}
+
+func TestPeerDeliveryCompletionKeepsCallerReadDeadline(t *testing.T) {
+	for _, deadline := range []string{"read", "both"} {
+		t.Run(deadline, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				data, otherData := net.Pipe()
+				defer otherData.Close()
+				finish, otherFinish := net.Pipe()
+				defer otherFinish.Close()
+				connection, err := NewDeliveryConn(t.Context(),
+					deliveryDeadlineStream{&deliveryCleanupStream{Conn: data}},
+					deliveryDeadlineStream{&deliveryCleanupStream{Conn: finish}}, true, 7*time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if deadline == "both" {
+					err = connection.SetDeadline(time.Now())
+				} else {
+					err = connection.SetReadDeadline(time.Now())
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				// TLS close-notify may update the write deadline. it must not
+				// revive completion reads fenced by a request-policy change.
+				_ = connection.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				started := time.Now()
+				err = connection.Close()
+				if time.Since(started) != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Fatal("completion extended the caller's expired read deadline", time.Since(started), err)
+				}
+			})
+		})
 	}
 }

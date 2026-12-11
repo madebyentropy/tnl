@@ -149,3 +149,40 @@ func TestPeerSessionDeliveryDirectCloseDeliversFinalBytes(t *testing.T) {
 		t.Fatal("closed visitor accepted a write", err)
 	}
 }
+
+func TestPeerSessionDeliveryCloseDuringDirectLossDeliversFinalBytes(t *testing.T) {
+	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
+		t.Run(string(mode), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{mode, mode})
+			connections := deliveryTestConns(t, ctx, p)
+			sibling := deliveryTestConns(t, ctx, p)
+			awaitPath(t, ctx, p.packets[0], p.packets[1], Direct)
+			for _, gate := range gates {
+				gate.dropDirect.Store(true)
+			}
+			// do not wait for failure detection before completing the response.
+			payload := []byte("final response after direct path silently disappears")
+			if n, err := connections[1].Write(payload); err != nil || n != len(payload) {
+				t.Fatal("final write failed before close", n, err)
+			}
+			closed := make(chan error, 1)
+			go func() { closed <- connections[1].Close() }()
+			got, readErr := io.ReadAll(connections[0])
+			closeErr := <-closed
+			if !bytes.Equal(got, payload) || readErr != nil || closeErr != nil {
+				t.Fatal("close interrupted final bytes before relay recovery", len(got), readErr, closeErr)
+			}
+			for side := range 2 {
+				if _, err := io.WriteString(sibling[side], "still live"); err != nil {
+					t.Fatal(err)
+				}
+				var got [10]byte
+				if _, err := io.ReadFull(sibling[1-side], got[:]); err != nil || string(got[:]) != "still live" {
+					t.Fatal("completion interrupted a sibling", string(got[:]), err)
+				}
+			}
+		})
+	}
+}

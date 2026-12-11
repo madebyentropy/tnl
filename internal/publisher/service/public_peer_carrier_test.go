@@ -223,3 +223,39 @@ func TestPublicPeerCarrierRechecksActivationAfterReservationWait(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicPeerCarrierActivationKeepsLocalAndControlClocksSeparate(t *testing.T) {
+	for _, offset := range []time.Duration{-time.Hour, 0, time.Hour} {
+		t.Run(offset.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPublicCarrierFixture(t)
+				local := time.Now()
+				control := local.Add(offset)
+				authority := *f.header.Peer.Authority
+				authority.ValidUntil = control.Add(time.Minute).Unix()
+				var err error
+				authority, f.child, err = visitortoken.IssueVisitorSourceAuthority(f.peer.bound.prepared.sourceKey, authority, control)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.header.Peer.Authority = &authority
+				f.header.ExpiresAt, f.header.ServingUntil = local.Add(10*time.Second), local.Add(10*time.Second)
+				f.peer.bound.authorityObservedAt, f.peer.bound.authorityStartedAt = control, local
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				result := <-f.activate(ctx, 1)
+				if result.err != nil {
+					t.Fatal("valid carrier rejected with independent control time", result.err)
+				}
+				_ = result.connection.Close()
+				// local setup expiry remains a fence even when control is behind.
+				f.peer.revisions[0] = 2
+				f.header.Peer.Revision = 2
+				f.header.ExpiresAt = local
+				if err := f.peer.carrierCurrent(ctx, f.header); err == nil {
+					t.Fatal("control clock offset revived expired local setup")
+				}
+			})
+		})
+	}
+}

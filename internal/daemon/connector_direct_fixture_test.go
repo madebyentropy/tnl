@@ -321,9 +321,10 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 		config := publisherservice.RunConfig{Control: publisherControl, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
 			Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
-			PathSelection: mode,
-			WebSocketOnly: f.publisherTCPOnly,
-			Ready:         func() error { close(ready); return nil }}
+			PathSelection:    mode,
+			WebSocketOnly:    f.publisherTCPOnly,
+			ObserveReadiness: f.publisherReadiness,
+			Ready:            func() error { close(ready); return nil }}
 		if service.Protocol == controlv1.ServiceProtocolHTTP {
 			config.HTTPResponseHooks = func(publisherservice.HTTPRun) httpstream.ResponseHooks {
 				return httpstream.ResponseHooks{ObserveStatus: func(r *http.Request, status int) {

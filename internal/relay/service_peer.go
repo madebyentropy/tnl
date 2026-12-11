@@ -176,7 +176,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 			rc.mu.Lock()
 			header, changed := rc.header, rc.changed
 			rc.mu.Unlock()
-			current, valid := a.registry.candidate(header, a.currentLease(), a.now())
+			current, valid := a.registry.establishedCarrier(header, a.currentLease(), a.now())
 			if !valid || current != connection {
 				cancel()
 				return
@@ -248,6 +248,9 @@ func (rc *servicePeerCarrier) applyCommand(a *ForwardingAcceptor, h tunnelv1.Ser
 	defer rc.mu.Unlock()
 	code := tunnelv1.ErrorCode("")
 	current, valid := a.registry.candidate(h, a.currentLease(), a.now())
+	if h.Peer.Mode == tunnelv1.ServicePeerRenew || h.Peer.Mode == tunnelv1.ServicePeerRelease {
+		current, valid = a.registry.establishedCarrier(h, a.currentLease(), a.now())
+	}
 	if rc.closed || !rc.header.ExpiresAt.After(a.now()) || !rc.header.ServingUntil.After(a.now()) || !valid || current != rc.connection || rc.revision != h.Peer.Revision ||
 		rc.header.PublicService.IngressRunID != h.PublicService.IngressRunID || rc.header.PublicService.IngressLeaseRevision != h.PublicService.IngressLeaseRevision {
 		code = tunnelv1.StaleConnectionAssignment

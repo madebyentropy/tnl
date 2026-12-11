@@ -16,12 +16,13 @@ var ErrDraining = errors.New("relay: draining")
 type streamLifetime struct {
 	session *tunnel.Session
 
-	mu       sync.Mutex
-	draining bool
-	closed   bool
-	opening  int
-	streams  map[*trackedConn]struct{}
-	changed  chan struct{}
+	mu             sync.Mutex
+	draining       bool
+	closed         bool
+	opening        int
+	carrierOpening int
+	streams        map[*trackedConn]struct{}
+	changed        chan struct{}
 
 	closeOnce sync.Once
 	closeErr  error
@@ -32,21 +33,35 @@ func newStreamLifetime(session *tunnel.Session) *streamLifetime {
 }
 
 func (c *streamLifetime) beginOpen() error {
+	return c.beginOpenKind(false)
+}
+
+func (c *streamLifetime) beginOpenKind(carrier bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.stateErrorLocked(); err != nil {
 		return err
 	}
 	c.opening++
+	if carrier {
+		c.carrierOpening++
+	}
 	return nil
 }
 
 func (c *streamLifetime) finishOpen(connection net.Conn, openErr error) (net.Conn, error) {
+	return c.finishOpenKind(connection, openErr, false)
+}
+
+func (c *streamLifetime) finishOpenKind(connection net.Conn, openErr error, carrier bool) (net.Conn, error) {
 	c.mu.Lock()
 	stateErr := c.stateErrorLocked()
 	if openErr == nil && stateErr == nil {
 		c.opening--
-		tracked := &trackedConn{Conn: connection}
+		if carrier {
+			c.carrierOpening--
+		}
+		tracked := &trackedConn{Conn: connection, carrier: carrier}
 		tracked.release = func() {
 			c.mu.Lock()
 			delete(c.streams, tracked)
@@ -67,6 +82,9 @@ func (c *streamLifetime) finishOpen(connection net.Conn, openErr error) (net.Con
 	// drain and close must not finish while that cleanup is still in flight.
 	c.mu.Lock()
 	c.opening--
+	if carrier {
+		c.carrierOpening--
+	}
 	c.notifyLocked()
 	c.mu.Unlock()
 	if openErr != nil {
@@ -149,6 +167,7 @@ func (c *streamLifetime) notifyLocked() {
 
 type trackedConn struct {
 	net.Conn
+	carrier   bool
 	closeOnce sync.Once
 	closeErr  error
 	release   func()

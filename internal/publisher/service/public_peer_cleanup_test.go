@@ -10,6 +10,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -39,6 +40,13 @@ func newPublicPeerCleanupOwner(t *testing.T) (*publicPeer, tunnelv1.ServiceForwa
 	p := &publicPeer{bound: bound, id: id, ingress: *header.PublicService, ctx: ctx, cancel: cancel,
 		until: time.Now().Add(time.Minute), streams: 1, visitors: make(map[string]*publicPeerVisitor),
 		seen: make(map[string]time.Time), done: make(chan struct{})}
+	p.packets, err = peer.New(ctx, peer.Config{Key: [32]byte{2}, Role: 1,
+		Paths: [2]peer.Carrier{peer.NewCarrierSlot(), peer.NewCarrierSlot()}})
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); _ = p.packets.Close() })
 	bound.publicPeers = map[string]*publicPeer{id: p}
 	return p, header
 }

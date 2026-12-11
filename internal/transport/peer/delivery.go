@@ -20,8 +20,10 @@ type DeliveryConn struct {
 	cancel          context.CancelFunc
 	data, finish    muxsession.Stream
 	publisher       bool
+	drainTimeout    time.Duration
 	mu              sync.Mutex
 	closed          bool
+	readUntil       time.Time
 	readMu, writeMu sync.Mutex
 	writeOnce       sync.Once
 	writeErr        error
@@ -36,12 +38,12 @@ type DeliveryConn struct {
 	err             error
 }
 
-func NewDeliveryConn(parent context.Context, data, finish muxsession.Stream, publisher bool) (*DeliveryConn, error) {
-	if parent == nil || data == nil || finish == nil {
+func NewDeliveryConn(parent context.Context, data, finish muxsession.Stream, publisher bool, drainTimeout time.Duration) (*DeliveryConn, error) {
+	if parent == nil || data == nil || finish == nil || drainTimeout < 0 {
 		return nil, ErrConfiguration
 	}
 	ctx, cancel := context.WithCancel(parent)
-	c := &DeliveryConn{ctx: ctx, cancel: cancel, data: data, finish: finish, publisher: publisher, delivered: make(chan struct{}), ackDone: make(chan struct{}), stopped: make(chan struct{})}
+	c := &DeliveryConn{ctx: ctx, cancel: cancel, data: data, finish: finish, publisher: publisher, drainTimeout: max(time.Second, drainTimeout), delivered: make(chan struct{}), ackDone: make(chan struct{}), stopped: make(chan struct{})}
 	c.stop = context.AfterFunc(ctx, func() { defer close(c.stopped); c.interruptErr = errors.Join(data.Reset(0), finish.Reset(0)) })
 	if !publisher {
 		go func() { defer close(c.ackDone); c.ackErr = c.acknowledge() }()
@@ -83,15 +85,35 @@ func (c *DeliveryConn) CloseWrite() error {
 	c.writeOnce.Do(func() { c.writeErr = c.data.CloseWrite() })
 	return c.writeErr
 }
-func (c *DeliveryConn) LocalAddr() net.Addr                    { return c.data.LocalAddr() }
-func (c *DeliveryConn) RemoteAddr() net.Addr                   { return c.data.RemoteAddr() }
-func (c *DeliveryConn) SetDeadline(until time.Time) error      { return c.data.SetDeadline(until) }
-func (c *DeliveryConn) SetReadDeadline(until time.Time) error  { return c.data.SetReadDeadline(until) }
+func (c *DeliveryConn) LocalAddr() net.Addr  { return c.data.LocalAddr() }
+func (c *DeliveryConn) RemoteAddr() net.Addr { return c.data.RemoteAddr() }
+func (c *DeliveryConn) SetDeadline(until time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readUntil = until
+	return errors.Join(c.data.SetDeadline(until), c.finish.SetReadDeadline(until))
+}
+func (c *DeliveryConn) SetReadDeadline(until time.Time) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.readUntil = until
+	return errors.Join(c.data.SetReadDeadline(until), c.finish.SetReadDeadline(until))
+}
 func (c *DeliveryConn) SetWriteDeadline(until time.Time) error { return c.data.SetWriteDeadline(until) }
+
+// Abort interrupts this visitor without waiting for graceful packet recovery.
+// Close still joins the resets and reports independent cleanup failures.
+func (c *DeliveryConn) Abort() { c.cancel() }
 
 func (c *DeliveryConn) readEnd(ctx context.Context) error {
 	until, _ := ctx.Deadline()
-	if err := c.finish.SetReadDeadline(until); err != nil {
+	c.mu.Lock()
+	if !c.readUntil.IsZero() && (until.IsZero() || c.readUntil.Before(until)) {
+		until = c.readUntil
+	}
+	err := c.finish.SetReadDeadline(until)
+	c.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	var extra [1]byte
@@ -149,7 +171,13 @@ func (c *DeliveryConn) complete(ctx context.Context) (result error) {
 		return c.readEnd(ctx)
 	}
 	until, _ := ctx.Deadline()
-	if err := c.data.SetReadDeadline(until); err != nil {
+	c.mu.Lock()
+	if !c.readUntil.IsZero() && c.readUntil.Before(until) {
+		until = c.readUntil
+	}
+	err := c.data.SetReadDeadline(until)
+	c.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	c.readMu.Lock()
@@ -171,7 +199,7 @@ func (c *DeliveryConn) Close() error {
 		c.closed = true
 		c.mu.Unlock()
 		if c.ctx.Err() == nil {
-			drain, finish := context.WithTimeout(c.ctx, time.Second)
+			drain, finish := context.WithTimeout(c.ctx, c.drainTimeout)
 			c.err = c.complete(drain)
 			finish()
 		}

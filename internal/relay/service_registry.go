@@ -153,14 +153,25 @@ func (r *ServiceRegistry) remove(c *serviceConnection) error {
 }
 
 func (r *ServiceRegistry) candidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time) (*serviceConnection, bool) {
-	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) || lease.Draining || !lease.ServingUntil.After(now) ||
+	return r.findCandidate(h, lease, now, false)
+}
+
+// existing carriers keep their captured authority during drain. this grants no
+// new visitor reservation and never extends the publisher's physical lifetime.
+func (r *ServiceRegistry) establishedCarrier(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time) (*serviceConnection, bool) {
+	return r.findCandidate(h, lease, now, true)
+}
+
+func (r *ServiceRegistry) findCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
+	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) ||
+		lease.Draining && (!established || lease.DrainDeadline == nil || !lease.DrainDeadline.After(now)) || !lease.ServingUntil.After(now) ||
 		h.RelayServiceID != lease.RelayServiceId || h.RelayID != lease.RelayId || h.RelayRunID != lease.RelayRunId || h.RelayLeaseRevision != uint64(lease.RelayLeaseRevision) {
 		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[h.PublisherConnectionID]
-	if c == nil || r.closed || r.draining || tunnel.ServiceForwardingRef(h) != c.ref ||
+	if c == nil || r.closed || r.draining && !established || tunnel.ServiceForwardingRef(h) != c.ref ||
 		c.lease.RelayServiceId != lease.RelayServiceId || c.lease.RelayId != lease.RelayId ||
 		c.lease.RelayRunId != lease.RelayRunId || c.lease.RelayLeaseRevision != lease.RelayLeaseRevision {
 		return nil, false
@@ -186,7 +197,12 @@ func (r *ServiceRegistry) Load() (connections, streams int64) {
 	for _, c := range r.snapshot() {
 		connections++
 		c.paths.mu.Lock()
-		streams += int64(c.paths.opening + len(c.paths.streams))
+		streams += int64(c.paths.opening - c.paths.carrierOpening)
+		for stream := range c.paths.streams {
+			if !stream.carrier {
+				streams++
+			}
+		}
 		streams += c.peerReserved.Load()
 		c.paths.mu.Unlock()
 	}

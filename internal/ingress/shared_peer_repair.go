@@ -53,7 +53,8 @@ func PeerCarrierRejection(err error) string {
 }
 
 func peerRepairUntil(state ServicePeerState, relay ingressv1.ServiceRelay) time.Time {
-	return privateMinTime(privateMinTime(state.Until, relay.ServingUntil), time.Unix(state.Authority.ValidUntil, 0))
+	// Until already spends the signed authority in the ingress clock.
+	return privateMinTime(state.Until, relay.ServingUntil)
 }
 
 func samePeerRelay(a, b ingressv1.ServiceRelay) bool {
@@ -116,7 +117,8 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		current := p.carriers[slot]
 		// a newly installed path has not had a probe round trip yet. spend the
 		// endpoint's probe timeout before treating absent evidence as failure.
-		if current != nil && (relay == nil || !samePeerRelay(current.relay, *relay) ||
+		if current != nil && (relay != nil && !samePeerRelay(current.relay, *relay) ||
+			!current.header.ExpiresAt.After(time.Now()) || !current.header.ServingUntil.After(time.Now()) ||
 			!current.probeUntil.After(time.Now()) && !p.packets.PathHealthy(slot)) {
 			p.recordCleanup(p.paths[slot].Install(nil))
 			p.carriers[slot] = nil
@@ -314,7 +316,6 @@ func (p *ingressPeer) carrierRepairFence(h tunnelv1.ServiceForwardingHeader, rep
 		parent = repair.ctx
 	}
 	until := privateMinTime(time.Now().Add(2*time.Second), privateMinTime(h.ExpiresAt, h.ServingUntil))
-	until = privateMinTime(until, time.Unix(h.Peer.Authority.ValidUntil, 0))
 	call, cancel := context.WithDeadline(parent, until)
 	defer cancel()
 	state, err := p.owner.peerState(call, h.ServiceRunID, h.PublicService.IngressRunID)
@@ -325,7 +326,7 @@ func (p *ingressPeer) carrierRepairFence(h tunnelv1.ServiceForwardingHeader, rep
 	closed := p.closed
 	p.mu.Unlock()
 	if closed || p.ctx.Err() != nil || call.Err() != nil || !h.ExpiresAt.After(time.Now()) || !h.ServingUntil.After(time.Now()) ||
-		h.Peer.Authority.ValidUntil <= time.Now().Unix() || p.revisions[h.ConnectionSlot] != h.Peer.Revision ||
+		p.revisions[h.ConnectionSlot] != h.Peer.Revision ||
 		p.carriers[h.ConnectionSlot] != nil || repair != nil && (p.repairs[h.ConnectionSlot] != repair || repair.ctx.Err() != nil) {
 		return &peerCarrierRejection{"lifetime_or_revision_changed", ErrServiceAdmission}
 	}
@@ -448,16 +449,21 @@ func peerReservationBatch(ctx context.Context, header tunnelv1.ServiceForwarding
 }
 
 func (p *ingressPeer) recordRepairCleanup(err error) {
+	p.recordCleanup(peerCommandCleanup(err))
+}
+
+func peerCommandCleanup(err error) error {
 	if cleanup, ok := err.(*tunnel.SessionCleanupError); ok {
-		p.recordCleanup(cleanup.Err)
-		return
+		return cleanup.Err
 	}
+	var result error
 	switch err := err.(type) {
 	case interface{ Unwrap() []error }:
 		for _, cause := range err.Unwrap() {
-			p.recordRepairCleanup(cause)
+			result = errors.Join(result, peerCommandCleanup(cause))
 		}
 	case interface{ Unwrap() error }:
-		p.recordRepairCleanup(err.Unwrap())
+		result = peerCommandCleanup(err.Unwrap())
 	}
+	return result
 }

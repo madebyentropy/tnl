@@ -105,7 +105,7 @@ func openHTTPAdmissionTest(t *testing.T, bound *Bound, slot uint8, wire *httpAdm
 	bound.mu.Unlock()
 	header := privateHeader(t, ref)
 	header.PublicService.DestinationPort = 443
-	visitor, code := bound.reserveHTTP(t.Context(), ref, wire, header)
+	visitor, code := bound.reserveHTTP(t.Context(), ref, wire, header, nil)
 	if visitor == nil {
 		_ = client.Close()
 		_ = server.Close()
@@ -506,18 +506,18 @@ func TestHTTPAdmissionRunAndRelayAllowancesUseCapturedAssignment(t *testing.T) {
 		client, server := net.Pipe()
 		defer client.Close()
 		defer server.Close()
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.CapacityExceeded {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.CapacityExceeded {
 			t.Fatal("pending setup bypassed the configured run allowance", visitor, code)
 		}
 		header.ConnectionAssignmentRevision++
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.StaleConnectionAssignment {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.StaleConnectionAssignment {
 			t.Fatal("full capacity hid stale exact assignment", visitor, code)
 		}
 		// a current claim cannot borrow a full sibling relay's setup slots.
 		_ = owned[bound.resourceLimits().HTTPPendingRelay].retire()
 		header = privateHeader(t, ref)
 		header.PublicService.DestinationPort = 443
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.CapacityExceeded {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.CapacityExceeded {
 			t.Fatal("free run capacity bypassed the captured relay allowance", visitor, code)
 		}
 	})
@@ -584,7 +584,7 @@ func TestHTTPAdmissionFiringTimerCancellationAndRetirementJoinOnePhysicalClose(t
 		ref := bound.prepared.connectionRef(bound.connections[0])
 		header := privateHeader(t, ref)
 		header.PublicService.DestinationPort = 443
-		visitor, code := bound.reserveHTTP(owner, ref, wire, header)
+		visitor, code := bound.reserveHTTP(owner, ref, wire, header, nil)
 		if visitor == nil {
 			t.Fatal(code)
 		}

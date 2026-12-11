@@ -389,7 +389,7 @@ func TestServiceAuthorizationTraceRestorationTwoRequestsKeepSeparateParentsAndOn
 	visitor, server := net.Pipe()
 	header := f.header
 	ref := f.prepared.connectionRef(f.bound.connections[0])
-	owned, code := f.bound.reserveHTTP(ctx, ref, server, header)
+	owned, code := f.bound.reserveHTTP(ctx, ref, server, header, nil)
 	if owned == nil {
 		t.Fatal("real public HTTP owner did not register its pending stream", code)
 	}

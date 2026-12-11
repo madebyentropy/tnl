@@ -198,7 +198,7 @@ func TestClientAdmissionDiagnosticSeparatesDrainAndCapacity(t *testing.T) {
 			client, server := net.Pipe()
 			defer client.Close()
 			defer server.Close()
-			visitor, code := bound.reserveHTTP(ctx, ref, server, header)
+			visitor, code := bound.reserveHTTP(ctx, ref, server, header, nil)
 			if visitor != nil || code != tunnelv1.CapacityExceeded {
 				t.Fatal("wire rejection changed", code)
 			}

@@ -88,7 +88,7 @@ func TestSharedPeerVisitorsCarryIndependentTraceParents(t *testing.T) {
 		}
 		header.VisitorConnectionID = publicServiceTestID(t, "vc_")
 		header.TraceContext = tunnelv1.TraceContext{TraceParent: "00-" + strings.Repeat("a", 32) + "-" + strings.Repeat("b", 16) + "-01"}
-		connection, err := openPeerVisitorDelivery(visitor, ctx, session, header)
+		connection, err := openPeerVisitorDelivery(visitor, ctx, session, header, 0)
 		var rejection *tunnel.ProtocolError
 		if connection != nil || !errors.As(err, &rejection) || rejection.Code != tunnelv1.CapacityExceeded {
 			t.Fatal("fixture did not reject its visitor", err)
@@ -142,7 +142,7 @@ func TestSharedPeerVisitorSetupCancellationJoinsOnlyItsStreams(t *testing.T) {
 				}()
 				done := make(chan error, 1)
 				go func() {
-					connection, err := openPeerVisitorDelivery(ctx, t.Context(), session, h)
+					connection, err := openPeerVisitorDelivery(ctx, t.Context(), session, h, 0)
 					if connection != nil {
 						_ = connection.Close()
 						err = errors.Join(err, errors.New("canceled setup returned a connection"))

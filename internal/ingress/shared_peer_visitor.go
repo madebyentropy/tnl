@@ -29,7 +29,7 @@ func interruptPeerVisitorSetup(ctx context.Context, stream muxsession.Stream) fu
 
 // setup owns only these two streams. transfer joins its cancellation callbacks
 // before clearing deadlines; the peer session belongs to the independent run.
-func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Session, h tunnelv1.ServiceForwardingHeader) (_ *peer.DeliveryConn, result error) {
+func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Session, h tunnelv1.ServiceForwardingHeader, drainTimeout time.Duration) (_ *peer.DeliveryConn, result error) {
 	var created, introduced, accepted time.Duration
 	defer func() {
 		if diagnostic := visitorDiagnosticFrom(ctx); diagnostic != nil {
@@ -112,5 +112,5 @@ func openPeerVisitorDelivery(ctx, life context.Context, session muxsession.Sessi
 	if err := context.Cause(ctx); err != nil {
 		return nil, err
 	}
-	return peer.NewDeliveryConn(life, streams[0], streams[1], false)
+	return peer.NewDeliveryConn(life, streams[0], streams[1], false, drainTimeout)
 }

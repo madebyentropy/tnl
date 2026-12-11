@@ -82,6 +82,7 @@ type httpAdmission struct {
 	peerID     string
 	ctx        context.Context
 	cancel     context.CancelFunc
+	interrupt  func()
 	setupUntil time.Time
 	state      httpAdmissionState // protected by Bound.mu
 	decision   *httpCapacityDecision
@@ -122,7 +123,7 @@ func (a *httpAdmission) retireLocked() {
 
 // reserveHTTP registers ownership before acceptance, without spending final
 // visitor capacity. exact assignment checks precede every accounting change.
-func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader) (*boundVisitor, tunnelv1.ErrorCode) {
+func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader, interrupt func()) (*boundVisitor, tunnelv1.ErrorCode) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
@@ -157,7 +158,7 @@ func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherCo
 	}
 	life, cancel := context.WithCancel(ctx)
 	v := &boundVisitor{Conn: stream}
-	a := &httpAdmission{bound: b, visitor: v, ref: ref, ctx: life, cancel: cancel,
+	a := &httpAdmission{bound: b, visitor: v, ref: ref, ctx: life, cancel: cancel, interrupt: interrupt,
 		setupUntil: until, peerID: peerHeaderID(header), state: unverifiedHTTPAdmission{}, timerDone: make(chan struct{}),
 		ownerDone: make(chan struct{}), completed: make(chan struct{})}
 	v.http = a
@@ -299,6 +300,9 @@ func (a *httpAdmission) close() error {
 	a.retireLocked()
 	a.bound.mu.Unlock()
 	a.cancel()
+	if a.interrupt != nil {
+		a.interrupt()
+	}
 	return a.closePhysical()
 }
 

@@ -238,7 +238,11 @@ func (p *ingressPeer) serve() {
 	var failures error
 	allUnsupported := len(state.Relays) != 0
 	for _, relay := range state.Relays {
-		if err = p.openCarrier(setup, state, relay, nil); err != nil {
+		// a stalled bootstrap must leave time for the other connected relay.
+		attempt, stopAttempt := context.WithTimeout(setup, 2*time.Second)
+		err = p.openCarrier(attempt, state, relay, nil)
+		stopAttempt()
+		if err != nil {
 			failures = errors.Join(failures, err)
 			_, unsupported := err.(*unsupportedPeerCarrierError)
 			allUnsupported = allUnsupported && unsupported
@@ -432,24 +436,35 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 	p.visitorWork.Add(1)
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
+	// visitor membership is visible before borrowing carriers. a concurrent
+	// replacement restores this visitor before it can carry any packets.
+	carriers := p.carriers
+	var snapshots [2]ingressPeerCarrier
+	for slot, carrier := range carriers {
+		if carrier != nil {
+			snapshots[slot] = *carrier
+		}
+	}
+	<-p.gate
 	reserved := 0
 	var err error
 	for _, slot := range []int{int(h.ConnectionSlot), 1 - int(h.ConnectionSlot)} {
-		carrier := p.carriers[slot]
+		carrier := carriers[slot]
 		if carrier == nil {
 			continue
 		}
-		command := carrier.header
+		command := snapshots[slot].header
 		offer := *command.Peer
 		offer.Mode = tunnelv1.ServicePeerReserve
 		command.Peer = &offer
 		command.VisitorConnectionID = h.VisitorConnectionID
 		// either relay can stop replying before routing observes its loss.
 		// bound each reservation so the selected relay cannot consume the
-		// survivor's budget while holding the peer's admission gate.
+		// survivor's budget. unrelated visitors do not wait for this exchange.
 		call, finish := backendAttemptContext(ctx, 2)
-		err = p.command(call, command, carrier.relay)
+		err = p.command(call, command, snapshots[slot].relay)
 		finish()
+		p.recordRepairCleanup(err)
 		if err != nil {
 			// an absent carrier cannot admit this visitor or remain eligible
 			// for its packets. keep the surviving carrier; repair reserves all
@@ -461,9 +476,7 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 			if !capacity {
 				// a lost response can leave a late reservation at the relay.
 				// fence the entire connection before forgetting this attempt.
-				closeErr := p.paths[slot].Install(nil)
-				p.recordCleanup(closeErr)
-				p.carriers[slot] = nil
+				closeErr := p.retireCarrier(slot, carrier)
 				err = errors.Join(err, closeErr)
 				if carrier != selected && ctx.Err() == nil && !physicalFailure && closeErr == nil {
 					err = nil
@@ -474,22 +487,45 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		}
 		reserved++
 	}
-	<-p.gate
+	if err == nil && reserved != 0 {
+		err = p.peerGate(ctx)
+		if err == nil {
+			current := p.carriers[h.ConnectionSlot]
+			if current == nil || tunnel.ServiceForwardingRef(current.header) != tunnel.ServiceForwardingRef(h) {
+				err = ErrServiceAdmission
+			}
+			<-p.gate
+		}
+	}
 	if err != nil || reserved == 0 {
-		p.releaseVisitor(h.VisitorConnectionID, v)
-		return nil, errors.Join(ErrServiceAdmission, err)
+		return nil, errors.Join(ErrServiceAdmission, err, p.releaseVisitor(h.VisitorConnectionID, v))
 	}
 	h.Peer = &tunnelv1.ServicePeerOffer{Mode: tunnelv1.ServicePeerVisitor, PeerID: p.id, ServerName: h.Peer.ServerName}
 	reservedAt = time.Now()
-	connection, err := openPeerVisitorDelivery(ctx, life, p.session, h)
+	connection, err := openPeerVisitorDelivery(ctx, life, p.session, h, p.packets.DeliveryDrainTimeout())
 	if err != nil {
-		p.releaseVisitor(h.VisitorConnectionID, v)
-		return nil, err
+		return nil, errors.Join(err, p.releaseVisitor(h.VisitorConnectionID, v))
 	}
-	return &sharedServiceVisitor{DeliveryConn: connection, release: func() { p.releaseVisitor(h.VisitorConnectionID, v) }}, nil
+	return &sharedServiceVisitor{DeliveryConn: connection, release: func() error { return p.releaseVisitor(h.VisitorConnectionID, v) }}, nil
 }
 
-func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
+// retire only the borrowed revision: a late command cannot remove a replacement
+// that has already restored the current visitor set.
+func (p *ingressPeer) retireCarrier(slot int, carrier *ingressPeerCarrier) error {
+	if err := p.peerGate(p.ctx); err != nil {
+		return nil
+	}
+	defer func() { <-p.gate }()
+	if p.carriers[slot] != carrier {
+		return nil
+	}
+	err := p.paths[slot].Install(nil)
+	p.recordCleanup(err)
+	p.carriers[slot] = nil
+	return err
+}
+
+func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) (result error) {
 	defer p.visitorWork.Done()
 	p.mu.Lock()
 	v.closing = true
@@ -505,42 +541,53 @@ func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
 		p.mu.Lock()
 		delete(p.visitors, id)
 		p.mu.Unlock()
-		return
+		return nil
 	}
-	defer func() { <-p.gate }()
-	for slot, carrier := range p.carriers {
+	carriers := p.carriers
+	var snapshots [2]ingressPeerCarrier
+	for slot, carrier := range carriers {
+		if carrier != nil {
+			snapshots[slot] = *carrier
+		}
+	}
+	<-p.gate
+	for slot, carrier := range carriers {
 		if carrier == nil {
 			continue
 		}
-		h := carrier.header
+		h := snapshots[slot].header
 		offer := *h.Peer
 		offer.Mode = tunnelv1.ServicePeerRelease
 		h.Peer = &offer
 		h.VisitorConnectionID = id
 		call, finish := context.WithTimeout(p.ctx, time.Second)
-		err := p.command(call, h, carrier.relay)
+		err := p.command(call, h, snapshots[slot].relay)
 		finish()
+		p.recordRepairCleanup(err)
+		// only independent cleanup failures propagate out of retirement;
+		// ordinary loss is handled by fencing the exact carrier below.
+		result = errors.Join(result, peerCommandCleanup(err))
 		if err != nil {
 			// losing a release must not leave an indefinitely charged visitor
 			// on an otherwise live connection. repair restores only live IDs.
-			p.recordCleanup(p.paths[slot].Install(nil))
-			p.carriers[slot] = nil
+			result = errors.Join(result, p.retireCarrier(slot, carrier))
 		}
 	}
 	p.mu.Lock()
 	delete(p.visitors, id)
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
+	return result
 }
 
 type sharedServiceVisitor struct {
 	*peer.DeliveryConn
-	release func()
+	release func() error
 	once    sync.Once
 	err     error
 }
 
 func (c *sharedServiceVisitor) Close() error {
-	c.once.Do(func() { c.err = c.DeliveryConn.Close(); c.release() })
+	c.once.Do(func() { c.err = errors.Join(c.DeliveryConn.Close(), c.release()) })
 	return c.err
 }

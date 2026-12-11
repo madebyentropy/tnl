@@ -68,6 +68,7 @@ type privateSeparatedFixture struct {
 	visitorRootPEM              []byte
 	processContext              func(string) context.Context
 	publisherConnections        chan<- *publisherservice.Claimed
+	publisherReadiness          func(publisherservice.RunStatus)
 	publisherExitCheck          func(error)
 	publisherTCPOnly            bool
 	plannedRelays               map[string]relayProcessSettings

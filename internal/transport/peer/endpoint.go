@@ -165,6 +165,13 @@ type logicalAddr struct {
 	role uint8
 }
 
+// DeliveryDrainTimeout leaves one path-failure interval for detection and another
+// for QUIC retransmission, plus one probe period for recovered-path evidence.
+// completion still ends earlier when the visitor's authority or owner expires.
+func (e *Endpoint) DeliveryDrainTimeout() time.Duration {
+	return 2*e.config.PathTimeout + e.config.ProbeInterval
+}
+
 func (a logicalAddr) Network() string { return "tnl-peer" }
 func (a logicalAddr) String() string {
 	if a.role == 0 {

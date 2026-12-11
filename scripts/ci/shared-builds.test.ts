@@ -10,41 +10,42 @@ const stepSchema = z.object({
   run: z.string().optional(),
   with: z.record(z.string(), z.unknown()).optional(),
 });
-const workflow = z
-  .object({
-    jobs: z.record(
-      z.string(),
-      z.object({
-        needs: z.array(z.string()).optional(),
-        steps: z.array(stepSchema),
-        strategy: z
-          .object({
-            "fail-fast": z.boolean().optional(),
-            matrix: z
-              .object({
-                group: z.array(z.string()).optional(),
-                shard: z.array(z.string()).optional(),
-                include: z
-                  .array(
-                    z.object({
-                      kind: z.string().optional(),
-                      suite: z.string(),
-                      shard: z.string(),
-                    }),
-                  )
-                  .optional(),
-              })
-              .passthrough(),
-          })
-          .optional(),
-      }),
-    ),
-  })
-  .parse(
+const workflowSchema = z.object({
+  jobs: z.record(
+    z.string(),
+    z.object({
+      needs: z.array(z.string()).optional(),
+      steps: z.array(stepSchema),
+      strategy: z
+        .object({
+          "fail-fast": z.boolean().optional(),
+          matrix: z
+            .object({
+              group: z.array(z.string()).optional(),
+              shard: z.array(z.string()).optional(),
+              include: z
+                .array(
+                  z.object({
+                    kind: z.string().optional(),
+                    suite: z.string(),
+                    shard: z.string(),
+                  }),
+                )
+                .optional(),
+            })
+            .passthrough(),
+        })
+        .optional(),
+    }),
+  ),
+});
+const readWorkflow = (name: string) =>
+  workflowSchema.parse(
     parseDocument(
-      readFileSync(new URL("../../.github/workflows/integration.yml", import.meta.url), "utf8"),
+      readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8"),
     ).toJS() as unknown,
   );
+const workflow = readWorkflow("integration");
 const tasks = z
   .object({
     tasks: z.record(
@@ -205,4 +206,52 @@ test("focused runtime selections reach the test binary without changing CI defau
   expect(command).toContain("-count=5 -timeout=12m");
   expect(command).toContain("-race -v -shuffle=on");
   expect(command).toContain("-tnl-test-tier=integration");
+});
+
+test("database load and endpoint profiling reuse one checked non-race build per job", () => {
+  const job = readWorkflow("load").jobs.database;
+  expect(job?.strategy?.matrix.shard).toEqual(["1/2", "2/2"]);
+  expect(
+    job?.steps.filter((step) => step.run === "task ci:tests:build GROUP=state-load"),
+  ).toHaveLength(1);
+  const consumers = job?.steps.filter((step) => step.run?.startsWith("task go:test:load:database"));
+  expect(consumers).toHaveLength(2);
+  for (const consumer of consumers ?? [])
+    expect(consumer.run).toContain('BUILD_DIRECTORY="$PWD/dist/ci/go-state-load"');
+});
+
+test("reused database load retains standalone defaults, selection, and execution inputs", () => {
+  for (const reuse of [false, true]) {
+    const result = spawnSync(
+      "task",
+      [
+        "--dry",
+        "go:test:load:database",
+        ...(reuse
+          ? [
+              "BUILD_DIRECTORY=/checked/state-load",
+              "RUN=^TestLoadIngressServiceSnapshots$",
+              "SHARD=2/2",
+              "PUBLIC_URLS=32",
+              "DELAY=5ms",
+              "WORKFLOWS=64",
+            ]
+          : []),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const command = result.stdout + result.stderr;
+    expect(command).toContain("-count=1 -timeout=20m -args -tnl-test-tier=database-load");
+    expect(command).not.toContain("-race");
+    expect(command).toContain(`-tnl-load-public-urls='${reuse ? "32" : "1000"}'`);
+    expect(command).toContain(`-tnl-load-delay='${reuse ? "5ms" : "0ms"}'`);
+    expect(command).toContain(`-tnl-load-workflows='${reuse ? "64" : "32"}'`);
+    expect(command).toContain(`-tnl-test-shard='${reuse ? "2/2" : "1/1"}'`);
+    expect(command).toContain(
+      `-run='${reuse ? "^TestLoadIngressServiceSnapshots$" : "^TestLoad"}'`,
+    );
+    if (reuse) expect(command).toContain('--tnl-test-build-directory="/checked/state-load"');
+    else expect(command).not.toContain("--tnl-test-build-directory");
+  }
 });

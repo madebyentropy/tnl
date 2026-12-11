@@ -88,9 +88,9 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [x] S4: align campaign acceptance with complete two-direction qualification.
 - [x] B1: consolidate ingress budget default ownership.
 - [x] B2: remove proven duplicate CI scheduling while retaining standalone Tasks.
-- [ ] B3: reuse validated fixture WASM builds separately from shipped artifacts.
+- [x] B3: reuse validated fixture WASM builds separately from shipped artifacts.
 - [x] B4: consolidate native build planning and checked consumer inventory.
-- [ ] B5: evaluate reusable load-campaign builds and default propagation.
+- [x] B5: evaluate reusable load-campaign builds and default propagation.
 - [x] B6: share portable host-launch mechanics with distinct workflows.
 - [x] B7: share companion coherent-inventory query.
 - [x] B8: put dashboard regional ownership beside stable panel definitions.
@@ -107,6 +107,7 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q5: run affected routine, integration, native/portable, NAT, and resource checks.
 - [ ] Q6: run formatting, generation, lint, type checks, and remaining required CI checks.
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
+- [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
 
 ## execution record
 
@@ -263,7 +264,56 @@ and the evidence recorded below; an audit recommendation alone does not complete
   conformance, and lifecycle assertions, not just extractions; no net line-count
   reduction is claimed.
 
-### implementation in progress
+### 2026-12-10 — committed qualification
+
+- Native consolidation `4cf331e1d` and companion `ae6686f6` are committed and
+  pushed to the existing drafts. Both PR descriptions now describe the current
+  runtime owners, compatibility, approved header changes, and pending checks.
+- Ordered `task generate-check`, native `task format-check`, companion formatting,
+  and exact-worktree `pnpm sync:shared:check` passed. Both worktrees were clean.
+- B3: `task ci:sdk:build` and `task ci:sdk:restore` prepared and verified separate
+  shipped and `tnlwasmtest` fixture artifacts from clean commit `4cf331e1d`.
+  `publisher-wasm:run` then passed in 173.92s using both the verified fixture
+  directory and restored race-enabled daemon test group. Chrome/workerd retained
+  the original response through relay A loss, repair, and relay B loss, and
+  preserved cancellation, durable restart, certificate reuse, drains, and joins.
+- B5: `task ci:tests:build GROUP=state-load` followed by the database-load Task
+  passed `TestLoadIngressServiceSnapshots` through the checked non-race binary
+  (4.84s, 32 services, 20 complete snapshots across two control pools). This is
+  build-reuse evidence, not a new throughput claim. Workflow tests now check both
+  database consumers and preserve standalone defaults, selection, tier, deadline,
+  shard, and explicit execution inputs; 18 focused build tests passed.
+- B5's runtime campaign review retains container builds: they compile inside the
+  pinned Linux image, share Go caches, and produce Pebble, dnsdev, and optionally
+  an instrumented CLI. Host daemon artifacts are not equivalent to that inventory
+  or its instrumentation. No cross-workflow cache or second build engine was added.
+  Ingress defaults continue through the shared traffic-limit owner, config
+  resolver/generator, and explicit daemon settings; no workload override was added.
+- Final TypeScript typechecks passed after the build-workflow assertions changed;
+  scoped lint passed. Current full branch size before these final evidence edits
+  is 376 files, +24,659/-2,765 lines against the fetched `origin/main`.
+- CI on `4cf331e1d` passed all four native build groups, the SDK producer, Go
+  checks, service race suite, fuzzing, container, and initial client consumers.
+  Its relay-kill job failed in steady traffic, before fault injection: 1,550
+  successful requests, no request failures, but 50 missed offers. All 12,800
+  fault-phase requests and all 1,600 shutdown requests succeeded without missed
+  offers; all eight held streams survived and recovery was verified.
+- The 50 missed offers split equally across visitor sources 2 and 4. Requests
+  for service 0 stalled for about four seconds behind ingress B's peer opening;
+  the ingress, publisher, relay, and visitor cgroups had no CPU throttling or
+  memory-pressure events in that interval. This is not yet diagnosed. The same
+  160-request/second Task is running locally without relaxing load or assertions.
+  CI evidence is saved outside the repo as `relay-kill-48719252062`.
+- The unchanged local relay-kill replay passed in 134.89s, including complete
+  steady, fault, and shutdown offers, original held streams, and zero final
+  sessions/connections/reservations. It did not reproduce Q8 and does not explain
+  or supersede the failed CI evidence.
+- The complete JavaScript suite passed after the final workflow assertions:
+  1,397 tests, four intentional skips, 31.55s. Typechecks and scoped lint also
+  passed; contributor instructions now show separate native load and portable
+  fixture reuse without changing the normal compile path.
+
+### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the
   current visitor span. Added a same-peer proof for two distinct parents and
@@ -298,5 +348,6 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - Shared connection setup retains a process/run lifetime; individual visitor
   tracing and reports retain their exact visitor scope.
 - Three follow-up agents stopped at a usage limit. Their existing edits are retained;
-  parent completed explicit claim provenance and qualified the retained lost-reply
-  application edits. Tooling and full runtime qualification remain parent-owned.
+  parent completed explicit claim provenance, tooling review, and qualification of
+  the retained lost-reply application edits. Connector NAT and final CI qualification
+  remain open; Q8 tracks the new steady-phase stall.

@@ -107,6 +107,16 @@ To reuse a compiled native test group, commit source changes first, run
 Reuse rejects a different checkout, toolchain, build flags, or modified artifact;
 omit `BUILD_DIRECTORY` to compile normally.
 
+`task ci:sdk:build` also prepares checked portable fixture WASM. Add
+`PORTABLE_BUILD_DIRECTORY="$PWD/dist/ci/sdk/fixture"` to the `publisher-wasm:run`
+or `connector-wasm:run` integration task to reuse it. Omit that setting to compile
+the fixture normally; shipped SDK WASM is separate.
+
+Database workloads can use `task ci:tests:build GROUP=state-load` followed by
+`task go:test:load:database BUILD_DIRECTORY="$PWD/dist/ci/go-state-load"`.
+This group preserves the load tests' non-race build; it does not replace the
+race-enabled state integration group.
+
 Inspect server configuration without starting it:
 
 ```sh

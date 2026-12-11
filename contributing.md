@@ -207,6 +207,23 @@ Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
 For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
 it also accepts `COUNT` and `FLAGS`.
 
+Measure shared peer and visitor memory in native Go and JS/WASM:
+
+```sh
+mise exec -- task go:test:load:peer-resources PEERS=1 VISITORS=96
+```
+
+The measurement includes both peer endpoints and idle or buffered visitor streams.
+It excludes outer relay transports, target sockets, and the JavaScript host.
+Measure real QUIC and WSS outer transports separately with
+`task go:test:load:transport-resources SESSIONS=8 STREAMS=16`. This includes both
+endpoints, TLS listeners, and idle peer streams; it excludes inner peers and
+application connections.
+`task go:test:load:ingress-peer-resources VISITORS=96` measures the native
+separated topology with visitor TLS and target sockets, using disposable
+PostgreSQL. Its process totals include control, ingress, both relays, the
+publisher, and fixture workers; PostgreSQL and kernel buffers are separate.
+
 For complete shared-service publisher workflows:
 
 ```sh

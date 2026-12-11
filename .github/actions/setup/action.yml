@@ -17,12 +17,29 @@ runs:
   using: composite
   steps:
     - name: Install tools from mise.toml
+      if: runner.environment != 'self-hosted' || runner.os != 'macOS'
       uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
       env:
         MISE_HTTP_RETRIES: "5"
       with:
         install_args: ${{ inputs.tools }}
         cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+    - name: Install tools with Homebrew mise on the reference Mac
+      if: runner.environment == 'self-hosted' && runner.os == 'macOS'
+      shell: bash
+      env:
+        MISE_HTTP_RETRIES: "5"
+        MISE_TOOLS: ${{ inputs.tools }}
+      run: | # zizmor: ignore[github-env] trusted main setup adds local homebrew/mise tool paths, not event data
+        mise_bin="$(brew --prefix mise)/bin/mise"
+        test -x "$mise_bin"
+        "$mise_bin" trust
+        read -r -a tools <<< "$MISE_TOOLS"
+        test "${#tools[@]}" -gt 0
+        "$mise_bin" install "${tools[@]}"
+        dirname "$mise_bin" >> "$GITHUB_PATH"
+        "$mise_bin" bin-paths "${tools[@]}" >> "$GITHUB_PATH"
 
     - name: Locate Go caches
       if: inputs.go-cache != ''

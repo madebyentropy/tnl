@@ -186,8 +186,10 @@ func (c *DeliveryConn) Close() error {
 			c.err = errors.Join(c.err, c.data.Reset(0), c.finish.Reset(0))
 		}
 		c.readMu.Lock()
+		//lint:ignore SA2001 join the interrupted reader before returning.
 		c.readMu.Unlock()
 		c.writeMu.Lock()
+		//lint:ignore SA2001 join the interrupted writer before returning.
 		c.writeMu.Unlock()
 		<-c.ackDone
 		if c.ackErr != nil && !failure.Only(c.ackErr, context.Cause(c.ctx)) && !muxsession.NormalSessionCloseOnly(c.ackErr) {

@@ -283,8 +283,8 @@ the `main` branch, set `BENCHMARK_APP_CLIENT_ID`, and store the app key as
 keep signed-commit, deletion, and force-push protections in a separate ruleset
 with no bypass.
 
-Set `BENCHMARK_RUNNER_ENABLED=true` to enable both trusted workflows and collect
-report-only measurements. Qualify at least three unchanged-commit full runs
+Both trusted workflows run by default after merge. Comparisons start report-only.
+Qualify at least three unchanged-commit full runs
 against the 10% budget before setting `BENCHMARK_GATE_ENABLED=true`.
 See [the workloads and qualification rules](scripts/benchmarks/README.md).
 Nightly runs compare with the latest passing main measurement from the same

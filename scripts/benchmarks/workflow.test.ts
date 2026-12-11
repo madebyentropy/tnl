@@ -58,10 +58,9 @@ const workflow = z
   })
   .parse(parseDocument(source).toJS());
 
-test("only trusted nightly or manual main runs can use the opt-in Mac", () => {
-  expect(workflow.jobs.measure.if).toBe(
-    "github.ref == 'refs/heads/main' && vars.BENCHMARK_RUNNER_ENABLED == 'true'",
-  );
+test("trusted nightly and manual main runs use the Mac by default", () => {
+  expect(workflow.jobs.measure.if).toBe("github.ref == 'refs/heads/main'");
+  expect(source).not.toContain("BENCHMARK_RUNNER_ENABLED");
   expect(Object.keys(workflow.on)).toEqual(["schedule", "workflow_dispatch"]);
   expect(workflow.jobs.measure["runs-on"]).toEqual(["self-hosted", "macOS", "tnl-benchmark"]);
   expect(workflow.jobs.measure.steps.flatMap((step) => Object.keys(step.env ?? {}))).not.toContain(

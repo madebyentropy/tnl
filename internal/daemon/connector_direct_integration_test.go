@@ -21,14 +21,18 @@ func TestIntegrationConnectorDirectResolverLifetime(t *testing.T) {
 	t.Run("runtime", func(t *testing.T) {
 		f := newConnectorDirectFixture(t)
 		resolver := net.DefaultResolver
-		if resolver == previous {
-			t.Fatal("direct fixture did not install its local resolver")
+		if resolver != previous {
+			t.Fatal("direct fixture replaced the process resolver while earlier lookups can still finish")
+		}
+		target := directFixtureDNS.Load()
+		if target == nil {
+			t.Fatal("direct fixture did not install its local DNS target")
 		}
 		// topology cleanup joins workers before invoking resource cleanup. the
 		// DNS override must remain available through that entire join.
 		f.owner.cleanupResource(t, func() {
-			if net.DefaultResolver != resolver {
-				t.Error("fixture resolver was restored before runtime cleanup completed")
+			if net.DefaultResolver != resolver || directFixtureDNS.Load() != target {
+				t.Error("fixture DNS changed before runtime cleanup completed")
 			}
 		})
 		for _, settings := range f.plannedRelays {
@@ -47,7 +51,10 @@ func TestIntegrationConnectorDirectResolverLifetime(t *testing.T) {
 		}
 	})
 	if net.DefaultResolver != previous {
-		t.Fatal("direct fixture retained its local resolver after cleanup")
+		t.Fatal("direct fixture replaced the process resolver during cleanup")
+	}
+	if directFixtureDNS.Load() != nil {
+		t.Fatal("direct fixture retained its local DNS target after cleanup")
 	}
 }
 

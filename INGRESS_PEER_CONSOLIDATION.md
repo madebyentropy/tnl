@@ -109,7 +109,7 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [ ] Q7: measure actual changes and qualification runtime; update existing drafts.
 - [ ] Q8: diagnose CI's steady-phase shared-peer admission stall at 160 requests/second.
 - [ ] Q9: diagnose the two-control HTTP/TCP sibling-preparation resets from CI.
-- [ ] Q10: qualify direct-publisher cleanup with native control-call deadlines.
+- [x] Q10: qualify direct-publisher cleanup with native control-call deadlines.
 - [ ] Q11: diagnose the post-QUIC-failure fallback test's cleanup failures.
 - [ ] Q12: compare pre-PR connector UDP performance with the final implementation.
 
@@ -641,6 +641,83 @@ and the evidence recorded below; an audit recommendation alone does not complete
   regression, restoration, and unsupported-fallback suites passed ten
   race/shuffled repetitions (3.432s). CI and exact workload qualification of
   this correction remain pending; no earlier blocker is closed by this unit run.
+- At `78a2d1729`, race-enabled Linux smoke passed 160/160 steady, 640/640
+  relay-restart, and 160/160 shutdown requests, with zero failures or missed
+  offers and all eight held streams surviving. Exact Linux relay-kill passed
+  1,600/1,600 steady, 12,800/12,800 fault, and 1,600/1,600 shutdown requests
+  under the unchanged 160-request/second workload; all eight held streams
+  survived. All six owner race/shuffled suites, formatting, generation, and
+  complete Go lint passed on this head.
+- Two expanded runtime repetitions on `78a2d1729` passed all four sibling
+  cases, direct/revoked outage endings, 96-visitor WSS relay repair, last-WSS
+  carrier restoration, both-relay restart continuity, and same-stream
+  QUIC-to-WSS continuation. Cleanup and target/replay assertions stayed strict.
+  CI and the final pre-feature performance comparison remain pending.
+- Prepared detached comparison worktrees at pre-feature `8dc2036cf` and feature
+  `78a2d1729`. Both contain byte-identical benchmark sources and the same Task
+  from #220; baseline adds only the native watch-client fixture correction.
+  Both daemon packages compiled. No queue proposal or #222 authentication
+  optimization is present. Six sequential, counterbalanced runs are pending:
+  baseline/candidate/candidate/baseline/baseline/candidate, 5s echo windows,
+  8 MiB per streaming direction and connection, `GOMAXPROCS=14`. Plain TCP,
+  auto/prefer-direct, one/16 connections, upload/download/full-duplex, fallback,
+  target ownership, hashes, half-closes, final bytes, and strict cleanup remain.
+  Raw results, exact source hashes, tracked overlays, command, and statuses are
+  retained in the private `ingress-peer-rebased-perf-78a2d1729` directory.
+- The first comparison launcher failed before starting a measured process:
+  Bun rejects `stderr: "stdout"`. Its zero-run manifest and raw launch failure
+  remain retained. Corrected only output capture to a shared file descriptor;
+  the unchanged six-run campaign uses a separate `-retry1` evidence directory.
+- All 101 native CI checks passed on exact head
+  `78a2d17291654c7c6714f56bbfe2d76570b51006`, with two intended skips. This
+  includes all four runtime workloads and all six NAT shards. The checks JSON,
+  workload artifacts, relay-kill log, and runtime shard 5/10 logs are retained.
+  Repeating relay-kill and runtime shard 10 on the same head without a push;
+  the performance campaign continues separately. Passing this run does not
+  establish a cause for the earlier WSS admission stall or every cleanup failure.
+- All six current-main/feature comparison runs completed successfully, including
+  strict fallback, target ownership, bytes, hashes, half-close, final-byte, and
+  shutdown checks. The 32 measurement cells per run are retained verbatim, with
+  a checked summary of three baseline and three candidate samples per cell.
+  Echo throughput median changes span -2.05% to +1.23%; connector streaming
+  medians span -1.05% to +0.61%. Echo CPU/exchange changes span -0.70% to +1.22%,
+  and allocations/exchange -0.69% to +0.22%. The 64-KiB/16-connection p99 medians
+  were 73.89ms → 74.28ms (auto) and 72.52ms → 73.62ms (prefer-direct).
+- Do not close Q12: the 256-byte/single-connection auto median was 28.660 →
+  28.072 Mbps (-2.05%), with every candidate sample below the baseline range.
+  Auto direct-recovery median was 702.4 → 753.7ms (+7.30%); candidate samples
+  were 1101.9ms, 705.3ms, and 753.7ms. Prefer-direct recovery was 708.7 →
+  704.7ms, with about 1.11s outliers on both sides. No cause for those gaps is
+  established. Plain TCP controls still show the much higher absolute ceiling:
+  roughly 15.6–47.5 Gbps for large echo versus 0.24–0.33 Gbps through connector
+  UDP. Near-old throughput is not a claim that absolute performance is good.
+- The runtime rerun watcher failed twice with GitHub HTTP 502, not a failing
+  test. Direct job metadata confirms shard 10's rerun succeeded; shard 5 also
+  succeeded in that attempt. Attempt-specific job listing shows the rerun
+  included additional jobs, not only the requested shard. Preserve those
+  observer failures and distinguish them from workload outcomes. An event
+  listener now waits for the remaining suite completion.
+- Same-head replay passed relay-kill and runtime shards 5/10. The latest check
+  snapshot again has all 101 successes and two intended skips. Q10 is closed:
+  its native watch deadline and actual worker-error propagation are corrected,
+  with deterministic failure-before/pass-after evidence and unchanged strict
+  integration cleanup. Q8, the original Q9 sibling-reset attribution, Q11, and
+  Q12 remain open. The event subscription preview is unavailable for this
+  account; its 403 is not an authentication failure or a test result.
+- Native-only CI follow-up: #214 is green, #220 failed runtime shard 7 with
+  a fixture race, and #222 failed portable connector shutdown in Chrome/workerd.
+  The race is a `net.DefaultResolver` pointer replacement in the next direct
+  fixture versus a DNS worker finishing after the preceding outage test.
+  Keep one resolver for the test process and switch only an atomic, owned DNS
+  target; retain the local DNS server until runtime cleanup joins. The updated
+  lifetime regression failed before the fix and passed three times afterward.
+  Complete daemon race/shuffled tests and static checks passed. Exact shard 7
+  is pending. No serving code, timeout, cleanup assertion, or test selector
+  changed. The unmodified #222 Chrome/workerd replay also passed; its retained
+  CI shutdown failure is not explained or suppressed by that pass.
+- The owner requests all three native PRs green, then ready for review. Keep
+  their existing performance caveats visible; do not merge or change deployment
+  pins. The companion docs PR is outside this follow-up's scope.
 
 ### implementation notes
 

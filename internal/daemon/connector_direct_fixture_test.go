@@ -29,9 +29,8 @@ import (
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 	t.Helper()
-	// install DNS before opening the database: pgx can start asynchronous dials
-	// during fixture startup, and net.Dialer reads net.DefaultResolver even for
-	// literal IPs. this earlier owner restores DNS after the runtime has joined.
+	// install this fixture's DNS target before opening the database, and retain
+	// it until the runtime joins. the process resolver itself never changes.
 	dnsOwner := newRuntimeTopology(t)
 	var mu sync.RWMutex
 	hosts := make(map[string]bool)
@@ -55,11 +54,15 @@ func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 		}
 		_ = w.WriteMsg(response)
 	})}, dnsOwner)
-	previous := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "udp4", packet.LocalAddr().String())
-	}}
-	dnsOwner.cleanupResource(t, func() { net.DefaultResolver = previous })
+	target := &fixtureDNSAddress{address: packet.LocalAddr().String()}
+	if !directFixtureDNS.CompareAndSwap(nil, target) {
+		t.Fatal("direct fixture DNS overlaps another fixture")
+	}
+	dnsOwner.cleanupResource(t, func() {
+		if !directFixtureDNS.CompareAndSwap(target, nil) {
+			t.Error("direct fixture lost its DNS target before runtime cleanup")
+		}
+	})
 	plan := func(owner *runtimeTopology, config daemonconfig.Config, ca *testCertificateAuthority) []relayProcessSettings {
 		var planned []relayProcessSettings
 		mu.Lock()

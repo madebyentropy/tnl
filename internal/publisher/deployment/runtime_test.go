@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
@@ -146,38 +147,41 @@ func TestWorkerMeasurementsKeepAcceptedDeploymentAndReplicaScope(t *testing.T) {
 	}
 }
 func TestLeaseExpiryStopsWorkersWhenAssignmentPollingFails(t *testing.T) {
-	control, key := deploymentFixture(t)
-	control.expires = time.Now().Add(40 * time.Millisecond)
-	events := make(chan string, 4)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- (Runtime{Control: control, Member: control.assignment.Member, Private: key, PollInterval: time.Millisecond,
-			Publish: func(ctx context.Context, _ controlv1.DeploymentPublisherServiceAssignment, health func(bool), _ func() time.Time) error {
-				events <- "start"
-				health(true)
-				<-ctx.Done()
-				events <- "joined"
-				return ctx.Err()
-			},
-		}).Serve(ctx)
-	}()
-	if got := receive(t, events); got != "start" {
-		t.Fatal(got)
-	}
-	control.mu.Lock()
-	control.fail = true
-	control.mu.Unlock()
-	if got := receive(t, events); got != "joined" {
-		t.Fatal(got)
-	}
-	cancel()
-	// this fixture also fails the independent process stop; lease expiry
-	// must join the worker without discarding that separate failure.
-	if err := <-done; !failure.Only(err, clientcontrol.ErrUnavailable) {
-		t.Fatal("lease expiry lost or replaced the process stop failure", err)
-	}
+	// setup must finish before the fake clock can consume the short lease.
+	synctest.Test(t, func(t *testing.T) {
+		control, key := deploymentFixture(t)
+		control.expires = time.Now().Add(40 * time.Millisecond)
+		events := make(chan string, 4)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- (Runtime{Control: control, Member: control.assignment.Member, Private: key, PollInterval: time.Millisecond,
+				Publish: func(ctx context.Context, _ controlv1.DeploymentPublisherServiceAssignment, health func(bool), _ func() time.Time) error {
+					events <- "start"
+					health(true)
+					<-ctx.Done()
+					events <- "joined"
+					return ctx.Err()
+				},
+			}).Serve(ctx)
+		}()
+		if got := receive(t, events); got != "start" {
+			t.Fatal(got)
+		}
+		control.mu.Lock()
+		control.fail = true
+		control.mu.Unlock()
+		if got := receive(t, events); got != "joined" {
+			t.Fatal(got)
+		}
+		cancel()
+		// this fixture also fails the independent process stop; lease expiry
+		// must join the worker without discarding that separate failure.
+		if err := <-done; !failure.Only(err, clientcontrol.ErrUnavailable) {
+			t.Fatal("lease expiry lost or replaced the process stop failure", err)
+		}
+	})
 }
 
 func TestSelectorRenameDoesNotRestartPublication(t *testing.T) {

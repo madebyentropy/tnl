@@ -90,6 +90,8 @@ func (t TargetTLS) MarshalYAML() (any, error) {
 	return object(t), nil
 }
 
+func (d Duration) MarshalYAML() (any, error) { return d.Value().String(), nil }
+
 func (d *Duration) UnmarshalYAML(node *yaml.Node) error {
 	if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
 		return errors.New("duration must be a string")

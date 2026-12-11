@@ -253,6 +253,18 @@ test("every declared resource override names an actual Compose input", async () 
   for (const name of Object.keys(referenceEnvironment)) expect(compose).toContain(`\${${name}:-`);
 });
 
+test("the pinned runtime image checks support for seeded network impairment", async () => {
+  const source = await readFile(
+    new URL(
+      "../../tests/integration/fixtures/separated-stack/runtime-load.Dockerfile",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  expect(source).toMatch(/^FROM \S+@sha256:[a-f0-9]{64}$/m);
+  expect(source).toContain("RUN tc qdisc add dev lo root netem help 2>&1 | grep -q seed");
+});
+
 test("competing traffic requires the full verified transfer on both paths", async () => {
   const path = await directory();
   const profile = selectedProfile("mixed");

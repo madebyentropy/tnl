@@ -355,6 +355,8 @@ const valuesSchema = z
       context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
   });
 
+export const benchmarkRuntimeImageSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+
 export const benchmarkRunSchema = z
   .strictObject({
     commit: z.string().regex(/^[a-f0-9]{40}$/),
@@ -373,6 +375,7 @@ export const benchmarkRunSchema = z
       docker_cpus: z.number().int().positive(),
       docker_memory_bytes: z.number().int().positive(),
       docker_kernel: z.string().min(1).max(200),
+      runtime_image: benchmarkRuntimeImageSchema,
     }),
     metrics: valuesSchema,
     // retain every repetition, including lifecycle outliers. charts show these

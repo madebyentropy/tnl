@@ -87,10 +87,10 @@ every gated measurement's between-run spread against the unchanged 10% budget;
 investigate unstable measurements rather than widening it.
 
 Comparisons require the same suite, repetition count, runner, hardware, OS, Go,
-Docker resources, and Docker kernel. Diagnostic resource/fleet/throughput figures
-are not gated. Failures regress from zero. A failed main comparison is retained
-but does not become the next passing baseline. Environment changes need a new
-main reference.
+Docker resources, Docker kernel, and exact fixture image. Diagnostic resource,
+fleet, and throughput figures are not gated. Failures regress from zero. A failed
+main comparison is retained but does not become the next passing baseline.
+Environment changes need a new main reference.
 
 The history keeps the latest 200 main runs on `bench`.
 Publishing validates the main commit and retries conflicting writes without

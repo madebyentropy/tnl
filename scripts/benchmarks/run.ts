@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, open, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { cpus, release, totalmem } from "node:os";
 import { resolve, join } from "node:path";
 import { z } from "zod";
 
-import { benchmarkRunSchema } from "./schema.ts";
+import { benchmarkRunSchema, benchmarkRuntimeImageSchema } from "./schema.ts";
 import { summarizeSamples } from "./results.ts";
 import { referenceProfiles, profileArguments, referenceEnvironment } from "./profiles.ts";
 import { collectProfile } from "./collect.ts";
@@ -41,6 +41,7 @@ if (command("git", ["status", "--porcelain"]) !== "")
     "reference benchmarks require a clean checkout so the recorded commit identifies the measured code",
   );
 const observations: Record<string, number[]> = {};
+let runtimeImage: string | undefined;
 for (let sample = 0; sample < samples; sample++) {
   const repetition: Record<string, number> = {};
   // both forced publisher transports run simultaneously. alternate profile and
@@ -64,6 +65,12 @@ for (let sample = 0; sample < samples; sample++) {
     } finally {
       await log.close();
     }
+    const image = z
+      .object({ id: benchmarkRuntimeImageSchema })
+      .parse(JSON.parse(await readFile(join(directory, "runtime-image.json"), "utf8")));
+    if (runtimeImage !== undefined && image.id !== runtimeImage)
+      throw new Error("runtime fixture image changed during measurement");
+    runtimeImage = image.id;
     for (const [id, value] of Object.entries(await collectProfile(profile, directory))) {
       if (id === "load.rate") repetition[id] = Math.max(repetition[id] ?? 0, value);
       else {
@@ -93,7 +100,7 @@ const run = benchmarkRunSchema.parse({
   measured_at: new Date().toISOString(),
   suite_version: 2,
   samples,
-  runner,
+  runner: { ...runner, runtime_image: runtimeImage },
   metrics,
   observations,
 });

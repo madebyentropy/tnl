@@ -29,6 +29,7 @@ export function run(commit = "a", value = 100): BenchmarkRun {
       docker_cpus: 8,
       docker_memory_bytes: 8 * 2 ** 30,
       docker_kernel: "6.12.0-linuxkit",
+      runtime_image: `sha256:${"a".repeat(64)}`,
     },
     metrics: Object.fromEntries(
       benchmarkMetrics.map((metric) => [

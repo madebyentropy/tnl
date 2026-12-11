@@ -117,6 +117,11 @@ describe("the ten-percent gate", () => {
     candidate.runner = { docker_kernel, ...other };
     expect(compareBenchmarks(candidate, history).baseline?.commit).toBe("a".repeat(40));
   });
+  test("a different runtime image needs a new reference", () => {
+    const candidate = run("b");
+    candidate.runner.runtime_image = `sha256:${"b".repeat(64)}`;
+    expect(compareBenchmarks(candidate, history).baseline).toBeUndefined();
+  });
   test("keeps noisy diagnostic measurements out of the gate", () => {
     const candidate = run("b");
     setMetric(candidate, "load.cpu.relay", 200);

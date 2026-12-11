@@ -22,6 +22,7 @@ func FuzzLoadDocument(f *testing.F) {
 		{"version: 1\ntnl: &loop {services: *loop}\n", true},
 		{"version: 1\ntnl: !include other.yml\n", true},
 		{"version: 1\n---\nversion: 1\n", true},
+		{`{"version":1,"tnld":{"role":"standalone"}}`, false},
 		{`{"version":1,"version":1}`, false},
 		{`{"version":1,"tnl":{"services":{"web":{"http":{"readiness":{"path":"/ready"},"request_body_idle_timeout":"2s"}}},"inspection":{"max_bytes":"64MiB","retention":"1h"}}}`, false},
 		{`{"version":1,"tnl":{"services":{"db":{"protocol":"postgres"}},"deployments":{"local":{"targets":{"db":{"address":"db.internal:5432","tls":false}}}}}}`, false},
@@ -48,6 +49,11 @@ func FuzzLoadDocument(f *testing.F) {
 		}
 		if len(data) > MaxDocumentBytes || ValidateDocument(document) != nil {
 			t.Fatal("loader accepted an oversized or invalid document")
+		}
+		// daemon sections are input-only, with unexported presence-aware state.
+		// only project documents have a serialization contract.
+		if document.TNLD != nil {
+			return
 		}
 		canonical, err := json.Marshal(document)
 		if err != nil {

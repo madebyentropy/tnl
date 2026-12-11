@@ -847,9 +847,11 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	}
 	for {
 		connected, changed := paths.Snapshot()
-		if ready && heartbeatOK && ((status.Connected[0] && connected[0] == nil) || (status.Connected[1] && connected[1] == nil)) {
+		if ready && heartbeatOK && (connected[0] == nil || connected[1] == nil) {
 			// one relay loss may affect a whole fleet. spread early reports and
-			// collapse a second loss into the same scheduled renewal.
+			// collapse a second loss into the same scheduled renewal. keep asking
+			// until placement and connection setup restore both slots: a valid
+			// heartbeat can still contain the old closed assignment.
 			at := time.Now().Add(500*time.Millisecond + rand.N(time.Second))
 			if at.Before(due) {
 				schedule(at)

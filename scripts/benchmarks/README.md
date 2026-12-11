@@ -51,8 +51,14 @@ load (minimum).
 
 ## what the numbers mean
 
-Request time begins at the scheduled offer, including queue delay. Failed,
-queue-expired, and missed offers count as failures, never as successful latency
+Request-start-to-completion time measures each request after it starts. Report
+wait before request start separately, including late timers and worker queueing.
+Scheduled-to-completion time retains both and remains the load ladder's deadline
+measurement. Keep its metric IDs and regression checks unchanged. Compute each
+duration from its own sample before taking percentiles; never subtract percentiles.
+Lower generator delay is not faster request handling.
+
+Failed, queue-expired, and missed offers count as failures, never as successful latency
 samples. Missing artifacts or inconsistent counts invalidate the measurement.
 No successful samples means latency is unavailable, not zero.
 

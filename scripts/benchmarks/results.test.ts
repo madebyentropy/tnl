@@ -24,6 +24,16 @@ test("retains failures and recovery tails instead of hiding them in a median", (
   expect(() => summarizeSamples("made_up", [1, 2, 3])).toThrow("unknown benchmark");
 });
 
+test("keeps scheduled latency gated while separating request handling from generator delay", () => {
+  expect(benchmarkMetrics.find((metric) => metric.id === "web128.p95.quic")?.gate).toBe(true);
+  expect(benchmarkMetrics.find((metric) => metric.id === "web128.request.p95.quic")?.gate).toBe(
+    true,
+  );
+  expect(benchmarkMetrics.find((metric) => metric.id === "web128.queue.p95.quic")?.gate).toBe(
+    false,
+  );
+});
+
 test("requires every metric exactly once in a complete run", () => {
   expect(new Set(benchmarkMetrics.map((metric) => metric.id)).size).toBe(benchmarkMetrics.length);
   const candidate = run();

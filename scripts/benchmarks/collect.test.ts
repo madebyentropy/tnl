@@ -32,6 +32,7 @@ async function traffic(path: string, phase: string, rate = 32, seconds = 30) {
     started: new Date(epoch + (index * 1000) / rate).toISOString(),
     first_body_byte: new Date(epoch + (index * 1000) / rate + 1).toISOString(),
     duration: index % 2 === 0 ? 1e6 : 2e6,
+    queue_delay: 0,
   }));
   const result = {
     scheduled: rows.length,
@@ -61,10 +62,94 @@ test("collects exact fixed-rate direct and publisher-transport cohorts from requ
     "web32.p95.direct": 2,
     "web32.p95.quic": 1,
     "web32.p95.wss": 2,
+    "web32.request.p95.direct": 2,
+    "web32.request.p95.quic": 1,
+    "web32.request.p95.wss": 2,
+    "web32.queue.p95.direct": 0,
+    "web32.queue.p95.quic": 0,
+    "web32.queue.p95.wss": 0,
     "web32.failures.direct": 0,
     "web32.failures.tunnel": 0,
     "load.rate": 32,
   });
+});
+
+async function retime(
+  path: string,
+  phase: string,
+  timing: (index: number) => { wait: number; request: number },
+) {
+  const file = join(path, `${phase}-requests.jsonl`);
+  const rows = z.array(z.object({ scheduled: z.string() }).passthrough()).parse(
+    (await readFile(file, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+  );
+  await writeFile(
+    file,
+    rows
+      .map((row, index) => {
+        const sample = timing(index);
+        return JSON.stringify({
+          ...row,
+          started: new Date(Date.parse(row.scheduled) + sample.wait).toISOString(),
+          first_body_byte: new Date(
+            Date.parse(row.scheduled) + sample.wait + sample.request / 2,
+          ).toISOString(),
+          queue_delay: sample.wait * 1e6,
+          duration: (sample.wait + sample.request) * 1e6,
+        });
+      })
+      .join("\n") + "\n",
+  );
+}
+
+test("does not mistake lower load-generator delay for faster request handling", async () => {
+  const path = await directory();
+  await traffic(path, "direct");
+  await traffic(path, "tunnel");
+  await retime(path, "direct", () => ({ wait: 9, request: 1 }));
+  await retime(path, "tunnel", () => ({ wait: 0, request: 3 }));
+  const metrics = await collectProfile(referenceProfiles[0], path);
+  expect(metrics["web32.p95.direct"]).toBe(10);
+  expect(metrics["web32.p95.quic"]).toBe(3);
+  expect(metrics["web32.request.p95.direct"]).toBe(1);
+  expect(metrics["web32.request.p95.quic"]).toBe(3);
+  expect(metrics["web32.queue.p95.direct"]).toBe(9);
+  expect(metrics["load.rate"]).toBe(32);
+
+  // successful request handling cannot erase missed end-to-end deadlines.
+  await retime(path, "direct", () => ({ wait: 300, request: 1 }));
+  const delayed = await collectProfile(referenceProfiles[0], path);
+  expect(delayed["web32.request.p95.direct"]).toBe(1);
+  expect(delayed["web32.p95.direct"]).toBe(301);
+  expect(delayed["load.rate"]).toBe(0);
+});
+
+test("computes request percentiles from each sample, not by subtracting percentiles", async () => {
+  const path = await directory();
+  await traffic(path, "direct");
+  await traffic(path, "tunnel");
+  await retime(path, "direct", (index) =>
+    index % 2 ? { wait: 0, request: 5 } : { wait: 9, request: 1 },
+  );
+  const metrics = await collectProfile(referenceProfiles[0], path);
+  expect(metrics["web32.p95.direct"]).toBe(10);
+  expect(metrics["web32.queue.p95.direct"]).toBe(9);
+  expect(metrics["web32.request.p95.direct"]).toBe(5);
+});
+
+test("rejects missing or impossible request delay evidence", async () => {
+  const path = await directory();
+  await traffic(path, "direct");
+  await traffic(path, "tunnel");
+  const file = join(path, "direct-requests.jsonl");
+  const source = await readFile(file, "utf8");
+  await writeFile(file, source.replaceAll('"queue_delay":0', '"queue_delay":3000000'));
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow("delay exceeds total");
+  await writeFile(file, source.replaceAll(',"queue_delay":0', ""));
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow();
 });
 test("uses nearest-rank percentiles, including tails, and rejects absent samples", () => {
   expect(
@@ -297,7 +382,12 @@ test("PostgreSQL counts missed offers even when the successful latency samples l
     row_bytes: 256,
   });
   for (const phase of ["direct-postgres-warm", "connect-postgres-warm"]) {
-    await json(path, `${phase}-latency`, { samples: 7679, scheduled: { p95_ms: 2 } });
+    await json(path, `${phase}-latency`, {
+      samples: 7679,
+      scheduled: { p95_ms: 2 },
+      request: { p95_ms: 1.5 },
+      queue: { p95_ms: 1 },
+    });
     await json(path, `${phase}-summary`, {
       scheduled: 7680,
       successes: 7679,
@@ -309,6 +399,10 @@ test("PostgreSQL counts missed offers even when the successful latency samples l
   expect(await collectProfile(selectedProfile("postgres"), path)).toEqual({
     "postgres.p95.direct": 2,
     "postgres.p95.tunnel": 2,
+    "postgres.request.p95.direct": 1.5,
+    "postgres.request.p95.tunnel": 1.5,
+    "postgres.queue.p95.direct": 1,
+    "postgres.queue.p95.tunnel": 1,
     "postgres.failures.direct": 1,
     "postgres.failures.tunnel": 1,
   });

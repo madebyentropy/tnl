@@ -4,16 +4,22 @@ import { z } from "zod";
 import type { ReferenceProfile } from "./profiles.ts";
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const request = z.object({
-  publisher_transport: z.enum(["direct", "quic", "wss"]),
-  url: z.url(),
-  scheduled: z.iso.datetime(),
-  started: z.iso.datetime(),
-  first_body_byte: z.iso.datetime().optional(),
-  duration: count,
-  error: z.string().optional(),
-  queue_expired: z.boolean().optional(),
-});
+const request = z
+  .object({
+    publisher_transport: z.enum(["direct", "quic", "wss"]),
+    url: z.url(),
+    scheduled: z.iso.datetime(),
+    started: z.iso.datetime(),
+    first_body_byte: z.iso.datetime().optional(),
+    duration: count,
+    queue_delay: count,
+    error: z.string().optional(),
+    queue_expired: z.boolean().optional(),
+  })
+  .superRefine((row, context) => {
+    if (!row.error && !row.queue_expired && row.queue_delay > row.duration)
+      context.addIssue({ code: "custom", message: "request delay exceeds total duration" });
+  });
 const visitor = z.object({
   scheduled: count,
   completed: count,
@@ -95,14 +101,48 @@ export function percentile(values: readonly number[], percent: number): number {
   return value;
 }
 
-function latencies(rows: Request[], transport: string, percent: number): number {
+function latencies(
+  rows: Request[],
+  transport: string,
+  percent: number,
+  timing: "scheduled" | "request" | "queue" = "scheduled",
+): number {
   const cohort = rows.filter((row) => row.publisher_transport === transport);
   if (cohort.length === 0 || (transport === "direct" && cohort.length !== rows.length))
     throw new Error(`incomplete reference transport cohort: ${transport}`);
   return percentile(
-    cohort.filter((row) => !row.error && !row.queue_expired).map((row) => row.duration / 1e6),
+    cohort
+      .filter((row) => !row.error && !row.queue_expired)
+      .map(
+        (row) =>
+          (timing === "queue"
+            ? row.queue_delay
+            : timing === "request"
+              ? row.duration - row.queue_delay
+              : row.duration) / 1e6,
+      ),
     percent,
   );
+}
+
+function collectTimings(
+  metrics: Record<string, number>,
+  prefix: string,
+  rows: Request[],
+  transports: string[],
+  percent = 95,
+) {
+  for (const transport of transports) {
+    for (const timing of ["scheduled", "request", "queue"] as const) {
+      const part = timing === "scheduled" ? "" : `.${timing}`;
+      metrics[`${prefix}${part}.p${percent}.${transport}`] = latencies(
+        rows,
+        transport,
+        percent,
+        timing,
+      );
+    }
+  }
 }
 
 export async function collectProfile(
@@ -121,7 +161,12 @@ export async function collectProfile(
       ["tunnel", "connect-postgres-warm"],
     ] as const) {
       const data = z
-        .object({ samples: count, scheduled: z.object({ p95_ms: z.number().nonnegative() }) })
+        .object({
+          samples: count,
+          scheduled: z.object({ p95_ms: z.number().nonnegative() }),
+          request: z.object({ p95_ms: z.number().nonnegative() }),
+          queue: z.object({ p95_ms: z.number().nonnegative() }),
+        })
         .parse(await json(directory, `${phase}-latency`));
       const summary = z
         .object({
@@ -140,6 +185,8 @@ export async function collectProfile(
       )
         throw new Error("incomplete PostgreSQL reference workload");
       metrics[`postgres.p95.${path}`] = data.scheduled.p95_ms;
+      metrics[`postgres.request.p95.${path}`] = data.request.p95_ms;
+      metrics[`postgres.queue.p95.${path}`] = data.queue.p95_ms;
       metrics[`postgres.failures.${path}`] =
         summary.failures + summary.missed + summary.queue_expired;
     }
@@ -157,19 +204,20 @@ export async function collectProfile(
   const tunnel = await traffic(directory, "tunnel", profile.rate, seconds);
   if (profile.profile === "traffic" || profile.profile === "mixed") {
     const direct = await traffic(directory, "direct", profile.rate, 30);
-    metrics[`${profile.id}.p95.direct`] = latencies(direct.rows, "direct", 95);
-    for (const transport of ["quic", "wss"]) {
-      metrics[`${profile.id}.p95.${transport}`] = latencies(tunnel.rows, transport, 95);
-    }
+    collectTimings(metrics, profile.id, direct.rows, ["direct"]);
+    collectTimings(metrics, profile.id, tunnel.rows, ["quic", "wss"]);
     if (profile.id === "web128") {
-      metrics["web128.p99.direct"] = latencies(direct.rows, "direct", 99);
-      for (const transport of ["quic", "wss"])
-        metrics[`web128.p99.${transport}`] = latencies(tunnel.rows, transport, 99);
+      collectTimings(metrics, "web128", direct.rows, ["direct"], 99);
+      collectTimings(metrics, "web128", tunnel.rows, ["quic", "wss"], 99);
       for (const path of ["direct", "tunnel"]) {
         const fresh = await traffic(directory, `${path}-new`, 128, 30);
         metrics[`web128.new.failures.${path}`] = fresh.failures;
-        for (const transport of path === "direct" ? ["direct"] : ["quic", "wss"])
-          metrics[`web128.new.p95.${transport}`] = latencies(fresh.rows, transport, 95);
+        collectTimings(
+          metrics,
+          "web128.new",
+          fresh.rows,
+          path === "direct" ? ["direct"] : ["quic", "wss"],
+        );
       }
     }
     if (profile.id === "web256") {
@@ -214,8 +262,7 @@ export async function collectProfile(
       }
     }
   } else if (profile.profile === "stability") {
-    for (const transport of ["quic", "wss"])
-      metrics[`stability.p95.${transport}`] = latencies(tunnel.rows, transport, 95);
+    collectTimings(metrics, "stability", tunnel.rows, ["quic", "wss"]);
     const window = z
       .object({ Start: z.iso.datetime(), End: z.iso.datetime() })
       .parse(await json(directory, "tunnel-reference"));

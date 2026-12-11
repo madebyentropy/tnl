@@ -33,6 +33,26 @@ const roles = (prefix: string): BenchmarkMetric[] =>
     label: role,
   }));
 
+function timingCharts(
+  prefix: string,
+  label: string,
+  percent = 95,
+  series: (prefix: string) => BenchmarkMetric[] = paths,
+): BenchmarkChart[] {
+  return [
+    { part: ".request", label: "request start to completion", gate: true },
+    { part: "", label: "scheduled start to completion", gate: true },
+    { part: ".queue", label: "wait before request start", gate: false },
+  ].map((timing) => ({
+    id: `${prefix}${timing.part}.p${percent}`,
+    label: `${label} · ${timing.label} · p${percent}`,
+    unit: "ms",
+    better: "lower",
+    gate: timing.gate,
+    series: series(`${prefix}${timing.part}.p${percent}`),
+  }));
+}
+
 export const benchmarkGroups: readonly {
   id: string;
   title: string;
@@ -43,29 +63,13 @@ export const benchmarkGroups: readonly {
     id: "traffic",
     title: "application traffic",
     description:
-      "Verified 32 KiB protected HTTP responses at fixed offered rates. The rate is total, split evenly between QUIC and WSS publisher connections. Direct HTTPS is a control, not a percentile subtraction. Internal forwarding keeps its normal transport policy.",
+      "Verified 32 KiB protected HTTP responses at fixed offered rates. Request time starts when the visitor begins the request; wait before that start is separate. Scheduled-to-completion time retains both. Rates are total, split evenly between QUIC and WSS publisher connections. Direct HTTPS is a control; internal forwarding keeps its normal transport policy.",
     charts: [
-      ...[128, 32, 256].map((rate): BenchmarkChart => ({
-        id: `web${rate}.p95`,
-        label: `${rate} requests/s · p95`,
-        unit: "ms",
-        better: "lower",
-        series: paths(`web${rate}.p95`),
-      })),
-      {
-        id: "web128.p99",
-        label: "128 requests/s · p99",
-        unit: "ms",
-        better: "lower",
-        series: paths("web128.p99"),
-      },
-      {
-        id: "web128.new.p95",
-        label: "128 new HTTPS connections/s · p95",
-        unit: "ms",
-        better: "lower",
-        series: paths("web128.new.p95"),
-      },
+      ...[128, 32, 256].flatMap((rate) =>
+        timingCharts(`web${rate}`, `${rate} requests/s, reused HTTPS connections`),
+      ),
+      ...timingCharts("web128", "128 requests/s, reused HTTPS connections", 99),
+      ...timingCharts("web128.new", "128 requests/s, new HTTPS connection per request"),
       {
         id: "web128.new.failures",
         label: "128 new HTTPS connections/s · failed or missed requests",
@@ -77,20 +81,8 @@ export const benchmarkGroups: readonly {
           { id: "web128.new.failures.tunnel", label: "Through tnl" },
         ],
       },
-      {
-        id: "latency.p95",
-        label: "20 ms added publisher RTT · p95",
-        unit: "ms",
-        better: "lower",
-        series: paths("latency.p95"),
-      },
-      {
-        id: "loss.p95",
-        label: "0.1% publisher packet loss · p95",
-        unit: "ms",
-        better: "lower",
-        series: paths("loss.p95"),
-      },
+      ...timingCharts("latency", "20 ms added publisher RTT"),
+      ...timingCharts("loss", "0.1% publisher packet loss"),
       ...["web32", "web128", "web256", "latency", "loss"].map((id): BenchmarkChart => ({
         id: `${id}.failures`,
         label: `${id} · failed or missed requests`,
@@ -102,16 +94,10 @@ export const benchmarkGroups: readonly {
           { id: `${id}.failures.tunnel`, label: "Through tnl" },
         ],
       })),
-      {
-        id: "postgres.p95",
-        label: "256 indexed PostgreSQL reads/s · p95",
-        unit: "ms",
-        better: "lower",
-        series: [
-          { id: "postgres.p95.direct", label: "Direct PostgreSQL" },
-          { id: "postgres.p95.tunnel", label: "Native connector" },
-        ],
-      },
+      ...timingCharts("postgres", "256 indexed PostgreSQL reads/s", 95, (prefix) => [
+        { id: `${prefix}.direct`, label: "Direct PostgreSQL" },
+        { id: `${prefix}.tunnel`, label: "Native connector" },
+      ]),
       {
         id: "postgres.failures",
         label: "256 indexed PostgreSQL reads/s · failed or missed queries",
@@ -213,13 +199,7 @@ export const benchmarkGroups: readonly {
     description:
       "Interactive services share infrastructure with separate busy services carrying 32 Mbit/s in each direction and 32 progressing streams. This tests responsiveness under a declared workload, not unrestricted link speed.",
     charts: [
-      {
-        id: "mixed.p95",
-        label: "interactive requests · p95",
-        unit: "ms",
-        better: "lower",
-        series: paths("mixed.p95"),
-      },
+      ...timingCharts("mixed", "interactive requests, reused HTTPS connections"),
       {
         id: "mixed.failures",
         label: "failed or missed interactive requests",
@@ -247,13 +227,7 @@ export const benchmarkGroups: readonly {
     description:
       "Ten minutes at 128 requests/s with 32 progressing streams, spanning normal renewal cycles. This is a bounded stability check, not an overnight soak or a proof that memory cannot grow later.",
     charts: [
-      {
-        id: "stability.p95",
-        label: "request time · p95",
-        unit: "ms",
-        better: "lower",
-        series: paths("stability.p95").slice(1),
-      },
+      ...timingCharts("stability", "sustained requests", 95, (prefix) => paths(prefix).slice(1)),
       {
         id: "stability.failures",
         label: "failed or missed requests",
@@ -264,7 +238,7 @@ export const benchmarkGroups: readonly {
       },
       {
         id: "stability.drift",
-        label: "first-to-last-minute p95 increase",
+        label: "first-to-last-minute scheduled-to-completion p95 increase",
         unit: "ms",
         better: "lower",
         gate: false,

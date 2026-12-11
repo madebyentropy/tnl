@@ -57,9 +57,10 @@ const result = await build({
     js: `globalThis.fetch = async (url) => Response.json({
     path: { schema: 1, challenge: new URL(url).searchParams.get("challenge"),
       releaseID: ${JSON.stringify(release.id)}, runID: "srun_aaaaaaaaaaaaaaaaaaaaaa",
-      ingressRegion: "aws:us-east-1", relayRegion: "aws:us-west-1",
-      ingressRelayTransport: "quic", publisherTransport: "wss",
-      ingressRelayRTTMs: null, publisherRTTMs: null, slot: 0 },
+       accessPath: "public", ingressRegion: "aws:us-east-1",
+       toPublisher: { delivery: "relay", observedAt: new Date().toISOString(),
+         relayRegion: "aws:us-west-1", ingressRelayTransport: "quic",
+         relayPublisherTransport: "wss", slot: 0 } },
     host: "fixture.test", edge: null, attempts: 1, elapsedMs: 1
   });`,
   },

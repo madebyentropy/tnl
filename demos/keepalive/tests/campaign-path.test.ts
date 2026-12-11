@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { observePath } from "../src/path.ts";
 import { pagePathTiming } from "../src/path-display.ts";
+import { pathHeaders } from "./path-headers.ts";
 import {
   campaignPath,
   campaignPathTotals,
@@ -11,21 +12,30 @@ import {
 const run = `srun_${"a".repeat(22)}`;
 const headers = () =>
   new Headers({
-    "Tnl-Service-Run-Id": run,
-    "Tnl-Visitor-Connection-Id": `vc_${"b".repeat(22)}`,
+    ...pathHeaders(run),
     "Tnl-Ingress-Region": "aws:us-west-1",
-    "Tnl-Relay-Region": "aws:us-east-1",
-    "Tnl-Ingress-Relay-Transport": "quic",
-    "Tnl-Publisher-Transport": "wss",
+    "Tnl-To-Publisher-Relay-Region": "aws:us-east-1",
   });
 
 test("native response metadata preserves cross-region paths and both transports", () => {
   expect(campaignPath(headers())).toEqual({
     source: "native_headers",
+    accessPath: "public",
     ingressRegion: "aws:us-west-1",
-    relayRegion: "aws:us-east-1",
-    ingressRelayTransport: "quic",
-    publisherTransport: "wss",
+    toPublisher: {
+      delivery: "relay",
+      relayRegion: "aws:us-east-1",
+      ingressRelayTransport: "quic",
+      connectorRelayTransport: null,
+      relayPublisherTransport: "wss",
+    },
+    fromPublisher: {
+      delivery: "direct",
+      relayRegion: null,
+      ingressRelayTransport: null,
+      connectorRelayTransport: null,
+      relayPublisherTransport: null,
+    },
   });
 });
 
@@ -88,11 +98,10 @@ test("missing, malformed, oversized, and incomplete metadata never implies west 
   ])
     expect(campaignPath(response)).toEqual(unknownCampaignPath());
   const unrecognized = headers();
-  unrecognized.set("Tnl-Relay-Region", "secret arbitrary value");
-  unrecognized.set("Tnl-Publisher-Transport", "unknown transport");
+  unrecognized.set("Tnl-To-Publisher-Relay-Region", "secret arbitrary value");
+  unrecognized.set("Tnl-To-Publisher-Relay-Publisher-Transport", "unknown transport");
   expect(campaignPath(unrecognized)).toMatchObject({
-    relayRegion: null,
-    publisherTransport: null,
+    toPublisher: { relayRegion: null, relayPublisherTransport: null },
   });
   expect(JSON.stringify(campaignPath(unrecognized))).not.toContain("secret");
 });
@@ -100,7 +109,7 @@ test("missing, malformed, oversized, and incomplete metadata never implies west 
 test("route totals distinguish west-only, observed non-west hops, and unknown paths", () => {
   const totals = campaignPathTotals();
   const west = headers();
-  west.set("Tnl-Relay-Region", "aws:us-west-1");
+  west.set("Tnl-To-Publisher-Relay-Region", "aws:us-west-1");
   totals.record("reader", campaignPath(west));
   totals.record("reader", campaignPath(west));
   totals.record("presence", campaignPath(headers()));
@@ -116,4 +125,18 @@ test("route totals distinguish west-only, observed non-west hops, and unknown pa
   });
   expect(totals.snapshot().groups).toHaveLength(4);
   expect(totals.snapshot().groups[0]?.samples).toBe(2);
+});
+
+test("a missing return direction cannot prove a west-only path", () => {
+  const h = headers();
+  h.set("Tnl-To-Publisher-Relay-Region", "aws:us-west-1");
+  h.delete("Tnl-From-Publisher-Delivery-Observed-At");
+  const totals = campaignPathTotals();
+  totals.record("reader", campaignPath(h));
+  expect(totals.snapshot()).toMatchObject({ westOnly: 0, unknown: 1 });
+  h.set("Tnl-From-Publisher-Delivery", "relay");
+  h.set("Tnl-From-Publisher-Delivery-Observed-At", new Date(Date.now() - 1_000).toISOString());
+  h.set("Tnl-From-Publisher-Relay-Region", "aws:eu-central-1");
+  totals.record("reader", campaignPath(h));
+  expect(totals.snapshot()).toMatchObject({ westOnly: 0, nonWestObserved: 1, unknown: 1 });
 });

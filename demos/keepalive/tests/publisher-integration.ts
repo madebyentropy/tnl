@@ -153,7 +153,12 @@ export async function smoke(input: unknown) {
     );
     const challenge = crypto.randomUUID();
     const pathResponse = await fetch(`${donorHost.origin}${PATH_CHECK}?challenge=${challenge}`, {
-      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
+      headers: {
+        "Tnl-Publisher-Transport": "quic",
+        "Tnl-To-Publisher-Delivery": "direct",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "quic",
+        "Tnl-Service-Run-Id": "visitor-supplied",
+      },
       signal: donorLife.signal,
     });
     const path = parsePathObservation(await pathResponse.json());
@@ -161,12 +166,19 @@ export async function smoke(input: unknown) {
       path?.challenge === challenge &&
         path.runID === donorHost.runID &&
         path.releaseID === releaseID &&
-        path.publisherTransport === "wss" &&
-        path.slot !== null,
+        (path.toPublisher.delivery === null ||
+          (path.toPublisher.delivery === "relay" &&
+            path.toPublisher.relayPublisherTransport === "wss" &&
+            path.toPublisher.slot !== null)),
       "path check omitted the current real publisher path or trusted a visitor header",
     );
     const pageResponse = await fetch(`${donorHost.origin}/`, {
-      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
+      headers: {
+        "Tnl-Publisher-Transport": "quic",
+        "Tnl-To-Publisher-Delivery": "direct",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "quic",
+        "Tnl-Service-Run-Id": "visitor-supplied",
+      },
       signal: donorLife.signal,
     });
     const pagePath = observePath(
@@ -179,8 +191,10 @@ export async function smoke(input: unknown) {
       (await pageResponse.text()) === "keepalive-donor" &&
         pagePath?.runID === donorHost.runID &&
         pagePath.releaseID === releaseID &&
-        pagePath.publisherTransport === "wss" &&
-        pagePath.slot !== null &&
+        (pagePath.toPublisher.delivery === null ||
+          (pagePath.toPublisher.delivery === "relay" &&
+            pagePath.toPublisher.relayPublisherTransport === "wss" &&
+            pagePath.toPublisher.slot !== null)) &&
         pageResponse.headers.get("Tnl-Publisher-Version") !== null,
       "HTML response omitted its real publisher path or changed the page bytes",
     );

@@ -5,6 +5,7 @@ const unknownPath = pathDiagram();
 
 export default function PathView() {
   const [path, setPath] = createSignal(unknownPath);
+  let timer: ReturnType<typeof setInterval> | undefined;
   const read = () => {
     const navigation = performance.getEntriesByType("navigation")[0];
     setPath(
@@ -19,8 +20,12 @@ export default function PathView() {
   onMount(() => {
     read();
     window.addEventListener("load", read, { once: true });
+    timer = setInterval(read, 1_000);
   });
-  onCleanup(() => window.removeEventListener("load", read));
+  onCleanup(() => {
+    window.removeEventListener("load", read);
+    clearInterval(timer);
+  });
   return (
     <pre class="network-path" aria-label="network path">
       {path()}

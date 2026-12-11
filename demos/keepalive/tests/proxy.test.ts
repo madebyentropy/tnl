@@ -6,12 +6,17 @@ import { NO_HOST_HEADER } from "../src/network.ts";
 import { PATH_CHECK, observePath } from "../src/path.ts";
 import { navigationPath } from "../src/path-display.ts";
 import type { MeasureIngress } from "../src/edge/path.ts";
+import { pathHeaders } from "./path-headers.ts";
 
 const script = "export const version = 1;";
 const legacyFontPath = "/unused.woff2";
 const aliases = ["a", "b", "c"].map((letter) => `https://p-${letter.repeat(26)}.${HOST_PARENT}`);
 const request = (path: string, init?: RequestInit) =>
   new Request(`https://keepthisalive.com${path}`, init);
+const responseDiagram = (response: Response) =>
+  navigationPath([
+    { name: "keepalive", description: response.headers.get("Server-Timing")?.split('"')[1] ?? "" },
+  ]);
 
 async function setup(
   measure?: MeasureIngress,
@@ -133,7 +138,7 @@ it("returns healthy HTML while waitUntil retains optional measurement cancellati
       },
     );
     expect(await response.text()).toBe("<h1>keepalive</h1>");
-    expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain("RTT -- ms");
+    expect(responseDiagram(response)).toContain("RTT -- ms");
     expect(joined).toBe(false);
     lifetime.abort();
     await canceled.promise;
@@ -584,11 +589,7 @@ it("carries the selected HTML response's path in navigation timing without chang
   fetchHost.mockResolvedValueOnce(
     new Response("<h1>keepalive</h1>", {
       headers: {
-        "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
-        "Tnl-Visitor-Connection-Id": "vc-fixture",
-        "Tnl-Ingress-Region": "aws:us-east-1",
-        "Tnl-Relay-Region": "aws:us-west-1",
-        "Tnl-Publisher-Transport": "wss",
+        ...pathHeaders(`srun_${"0".repeat(22)}`),
         "Server-Timing": 'forged;desc="unsafe"',
       },
     }),
@@ -633,6 +634,7 @@ it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
       headers: {
         "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
         "Tnl-Visitor-Connection-Id": "vc-fixture",
+        "Tnl-Access-Path": "public",
         ...(kind === "missing"
           ? {}
           : {
@@ -648,7 +650,7 @@ it.each(["match", "other ingress", "restarted", "missing", "stale", "failed"])(
     const response = await proxy.file(request("/"), SHARED_HOST, (work) => tasks.push(work));
     await Promise.all(tasks);
     expect(await response.text()).toBe("<h1>keepalive</h1>");
-    const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+    const diagram = responseDiagram(response);
     expect(diagram).toContain(` | https · RTT ${kind === "match" ? "21.3" : "--"} ms\n v\ningress`);
     expect(measure).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
     expect(fetchHost).toHaveBeenCalledTimes(3); // seed, background refresh, asset
@@ -676,7 +678,7 @@ it("keeps each reader's connection RTT out of shared publisher state", async () 
     undefined,
   ]) {
     const response = await proxy.file(Object.assign(request("/"), { cf }));
-    const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+    const diagram = responseDiagram(response);
     const timing = cf === undefined ? "--" : cf.httpProtocol === "HTTP/3" ? "20.3" : "8.3";
     expect(diagram).toContain(`you\n | https · RTT ${timing} ms\n v\nedge`);
     expect(diagram).toContain(" | https · RTT -- ms\n v\ningress");
@@ -700,19 +702,16 @@ it.each(["missing", "malformed"])("does not publish %s HTML path metadata", asyn
           : {
               "Tnl-Service-Run-Id": `srun_${"0".repeat(22)}`,
               "Tnl-Visitor-Connection-Id": "vc-fixture",
+              "Tnl-Access-Path": "public",
               "Tnl-Ingress-Region": kind === "malformed" ? "invalid" : "aws:us-east-1",
             },
     }),
   );
   const response = await proxy.file(request("/"));
   expect(response.status).toBe(200);
-  expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain(
-    "ingress (unknown)",
-  );
+  expect(responseDiagram(response)).toContain("ingress (unknown)");
   if (kind !== "malformed")
-    expect(decodeURIComponent(response.headers.get("Server-Timing") ?? "")).toContain(
-      "hosting browser (unknown)",
-    );
+    expect(responseDiagram(response)).toContain("hosting browser (unknown)");
 });
 
 it("attributes a shared read to its responding run rather than the discovery run", async () => {
@@ -724,6 +723,7 @@ it("attributes a shared read to its responding run rather than the discovery run
         headers: {
           "Tnl-Service-Run-Id": `srun_${"1".repeat(22)}`,
           "Tnl-Visitor-Connection-Id": "vc-fixture",
+          "Tnl-Access-Path": "public",
           "Tnl-Ingress-Region": "aws:us-west-1",
         },
       }),
@@ -731,7 +731,7 @@ it("attributes a shared read to its responding run rather than the discovery run
   const response = await proxy.file(request("/"));
   expect(await response.text()).toBe("<h1>keepalive</h1>");
   expect(String(fetchHost.mock.calls.at(-1)?.[0])).toBe(`${SHARED_HOST}/index.html`);
-  const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+  const diagram = responseDiagram(response);
   expect(diagram).toContain("hosting browser (silver-stone)");
   expect(diagram).toContain("ingress (aws:us-west-1)");
   expect(diagram).not.toContain("quiet-pine");
@@ -746,13 +746,14 @@ it("does not attribute an exact fallback's path to a different run", async () =>
       headers: {
         "Tnl-Service-Run-Id": `srun_${"1".repeat(22)}`,
         "Tnl-Visitor-Connection-Id": "vc-fixture",
+        "Tnl-Access-Path": "public",
         "Tnl-Ingress-Region": "aws:us-east-1",
       },
     }),
   );
   const response = await proxy.file(request("/"));
   expect(response.status).toBe(200);
-  const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+  const diagram = responseDiagram(response);
   expect(diagram).toContain("ingress (unknown)");
   expect(diagram).toContain("hosting browser (unknown)");
 });
@@ -773,7 +774,7 @@ it("shows the name of the browser that served the HTML after another browser fai
     );
     const response = await proxy.file(request("/"));
     expect(response.status).toBe(200);
-    const diagram = decodeURIComponent(response.headers.get("Server-Timing") ?? "");
+    const diagram = responseDiagram(response);
     expect(diagram).toContain("hosting browser (silver-stone)");
     expect(diagram).not.toContain("quiet-pine");
     expect(response.headers.get("X-Keepalive-Run")).toBe(`srun_${"1".repeat(22)}`);

@@ -68,8 +68,9 @@ async function pathSample(parent: AbortSignal) {
     result.path.challenge !== challenge ||
     result.path.releaseID !== release.id ||
     !result.path.ingressRegion ||
-    !result.path.relayRegion ||
-    result.path.publisherTransport !== "wss"
+    result.path.toPublisher.delivery !== "relay" ||
+    !result.path.toPublisher.relayRegion ||
+    result.path.toPublisher.relayPublisherTransport !== "wss"
   )
     throw new Error("current browser publisher path is not observable");
   emit("path", { stage, ...result });

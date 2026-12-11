@@ -37,6 +37,42 @@ mise exec -- task go:test:focused PACKAGES=./internal/publisher/target RUN=Test
 For a race-sensitive test, add `FLAGS='-race -shuffle=on' COUNT=10`.
 Keep tests beside the code they check.
 
+### fuzzing
+
+Run every native Go fuzz target in the root module:
+
+```sh
+mise exec -- task go:test:fuzz
+mise exec -- task go:test:fuzz TIME=10m
+mise exec -- task go:test:fuzz PACKAGES=./internal/relay FUZZ='^FuzzSTUNBindingResponse$' TIME=10m
+```
+
+Go discovers the targets, including external test packages, under the current
+platform's build constraints. Adding a `Fuzz…` test needs no Task or CI entry.
+Separate Go modules and WASM-only targets are not part of this native suite.
+`TIME` is per target: whole seconds or minutes, from `1s` through `30m`, with
+a default of `15s`. `SHARD=1/4` selects one of four target shards. An empty
+selection or failed target fails the command; independent targets still run.
+Use `REPORT=/absolute/path` to retain target logs, progress, and saved inputs.
+
+Pull requests run every target for 15 seconds. Daily runs use two minutes per
+target at 08:00 UTC on the default branch; GitHub may delay the start. The Fuzz
+workflow also supports manual runs, defaulting to ten minutes per target.
+Normal Go tests replay seeds without generating mutations.
+
+Scheduled runs retain exploration corpora for later campaigns. PRs can restore
+those trusted caches but cannot publish them. Run artifacts retain logs and any
+minimized failures for 30 days. A scheduled failure opens an issue assigned to
+`0xcadams`, or comments on the existing open issue, including setup failures and
+timeouts. Successful runs are quiet and do not automatically close failure issues.
+
+Copy a downloaded reproducer into its package's `testdata/fuzz/<target>/`
+directory, then replay it with
+`task go:test:focused PACKAGES=./path/to/package RUN='^FuzzTarget/<input-hash>$'`.
+Keep confirmed inputs as regression seeds.
+
+### other checks
+
 `task go:test:shard SHARD=1/2` and `SHARD=2/2` divide routine Go packages,
 including the public SDK example. Each package runs once across both shards.
 The macOS Keychain integration remains a separate Task target.
@@ -111,7 +147,7 @@ Check first-run setup against real Vite and Next.js development servers with
 protocol fixtures; it does not need a deployed server.
 `task go:test:integration:post-quantum` checks hybrid Node TLS, Go/Node ML-DSA-65
 signatures and publisher proofs, and Go/WASM signing in Node and Chrome with the
-pinned tools. `task go:test:fuzz:publisherproof` fuzzes the publisher proof parsers.
+pinned tools.
 `task go:test:integration:websocket` checks Chrome's strict relay traffic,
 workerd's strict rejection, and workerd traffic with the public WSS exception.
 The `connector-wasm` and `publisher-wasm` integration tasks run all workerd

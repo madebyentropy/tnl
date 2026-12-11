@@ -54,6 +54,12 @@ describe("superseded pull request runs", () => {
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (job.needs === undefined) continue;
         if (job.if === undefined) continue;
+        if (path === "fuzz.yml" && id === "report") {
+          expect(job.if).toBe(
+            "always() && github.event_name == 'schedule' && needs.fuzz.result != 'success'",
+          );
+          continue;
+        }
         gates.push(`${path}:${id}`);
         expect(job.if, `${path}:${id}`).toBe("${{ !cancelled() }}");
       }
@@ -62,6 +68,7 @@ describe("superseded pull request runs", () => {
       "checks.yml:go-linux",
       "checks.yml:go-macos",
       "checks.yml:go-race",
+      "fuzz.yml:gate",
       "integration.yml:integration",
       "load.yml:load",
     ]);
@@ -75,6 +82,12 @@ describe("superseded pull request runs", () => {
 });
 
 const gates = [
+  {
+    workflow: "fuzz.yml",
+    id: "gate",
+    name: "Go fuzz",
+    needs: ["fuzz"],
+  },
   {
     workflow: "checks.yml",
     id: "go-linux",

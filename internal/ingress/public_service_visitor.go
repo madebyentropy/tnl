@@ -413,12 +413,13 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			return reserveWrite(true, size)
 		}}
 		done := make(chan struct{})
+		copyDone := make(chan struct{})
 		var guardErr error
 		var guardCleanup error
 		go func() {
 			defer close(done)
 			defer cancel()
-			guardErr = waitCopyCapacity(live, setupDeadline, capacityDone, &capacityErr)
+			guardErr = waitCopyCapacity(live, p.admissions.Done(), setupDeadline, capacityDone, &capacityErr)
 			if guardErr == nil {
 				switch selected.access {
 				case clientCertificateAccess:
@@ -430,7 +431,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 					guardErr = ErrServiceAdmission
 				}
 			}
-			guardCleanup = errors.Join(connection.Close(), backend.Close())
+			guardCleanup = closeVisitorCopy(connection, backend, copyDone)
 			guardErr = errors.Join(guardErr, guardCleanup)
 		}()
 		_, finishForward := observability.Start(ctx, "ingress.forward_connector_visitor")
@@ -444,6 +445,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		var leftDoneFirst bool
 		copyPublic, copyUpstream, observed := copyDiagnosticArguments(public, upstream)
 		copied, err := streamcopy.CopyWithProgress(copyPublic, copyUpstream, nil, observePublisherWrite, func(left bool) { leftDoneFirst = left })
+		close(copyDone)
 		finishForward(err)
 		cancel()
 		<-done
@@ -502,6 +504,21 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 	return errors.Join(ErrServiceAdmission, openingErr)
 }
 
+func closeVisitorCopy(connection, backend net.Conn, copyDone <-chan struct{}) error {
+	var interrupted error
+	select {
+	case <-copyDone:
+		// both directions already joined; retain graceful delivery completion.
+	default:
+		// admission expiry, revocation, cancellation, or a failed copy is an
+		// earlier fence than packet recovery. wake both directions and the
+		// delivery acknowledgment before joining physical cleanup.
+		until := time.Now()
+		interrupted = errors.Join(connection.SetDeadline(until), backend.SetDeadline(until))
+	}
+	return errors.Join(interrupted, connection.Close(), backend.Close())
+}
+
 // a full close must wake channel- and bandwidth-blocked http copies before
 // physical cleanup. admission capacity remains owned until both copies join.
 func httpCopyConn(connection net.Conn, cancel context.CancelFunc) net.Conn {
@@ -511,10 +528,10 @@ func httpCopyConn(connection net.Conn, cancel context.CancelFunc) net.Conn {
 	})}
 }
 
-// prefer a completed decision over an obsolete setup timer, but never treat a
-// failed decision as permission. done publishes result before it is read here.
-// after success the guard watches live, not this pending-only deadline.
-func waitCopyCapacity(ctx context.Context, deadline time.Time, done <-chan struct{}, result *error) error {
+// prefer a completed decision over an obsolete setup timer or admission stop,
+// but never treat a failed decision as permission. done publishes result before
+// it is read here. after success the guard watches live, not pending-only fences.
+func waitCopyCapacity(ctx context.Context, admissionsStopped <-chan struct{}, deadline time.Time, done <-chan struct{}, result *error) error {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
@@ -524,6 +541,12 @@ func waitCopyCapacity(ctx context.Context, deadline time.Time, done <-chan struc
 		case <-done:
 		default:
 			return context.Cause(ctx)
+		}
+	case <-admissionsStopped:
+		select {
+		case <-done:
+		default:
+			return ErrServiceAdmission
 		}
 	case <-timer.C:
 		select {

@@ -568,6 +568,37 @@ func TestHTTPAdmissionDrainJoinsMetadataOwnerBeforeBodyWorkerEntry(t *testing.T)
 	})
 }
 
+func TestHTTPAdmissionDrainKeepsLocalResetRoutineWithoutHidingCleanup(t *testing.T) {
+	for _, independent := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reset", true: "reset_and_cleanup"}[independent], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bound := newHTTPAdmissionTestRun(t, 1)
+				failure := errors.New("pending visitor physical cleanup failed")
+				reset := error(&quic.StreamError{StreamID: 64, ErrorCode: 0})
+				if independent {
+					reset = errors.Join(reset, failure)
+				}
+				a, client := openHTTPAdmissionTest(t, bound, 0, &httpAdmissionTestConn{
+					closeErr: errors.Join(reset, context.Canceled),
+				})
+				defer client.Close()
+				defer a.retire()
+				err := bound.startDrain(time.Now().Add(5 * time.Second))
+				if independent {
+					if !errors.Is(err, failure) {
+						t.Fatal("pending reset hid independent physical cleanup", err)
+					}
+				} else if err != nil {
+					t.Fatal("pending visitor's expected local reset failed run shutdown", err)
+				}
+				assertHTTPAdmissionCharges(t, a, 1, 0, 0)
+				_ = a.retire()
+				assertHTTPAdmissionCharges(t, a, 0, 0, 0)
+			})
+		})
+	}
+}
+
 func TestHTTPAdmissionFiringTimerCancellationAndRetirementJoinOnePhysicalClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bound := newHTTPAdmissionTestRun(t, 1)

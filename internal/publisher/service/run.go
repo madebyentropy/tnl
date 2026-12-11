@@ -1029,7 +1029,10 @@ func (b *Bound) fenceDrain(until time.Time) func() error {
 	return func() error {
 		var result error
 		for _, admission := range pendingHTTP {
-			result = errors.Join(result, admission.close())
+			err := admission.close()
+			if !publicVisitorRoutineError(err) {
+				result = errors.Join(result, err)
+			}
 		}
 		for _, admission := range pending {
 			// an unused opening has no response to drain. keep its permit

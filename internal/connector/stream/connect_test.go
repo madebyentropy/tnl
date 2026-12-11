@@ -267,6 +267,32 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 	return f
 }
 
+func (f *connectorFixture) holdFirstRelayReplacement(t *testing.T, config *Config) <-chan struct{} {
+	t.Helper()
+	dialer := transporttest.QUICTransport(t)
+	reconnecting := make(chan struct{})
+	var entered sync.Once
+	gate := func(connector muxsession.Connector) muxsession.Connector {
+		return muxsession.ConnectorFunc(func(ctx context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+			f.mu.Lock()
+			failed := f.failed[0] && endpoint == f.endpoints[0]
+			f.mu.Unlock()
+			if failed {
+				// model an unreachable relay, not an authenticated rejection.
+				// hold replacement dialing until the connector joins shutdown.
+				entered.Do(func() { close(reconnecting) })
+				<-ctx.Done()
+				return nil, context.Cause(ctx)
+			}
+			return connector.Connect(ctx, endpoint)
+		})
+	}
+	config.RelayQUIC = gate(muxsession.QUICConnector{TLSConfig: config.TransportTLS,
+		Config: muxsession.QUICConfig{Config: fixtureDatagramConfig()}, Dialer: dialer})
+	config.RelayWebSocket = gate(muxsession.WebSocketConnector{TLSConfig: config.TransportTLS})
+	return reconnecting
+}
+
 func TestOpaquePreflightVerifiesTLSBeforeReadyWithoutApplicationBytes(t *testing.T) {
 	for _, invalid := range []bool{false, true} {
 		t.Run(map[bool]string{false: "verified", true: "wrong certificate"}[invalid], func(t *testing.T) {
@@ -688,7 +714,10 @@ func TestManagedConnectorReadinessAcrossReachabilityAndProtocols(t *testing.T) {
 func TestConnectorTwoAuthenticatedMuxPathsAndSurvivingIngress(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+			var reconnecting <-chan struct{}
+			f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, config *Config) {
+				reconnecting = f.holdFirstRelayReplacement(t, config)
+			})
 			for range 3 {
 				conn := f.local(t)
 				if _, err := conn.Write([]byte("opaque-sshd-or-db-auth")); err != nil {
@@ -704,9 +733,15 @@ func TestConnectorTwoAuthenticatedMuxPathsAndSurvivingIngress(t *testing.T) {
 			f.failed[0] = true
 			lost := append([]muxsession.Session(nil), f.sessions[0]...)
 			healthy := len(f.sessions[1])
+			assignments := f.assignments[0].Load()
 			f.mu.Unlock()
 			for _, session := range lost {
 				_ = session.Close()
+			}
+			select {
+			case <-reconnecting:
+			case <-time.After(3 * time.Second):
+				t.Fatal("lost relay did not enter replacement dialing")
 			}
 			conn := f.local(t)
 			_, _ = conn.Write([]byte("surviving"))
@@ -718,6 +753,9 @@ func TestConnectorTwoAuthenticatedMuxPathsAndSurvivingIngress(t *testing.T) {
 			defer f.mu.Unlock()
 			if len(f.sessions[1]) != healthy {
 				t.Fatal("healthy ingress session restarted")
+			}
+			if f.assignments[0].Load() != assignments {
+				t.Fatal("unreachable relay accepted another authentication attempt")
 			}
 		})
 	}
@@ -796,29 +834,9 @@ func TestConnectorInvalidAdmissionOrServiceCertificateNeverForwardsOrRetries(t *
 func TestConnectorRevokedSessionStopsOnlyItsActiveStreams(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		t.Run(transport, func(t *testing.T) {
-			dialer := transporttest.QUICTransport(t)
-			reconnecting := make(chan struct{})
-			var entered sync.Once
+			var reconnecting <-chan struct{}
 			f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, config *Config) {
-				gate := func(connector muxsession.Connector) muxsession.Connector {
-					return muxsession.ConnectorFunc(func(ctx context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
-						f.mu.Lock()
-						failed := f.failed[0] && endpoint == f.endpoints[0]
-						f.mu.Unlock()
-						if failed {
-							// hold the lost carrier's replacement at dialing. a
-							// protocol rejection racing shutdown is an independent
-							// failure, not evidence that live sibling streams stopped.
-							entered.Do(func() { close(reconnecting) })
-							<-ctx.Done()
-							return nil, context.Cause(ctx)
-						}
-						return connector.Connect(ctx, endpoint)
-					})
-				}
-				config.RelayQUIC = gate(muxsession.QUICConnector{TLSConfig: config.TransportTLS,
-					Config: muxsession.QUICConfig{Config: fixtureDatagramConfig()}, Dialer: dialer})
-				config.RelayWebSocket = gate(muxsession.WebSocketConnector{TLSConfig: config.TransportTLS})
+				reconnecting = f.holdFirstRelayReplacement(t, config)
 			})
 			healthy := f.local(t)
 			check := func(conn net.Conn) {

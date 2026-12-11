@@ -29,9 +29,10 @@ export function workerEvidence(
       z.maxLength(160),
       z.refine((value) => publicPaths.has(value) || value === "/__keepalive/peers"),
     ),
-    requestedOrigin: z
-      .string()
-      .check(z.refine((value) => value === SHARED_HOST || hostOrigin(value))),
+    // raw invocations include an origin; sanitized campaign rows omit it.
+    requestedOrigin: z.optional(
+      z.string().check(z.refine((value) => value === SHARED_HOST || hostOrigin(value))),
+    ),
   });
   const final = z.object({
     event: z.literal("keepalive_read"),
@@ -108,7 +109,10 @@ export function workerEvidence(
       if (record === undefined) return;
       const bit = 1 << (parsed.data.attempt - 1);
       if (record.starts & bit) duplicates++;
-      else observe?.(parsed.data);
+      else {
+        const { requestedOrigin: _origin, ...sanitized } = parsed.data;
+        observe?.(sanitized);
+      }
       record.starts |= bit;
     } else if (value.event === "keepalive_read") {
       const parsed = final.safeParse(value);

@@ -98,3 +98,24 @@ test("capacity exhaustion preserves existing request completion and stays explic
     measuredComplete: false,
   });
 });
+
+test("sanitized starts omit raw origins and remain usable for offline matching", () => {
+  const rows: object[] = [];
+  const live = workerEvidence(releaseID, ["/app.js"], 10, (value) => rows.push(value));
+  live.ingest(start);
+  expect(rows).toEqual([
+    {
+      event: start.event,
+      releaseID,
+      requestID,
+      path: start.path,
+      attempt: 1,
+    },
+  ]);
+  const offline = workerEvidence(releaseID, ["/app.js"]);
+  offline.measured(measured);
+  offline.ingest(rows[0]);
+  offline.ingest(final);
+  expect(offline.snapshot().measuredComplete).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain(origin);
+});

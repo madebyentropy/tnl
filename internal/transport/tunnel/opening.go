@@ -31,7 +31,17 @@ func (s *Session) OpenServiceForwardingStream(ctx context.Context, h tunnelv1.Se
 // ordinary acceptance never implies support for peer packet framing.
 func (s *Session) OpenServiceForwardingDelivery(ctx context.Context, h tunnelv1.ServiceForwardingHeader) (muxsession.Stream, bool, error) {
 	h.TraceContext = observability.WireTrace(ctx)
-	return s.openStream(ctx, func(w muxsession.Stream) (int, error) { return tunnelv1.WriteServiceOpening(w, h) })
+	return s.openStream(ctx, func(w muxsession.Stream) (int, error) {
+		if err := h.Validate(); err != nil {
+			return 0, err
+		}
+		if h.Kind == tunnelv1.ServicePeerCarrierStream && h.Peer.Mode == tunnelv1.ServicePeerCarrier {
+			if err := probeServicePeer(w); err != nil {
+				return 0, err
+			}
+		}
+		return tunnelv1.WriteServiceOpening(w, h)
+	})
 }
 
 func (s *Session) openStream(ctx context.Context, write func(muxsession.Stream) (int, error)) (result muxsession.Stream, peer bool, err error) {

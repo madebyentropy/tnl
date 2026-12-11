@@ -25,6 +25,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/testutil/releasedforwarding"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
@@ -195,6 +196,7 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 			}
 			var workers sync.WaitGroup
 			var streams atomic.Int32
+			var probes atomic.Int32
 			var relayPublisher atomic.Pointer[tunnel.Session]
 			registered := make(chan *tunnel.Session, 1)
 			forwarded := make(chan tunnelv1.ServiceForwardingHeader, 4)
@@ -213,7 +215,10 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 						if err != nil {
 							return
 						}
-						session, hello, err := tunnel.Accept(ctx, mux, func(_ context.Context, h tunnelv1.Message) error {
+						// select the forwarding decoder after the shared role handshake;
+						// publisher capacity requests retain their own stream reader.
+						roleTransport := &struct{ muxsession.Session }{Session: mux}
+						session, hello, err := tunnel.Accept(ctx, roleTransport, func(_ context.Context, h tunnelv1.Message) error {
 							switch h.Role {
 							case tunnelv1.Ingress:
 								if h.Credential == "0123456789abcdef0123456789abcdef" && h.ServiceConnection == nil {
@@ -236,15 +241,20 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 							_ = session.ServeServiceCapacity(ctx)
 							return
 						}
+						// this participant uses the released ordinary-only decoder, which
+						// explicitly rejects the probe before any carrier or visitor bytes.
+						released := &releasedforwarding.Session{Session: mux}
+						roleTransport.Session = released
+						defer func() { probes.Add(released.Probes.Load()) }()
 						for {
 							incoming, err := session.AcceptServiceForwardingStream(ctx)
 							if err != nil {
 								return
 							}
 							if incoming.Header.Peer != nil {
-								// this fixture models an ordinary forwarding-only publisher.
-								_ = incoming.Reject(tunnelv1.InvalidMessage)
-								continue
+								t.Error("released forwarding decoder admitted a shared carrier")
+								_ = incoming.Stream().Close()
+								return
 							}
 							streams.Add(1)
 							workers.Go(func() {
@@ -444,6 +454,9 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 			stopFixture()
 			if count := streams.Load(); count != 1 {
 				t.Fatalf("forwarded streams=%d; want one with no replay", count)
+			}
+			if count := probes.Load(); count != 2 {
+				t.Fatalf("capability probes=%d; want both selected relays conclusively unsupported", count)
 			}
 			control.mu.Lock()
 			admitted, promoted, closed, retained := control.admitted, control.promoted, control.closed, len(control.visitors)

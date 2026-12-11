@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -402,7 +403,11 @@ func (s *Session) AcceptDispatchedServiceForwardingStream(ctx context.Context, d
 }
 
 func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxsession.Stream) (*IncomingServiceForwardingStream, error) {
-	header, err := tunnelv1.ReadServiceForwardingHeader(stream)
+	prefix, err := readServicePeerPrefix(stream)
+	var header tunnelv1.ServiceForwardingHeader
+	if err == nil {
+		header, err = tunnelv1.ReadServiceForwardingHeader(io.MultiReader(bytes.NewReader(prefix[:]), stream))
+	}
 	if err != nil {
 		_ = (&replyStream{Stream: stream}).forwardRejection(ctx, tunnelv1.InvalidMessage)
 		_ = stream.Close()

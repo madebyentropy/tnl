@@ -320,12 +320,14 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 			PathSelection: mode,
 			WebSocketOnly: f.publisherTCPOnly,
 			Ready:         func() error { close(ready); return nil }}
-		config.HTTPResponseHooks = func(publisherservice.HTTPRun) httpstream.ResponseHooks {
-			return httpstream.ResponseHooks{ObserveStatus: func(r *http.Request, status int) {
-				if status == 0 {
-					t.Logf("disposable loopback HTTP target failed: %v", observability.PublisherHTTPFailure(r.Context()))
-				}
-			}}
+		if service.Protocol == controlv1.ServiceProtocolHTTP {
+			config.HTTPResponseHooks = func(publisherservice.HTTPRun) httpstream.ResponseHooks {
+				return httpstream.ResponseHooks{ObserveStatus: func(r *http.Request, status int) {
+					if status == 0 {
+						t.Logf("disposable loopback HTTP target failed: %v", observability.PublisherHTTPFailure(r.Context()))
+					}
+				}}
+			}
 		}
 		if f.publisherConnections != nil {
 			config.Connect = func(ctx context.Context, bound *publisherservice.Bound, slot uint8, options publisherservice.ConnectOptions) (publisherservice.SlotSession, error) {
@@ -351,7 +353,9 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 		cancel()
 		select {
 		case err := <-done:
-			if err != nil {
+			if f.publisherExitCheck != nil {
+				f.publisherExitCheck(err)
+			} else if err != nil {
 				t.Errorf("direct publisher shutdown: %v", err)
 			}
 		case <-time.After(12 * time.Second):

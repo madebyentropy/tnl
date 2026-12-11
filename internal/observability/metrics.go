@@ -15,6 +15,7 @@ import (
 // Metrics owns one process's OTel instruments, providers, and scrape exporter.
 type Metrics struct {
 	processMetrics
+	relayPeers                  relayPeerSources
 	host                        hostMetrics
 	clientOperations            *histogram
 	clientLifecycle             *counter

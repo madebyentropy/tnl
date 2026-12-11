@@ -48,6 +48,8 @@ func TestSharedPeerCarrierOperationsAreNotVisitorAdmission(t *testing.T) {
 		}
 	}
 	for name, mutate := range map[string]func(*ServiceForwardingHeader){
+		"protocol version":    func(h *ServiceForwardingHeader) { h.ProtocolVersion++ },
+		"foreign peer":        func(h *ServiceForwardingHeader) { h.Peer.PeerID = testOpaqueID("cpp_") },
 		"missing offer":       func(h *ServiceForwardingHeader) { h.Peer = nil },
 		"missing authority":   func(h *ServiceForwardingHeader) { h.Peer.Authority = nil },
 		"missing revision":    func(h *ServiceForwardingHeader) { h.Peer.Revision = 0 },
@@ -62,6 +64,10 @@ func TestSharedPeerCarrierOperationsAreNotVisitorAdmission(t *testing.T) {
 			mutate(&h)
 			if err := h.Validate(); err == nil {
 				t.Fatal("invalid carrier accepted")
+			}
+			var out bytes.Buffer
+			if err := WriteServiceForwardingHeader(&out, h); err == nil || out.Len() != 0 {
+				t.Fatal("invalid carrier wrote bytes", err)
 			}
 			wire, err := json.Marshal(h)
 			if err != nil {
@@ -123,14 +129,13 @@ func TestSharedPeerIntroductionDoesNotReadVisitorBytes(t *testing.T) {
 func TestSharedPeerControlRejectsForeignPayloads(t *testing.T) {
 	h := sharedPeerCarrierFixture()
 	capacity := PeerControlMessage{Number: 1, Kind: PeerControlCapacity, Deadline: h.ExpiresAt, VisitorConnectionID: testOpaqueID("vc_")}
-	activate := PeerControlMessage{Number: 2, Kind: PeerControlActivate, Deadline: h.ExpiresAt, Header: &h}
 	renewHeader := h
 	offer := *h.Peer
 	offer.Mode = ServicePeerRenew
 	renewHeader.Peer = &offer
 	renew := PeerControlMessage{Number: 3, Kind: PeerControlRenew, Deadline: h.ExpiresAt, Header: &renewHeader, Proof: bytes.Repeat([]byte{1}, 32)}
 	reply := PeerControlMessage{Number: 4, Kind: PeerControlCapacity, Deadline: h.ExpiresAt, Reply: true, Code: CapacityExceeded}
-	for _, m := range []PeerControlMessage{capacity, activate, renew, reply} {
+	for _, m := range []PeerControlMessage{capacity, renew, reply} {
 		var wire bytes.Buffer
 		if err := WritePeerControl(&wire, m); err != nil {
 			t.Fatal(err)
@@ -149,7 +154,7 @@ func TestSharedPeerControlRejectsForeignPayloads(t *testing.T) {
 	}
 	for _, m := range []PeerControlMessage{
 		{Number: 1, Kind: PeerControlCapacity, Deadline: h.ExpiresAt, VisitorConnectionID: capacity.VisitorConnectionID, Header: &h},
-		{Number: 1, Kind: PeerControlActivate, Deadline: h.ExpiresAt, Header: &h, Proof: renew.Proof},
+		{Number: 1, Kind: "activate", Deadline: h.ExpiresAt, Header: &h},
 		{Number: 1, Kind: PeerControlRenew, Deadline: h.ExpiresAt, Header: &h, Proof: renew.Proof},
 		{Number: 1, Kind: PeerControlRenew, Deadline: h.ExpiresAt, Header: &renewHeader},
 		{Number: 1, Kind: PeerControlCapacity, Deadline: h.ExpiresAt, Reply: true, VisitorConnectionID: capacity.VisitorConnectionID},
@@ -157,6 +162,40 @@ func TestSharedPeerControlRejectsForeignPayloads(t *testing.T) {
 		var wire bytes.Buffer
 		if err := WritePeerControl(&wire, m); err == nil || wire.Len() != 0 {
 			t.Fatal("invalid control payload wrote bytes")
+		}
+	}
+}
+
+func TestSharedPeerActivationBounds(t *testing.T) {
+	want := ServicePeerActivation{PeerID: testOpaqueID(IngressPeerPrefix), Revision: 2}
+	var encoded bytes.Buffer
+	if err := WriteServicePeerActivation(&encoded, want); err != nil {
+		t.Fatal(err)
+	}
+	wire := bytes.Clone(encoded.Bytes())
+	encoded.WriteString("peer packets")
+	got, err := ReadServicePeerActivation(&encoded)
+	if err != nil || got != want || encoded.String() != "peer packets" {
+		t.Fatal("activation consumed packets or changed its binding", got, err)
+	}
+	for cut := range len(wire) {
+		if _, err := ReadServicePeerActivation(bytes.NewReader(wire[:cut])); err == nil {
+			t.Fatal("accepted truncated activation", cut)
+		}
+	}
+	for _, body := range []string{
+		`{}`, `{"peer_id":"foreign","revision":2}`,
+		`{"peer_id":"` + want.PeerID + `","revision":0}`,
+		`{"peer_id":"` + want.PeerID + `","revision":2,"visitor_connection_id":"visitor"}`,
+	} {
+		if _, err := ReadServicePeerActivation(frame(body)); err == nil {
+			t.Fatal("accepted invalid activation", body)
+		}
+	}
+	for _, invalid := range []ServicePeerActivation{{PeerID: want.PeerID}, {Revision: 2}} {
+		var wire bytes.Buffer
+		if err := WriteServicePeerActivation(&wire, invalid); err == nil || wire.Len() != 0 {
+			t.Fatal("invalid activation wrote bytes")
 		}
 	}
 }

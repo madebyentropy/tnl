@@ -3475,10 +3475,15 @@
           "type": "string",
           "description": "Optional UDP bind address for ingress-to-publisher peers. Defaults to an automatically allocated port; independent of visitor TCP and Global Accelerator."
         },
-        "ingress_peer_connection_limit": {
+        "ingress_peer_limit": {
           "type": "integer",
-          "description": "Concurrent peer-optimized visitor connections per ingress process. Excess visitors use ordinary relay forwarding.",
-          "default": 64
+          "description": "Distinct shared publisher peers per ingress process, including setup and retirement. Exhaustion rejects new peers; existing visitors continue.",
+          "default": 128
+        },
+        "ingress_relay_connection_limit": {
+          "type": "integer",
+          "description": "Pooled connections to relay processes per ingress process, including setup and retirement. Exhaustion rejects new connections; existing connections continue.",
+          "default": 256
         },
         "ingress_http_listen": {
           "type": "string",

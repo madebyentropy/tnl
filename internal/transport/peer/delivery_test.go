@@ -324,3 +324,49 @@ func TestPeerDeliveryGracefulCloseRetainsIndependentCleanupFailures(t *testing.T
 		t.Fatal("graceful close lost independent cleanup failures", err)
 	}
 }
+
+func TestPeerDeliveryPublisherHalfCloseKeepsVisitorWritesLive(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := newSessionTestPair(t, ctx, 4)
+	connections := deliveryTestConns(t, ctx, p)
+	if _, err := io.WriteString(connections[1], "response"); err != nil {
+		t.Fatal(err)
+	}
+	if err := connections[1].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(connections[0]); err != nil || string(got) != "response" {
+		t.Fatal("publisher half-close dropped its response", string(got), err)
+	}
+	if _, err := io.WriteString(connections[0], "after half-close"); err != nil {
+		t.Fatal("publisher half-close stopped visitor writes", err)
+	}
+	if err := connections[0].CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(connections[1]); err != nil || string(got) != "after half-close" {
+		t.Fatal("publisher half-close dropped visitor bytes", string(got), err)
+	}
+}
+
+func TestPeerDeliveryFullCloseDoesNotWaitForVisitorTCPFIN(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	p := newSessionTestPair(t, ctx, 4)
+	connections := deliveryTestConns(t, ctx, p)
+	result := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(connections[1], "complete response")
+		result <- errors.Join(err, connections[1].Close())
+	}()
+	if got, err := io.ReadAll(connections[0]); err != nil || string(got) != "complete response" {
+		t.Fatal("publisher full close dropped its response", string(got), err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal("publisher waited for visitor TCP FIN", err)
+	}
+	if err := connections[0].Close(); err != nil {
+		t.Fatal(err)
+	}
+}

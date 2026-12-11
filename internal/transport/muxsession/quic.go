@@ -312,11 +312,17 @@ func newQUICSession(connection *quic.Conn) *quicSession {
 
 // AdoptQUIC owns an established v1 QUIC connection without taking ownership of
 // its shared UDP socket. the dialing/listening owner supplies transport trust.
-func AdoptQUIC(connection *quic.Conn) (Session, error) {
+func AdoptQUIC(connection *quic.Conn) (MeasuredSession, error) {
+	return AdoptQUICProtocol(connection, ALPN)
+}
+
+// AdoptQUICProtocol requires the role's explicitly negotiated inner protocol.
+// it retains the same stream, RTT, and joined-close owner as ordinary adoption.
+func AdoptQUICProtocol(connection *quic.Conn, protocol string) (MeasuredSession, error) {
 	if connection == nil {
 		return nil, errors.New("muxsession: established QUIC connection is required")
 	}
-	if err := requireTransportALPN(connection.ConnectionState().TLS, ALPN); err != nil {
+	if err := requireTransportALPN(connection.ConnectionState().TLS, protocol); err != nil {
 		_ = connection.CloseWithError(1, "unexpected peer transport protocol")
 		return nil, err
 	}

@@ -1,5 +1,6 @@
 import { ingress } from "../../../packages/ts/src/internal/ingress.ts";
 import * as z from "zod";
+import { showPath } from "./path.ts";
 
 const stateSchema = z.object({
   control_url: z.string(),
@@ -85,9 +86,9 @@ function resume() {
 }
 
 window.addEventListener("tnl-demo-path", (event) => {
-  const parsed = stateSchema.safeParse(
-    event instanceof CustomEvent ? (event.detail as unknown) : undefined,
-  );
+  const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  showPath(detail);
+  const parsed = stateSchema.safeParse(detail);
   const next = parsed.success ? parsed.data : undefined;
   if (!samePath(state, next)) {
     sample = undefined;

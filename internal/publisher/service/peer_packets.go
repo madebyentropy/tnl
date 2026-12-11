@@ -118,6 +118,9 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	defer packets.Close()
 	p.bound.mu.Lock()
 	p.packets, p.packetPaths, p.deliverySlots = packets, pathSlots, slots
+	for slot, path := range pathSlots {
+		p.pathCarriers[slot].Carrier = path.Generation()
+	}
 	current := p.currentLocked() && p.bound.peerRelaysCurrentLocked(binding) && p.bound.packetSlots == slots
 	p.bound.mu.Unlock()
 	if !current {
@@ -129,6 +132,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	transport.EnableConnectorObservations()
 	listener, err := transport.Listen(&tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if hello.ServerName != p.bound.prepared.managedHostname {
 			return nil, ErrPrivateStream
@@ -147,6 +151,10 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 		return err
 	}
 	_ = listener.Close()
+	p.bound.mu.Lock()
+	p.peerRTT = session.RTT
+	p.observationProtocol = connection.ConnectionState().TLS.NegotiatedProtocol
+	p.bound.mu.Unlock()
 	if peer.HostUDP && p.bound.peerSocket != nil {
 		connectivity := peer.NewConnectivity(p.bound.peerSocket, connection, packets, false, p.bound.connectivityOptions, func(packet tunnelv1.PeerPacket) bool {
 			return p.bound.admitPeerPacket(p.identity.pairID, int64(packet.BindingGeneration), packet)

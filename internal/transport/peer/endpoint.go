@@ -243,6 +243,29 @@ func (e *Endpoint) ActivePath() int {
 	return e.active
 }
 
+// DeliveryObservation samples selection and its exact carrier under one lock.
+// it is not a per-packet trace. an unavailable or unproven path stays unknown.
+type DeliveryObservation struct {
+	Path       int
+	Binding    BindingRevision
+	Carrier    carrierRevision
+	ObservedAt time.Time
+}
+
+func (e *Endpoint) ObserveDelivery() (DeliveryObservation, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	if e.ctx.Err() != nil || !e.bindingActive {
+		return DeliveryObservation{}, false
+	}
+	e.chooseAtLocked(now)
+	if !e.healthyLocked(e.active, now) {
+		return DeliveryObservation{}, false
+	}
+	return DeliveryObservation{Path: e.active, Binding: e.binding, Carrier: e.paths[e.active].revision, ObservedAt: now}, true
+}
+
 // PathHealthy reports fresh packet-probe evidence, not merely the last selected
 // path. when every path is down, ActivePath may still name an unusable carrier.
 func (e *Endpoint) PathHealthy(index int) bool {

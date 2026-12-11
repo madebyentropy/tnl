@@ -253,7 +253,7 @@ func writeState(w http.ResponseWriter, state State) {
 	// ingress RTT arrives with the visitor connection and expires at the
 	// publisher. reuse fresh observations; retire unavailable ones so the next
 	// request can receive a new sample without reconnecting on every ping.
-	if path := state.NetworkPath; path != nil && path.IngressRelayTransport != "" && path.IngressRelayRTTMillis == 0 {
+	if path := state.NetworkPath; path != nil && path.ToPublisher.Delivery == "relay" && path.ToPublisher.IngressRelayTransport != "" && path.ToPublisher.IngressRelayRTTMillis == 0 {
 		w.Header().Set("Connection", "close")
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

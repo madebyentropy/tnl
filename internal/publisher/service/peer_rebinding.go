@@ -8,6 +8,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 // delivery state is separate from retained owner authority. staging and prepared
@@ -153,6 +154,10 @@ func (p *PeerSession) stageBinding(binding PeerBinding) (result error) {
 		return ErrPrivateStream
 	}
 	p.deliverySlots = slots
+	for slot, path := range p.packetPaths {
+		p.pathCarriers[slot].Carrier = path.Generation()
+	}
+	p.pathRemote.value = tunnelv1.NetworkPathObservation{}
 	p.deliveryState = peerDeliveryPrepared
 	return nil
 }

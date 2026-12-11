@@ -57,10 +57,15 @@ func SettingApplies(name string, role Role) bool {
 // ResolveExplicit rejects ineffective settings, including file and environment
 // values explicitly equal to a default. defaults for unused roles are harmless.
 func ResolveExplicit(c Config, supplied map[string]bool) (Config, error) {
-	_, peerEnvironment := os.LookupEnv("TNLD_INGRESS_PEER_CONNECTION_LIMIT")
-	if (supplied["ingress_peer_connection_limit"] || peerEnvironment) && c.IngressPeerConnectionLimit <= 0 {
-		return Config{}, failure.Wrap("validate ingress peer connection limit", failure.ServerConfigInvalid,
-			fmt.Errorf("ingress peer connection limit must be positive"))
+	_, relayEnvironment := os.LookupEnv("TNLD_INGRESS_RELAY_CONNECTION_LIMIT")
+	if (supplied["ingress_relay_connection_limit"] || relayEnvironment) && c.IngressRelayConnectionLimit <= 0 {
+		return Config{}, failure.Wrap("validate ingress relay connection limit", failure.ServerConfigInvalid,
+			fmt.Errorf("ingress relay connection limit must be positive"))
+	}
+	_, peerEnvironment := os.LookupEnv("TNLD_INGRESS_PEER_LIMIT")
+	if (supplied["ingress_peer_limit"] || peerEnvironment) && c.IngressPeerLimit <= 0 {
+		return Config{}, failure.Wrap("validate ingress peer limit", failure.ServerConfigInvalid,
+			fmt.Errorf("ingress peer limit must be positive"))
 	}
 	if _, present := os.LookupEnv("TNLD_REGIONAL_RELAYS"); present {
 		return Config{}, failure.Wrap("validate relay entrypoints", failure.ServerConfigInvalid,

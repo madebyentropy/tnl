@@ -201,6 +201,7 @@ func awaitConnectorPublisher(ctx context.Context, control Control, service strin
 }
 
 type connectorRelayLeg struct {
+	observation     peer.DeliveryObservation
 	selectedHandoff tunnelv1.ConnectorHandoffID
 	handoffRevision tunnelv1.ConnectorHandoffRevision
 	session         *tunnel.Session

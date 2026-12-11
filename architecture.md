@@ -50,17 +50,33 @@ Each TLS arrow carries bytes from the same visitor connection. Visitor TLS ends
 at the publisher. A TLS target gets a separate connection with its own trust
 settings.
 
-Ingress may try another eligible relay before sending the first visitor byte.
-After that byte, it never retries the connection against another relay.
-When both endpoints support peer delivery, ingress authenticates the publisher
-over that admitted relay stream and tries direct UDP. The same inner connection
-carries visitor TLS over either path; switching packet delivery does not reopen
-the visitor or target connection. Older endpoints keep ordinary relay forwarding.
+Ingress may retry admission before sending the first visitor byte. After that
+byte, it never recreates the visitor stream or connects to another publisher.
+Each ingress process run shares one encrypted QUIC peer with each publisher
+service run. Every visitor has independent data and completion streams, visitor
+TLS, and a target connection. Packets travel through either assigned relay
+service's exact connected process, or directly to a native publisher.
+
+The run owns the peer. Closing the first visitor or replacing a connection
+through relay A does not close its other visitors. A replacement becomes usable
+only after it has allowance for every current visitor. Relay allowance counts
+admitted visitors, not reserved bandwidth.
+
+Control distinguishes a run's authority from its connected relays. Losing both
+relays can leave an existing peer serving directly or waiting for recovery within
+its current deadlines. Revocation, endpoint-policy changes, and expired authority
+still close affected visitors. Older endpoints select ordinary forwarding before
+peer bootstrap or visitor bytes.
 `transport/peer` owns this delivery machinery for ingress and connectors; ingress
 admission and publisher visitor policy stay with their existing owners.
 Its inner-session setup applies the same TLS policy and stream adoption at both
 ends. `transport/muxsession` calculates receive windows from explicit application,
 control, and byte budgets; each role still selects its limits and control layout.
+
+`observability` owns request snapshots and exported network-path facts. Each end
+selects its outgoing delivery independently; authenticated observations can
+therefore report different paths toward and away from the publisher. Peer RTT
+and individual hop RTTs remain separate measurements.
 
 For public HTTP, ingress normally prefers runs with a ready relay in its own
 region, rotating among them before considering other regions. Control supplies

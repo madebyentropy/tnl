@@ -22,7 +22,8 @@ func TestHTTPObservationCapturesOnlySummaryAndResponseOrigin(t *testing.T) {
 				var events []Summary
 				request := httptest.NewRequest(http.MethodPost, "/"+strings.Repeat("p", 600)+"?token=secret-query", strings.NewReader("secret-body"))
 				request.Header.Set("Authorization", "secret-credential")
-				path := observability.NetworkPath{Version: 1, VisitorConnectionID: "visitor-current", RelayRegion: "aws:us-west-1"}
+				path := observability.NetworkPath{Version: 2, AccessPath: "public", VisitorConnectionID: "visitor-current",
+					ToPublisher: observability.NetworkDirection{Delivery: "relay", RelayRegion: "aws:us-west-1"}}
 				request = request.WithContext(observability.WithNetworkPath(request.Context(), path))
 				response := httptest.NewRecorder()
 				func() {

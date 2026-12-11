@@ -85,7 +85,7 @@ func TestServiceDispatcherWaitsAfterExpiredOpeningUntilCallerEnds(t *testing.T) 
 	}
 }
 
-func TestServiceDispatcherRejectsEmptyFrameWithoutClosingBorrowedSession(t *testing.T) {
+func TestServiceDispatcherAcknowledgesProbeWithoutClosingBorrowedSession(t *testing.T) {
 	header := maximumServiceHeader("relay-one")
 	header.ExpiresAt, header.ServingUntil = header.ExpiresAt.UTC(), header.ServingUntil.UTC()
 	ref := ServiceForwardingRef(header)
@@ -111,12 +111,13 @@ func TestServiceDispatcherRejectsEmptyFrameWithoutClosingBorrowedSession(t *test
 	wrote := make(chan error, 1)
 	go func() { _, err := invalid.Write([]byte{0, 0, 0, 0}); wrote <- err }()
 	rejection, err := tunnelv1.ReadReturnFrame(invalid)
-	if err != nil || rejection.Kind != tunnelv1.ReturnRejected || rejection.Code != tunnelv1.InvalidMessage {
-		t.Fatal("empty frame lost its bounded stream-local rejection", rejection, err)
+	if err != nil || rejection.Kind != tunnelv1.ReturnPeerAccepted {
+		t.Fatal("capability probe was not acknowledged", rejection, err)
 	}
 	if err := await(t, wrote); err != nil {
 		t.Fatal(err)
 	}
+	_ = invalid.Close()
 	stream, err := sender.transport.OpenStream(tunnelContext(t))
 	if err != nil {
 		t.Fatal(err)

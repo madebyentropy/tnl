@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"sync"
 	"testing"
 
@@ -82,5 +83,33 @@ func TestPublisherResourcesSelection(t *testing.T) {
 	}
 	if _, err := (ResourceLimits{Connector: tunnel.ConnectorResources{Streams: 4096, ReceiveBytes: 1024}}).Resolve(nil); err == nil {
 		t.Fatal("accepted a connector count without enough control credit")
+	}
+}
+
+func TestPublisherResourcesRelayCapacityIncludesBothPeerOwners(t *testing.T) {
+	limits := ResourceLimits{Streams: 4096, HTTPPending: 1024, HTTPPendingRelay: 512, ConnectorPeers: 256, IngressPeers: 64}
+	capacity, err := limits.RelayStreamCapacity()
+	if err != nil || capacity != 4096+512+256+64+64+2 {
+		t.Fatal("relay capacity omitted independent peer carriers or ingress repair overlap", capacity, err)
+	}
+	limits.IngressPeers = int(^uint(0) >> 1)
+	if _, err := limits.RelayStreamCapacity(); err == nil {
+		t.Fatal("ingress peer carriers overflowed relay stream capacity")
+	}
+}
+
+func TestPublisherResourcesRelayCapacityChecksReplacementAddition(t *testing.T) {
+	maximum := min(uint64(^uint(0)>>1), uint64(math.MaxUint32))
+	// five streams cover the smallest visitor, HTTP setup, connector, and control
+	// allowances. the remaining range holds live and replacement ingress carriers.
+	limits := ResourceLimits{Streams: 1, HTTPPending: 1, HTTPPendingRelay: 1, ConnectorPeers: 1, IngressPeers: int((maximum - 5) / 2)}
+	capacity, err := limits.RelayStreamCapacity()
+	if err != nil || uint64(capacity) != maximum {
+		t.Fatal("exact transport boundary rejected", capacity, err)
+	}
+	// the live-carrier addition fits; only the replacement addition overflows.
+	limits.IngressPeers++
+	if _, err := limits.RelayStreamCapacity(); err == nil {
+		t.Fatal("replacement allowance overflowed the transport range")
 	}
 }

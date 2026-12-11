@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -32,25 +33,46 @@ type servicePeerCarrier struct {
 }
 
 func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (result error) {
-	defer incoming.Stream().Close()
+	var release func()
+	defer func() {
+		result = errors.Join(result, incoming.Stream().Close())
+		if release != nil {
+			release()
+		}
+	}()
 	h := incoming.Header
 	key := servicePeerCarrierKey{incoming.OwnerSession(), h.Peer.PeerID, h.ConnectionSlot}
 	if h.Peer.Mode != tunnelv1.ServicePeerCarrier {
 		return a.peerCarrierCommand(ctx, key, incoming)
 	}
-	connection, ok := a.registry.candidate(h, a.currentLease(), a.now())
+	lease := a.currentLease()
+	connection, ok := a.registry.candidate(h, lease, a.now())
 	if !ok {
 		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
 	}
+	path := tunnelv1.ServiceNetworkPath{Version: 1}
+	if h.NetworkPath != nil {
+		path = *h.NetworkPath
+	}
+	// this exact process lease passed the candidate check.
+	path.RelayRegion = lease.Region
+	h.NetworkPath = &path
 	if err := connection.paths.beginOpen(); err != nil {
 		return incoming.Reject(tunnelv1.Unavailable)
 	}
 	stream, accepted, err := connection.paths.session.OpenServiceForwardingDelivery(ctx, h)
 	publisher, err := connection.paths.finishOpen(stream, err)
 	if err != nil {
-		return errors.Join(incoming.Reject(tunnelv1.Unavailable), err)
+		code := tunnelv1.Unavailable
+		var rejected *tunnel.ProtocolError
+		var cleanup *tunnel.SessionCleanupError
+		if ctx.Err() == nil && errors.As(err, &rejected) && rejected.Code == tunnelv1.ServicePeerUnsupported &&
+			!errors.As(err, &cleanup) && failure.Only(err, rejected) {
+			code = tunnelv1.ServicePeerUnsupported
+		}
+		return errors.Join(incoming.Reject(code), err)
 	}
-	defer publisher.Close()
+	defer func() { result = errors.Join(result, publisher.Close()) }()
 	if !accepted {
 		return incoming.Reject(tunnelv1.InvalidMessage)
 	}
@@ -67,11 +89,16 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
 	}
 	a.peers[key] = rc
+	if a.peerOwners == nil {
+		a.peerOwners = make(map[*servicePeerCarrier]struct{})
+	}
+	a.peerOwners[rc] = struct{}{}
 	a.peerMu.Unlock()
 	if old != nil {
 		old.cancel()
 	}
-	defer func() {
+	// physical stream closure and watcher joins precede capacity return.
+	release = func() {
 		cancel()
 		a.peerMu.Lock()
 		if a.peers[key] == rc {
@@ -86,19 +113,30 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 		clear(rc.visitors)
 		rc.mu.Unlock()
-	}()
+		a.peerMu.Lock()
+		delete(a.peerOwners, rc)
+		a.peerMu.Unlock()
+	}
 	if err := incoming.AcceptPeer(); err != nil {
 		return err
 	}
 	interrupted := make(chan struct{})
-	stop := context.AfterFunc(life, func() { defer close(interrupted); _ = incoming.Stream().Reset(1); _ = publisher.Close() })
+	var interruptErr error
+	stop := context.AfterFunc(life, func() {
+		defer close(interrupted)
+		interruptErr = errors.Join(incoming.Stream().Reset(1), publisher.Close())
+	})
+	watched := make(chan struct{})
 	defer func() {
-		cancel()
+		// stop the interrupt before canceling our watcher on normal completion.
+		// an interrupt already in progress owns physical cleanup and must join.
 		if !stop() {
 			<-interrupted
+			result = errors.Join(result, interruptErr)
 		}
+		cancel()
+		<-watched
 	}()
-	watched := make(chan struct{})
 	go func() {
 		defer close(watched)
 		for {
@@ -131,12 +169,10 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 	}()
 	copied, err := streamcopy.Copy(incoming.Stream(), publisher)
-	cancel()
-	<-watched
 	if a.observer != nil {
 		a.observer.ObserveRelayTransfer(copied.LeftToRight, copied.RightToLeft, err)
 	}
-	if life.Err() != nil && (muxsession.NormalSessionCloseOnly(err) || errors.Is(err, context.Canceled)) {
+	if cause := context.Cause(life); cause != nil && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, cause)) {
 		return nil
 	}
 	return err
@@ -172,6 +208,29 @@ func (a *ForwardingAcceptor) peerCarrierCommand(ctx context.Context, key service
 					rc.visitors[h.VisitorConnectionID] = struct{}{}
 					rc.connection.peerReserved.Add(1)
 				}
+			}
+		case tunnelv1.ServicePeerReserveBatch:
+			// publish the new reservations together. a rejected batch returns
+			// only its pending slots, leaving earlier visitor charges intact.
+			added := make([]string, 0, len(h.Peer.VisitorConnectionIDs))
+			for _, id := range h.Peer.VisitorConnectionIDs {
+				if _, exists := rc.visitors[id]; exists {
+					continue
+				}
+				if !a.acquireStream() {
+					for range added {
+						a.releaseStream()
+					}
+					code = tunnelv1.CapacityExceeded
+					break
+				}
+				added = append(added, id)
+			}
+			if code == "" {
+				for _, id := range added {
+					rc.visitors[id] = struct{}{}
+				}
+				rc.connection.peerReserved.Add(int64(len(added)))
 			}
 		case tunnelv1.ServicePeerRelease:
 			if _, exists := rc.visitors[h.VisitorConnectionID]; exists {

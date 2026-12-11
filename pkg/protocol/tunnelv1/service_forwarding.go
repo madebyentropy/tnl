@@ -14,6 +14,10 @@ import (
 // each of which may expand sixfold in JSON, plus fixed opaque IDs and metadata.
 const MaxServiceHeaderBytes = 8 << 10
 
+// MaxServicePeerReserveBatchIDs bounds one reservation command, not a carrier's
+// visitor capacity. every command must also fit within MaxServiceHeaderBytes.
+const MaxServicePeerReserveBatchIDs = 128
+
 // ServiceStreamHeader is trusted public service ingress state forwarded through a relay.
 // it has no connector visitor identity: the publisher authenticates application TLS
 // before target access. connector visitors use the separate inner peer protocol.
@@ -93,6 +97,9 @@ func (h ServiceForwardingHeader) Validate() error {
 		return err
 	}
 	if h.Peer != nil {
+		if h.Peer.Mode != ServicePeerReserveBatch && h.Peer.VisitorConnectionIDs != nil {
+			return errors.New("tunnelv1: visitor batch requires a batch reservation")
+		}
 		hostname, err := naming.CanonicalizeHostname(h.Peer.ServerName)
 		if err != nil || hostname != h.Peer.ServerName {
 			return errors.New("tunnelv1: invalid service peer hostname")
@@ -117,6 +124,20 @@ func (h ServiceForwardingHeader) Validate() error {
 				case ServicePeerReserve, ServicePeerRelease:
 					if !opaqueid.Valid(h.VisitorConnectionID, opaqueid.VisitorConnectionPrefix) {
 						return errors.New("tunnelv1: invalid carrier reservation")
+					}
+				case ServicePeerReserveBatch:
+					if h.VisitorConnectionID != "" || len(p.VisitorConnectionIDs) == 0 || len(p.VisitorConnectionIDs) > MaxServicePeerReserveBatchIDs {
+						return errors.New("tunnelv1: invalid carrier reservation batch")
+					}
+					seen := make(map[string]struct{}, len(p.VisitorConnectionIDs))
+					for _, id := range p.VisitorConnectionIDs {
+						if !opaqueid.Valid(id, opaqueid.VisitorConnectionPrefix) {
+							return errors.New("tunnelv1: invalid carrier reservation batch visitor")
+						}
+						if _, duplicate := seen[id]; duplicate {
+							return errors.New("tunnelv1: duplicate carrier reservation batch visitor")
+						}
+						seen[id] = struct{}{}
 					}
 				default:
 					return errors.New("tunnelv1: invalid carrier operation")

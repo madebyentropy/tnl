@@ -17,22 +17,24 @@ const (
 // ServicePeerOffer requests encrypted peer delivery after ordinary forwarding
 // acceptance. it grants no visitor access and carries no visitor bytes.
 type ServicePeerOffer struct {
-	ServerName string                  `json:"server_name"`
-	Direct     bool                    `json:"direct"`
-	Mode       ServicePeerMode         `json:"mode,omitempty"`
-	PeerID     string                  `json:"peer_id,omitempty"`
-	Revision   uint64                  `json:"revision,omitempty"`
-	Authority  *VisitorSourceAuthority `json:"authority,omitempty"`
+	ServerName           string                  `json:"server_name"`
+	Direct               bool                    `json:"direct"`
+	Mode                 ServicePeerMode         `json:"mode,omitempty"`
+	PeerID               string                  `json:"peer_id,omitempty"`
+	Revision             uint64                  `json:"revision,omitempty"`
+	Authority            *VisitorSourceAuthority `json:"authority,omitempty"`
+	VisitorConnectionIDs []string                `json:"visitor_connection_ids,omitempty"`
 }
 
 type ServicePeerMode string
 
 const (
-	ServicePeerCarrier ServicePeerMode = "carrier"
-	ServicePeerReserve ServicePeerMode = "reserve"
-	ServicePeerRelease ServicePeerMode = "release"
-	ServicePeerRenew   ServicePeerMode = "renew"
-	ServicePeerVisitor ServicePeerMode = "visitor"
+	ServicePeerCarrier      ServicePeerMode = "carrier"
+	ServicePeerReserve      ServicePeerMode = "reserve"
+	ServicePeerReserveBatch ServicePeerMode = "reserve_batch"
+	ServicePeerRelease      ServicePeerMode = "release"
+	ServicePeerRenew        ServicePeerMode = "renew"
+	ServicePeerVisitor      ServicePeerMode = "visitor"
 )
 
 // ServicePeerBootstrap is exchanged only inside publisher-authenticated TLS.
@@ -46,9 +48,51 @@ func (ServicePeerBootstrap) String() string   { return "publisher-authenticated 
 func (ServicePeerBootstrap) GoString() string { return "publisher-authenticated peer bootstrap" }
 
 type ServicePeerInstalled struct {
-	Direct  bool `json:"direct"`
-	Streams int  `json:"streams"`
-	Active  bool `json:"active"`
+	Direct  bool      `json:"direct"`
+	Streams int       `json:"streams"`
+	Code    ErrorCode `json:"code,omitempty"`
+}
+
+func (p ServicePeerInstalled) Validate() error {
+	if p.Code != "" {
+		if !validErrorCode(p.Code) || p.Direct || p.Streams != 0 {
+			return ErrVisitorSourceProof
+		}
+		return nil
+	}
+	if p.Streams < 1 || p.Streams > 1<<21 {
+		return ErrVisitorSourceProof
+	}
+	return nil
+}
+
+// ServicePeerActivation finishes bootstrap after ingress restores reservations.
+// it travels inside the authenticated carrier TLS, before any peer packets.
+type ServicePeerActivation struct {
+	PeerID   string `json:"peer_id"`
+	Revision uint64 `json:"revision"`
+}
+
+func (a ServicePeerActivation) Validate() error {
+	if !opaqueid.Valid(a.PeerID, IngressPeerPrefix) || a.Revision == 0 {
+		return errors.New("tunnelv1: invalid peer carrier activation")
+	}
+	return nil
+}
+
+func WriteServicePeerActivation(w io.Writer, a ServicePeerActivation) error {
+	if err := a.Validate(); err != nil {
+		return err
+	}
+	return writeJSONFrame(w, a, 1024)
+}
+
+func ReadServicePeerActivation(r io.Reader) (ServicePeerActivation, error) {
+	var a ServicePeerActivation
+	if err := readJSONFrame(r, &a, 1024); err != nil {
+		return a, err
+	}
+	return a, a.Validate()
 }
 
 func WriteServicePeerBootstrap(w io.Writer, value ServicePeerBootstrap) error {
@@ -68,8 +112,8 @@ func ReadServicePeerBootstrap(r io.Reader) (ServicePeerBootstrap, error) {
 }
 
 func WriteServicePeerInstalled(w io.Writer, value ServicePeerInstalled) error {
-	if value.Streams < 1 || value.Streams > 1<<21 {
-		return ErrVisitorSourceProof
+	if err := value.Validate(); err != nil {
+		return err
 	}
 	return writeJSONFrame(w, value, 1024)
 }
@@ -77,8 +121,8 @@ func WriteServicePeerInstalled(w io.Writer, value ServicePeerInstalled) error {
 func ReadServicePeerInstalled(r io.Reader) (ServicePeerInstalled, error) {
 	var value ServicePeerInstalled
 	err := readJSONFrame(r, &value, 1024)
-	if err == nil && (value.Streams < 1 || value.Streams > 1<<21) {
-		err = ErrVisitorSourceProof
+	if err == nil {
+		err = value.Validate()
 	}
 	return value, err
 }
@@ -161,39 +205,7 @@ func ReadServicePeerIntroduction(r io.Reader) (ServiceForwardingHeader, *Service
 	return header, nil, header.Validate()
 }
 
-// ServicePeerParameters travel inside publisher-authenticated TLS on the
-// admitted forwarding stream. the packet key is a TLS exporter, not a wire field.
-type ServicePeerParameters struct {
-	ProtocolVersion uint32 `json:"protocol_version"`
-	PairID          string `json:"pair_id"`
-	DeliveryID      string `json:"delivery_id"`
-	Direct          bool   `json:"direct"`
-}
-
-func (p ServicePeerParameters) Validate() error {
-	if p.ProtocolVersion != Version || !opaqueid.Valid(p.PairID, IngressPeerPrefix) {
-		return errors.New("tunnelv1: invalid service peer parameters")
-	}
-	_, err := ParsePeerDeliveryIdentifier(p.DeliveryID)
-	return err
-}
-
-func WriteServicePeerParameters(w io.Writer, p ServicePeerParameters) error {
-	if err := p.Validate(); err != nil {
-		return err
-	}
-	return writeJSONFrame(w, p, 1024)
-}
-
-func ReadServicePeerParameters(r io.Reader) (ServicePeerParameters, error) {
-	var p ServicePeerParameters
-	if err := readJSONFrame(r, &p, 1024); err != nil {
-		return p, err
-	}
-	return p, p.Validate()
-}
-
-// the marker opens the sole inner visitor stream without sending visitor bytes.
+// the marker opens the shared control stream without sending visitor bytes.
 func WriteServicePeerReady(w io.Writer) error {
 	n, err := w.Write([]byte{Version})
 	if err == nil && n != 1 {

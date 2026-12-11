@@ -95,6 +95,8 @@ func SharedVocabulary() Vocabulary {
 	m.RegisterIngressServiceRouting(func() time.Time { return time.Time{} })
 	m.RegisterIngressLease(func() time.Time { return time.Time{} })
 	m.RegisterIngressPeers(func() PeerSnapshot { return PeerSnapshot{} })
+	m.RegisterIngressPool(func() IngressPoolSnapshot { return IngressPoolSnapshot{} })
+	m.RegisterRelayPeers(func() RelayPeerSnapshot { return RelayPeerSnapshot{} })
 	m.RegisterControlCertificate(func() time.Time { return time.Time{} })
 	instruments := append(m.InstrumentDefinitions(), RuntimeInstrumentDefinitions()...)
 	slices.SortFunc(instruments, func(a, b InstrumentDefinition) int { return strings.Compare(a.Name, b.Name) })

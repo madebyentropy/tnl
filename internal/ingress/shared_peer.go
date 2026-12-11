@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -26,9 +25,15 @@ type servicePeerKey struct{ ingressRun, run string }
 
 var errSharedPeerUnsupported = errors.New("ingress: shared peer unavailable before visitor bytes")
 
+const (
+	servicePeerProbeInterval = time.Second
+	servicePeerPathTimeout   = 3 * time.Second
+)
+
 type ingressPeerCarrier struct {
-	relay  ingressv1.ServiceRelay
-	header tunnelv1.ServiceForwardingHeader
+	relay      ingressv1.ServiceRelay
+	header     tunnelv1.ServiceForwardingHeader
+	probeUntil time.Time
 }
 type ingressPeerVisitor struct {
 	ctx     context.Context
@@ -36,39 +41,65 @@ type ingressPeerVisitor struct {
 	reserve func(context.Context) error
 	once    sync.Once
 	result  error
+	closing bool
+	work    sync.WaitGroup
 }
 type ingressPeer struct {
-	owner       *Forwarder
-	key         servicePeerKey
-	id          string
-	secret      [32]byte
-	ctx         context.Context
-	cancel      context.CancelFunc
-	ready, done chan struct{}
-	setupErr    error
-	cleanupErr  error
-	paths       [2]*peer.CarrierSlot
-	packets     *peer.Endpoint
-	transport   *peer.SessionTransport
-	session     muxsession.Session
-	connection  *quic.Conn
-	streams     int
-	direct      bool
-	control     *tunnel.PeerControl
-	workers     sync.WaitGroup
-	gate        chan struct{}
-	mu          sync.Mutex
-	visitors    map[string]*ingressPeerVisitor
-	carriers    [2]*ingressPeerCarrier
-	revisions   [2]uint64
-	lastUsed    time.Time
+	owner            *Forwarder
+	key              servicePeerKey
+	id               string
+	secret           [32]byte
+	ctx              context.Context
+	cancel           context.CancelFunc
+	ready, done      chan struct{}
+	setupErr         error
+	setupUnsupported bool
+	cleanupErr       error
+	cleanupMu        sync.Mutex
+	paths            [2]*peer.CarrierSlot
+	packets          *peer.Endpoint
+	transport        *peer.SessionTransport
+	session          muxsession.MeasuredSession
+	observations     ingressPeerObservations
+	connection       *quic.Conn
+	streams          int
+	direct           bool
+	control          *tunnel.PeerControl
+	authority        tunnelv1.ServiceForwardingHeader
+	workers          sync.WaitGroup
+	visitorWork      sync.WaitGroup
+	gate             chan struct{}
+	mu               sync.Mutex
+	visitors         map[string]*ingressPeerVisitor
+	carriers         [2]*ingressPeerCarrier
+	repairs          [2]*ingressPeerRepair
+	revisions        [2]uint64
+	lastUsed         time.Time
+	closed           bool
 }
 
 func (f *Forwarder) PeerSnapshot() observability.PeerSnapshot {
+	return f.peerSnapshot("")
+}
+
+// ServiceRunPeerSnapshot retains setup and retiring peers for one run, without
+// mixing its delivery health with other publications sharing this forwarder.
+func (f *Forwarder) ServiceRunPeerSnapshot(runID string) observability.PeerSnapshot {
+	if runID == "" {
+		return observability.PeerSnapshot{}
+	}
+	return f.peerSnapshot(runID)
+}
+
+func (f *Forwarder) peerSnapshot(runID string) observability.PeerSnapshot {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	snapshot := observability.PeerSnapshot{Peers: int64(len(f.sharedPeers))}
-	for _, p := range f.sharedPeers {
+	var snapshot observability.PeerSnapshot
+	for key, p := range f.sharedPeers {
+		if runID != "" && key.run != runID {
+			continue
+		}
+		snapshot.Peers++
 		p.mu.Lock()
 		snapshot.Visitors += int64(len(p.visitors))
 		p.mu.Unlock()
@@ -96,6 +127,10 @@ func (f *Forwarder) openSharedServicePeer(ctx context.Context, relay ingressv1.S
 	}
 	p := f.sharedPeers[key]
 	if p == nil {
+		if len(f.sharedPeers) >= f.peerLimit {
+			f.mu.Unlock()
+			return nil, f.rejectPeerCapacity("ingress_shared_peers")
+		}
 		life, cancel := context.WithCancel(f.context)
 		p = &ingressPeer{owner: f, key: key, ctx: life, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), gate: make(chan struct{}, 1), visitors: make(map[string]*ingressPeerVisitor), lastUsed: time.Now()}
 		if f.sharedPeers == nil {
@@ -112,21 +147,12 @@ func (f *Forwarder) openSharedServicePeer(ctx context.Context, relay ingressv1.S
 	case <-p.ready:
 	}
 	if p.setupErr != nil {
-		var rejected *tunnel.ProtocolError
-		if errors.As(p.setupErr, &rejected) && rejected.Code == tunnelv1.InvalidMessage && ctx.Err() == nil {
-			var cleanup *tunnel.SessionCleanupError
-			if !errors.As(p.setupErr, &cleanup) {
-				return nil, errors.Join(errSharedPeerUnsupported, p.setupErr)
-			}
+		if p.setupUnsupported && ctx.Err() == nil {
+			return nil, errors.Join(errSharedPeerUnsupported, p.setupErr)
 		}
 		return nil, &tunnel.OpeningError{Step: "open_publisher_peer", Err: p.setupErr}
 	}
-	result, err := p.openVisitor(ctx, h, reserve)
-	var rejected *tunnel.ProtocolError
-	if errors.As(err, &rejected) && rejected.Code == tunnelv1.CapacityExceeded && ctx.Err() == nil {
-		return nil, errors.Join(errSharedPeerUnsupported, err)
-	}
-	return result, err
+	return p.openVisitor(ctx, h, reserve)
 }
 
 func (p *ingressPeer) header(state ServicePeerState, relay ingressv1.ServiceRelay, mode tunnelv1.ServicePeerMode, revision uint64, visitor string) tunnelv1.ServiceForwardingHeader {
@@ -148,74 +174,8 @@ func (p *ingressPeer) command(ctx context.Context, h tunnelv1.ServiceForwardingH
 	if err != nil {
 		return err
 	}
-	return stream.Close()
-}
-
-func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, relay ingressv1.ServiceRelay) error {
-	slot := relay.ConnectionSlot
-	p.revisions[slot]++
-	h := p.header(state, relay, tunnelv1.ServicePeerCarrier, p.revisions[slot], "")
-	outer, err := p.owner.openServiceRelay(ctx, relay, h, nil)
-	if err != nil {
-		return err
-	}
-	trust := p.owner.peerTLS.Clone()
-	trust.ServerName = state.Hostname
-	var installed tunnelv1.ServicePeerInstalled
-	connection, err := peer.BootstrapCarrier(ctx, outer, trust, false, func(exchange io.ReadWriter) error {
-		bootstrap, err := visitortoken.SignServicePeer(state.Key, h, p.secret)
-		if err != nil {
-			return err
-		}
-		if err = tunnelv1.WriteServicePeerBootstrap(exchange, bootstrap); err != nil {
-			return err
-		}
-		installed, err = tunnelv1.ReadServicePeerInstalled(exchange)
-		return err
-	})
-	if err != nil {
-		return errors.Join(err, outer.Close())
-	}
-	p.mu.Lock()
-	ids := make([]string, 0, len(p.visitors))
-	for id := range p.visitors {
-		ids = append(ids, id)
-	}
-	p.mu.Unlock()
-	for _, id := range ids {
-		reserve := h
-		offer := *h.Peer
-		offer.Mode = tunnelv1.ServicePeerReserve
-		reserve.Peer = &offer
-		reserve.VisitorConnectionID = id
-		if err = p.command(ctx, reserve, relay); err != nil {
-			return errors.Join(err, connection.Close())
-		}
-	}
-	if !installed.Active {
-		if p.control == nil {
-			return errors.Join(ErrServiceAdmission, connection.Close())
-		}
-		if err = p.control.Request(ctx, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlActivate, Header: &h}); err != nil {
-			return errors.Join(err, connection.Close())
-		}
-	}
-	if err = p.paths[slot].Install(&peer.StreamCarrier{Conn: connection}); err != nil {
-		return errors.Join(err, connection.Close())
-	}
-	p.carriers[slot] = &ingressPeerCarrier{relay: relay, header: h}
-	if p.transport == nil {
-		p.streams = min(installed.Streams, p.owner.peerVisitorCapacity)
-		p.direct = installed.Direct
-		config, err := peer.ServiceSessionConfig(p.streams, true)
-		if err != nil {
-			return err
-		}
-		p.transport = peer.NewSessionTransport(p.packets)
-		p.session, p.connection, err = p.transport.Dial(ctx, trust, config)
-		if err != nil {
-			return err
-		}
+	if err := stream.Close(); err != nil {
+		return &tunnel.SessionCleanupError{Err: err}
 	}
 	return nil
 }
@@ -226,9 +186,9 @@ func (p *ingressPeer) serve() {
 	ready := false
 	defer func() {
 		p.cancel()
-		if !ready {
-			close(p.ready)
-		}
+		p.mu.Lock()
+		p.closed = true
+		p.mu.Unlock()
 		if p.session != nil {
 			p.recordCleanup(p.session.Close())
 		}
@@ -242,6 +202,14 @@ func (p *ingressPeer) serve() {
 			p.recordCleanup(p.packets.Close())
 		}
 		p.workers.Wait()
+		p.visitorWork.Wait()
+		if !ready {
+			if p.cleanupErr != nil {
+				p.setupUnsupported = false
+				p.setupErr = errors.Join(p.setupErr, p.cleanupErr)
+			}
+			close(p.ready)
+		}
 		p.owner.mu.Lock()
 		p.owner.closeErr = errors.Join(p.owner.closeErr, p.cleanupErr)
 		if p.owner.sharedPeers[p.key] == p {
@@ -267,17 +235,21 @@ func (p *ingressPeer) serve() {
 	if p.owner.peerSocket != nil && !p.owner.peerConnectivity.DisableDirect {
 		direct = peer.NewCarrierSlot()
 	}
-	p.packets, err = peer.New(p.ctx, peer.Config{Key: p.secret, Role: 0, Binding: peer.BindingRevision{PairID: p.id, Generation: 1}, Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: p.owner.peerMode})
+	p.packets, err = peer.New(p.ctx, peer.Config{Key: p.secret, Role: 0, Binding: peer.BindingRevision{PairID: p.id, Generation: 1}, Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: p.owner.peerMode,
+		ProbeInterval: servicePeerProbeInterval, PathTimeout: servicePeerPathTimeout})
 	if err != nil {
 		p.setupErr = err
 		return
 	}
 	// the first carrier establishes QUIC; its setup owns no visitor identity.
 	var failures error
+	allUnsupported := len(state.Relays) != 0
 	for _, relay := range state.Relays {
-		if err = p.openCarrier(setup, state, relay); err != nil {
+		if err = p.openCarrier(setup, state, relay, nil); err != nil {
 			failures = errors.Join(failures, err)
-			if p.session != nil {
+			_, unsupported := err.(*unsupportedPeerCarrierError)
+			allUnsupported = allUnsupported && unsupported
+			if p.transport != nil {
 				break
 			}
 		}
@@ -287,6 +259,7 @@ func (p *ingressPeer) serve() {
 	}
 	if p.session == nil {
 		p.setupErr = errors.Join(ErrServiceAdmission, failures)
+		p.setupUnsupported = allUnsupported && setup.Err() == nil
 		return
 	}
 	stream, err := p.session.OpenStream(setup)
@@ -314,11 +287,6 @@ func (p *ingressPeer) serve() {
 		p.setupErr = err
 		return
 	}
-	for _, relay := range state.Relays {
-		if p.carriers[relay.ConnectionSlot] == nil {
-			_ = p.openCarrier(setup, state, relay)
-		}
-	}
 	// connectivity uses the same stable endpoint and QUIC connection as every
 	// visitor. it is never restarted by stream admission or carrier repair.
 	if p.direct {
@@ -337,7 +305,10 @@ func (p *ingressPeer) serve() {
 	finish()
 	ready = true
 	close(p.ready)
-	ticker := time.NewTicker(time.Second)
+	if err := p.refreshCarriers(state); err != nil {
+		return
+	}
+	ticker := time.NewTicker(servicePeerProbeInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -368,36 +339,35 @@ func (p *ingressPeer) serve() {
 			return
 		}
 		state = next
-		select {
-		case p.gate <- struct{}{}:
-		case <-p.ctx.Done():
+		if err := p.refreshCarriers(state); err != nil {
 			return
 		}
-		for _, relay := range state.Relays {
-			slot := relay.ConnectionSlot
-			current := p.carriers[slot]
+		// run authority can renew over direct delivery while both relays are
+		// absent. the old relay reference identifies bootstrap provenance only;
+		// it does not authorize a new relay connection or visitor.
+		if selected, available := p.packets.ObserveDelivery(); available {
 			call, cancel := context.WithTimeout(p.ctx, 2*time.Second)
-			if current == nil || current.relay.PublisherConnectionId != relay.PublisherConnectionId || current.relay.RelayRunId != relay.RelayRunId || !p.packets.PathHealthy(slot) {
-				_ = p.paths[slot].Install(nil)
-				p.carriers[slot] = nil
-				_ = p.openCarrier(call, state, relay)
-			} else {
-				h := p.header(state, relay, tunnelv1.ServicePeerRenew, current.header.Peer.Revision, "")
-				proof, proofErr := visitortoken.SignServicePeer(state.Key, h, p.secret)
-				if proofErr == nil && p.command(call, h, relay) == nil {
-					_ = p.control.Request(call, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlRenew, Header: &h, Proof: proof.Proof})
-					current.header = h
-				}
+			p.mu.Lock()
+			h := p.authority
+			p.mu.Unlock()
+			offer := *h.Peer
+			offer.Mode, offer.Authority = tunnelv1.ServicePeerRenew, &state.Authority
+			h.Peer, h.ExpiresAt = &offer, state.Until
+			h = p.observations.header(h, state, selected, available)
+			proof, err := visitortoken.SignServicePeer(state.Key, h, p.secret)
+			if err == nil {
+				_ = p.control.Request(call, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlRenew, Header: &h, Proof: proof.Proof})
 			}
 			cancel()
 		}
-		<-p.gate
 	}
 }
 
 func (p *ingressPeer) recordCleanup(err error) {
 	if err != nil && !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx)) {
+		p.cleanupMu.Lock()
 		p.cleanupErr = errors.Join(p.cleanupErr, &tunnel.SessionCleanupError{Err: err})
+		p.cleanupMu.Unlock()
 	}
 }
 
@@ -407,10 +377,13 @@ func (p *ingressPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControl
 	}
 	p.mu.Lock()
 	v := p.visitors[m.VisitorConnectionID]
-	p.mu.Unlock()
-	if v == nil || v.reserve == nil {
+	if v == nil || v.reserve == nil || v.closing {
+		p.mu.Unlock()
 		return ErrServiceAdmission
 	}
+	v.work.Add(1)
+	p.mu.Unlock()
+	defer v.work.Done()
 	call, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	stop := context.AfterFunc(v.ctx, func() { defer close(stopped); cancel() })
@@ -444,7 +417,7 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 	life, cancel := context.WithCancel(p.ctx)
 	v := &ingressPeerVisitor{ctx: life, cancel: cancel, reserve: reserve}
 	p.mu.Lock()
-	if p.visitors[h.VisitorConnectionID] != nil {
+	if p.closed || p.ctx.Err() != nil || p.visitors[h.VisitorConnectionID] != nil {
 		p.mu.Unlock()
 		<-p.gate
 		cancel()
@@ -457,6 +430,7 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		return nil, &tunnel.ProtocolError{Code: tunnelv1.CapacityExceeded}
 	}
 	p.visitors[h.VisitorConnectionID] = v
+	p.visitorWork.Add(1)
 	p.lastUsed = time.Now()
 	p.mu.Unlock()
 	reserved := 0
@@ -487,10 +461,15 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 			var rejected *tunnel.ProtocolError
 			capacity := errors.As(err, &rejected) && rejected.Code == tunnelv1.CapacityExceeded
 			var cleanup *tunnel.SessionCleanupError
-			if ctx.Err() == nil && !capacity && !errors.As(err, &cleanup) && (carrier != selected || !p.packets.PathHealthy(slot)) {
-				_ = p.paths[slot].Install(nil)
+			physicalFailure := errors.As(err, &cleanup)
+			if !capacity {
+				// a lost response can leave a late reservation at the relay.
+				// fence the entire connection before forgetting this attempt.
+				closeErr := p.paths[slot].Install(nil)
+				p.recordCleanup(closeErr)
 				p.carriers[slot] = nil
-				if carrier != selected {
+				err = errors.Join(err, closeErr)
+				if carrier != selected && ctx.Err() == nil && !physicalFailure && closeErr == nil {
 					err = nil
 					continue
 				}
@@ -504,65 +483,22 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		p.releaseVisitor(h.VisitorConnectionID, v)
 		return nil, errors.Join(ErrServiceAdmission, err)
 	}
-	owned := false
-	defer func() {
-		if !owned {
-			p.releaseVisitor(h.VisitorConnectionID, v)
-		}
-	}()
 	h.Peer = &tunnelv1.ServicePeerOffer{Mode: tunnelv1.ServicePeerVisitor, PeerID: p.id, ServerName: h.Peer.ServerName}
-	data, err := p.session.OpenStream(ctx)
+	connection, err := openPeerVisitorDelivery(ctx, life, p.session, h)
 	if err != nil {
+		p.releaseVisitor(h.VisitorConnectionID, v)
 		return nil, err
 	}
-	var finish muxsession.Stream
-	defer func() {
-		if !owned {
-			_ = data.Reset(0)
-			if finish != nil {
-				_ = finish.Reset(0)
-			}
-		}
-	}()
-	until, _ := ctx.Deadline()
-	if err = data.SetDeadline(until); err == nil {
-		err = tunnelv1.WriteServiceForwardingHeader(data, h)
-	}
-	if err == nil {
-		finish, err = p.session.OpenStream(ctx)
-	}
-	if err == nil {
-		err = finish.SetDeadline(until)
-	}
-	if err == nil {
-		err = tunnelv1.WriteServicePeerFinish(finish, tunnelv1.ServicePeerFinish{ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ServicePeerFinishStream, PeerID: p.id, VisitorConnectionID: h.VisitorConnectionID})
-	}
-	for _, stream := range []muxsession.Stream{data, finish} {
-		if err != nil {
-			break
-		}
-		var frame tunnelv1.ReturnFrame
-		frame, err = tunnelv1.ReadReturnFrame(stream)
-		if err == nil && frame.Kind != tunnelv1.ReturnAccepted {
-			err = &tunnel.ProtocolError{Code: frame.Code}
-		}
-	}
-	if err != nil {
-		return nil, &tunnel.OpeningError{Step: "admit_peer_visitor", Err: err}
-	}
-	if err = errors.Join(data.SetDeadline(time.Time{}), finish.SetDeadline(time.Time{})); err != nil {
-		return nil, err
-	}
-	connection, err := peer.NewDeliveryConn(life, data, finish, false)
-	if err != nil {
-		return nil, err
-	}
-	owned = true
 	return &sharedServiceVisitor{DeliveryConn: connection, release: func() { p.releaseVisitor(h.VisitorConnectionID, v) }}, nil
 }
 
 func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
+	defer p.visitorWork.Done()
+	p.mu.Lock()
+	v.closing = true
 	v.cancel()
+	p.mu.Unlock()
+	v.work.Wait()
 	select {
 	case p.gate <- struct{}{}:
 	case <-p.ctx.Done():
@@ -572,7 +508,7 @@ func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
 		return
 	}
 	defer func() { <-p.gate }()
-	for _, carrier := range p.carriers {
+	for slot, carrier := range p.carriers {
 		if carrier == nil {
 			continue
 		}
@@ -582,8 +518,14 @@ func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) {
 		h.Peer = &offer
 		h.VisitorConnectionID = id
 		call, finish := context.WithTimeout(p.ctx, time.Second)
-		_ = p.command(call, h, carrier.relay)
+		err := p.command(call, h, carrier.relay)
 		finish()
+		if err != nil {
+			// losing a release must not leave an indefinitely charged visitor
+			// on an otherwise live connection. repair restores only live IDs.
+			p.recordCleanup(p.paths[slot].Install(nil))
+			p.carriers[slot] = nil
+		}
 	}
 	p.mu.Lock()
 	delete(p.visitors, id)

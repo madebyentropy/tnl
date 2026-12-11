@@ -13,7 +13,6 @@ type PeerControlKind string
 const (
 	PeerControlCapacity PeerControlKind = "capacity"
 	PeerControlRenew    PeerControlKind = "renew"
-	PeerControlActivate PeerControlKind = "activate"
 )
 
 // PeerControlMessage carries bounded exchanges on an authenticated inner session.
@@ -30,7 +29,7 @@ type PeerControlMessage struct {
 }
 
 func (m PeerControlMessage) Validate() error {
-	if m.Number == 0 || m.Deadline.IsZero() || m.Kind != PeerControlCapacity && m.Kind != PeerControlRenew && m.Kind != PeerControlActivate {
+	if m.Number == 0 || m.Deadline.IsZero() || m.Kind != PeerControlCapacity && m.Kind != PeerControlRenew {
 		return errors.New("tunnelv1: invalid peer control exchange")
 	}
 	if m.Reply {
@@ -50,8 +49,7 @@ func (m PeerControlMessage) Validate() error {
 			return errors.New("tunnelv1: invalid peer capacity request")
 		}
 	} else if m.Header == nil || m.Header.Validate() != nil || m.Header.Kind != ServicePeerCarrierStream || m.VisitorConnectionID != "" ||
-		m.Kind == PeerControlRenew && (m.Header.Peer.Mode != ServicePeerRenew || len(m.Proof) != 32) ||
-		m.Kind == PeerControlActivate && (m.Header.Peer.Mode != ServicePeerCarrier || len(m.Proof) != 0) {
+		m.Kind == PeerControlRenew && (m.Header.Peer.Mode != ServicePeerRenew || len(m.Proof) != 32) {
 		return errors.New("tunnelv1: invalid peer renewal")
 	}
 	return nil

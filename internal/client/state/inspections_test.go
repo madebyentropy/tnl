@@ -87,8 +87,10 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 	for index, result := range []inspection.Result{inspection.ResultOK, inspection.ResultError} {
 		summary := inspection.Summary{Protocol: inspection.HTTP, ReceivedAt: now.Add(time.Duration(index) * time.Millisecond),
 			Method: http.MethodGet, Path: "/response", Status: http.StatusOK, Origin: "local_service", Result: result}
-		summary.NetworkPath = &observability.NetworkPath{Version: 1, IngressRegion: "aws:us-east-1", RelayRegion: "aws:us-west-1",
-			VisitorConnectionID: "visitor-" + string(rune('a'+index)), ConnectionSlot: uint8(index)}
+		summary.NetworkPath = &observability.NetworkPath{Version: 2, AccessPath: "public", IngressRegion: "aws:us-east-1",
+			VisitorConnectionID: "visitor-" + string(rune('a'+index)),
+			ToPublisher: observability.NetworkDirection{Delivery: "relay", RelayRegion: "aws:us-west-1",
+				ConnectionSlot: uint8(index), ConnectionAssignmentRevision: 1}}
 		record := InspectionRecordFromSummary(summary)
 		if record.Result != result {
 			t.Fatal("completion result was discarded before persistence")
@@ -108,7 +110,7 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 			t.Fatal("stored HTTP completion result changed", stored, err)
 		}
 		if stored.NetworkPath == nil || items[0].NetworkPath == nil || *stored.NetworkPath != *items[0].NetworkPath ||
-			stored.NetworkPath.ConnectionSlot != uint8(index) || stored.NetworkPath.RelayRegion != "aws:us-west-1" {
+			stored.NetworkPath.ToPublisher.ConnectionSlot != uint8(index) || stored.NetworkPath.ToPublisher.RelayRegion != "aws:us-west-1" {
 			t.Fatal("inspection lost its per-request path", stored.NetworkPath)
 		}
 	}
@@ -124,6 +126,52 @@ func TestHTTPInspectionPersistsCompletionErrorsIndependentlyOfStatus(t *testing.
 	}
 	if _, err := state.db.ExecContext(t.Context(), `UPDATE inspections SET result=''`); err == nil {
 		t.Fatal("SQLite accepted an absent HTTP completion result")
+	}
+}
+
+func TestInspectionLegacyNetworkPathOmitsAmbiguousRTTOnRead(t *testing.T) {
+	state, err := Open(t.Context(), filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	project := t.TempDir()
+	now := time.Now().UTC()
+	record := InspectionRecord{Protocol: inspection.HTTP, ReceivedAt: now, Method: http.MethodGet, Path: "/",
+		Status: http.StatusOK, Origin: "local_service", Result: inspection.ResultOK}
+	if err := state.saveInspection(t.Context(), "tun_test", project, project, project, "web", record, testInspectionPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"version":1,"service_id":"service","visitor_connection_id":"visitor",
+		"relay_id":"old-relay","publisher_rtt_ms":7,"publisher_rtt_observed_at":"` + now.Format(time.RFC3339Nano) + `"}`
+	if _, err := state.db.ExecContext(t.Context(), `UPDATE inspections SET network_path = ?`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := state.GetInspection(t.Context(), project, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := state.ListInspections(t.Context(), InspectionFilter{Project: project, SharedProject: project, Limit: 1})
+	if err != nil || len(items) != 1 {
+		t.Fatal("legacy inspection was not readable", items, err)
+	}
+	for _, item := range []InspectionRecord{stored, items[0]} {
+		path := item.NetworkPath
+		if path == nil || path.Version != 1 || path.ServiceID != "service" || path.VisitorConnectionID != "visitor" {
+			t.Fatal("legacy inspection lost its version or correlation fields", path)
+		}
+		if path.PublisherRTTMillis != 0 || !path.PublisherRTTObservedAt.IsZero() ||
+			path.ToPublisher != (observability.NetworkDirection{}) || path.FromPublisher != (observability.NetworkDirection{}) {
+			t.Fatal("legacy inspection invented peer measurements", path)
+		}
+		wire, err := json.Marshal(item)
+		if err != nil || strings.Contains(string(wire), `"publisher_rtt_`) {
+			t.Fatal("legacy hop RTT escaped in inspection output", string(wire), err)
+		}
+	}
+	var raw string
+	if err := state.db.QueryRowContext(t.Context(), `SELECT network_path FROM inspections`).Scan(&raw); err != nil || raw != legacy {
+		t.Fatal("reading an old observation rewrote saved evidence", raw, err)
 	}
 }
 

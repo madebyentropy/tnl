@@ -62,10 +62,12 @@ type privateSeparatedFixture struct {
 	sharedTCP, sharedQUIC       string
 	defaultTiming               bool
 	configureIngress            func(*ingress.Config)
+	configurePeerForwarder      func(*ingress.ForwarderConfig)
 	visitorRoots                *tls.Config
 	visitorRootPEM              []byte
 	processContext              func(string) context.Context
 	publisherConnections        chan<- *publisherservice.Claimed
+	publisherExitCheck          func(error)
 	publisherTCPOnly            bool
 	plannedRelays               map[string]relayProcessSettings
 	relayProcesses              map[string]*privateRelayFixture

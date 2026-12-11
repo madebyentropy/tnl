@@ -2,8 +2,13 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
+
+	yamux "github.com/libp2p/go-yamux/v5"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	quic "github.com/quic-go/quic-go"
 )
 
 // CarrierSlot owns replaceable delivery for one already-authorized logical path.
@@ -18,6 +23,7 @@ type CarrierSlot struct {
 	closed   bool
 	once     sync.Once
 	err      error
+	retired  error // protected by replace; reported by Close
 }
 
 type installedCarrier struct {
@@ -66,14 +72,62 @@ func (c *installedCarrier) close() error {
 	c.cancel()
 	err := c.carrier.Close()
 	c.work.Wait()
+	return carrierCloseError(err)
+}
+
+func carrierCloseError(err error) error {
+	if carrierClosePropagation(err) {
+		return nil
+	}
 	return err
+}
+
+// stream owners classify their exact joined session termination. a prior remote
+// stream reset is also expected here; unrelated and joined cleanup failures remain.
+func carrierClosePropagation(err error) bool {
+	switch err {
+	case nil, context.Canceled, net.ErrClosed, muxsession.ErrClosed, yamux.ErrStreamReset:
+		return true
+	}
+	switch cause := err.(type) {
+	case *yamux.StreamError:
+		return cause != nil && cause.Remote
+	case *quic.StreamError:
+		return cause != nil && cause.Remote
+	case *muxsession.QUICTransportCloseError, *quic.TransportError,
+		*quic.IdleTimeoutError, *quic.HandshakeTimeoutError, *quic.StatelessResetError,
+		*quic.VersionNegotiationError, *quic.ApplicationError:
+		return false
+	}
+	if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		return false
+	}
+	switch cause := err.(type) {
+	case interface{ Unwrap() []error }:
+		children := cause.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !carrierClosePropagation(child) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		child := cause.Unwrap()
+		return child != nil && carrierClosePropagation(child)
+	default:
+		return false
+	}
 }
 
 func NewCarrierSlot() *CarrierSlot { return &CarrierSlot{changed: make(chan struct{})} }
 
 // Install transfers ownership even when shutdown wins. removal fences new work
 // before canceling and joining entered calls. no caller holds a role-state lock
-// while installing a carrier.
+// while installing a carrier. a successful installation retains predecessor
+// cleanup failures for Close; a rejected installation returns next's cleanup.
 func (s *CarrierSlot) Install(next Carrier) error {
 	return s.install(next, nil)
 }
@@ -85,7 +139,7 @@ func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
 	if s.closed {
 		s.mu.Unlock()
 		if next != nil {
-			_ = next.Close()
+			return errors.Join(net.ErrClosed, carrierCloseError(next.Close()))
 		}
 		return net.ErrClosed
 	}
@@ -93,14 +147,16 @@ func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
 	s.current = nil
 	s.notifyLocked()
 	s.mu.Unlock()
-	_ = old.close()
+	if err := old.close(); err != nil {
+		s.retired = errors.Join(s.retired, err)
+	}
 	// do not publish the successor until every entered predecessor call joined.
 	// Close can fence this installation while physical cleanup is outstanding.
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		if next != nil {
-			_ = next.Close()
+			return errors.Join(net.ErrClosed, carrierCloseError(next.Close()))
 		}
 		return net.ErrClosed
 	}
@@ -131,7 +187,9 @@ func (s *CarrierSlot) retire(revision carrierRevision) {
 	s.current = nil
 	s.notifyLocked()
 	s.mu.Unlock()
-	_ = old.close()
+	if err := old.close(); err != nil {
+		s.retired = errors.Join(s.retired, err)
+	}
 }
 
 // Generation returns an opaque local revision for observation and admission.
@@ -248,7 +306,7 @@ func (s *CarrierSlot) Close() error {
 		s.mu.Unlock()
 		// fence dispatch before joining a concurrent replacement's cleanup.
 		s.replace.Lock()
-		s.err = old.close()
+		s.err = errors.Join(s.retired, old.close())
 		s.replace.Unlock()
 	})
 	return s.err

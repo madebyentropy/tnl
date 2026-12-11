@@ -312,7 +312,9 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			}
 			req.Header.Set("Tnl-Visitor-Connection-Id", "forged")
 			req.Header.Set("Tnl-Ingress-Relay-Transport", "forged")
-			req.Header.Set("Connection", "Tnl-Visitor-Connection-Id, Tnl-Ingress-Relay-Transport")
+			req.Header.Set("Tnl-To-Publisher-Ingress-Relay-Transport", "forged")
+			req.Header.Set("Tnl-From-Publisher-Delivery", "forged")
+			req.Header.Set("Connection", "Tnl-Visitor-Connection-Id, Tnl-To-Publisher-Ingress-Relay-Transport")
 			req.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
 			resp, err := visitor.Do(req)
 			if err != nil {
@@ -333,9 +335,24 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			if resp.StatusCode == http.StatusOK {
 				assertCertificate(resp, certificate)
 				if id := resp.Header.Get("X-Observed-Visitor"); !strings.HasPrefix(id, "vc_") ||
-					(resp.Header.Get("X-Observed-Transport") != "wss" && resp.Header.Get("X-Observed-Transport") != "quic") || resp.Header.Get("X-Observed-Publisher") == "" ||
+					resp.Header.Get("X-Observed-Access") != "public" ||
 					resp.Header.Get("X-Observed-Traceparent") != req.Header.Get("Traceparent") {
 					t.Fatal("native application lost trusted individual path headers", resp.Header)
+				}
+				for _, direction := range []string{"To", "From"} {
+					delivery := resp.Header.Get("X-Observed-" + direction)
+					if delivery == "" {
+						return false, err
+					}
+					if delivery != "relay" && delivery != "direct" {
+						t.Fatal("native application retained spoofed delivery", resp.Header)
+					}
+				}
+				for _, field := range []string{"X-Observed-Transport", "X-Observed-Publisher", "X-Observed-From-Publisher"} {
+					value := resp.Header.Get(field)
+					if value != "" && value != "quic" && value != "wss" {
+						t.Fatal("native application retained spoofed hop transport", resp.Header)
+					}
 				}
 			}
 			return resp.StatusCode == http.StatusOK && string(body) == want, err
@@ -401,6 +418,8 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		request.Header.Set("Tnl-Visitor-Connection-Id", "forged")
 		request.Header.Set("Tnl-Ingress-Relay-Transport", "forged")
 		request.Header.Set("Tnl-Publisher-Transport", "forged")
+		request.Header.Set("Tnl-Access-Path", "public")
+		request.Header.Set("Tnl-From-Publisher-Delivery", "forged")
 		request.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
 		response, err := client.Do(request)
 		if err != nil {
@@ -414,9 +433,13 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		if err != nil || response.StatusCode != http.StatusOK || string(body) != name+":initial" {
 			t.Fatalf("%s private publisher returned status %d, body %q (%v)", sdk, response.StatusCode, body, err)
 		}
-		if response.Header.Get("X-Observed-Visitor") != "" || response.Header.Get("X-Observed-Transport") != "" ||
-			response.Header.Get("X-Observed-Publisher") != "" || response.Header.Get("X-Observed-Traceparent") != request.Header.Get("Traceparent") {
-			t.Fatal("connector request retained spoofed public path or lost application trace", response.Header)
+		if response.Header.Get("X-Observed-Access") != "connector" ||
+			response.Header.Get("X-Observed-Visitor") == "forged" ||
+			response.Header.Get("X-Observed-Ingress") != "" ||
+			response.Header.Get("X-Observed-Transport") != "" ||
+			response.Header.Get("X-Observed-From") == "forged" ||
+			response.Header.Get("X-Observed-Traceparent") != request.Header.Get("Traceparent") {
+			t.Fatal("connector request lost its own access facts or retained spoofed public path", response.Header)
 		}
 		assertCertificate(response, owner.CertificateSHA256)
 	}

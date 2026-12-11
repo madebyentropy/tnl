@@ -158,7 +158,6 @@ type boundState struct {
 	active              map[net.Conn]*boundVisitor
 	closed              bool
 	reservedStreams     int
-	ingressPeers        int
 	publicPeers         map[string]*publicPeer
 	authorityObservedAt time.Time
 	authorityStartedAt  time.Time
@@ -593,21 +592,21 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 			workers.Go(func() {
 				setup, finish := context.WithTimeout(ctx, 10*time.Second)
 				defer finish()
+				setup = context.WithValue(setup, publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
+				setup = context.WithValue(setup, publisherClaimKey{}, c)
 				if err := c.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream()); err != nil {
 					_ = incoming.Stream().Close()
 				}
 			})
 			continue
 		}
-		forwarded, code := c.newForwardingVisitor(incoming)
-		if forwarded == nil {
-			_ = incoming.Reject(code)
+		if incoming.Header.Peer != nil {
+			// visitor streams belong to the shared peer. obsolete offers can
+			// retry ordinary forwarding before bootstrap or visitor bytes.
+			_ = incoming.Reject(tunnelv1.InvalidMessage)
 			continue
 		}
-		accept := incoming.Accept
-		if incoming.Header.Peer != nil {
-			accept = incoming.AcceptPeer
-		}
+		forwarded := incoming.Stream()
 		if c.bound.prepared.managedProtocol == config.ProtocolHTTP && incoming.Header.PublicService != nil {
 			diagnostic := publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: incoming.Header, transport: c.transport, summaryBudget: c.bound.diagnosticBudget}
 			admission := context.WithValue(incoming.Context(), publicVisitorDiagnosticKey{}, &diagnostic)
@@ -619,21 +618,17 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 				continue
 			}
 			diagnostic.step = "ack_relay"
-			if err := accept(); err != nil {
+			if err := incoming.Accept(); err != nil {
 				diagnostic.finish(incoming.Context(), err)
 				recordHTTPCleanup(errors.Join(err, visitor.http.retire()))
 				continue
 			}
 			workers.Go(func() {
 				defer func() { recordHTTPCleanup(visitor.http.retire()) }()
-				if err := forwarded.prepare(visitor.http.ctx, incoming.Header); err != nil {
-					diagnostic.finish(visitor.http.ctx, err)
-					return
-				}
 				diagnostic.step = "serve"
 				ctx := context.WithValue(visitor.http.ctx, publicVisitorDiagnosticKey{}, &diagnostic)
 				ctx = context.WithValue(ctx, publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
-				err := c.bound.serveBody(ctx, c.ref, visitor, incoming.Header, forwarded.end, incoming.RequestCapacity, visitor)
+				err := c.bound.serveBody(ctx, c.ref, visitor, incoming.Header, incoming.CloseWrite, incoming.RequestCapacity, visitor)
 				diagnostic.finish(ctx, err)
 			})
 			continue
@@ -644,19 +639,16 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 			_ = forwarded.Close()
 			continue
 		}
-		if err := accept(); err != nil {
-			release()
+		if err := incoming.Accept(); err != nil {
 			_ = forwarded.Close()
+			release()
 			continue
 		}
 		workers.Go(func() {
 			defer release()
 			defer forwarded.Close()
 			ctx := context.WithValue(incoming.Context(), publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
-			if err := forwarded.prepare(ctx, incoming.Header); err != nil {
-				return
-			}
-			_ = c.bound.serveBody(ctx, c.ref, forwarded, incoming.Header, forwarded.end, incoming.RequestCapacity, nil)
+			_ = c.bound.serveBody(ctx, c.ref, forwarded, incoming.Header, incoming.CloseWrite, incoming.RequestCapacity, nil)
 		})
 	}
 }
@@ -1010,8 +1002,10 @@ func (b *Bound) forwardManaged(ctx context.Context, stream net.Conn, visitor ser
 	if path, ok := observability.NetworkPathFromContext(ctx); ok && managed.ObserveSummary != nil {
 		observe := managed.ObserveSummary
 		managed.ObserveSummary = func(summary inspection.Summary) {
-			snapshot := path
-			summary.NetworkPath = &snapshot
+			if summary.NetworkPath == nil {
+				snapshot := path
+				summary.NetworkPath = &snapshot
+			}
 			observe(summary)
 		}
 	}

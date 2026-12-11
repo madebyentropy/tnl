@@ -11,6 +11,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 type sessionTestPair struct {
@@ -21,6 +22,10 @@ type sessionTestPair struct {
 }
 
 func newSessionPacketPair(t *testing.T, ctx context.Context) *sessionTestPair {
+	return newSessionPacketPairConfig(t, ctx, nil)
+}
+
+func newSessionPacketPairConfig(t *testing.T, ctx context.Context, configure func(int, *Config)) *sessionTestPair {
 	t.Helper()
 	p := &sessionTestPair{}
 	for side := range p.slots {
@@ -32,9 +37,13 @@ func newSessionPacketPair(t *testing.T, ctx context.Context) *sessionTestPair {
 	p.install(t, RelayB)
 	for side := range p.packets {
 		var err error
-		p.packets[side], err = New(ctx, Config{Key: [32]byte{7}, Role: uint8(side),
+		config := Config{Key: [32]byte{7}, Role: uint8(side),
 			Paths:         [2]Carrier{p.slots[side][0], p.slots[side][1]},
-			ProbeInterval: 10 * time.Millisecond, PathTimeout: 100 * time.Millisecond})
+			ProbeInterval: 10 * time.Millisecond, PathTimeout: 100 * time.Millisecond}
+		if configure != nil {
+			configure(side, &config)
+		}
+		p.packets[side], err = New(ctx, config)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,6 +64,12 @@ func newSessionPacketPair(t *testing.T, ctx context.Context) *sessionTestPair {
 func newSessionTestPair(t *testing.T, ctx context.Context, streams int) *sessionTestPair {
 	t.Helper()
 	p := newSessionPacketPair(t, ctx)
+	p.connect(t, ctx, streams)
+	return p
+}
+
+func (p *sessionTestPair) connect(t *testing.T, ctx context.Context, streams int) [2]*quic.Conn {
+	t.Helper()
 	serverTLS, trust := peerTLS(t)
 	config, err := (muxsession.QUICResources{Streams: streams, ControlStreams: 1, ControlUniStreams: 1, ReceiveBytes: 8 << 20}).QUICConfig()
 	if err != nil {
@@ -66,17 +81,18 @@ func newSessionTestPair(t *testing.T, ctx context.Context, streams int) *session
 	}
 	defer listener.Close()
 	setup, stop := context.WithCancel(ctx)
-	p.sessions[0], _, err = p.transports[0].Dial(setup, trust, config)
+	var connections [2]*quic.Conn
+	p.sessions[0], connections[0], err = p.transports[0].Dial(setup, trust, config)
 	if err != nil {
 		stop()
 		t.Fatal(err)
 	}
-	p.sessions[1], _, err = listener.Accept(setup)
+	p.sessions[1], connections[1], err = listener.Accept(setup)
 	stop()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return connections
 }
 
 func (p *sessionTestPair) install(t *testing.T, slot int) {

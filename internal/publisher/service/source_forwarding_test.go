@@ -15,9 +15,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -117,26 +119,13 @@ func (f *sourceForwardingFixture) opening(t *testing.T, slot int, header tunnelv
 	ref := f.prepared.connectionRef(f.bound.connections[slot])
 	header.PublisherConnectionID, header.ConnectionSlot = ref.PublisherConnectionID, ref.ConnectionSlot
 	header.ConnectionAssignmentRevision, header.RelayServiceID = ref.ConnectionAssignmentRevision, ref.RelayServiceID
-	client, server := net.Pipe()
-	var visitor, publisher net.Conn = client, server
+	var visitor, publisher net.Conn
 	if f.peerDelivery {
-		publisherTLS := &tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return f.prepared.currentCertificate() }}
-		ingress := peer.NewForwardingConn(t.Context(), client, peer.ForwardingOptions{TLS: f.verification})
-		run := peer.NewForwardingConn(t.Context(), server, peer.ForwardingOptions{TLS: publisherTLS, Server: true})
-		setup, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-		defer cancel()
-		ready := make(chan error, 1)
-		go func() { ready <- run.Handshake(setup) }()
-		err := ingress.Handshake(setup)
-		if err != nil {
-			_ = server.Close()
-		}
-		if other := <-ready; err != nil || other != nil {
-			t.Fatal("public peer bootstrap", err, other)
-		}
-		visitor, publisher = ingress, run
+		visitor, publisher = f.sharedDelivery(t, header)
+	} else {
+		visitor, publisher = net.Pipe()
 	}
-	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	if err := visitor.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
@@ -168,7 +157,11 @@ func TestIngressPeerPreservesPublicSourceAuthority(t *testing.T) {
 		t.Run(mutation, func(t *testing.T) {
 			f := newSourceForwardingFixture(t)
 			f.peerDelivery = true
-			f.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.prepared.managedHostname}
+			id, err := opaqueid.New(tunnelv1.IngressPeerPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.prepared.managedHostname, PeerID: id, Mode: tunnelv1.ServicePeerVisitor}
 			if mutation == "valid" {
 				f.request(t, 0)
 				if f.delivered.Load() != 1 || f.capacity.Load() != 1 {
@@ -213,6 +206,95 @@ func TestIngressPeerPreservesPublicSourceAuthority(t *testing.T) {
 			}
 		})
 	}
+}
+
+// shared delivery leaves source authority and visitor TLS with the run owner.
+// each visitor borrows two streams from the authenticated shared session.
+func (f *sourceForwardingFixture) sharedDelivery(t *testing.T, header tunnelv1.ServiceForwardingHeader) (net.Conn, net.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	setup, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	var endpoints [2]*peer.Endpoint
+	var transports [2]*peer.SessionTransport
+	var sessions [2]muxsession.Session
+	left, right := net.Pipe()
+	t.Cleanup(func() {
+		cancel()
+		for side := range 2 {
+			if sessions[side] != nil {
+				_ = sessions[side].Close()
+			}
+			if transports[side] != nil {
+				_ = transports[side].Close()
+			}
+			if endpoints[side] != nil {
+				_ = endpoints[side].Close()
+			}
+		}
+		_ = left.Close()
+		_ = right.Close()
+	})
+	for side, carrier := range []net.Conn{left, right} {
+		var err error
+		endpoints[side], err = peer.New(ctx, peer.Config{Role: uint8(side), Key: [32]byte{7},
+			Paths: [2]peer.Carrier{&peer.StreamCarrier{Conn: carrier}, peer.NewCarrierSlot()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		transports[side] = peer.NewSessionTransport(endpoints[side])
+	}
+	config, err := peer.ServiceSessionConfig(2, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := transports[1].Listen(&tls.Config{GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return f.prepared.currentCertificate()
+	}}, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	sessions[0], _, err = transports[0].Dial(setup, f.verification, config)
+	if err != nil {
+		t.Fatal("shared publisher authentication", err)
+	}
+	sessions[1], _, err = listener.Accept(setup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() [2]muxsession.Stream {
+		t.Helper()
+		var pair [2]muxsession.Stream
+		pair[0], err = sessions[0].OpenStream(setup)
+		if err == nil {
+			err = tunnelv1.WriteServicePeerReady(pair[0])
+		}
+		if err == nil {
+			pair[1], err = sessions[1].AcceptStream(setup)
+		}
+		if err == nil {
+			err = tunnelv1.ReadServicePeerReady(pair[1])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pair
+	}
+	data, finish := open(), open()
+	var connections [2]*peer.DeliveryConn
+	for side := range 2 {
+		connections[side], err = peer.NewDeliveryConn(ctx, data[side], finish[side], side == 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.bound.mu.Lock()
+	f.bound.publicPeers = map[string]*publicPeer{header.Peer.PeerID: {
+		bound: f.bound, id: header.Peer.PeerID, ctx: ctx, until: time.Now().Add(time.Minute),
+	}}
+	f.bound.mu.Unlock()
+	return connections[0], connections[1]
 }
 
 func sourceForwardingJoined(t *testing.T, done <-chan error) error {

@@ -58,6 +58,9 @@ func ingressPeerFixture(t *testing.T, mode pathselection.Mode, protocol controlv
 		if f.publisherTCPOnly {
 			config.QUIC = privateDisabledConnector()
 		}
+		if f.configurePeerForwarder != nil {
+			f.configurePeerForwarder(config)
+		}
 	})
 	startConnectorDirectPublisher(t, f, service, target, sockets[1], options[1], mode)
 	return f, service, process.ingresses[0], packets, observations

@@ -36,8 +36,22 @@ async def main() -> None:
             f"{instance}:{'initial' if key else 'reopened'}",
             headers={
                 "X-Observed-Visitor": request.headers.get("Tnl-Visitor-Connection-Id", ""),
-                "X-Observed-Transport": request.headers.get("Tnl-Ingress-Relay-Transport", ""),
-                "X-Observed-Publisher": request.headers.get("Tnl-Publisher-Transport", ""),
+                "X-Observed-Access": request.headers.get("Tnl-Access-Path", ""),
+                "X-Observed-Ingress": request.headers.get("Tnl-Ingress-Id", ""),
+                "X-Observed-To": request.headers.get("Tnl-To-Publisher-Delivery", ""),
+                "X-Observed-From": request.headers.get("Tnl-From-Publisher-Delivery", ""),
+                "X-Observed-Transport": request.headers.get(
+                    "Tnl-To-Publisher-Ingress-Relay-Transport", ""
+                ),
+                "X-Observed-Connector": request.headers.get(
+                    "Tnl-To-Publisher-Connector-Relay-Transport", ""
+                ),
+                "X-Observed-Publisher": request.headers.get(
+                    "Tnl-To-Publisher-Relay-Publisher-Transport", ""
+                ),
+                "X-Observed-From-Publisher": request.headers.get(
+                    "Tnl-From-Publisher-Relay-Publisher-Transport", ""
+                ),
                 "X-Observed-Traceparent": request.headers.get("Traceparent", ""),
             },
         )

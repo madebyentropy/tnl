@@ -83,21 +83,22 @@ type Config struct {
 
 	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."`
 
-	ControlListen              string             `name:"control-listen" env:"TNLD_CONTROL_LISTEN" help:"Private HTTP backend for the deployment's control HTTPS proxy."`
-	ControlTrustedProxies      []string           `name:"control-trusted-proxies" env:"TNLD_CONTROL_TRUSTED_PROXIES" default:"127.0.0.1/32,::1/128" help:"Exact trusted control HTTPS proxy peer CIDRs."`
-	ControlProxyMode           controlproxy.Mode  `name:"control-proxy-mode" env:"TNLD_CONTROL_PROXY_MODE" enum:"single-xff,last-xff" help:"Read the trusted HTTPS proxy's X-Forwarded-For header: single-xff requires one address; last-xff uses the final address appended by the proxy. Addresses must not include ports."`
-	PrivateControlListen       string             `name:"private-control-listen" env:"TNLD_PRIVATE_CONTROL_LISTEN" help:"Private control API listen address for ingress and relays."`
-	IngressListen              string             `name:"ingress-listen" env:"TNLD_INGRESS_LISTEN" help:"Public visitor TCP listen address."`
-	PathSelection              pathselection.Mode `name:"path-selection" env:"TNLD_PATH_SELECTION" default:"auto" enum:"auto,prefer-direct" help:"Outgoing ingress peer delivery: auto selects by sustained quality; prefer-direct prefers healthy direct UDP. Both retain relay fallback."`
-	IngressPeerListen          string             `name:"ingress-peer-listen" env:"TNLD_INGRESS_PEER_LISTEN" help:"Optional UDP bind address for ingress-to-publisher peers. Defaults to an automatically allocated port; independent of visitor TCP and Global Accelerator."`
-	IngressPeerConnectionLimit int                `name:"ingress-peer-connection-limit" env:"TNLD_INGRESS_PEER_CONNECTION_LIMIT" default:"64" help:"Concurrent peer-optimized visitor connections per ingress process. Excess visitors use ordinary relay forwarding."`
-	IngressHTTPListen          string             `name:"ingress-http-listen" env:"TNLD_INGRESS_HTTP_LISTEN" help:"Optional plaintext HTTP listener that redirects to the same hostname on HTTPS port 443."`
-	IngressHTTPConnectionLimit int                `name:"ingress-http-connection-limit" env:"TNLD_INGRESS_HTTP_CONNECTION_LIMIT" default:"-1" help:"Maximum concurrent HTTP redirect connections per process; -1 sizes from process resources."`
-	RelayTCPListen             string             `name:"relay-tcp-listen" env:"TNLD_RELAY_TCP_LISTEN" help:"Public WSS publisher-connection listen address."`
-	AllowClassicalRelayTLS     bool               `name:"allow-classical-relay-tls" env:"TNLD_ALLOW_CLASSICAL_RELAY_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement on public relay WSS. Hybrid remains preferred; QUIC and internal forwarding stay hybrid-only."`
-	RelayUDPListen             string             `name:"relay-udp-listen" env:"TNLD_RELAY_UDP_LISTEN" help:"Public QUIC publisher-connection listen address."`
-	InternalRelayListen        string             `name:"internal-relay-listen" env:"TNLD_INTERNAL_RELAY_LISTEN" help:"Internal forwarding listen address (QUIC/UDP and WSS/TCP)."`
-	DNSServer                  string             `name:"dns-server" env:"TNLD_DNS_SERVER" help:"DNS resolver used to verify custom domains. Defaults to the system resolver."`
+	ControlListen               string             `name:"control-listen" env:"TNLD_CONTROL_LISTEN" help:"Private HTTP backend for the deployment's control HTTPS proxy."`
+	ControlTrustedProxies       []string           `name:"control-trusted-proxies" env:"TNLD_CONTROL_TRUSTED_PROXIES" default:"127.0.0.1/32,::1/128" help:"Exact trusted control HTTPS proxy peer CIDRs."`
+	ControlProxyMode            controlproxy.Mode  `name:"control-proxy-mode" env:"TNLD_CONTROL_PROXY_MODE" enum:"single-xff,last-xff" help:"Read the trusted HTTPS proxy's X-Forwarded-For header: single-xff requires one address; last-xff uses the final address appended by the proxy. Addresses must not include ports."`
+	PrivateControlListen        string             `name:"private-control-listen" env:"TNLD_PRIVATE_CONTROL_LISTEN" help:"Private control API listen address for ingress and relays."`
+	IngressListen               string             `name:"ingress-listen" env:"TNLD_INGRESS_LISTEN" help:"Public visitor TCP listen address."`
+	PathSelection               pathselection.Mode `name:"path-selection" env:"TNLD_PATH_SELECTION" default:"auto" enum:"auto,prefer-direct" help:"Outgoing ingress peer delivery: auto selects by sustained quality; prefer-direct prefers healthy direct UDP. Both retain relay fallback."`
+	IngressPeerListen           string             `name:"ingress-peer-listen" env:"TNLD_INGRESS_PEER_LISTEN" help:"Optional UDP bind address for ingress-to-publisher peers. Defaults to an automatically allocated port; independent of visitor TCP and Global Accelerator."`
+	IngressPeerLimit            int                `name:"ingress-peer-limit" env:"TNLD_INGRESS_PEER_LIMIT" default:"128" help:"Distinct shared publisher peers per ingress process, including setup and retirement. Exhaustion rejects new peers; existing visitors continue."`
+	IngressRelayConnectionLimit int                `name:"ingress-relay-connection-limit" env:"TNLD_INGRESS_RELAY_CONNECTION_LIMIT" default:"256" help:"Pooled connections to relay processes per ingress process, including setup and retirement. Exhaustion rejects new connections; existing connections continue."`
+	IngressHTTPListen           string             `name:"ingress-http-listen" env:"TNLD_INGRESS_HTTP_LISTEN" help:"Optional plaintext HTTP listener that redirects to the same hostname on HTTPS port 443."`
+	IngressHTTPConnectionLimit  int                `name:"ingress-http-connection-limit" env:"TNLD_INGRESS_HTTP_CONNECTION_LIMIT" default:"-1" help:"Maximum concurrent HTTP redirect connections per process; -1 sizes from process resources."`
+	RelayTCPListen              string             `name:"relay-tcp-listen" env:"TNLD_RELAY_TCP_LISTEN" help:"Public WSS publisher-connection listen address."`
+	AllowClassicalRelayTLS      bool               `name:"allow-classical-relay-tls" env:"TNLD_ALLOW_CLASSICAL_RELAY_TLS" default:"false" help:"Permit classical TLS 1.3 key agreement on public relay WSS. Hybrid remains preferred; QUIC and internal forwarding stay hybrid-only."`
+	RelayUDPListen              string             `name:"relay-udp-listen" env:"TNLD_RELAY_UDP_LISTEN" help:"Public QUIC publisher-connection listen address."`
+	InternalRelayListen         string             `name:"internal-relay-listen" env:"TNLD_INTERNAL_RELAY_LISTEN" help:"Internal forwarding listen address (QUIC/UDP and WSS/TCP)."`
+	DNSServer                   string             `name:"dns-server" env:"TNLD_DNS_SERVER" help:"DNS resolver used to verify custom domains. Defaults to the system resolver."`
 
 	ServerDomain                      string                `name:"server-domain" env:"TNLD_SERVER_DOMAIN" help:"Infrastructure DNS suffix used to derive control, ingress, and relay hostnames."`
 	ControlURL                        string                `name:"control-url" env:"TNLD_CONTROL_URL" help:"External HTTPS origin of the control deployment proxy; defaults to https://control.<server-domain>."`
@@ -230,8 +231,11 @@ func (c Config) Validate() (retErr error) {
 			}
 		}
 	}()
-	if c.IngressPeerConnectionLimit < 0 {
-		return errors.New("ingress peer connection limit must be positive")
+	if c.IngressPeerLimit < 0 {
+		return errors.New("ingress peer limit must be positive")
+	}
+	if c.IngressRelayConnectionLimit < 0 {
+		return errors.New("ingress relay connection limit must be positive")
 	}
 	if c.IngressPeerListen != "" {
 		if _, err := net.ResolveUDPAddr("udp", c.IngressPeerListen); err != nil {

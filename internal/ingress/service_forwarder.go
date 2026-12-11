@@ -16,17 +16,18 @@ import (
 // OpenService uses the exact-process relay pool for public service streams.
 // it sends no PROXY or visitor bytes itself.
 func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
-	if header.Peer != nil && f != nil && f.peerTLS != nil {
-		if f.peerState != nil {
-			return f.openSharedServicePeer(ctx, relay, header, reserve)
-		}
-		return f.openServicePeer(ctx, relay, header, reserve)
+	if header.Peer != nil && f != nil && f.peerTLS != nil && f.peerState != nil {
+		return f.openSharedServicePeer(ctx, relay, header, reserve)
 	}
 	header.Peer = nil
-	return f.openServiceRelay(ctx, relay, header, reserve)
+	connection, err := f.openServiceRelay(ctx, relay, header, reserve)
+	if err != nil {
+		return nil, err
+	}
+	return connection, nil
 }
 
-func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
+func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result *serviceForwardingConn, retErr error) {
 	ctx, finish := observability.Start(ctx, "ingress.private_relay_attempt")
 	defer func() { finish(retErr) }()
 	if f == nil || f.connector == nil || header.Validate() != nil || relay.TlsServerName == "" || relay.InternalRelayAddress == "" ||
@@ -70,7 +71,7 @@ func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.Servic
 		}
 		f.observe(ctx, observability.OpIngressForwardingAck, err, started)
 		if err == nil {
-			return &serviceForwardingConn{Conn: stream, unregister: unregister}, nil
+			return &serviceForwardingConn{Conn: stream, unregister: unregister, session: session, transport: transport, header: header}, nil
 		}
 		unregister()
 		var rejected *tunnel.ProtocolError
@@ -86,6 +87,9 @@ func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.Servic
 
 type serviceForwardingConn struct {
 	net.Conn
+	session    *tunnel.Session
+	transport  tunnel.Transport
+	header     tunnelv1.ServiceForwardingHeader
 	unregister func()
 	closeOnce  sync.Once
 	closeErr   error

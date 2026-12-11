@@ -12,6 +12,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -20,15 +21,12 @@ import (
 	quic "github.com/quic-go/quic-go"
 )
 
-type publicPeerCarrier struct {
-	header tunnelv1.ServiceForwardingHeader
-	conn   net.Conn
-}
 type publicPeerVisitor struct {
 	data, finish muxsession.Stream
 	header       tunnelv1.ServiceForwardingHeader
 	ready        chan struct{}
 	until        time.Time
+	retiring     bool
 }
 
 // publicPeer belongs to the run, not a claimed relay or the first visitor.
@@ -49,11 +47,12 @@ type publicPeer struct {
 	streams      int
 	mu           sync.Mutex
 	until        time.Time
-	authorityMAC [32]byte
-	pending      [2]*publicPeerCarrier
-	installing   [2]chan struct{}
+	controlTime  time.Time
+	controlStart time.Time
+	carrierGates [2]chan struct{}
 	revisions    [2]uint64
-	session      muxsession.Session
+	session      muxsession.MeasuredSession
+	observations publicPeerObservations
 	control      *tunnel.PeerControl
 	visitors     map[string]*publicPeerVisitor
 	seen         map[string]time.Time
@@ -106,7 +105,12 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 		return ErrPrivateStream
 	}
 	var p *publicPeer
-	var active bool
+	var leave func()
+	defer func() {
+		if leave != nil {
+			leave()
+		}
+	}()
 	connection, err := peer.BootstrapCarrier(setup, outer, &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if hello.ServerName != h.Peer.ServerName {
 			return nil, ErrPrivateStream
@@ -149,9 +153,14 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 				}
 			}
 			resources := b.resourceLimits()
-			if live >= resources.Streams+resources.HTTPPending {
+			// setup and retiring peers remain charged until their owners join.
+			// visitor stream credit is independent of distinct peer admission.
+			if live >= resources.IngressPeers {
 				b.mu.Unlock()
-				return ErrPrivateStream
+				// only an authenticated, current ingress learns the rejection.
+				// keep write failure alongside the admission result locally.
+				return errors.Join(&tunnel.ProtocolError{Code: tunnelv1.CapacityExceeded},
+					tunnelv1.WriteServicePeerInstalled(exchange, tunnelv1.ServicePeerInstalled{Code: tunnelv1.CapacityExceeded}))
 			}
 			parent := b.runContext
 			if parent == nil {
@@ -159,12 +168,16 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 			}
 			life, cancel := context.WithCancel(parent)
 			p = &publicPeer{bound: b, id: h.Peer.PeerID, ingress: *h.PublicService, key: [32]byte(bootstrap.Key), ctx: life, cancel: cancel, direct: peer.HostUDP && b.peerSocket != nil && h.Peer.Direct && !b.connectivityOptions.DisableDirect,
-				streams: resources.Streams + resources.HTTPPending, visitors: make(map[string]*publicPeerVisitor), seen: make(map[string]time.Time), done: make(chan struct{})}
+				streams: resources.Streams + resources.HTTPPending, visitors: make(map[string]*publicPeerVisitor), seen: make(map[string]time.Time), done: make(chan struct{}),
+				carrierGates: [2]chan struct{}{make(chan struct{}, 1), make(chan struct{}, 1)}}
 			p.paths = [2]*peer.CarrierSlot{peer.NewCarrierSlot(), peer.NewCarrierSlot()}
 			var direct *peer.CarrierSlot
 			if p.direct {
 				direct = peer.NewCarrierSlot()
 			}
+			// reserve before allocating the peer transport. a failed setup
+			// still owns this charge until its physical cleanup has joined.
+			b.publicPeers[p.id] = p
 			p.packets, err = peer.New(life, peer.Config{Key: p.key, Role: 1, Binding: peer.BindingRevision{PairID: p.id, Generation: 1}, Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: b.pathSelection})
 			if err == nil {
 				p.transport = peer.NewSessionTransport(p.packets)
@@ -183,107 +196,121 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 				cancel()
 				b.mu.Unlock()
 				if p.transport != nil {
-					_ = p.transport.Close()
+					p.recordCleanup(p.transport.Close())
 				}
 				if p.packets != nil {
-					_ = p.packets.Close()
+					p.recordCleanup(p.packets.Close())
 				}
-				return err
+				close(p.done)
+				return errors.Join(err, p.cleanupErr)
 			}
-			b.publicPeers[p.id] = p
 			go p.serve()
 		}
 		b.mu.Unlock()
+		// serialize each slot from revision acceptance through physical install.
+		// another slot and the existing visitor streams remain independent.
+		leave, err = p.enterCarrier(setup, h.ConnectionSlot)
+		if err != nil {
+			return err
+		}
+		now = b.peerAuthorityTime()
+		if now.IsZero() {
+			return ErrPrivateStream
+		}
+		if err = visitortoken.VerifyServicePeer(b.prepared.sourceKey, h, bootstrap, now); err != nil {
+			return err
+		}
 		p.mu.Lock()
 		valid := p.ctx.Err() == nil && p.key == [32]byte(bootstrap.Key) && p.ingress.IngressID == h.PublicService.IngressID && p.ingress.IngressRunID == h.PublicService.IngressRunID && p.ingress.IngressLeaseRevision == h.PublicService.IngressLeaseRevision &&
 			h.Peer.Revision > p.revisions[h.ConnectionSlot] && (p.until.IsZero() || p.until.After(time.Now()))
 		if valid {
 			p.updateAuthorityLocked(*h.Peer.Authority, now)
 			p.revisions[h.ConnectionSlot] = h.Peer.Revision
-			if p.installing[h.ConnectionSlot] != nil {
-				close(p.installing[h.ConnectionSlot])
-			}
-			p.installing[h.ConnectionSlot] = make(chan struct{})
-			active = p.session == nil
 		}
 		p.mu.Unlock()
 		if !valid {
 			return ErrPrivateStream
 		}
-		return tunnelv1.WriteServicePeerInstalled(exchange, tunnelv1.ServicePeerInstalled{Direct: p.direct, Streams: p.streams, Active: active})
+		if err = tunnelv1.WriteServicePeerInstalled(exchange, tunnelv1.ServicePeerInstalled{Direct: p.direct, Streams: p.streams}); err != nil {
+			return err
+		}
+		activation, err := tunnelv1.ReadServicePeerActivation(exchange)
+		if err != nil {
+			return err
+		}
+		if activation.PeerID != p.id || activation.Revision != h.Peer.Revision {
+			return ErrPrivateStream
+		}
+		if err = p.carrierCurrent(setup, h); err != nil {
+			return err
+		}
+		// retire and join the predecessor before the final authority check.
+		// packet delivery starts only after bootstrap releases its TLS reader.
+		if err = p.paths[h.ConnectionSlot].Install(nil); err != nil {
+			return err
+		}
+		if err = p.carrierCurrent(setup, h); err != nil {
+			return err
+		}
+		return tunnelv1.WriteReturnFrame(exchange, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted})
 	})
 	if err != nil {
 		return err
 	}
-	carrier := &publicPeerCarrier{header: h, conn: connection}
+	if err = p.carrierCurrent(setup, h); err != nil {
+		return errors.Join(err, connection.Close())
+	}
+	if err := p.paths[h.ConnectionSlot].Install(&peer.StreamCarrier{Conn: connection}); err != nil {
+		return err
+	}
+	p.observations.install(setup, h, p.paths[h.ConnectionSlot])
+	return nil
+}
+
+func (p *publicPeer) enterCarrier(ctx context.Context, slot uint8) (func(), error) {
+	select {
+	case p.carrierGates[slot] <- struct{}{}:
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	case <-p.ctx.Done():
+		return nil, ErrPrivateStream
+	}
+	leave := sync.OnceFunc(func() { <-p.carrierGates[slot] })
+	if ctx.Err() != nil || p.ctx.Err() != nil {
+		leave()
+		return nil, errors.Join(ErrPrivateStream, context.Cause(ctx), context.Cause(p.ctx))
+	}
+	return leave, nil
+}
+
+func (p *publicPeer) carrierCurrent(ctx context.Context, h tunnelv1.ServiceForwardingHeader) error {
+	now := p.bound.peerAuthorityTime()
+	if ctx.Err() != nil || now.IsZero() || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) || h.Peer.Authority.ValidUntil <= now.Unix() {
+		return errors.Join(ErrPrivateStream, context.Cause(ctx))
+	}
+	p.bound.mu.Lock()
+	defer p.bound.mu.Unlock()
 	p.mu.Lock()
-	if p.ctx.Err() != nil || p.revisions[h.ConnectionSlot] != h.Peer.Revision {
-		p.mu.Unlock()
-		return connection.Close()
-	}
-	old := p.pending[h.ConnectionSlot]
-	p.pending[h.ConnectionSlot] = carrier
-	if p.installing[h.ConnectionSlot] != nil {
-		close(p.installing[h.ConnectionSlot])
-		p.installing[h.ConnectionSlot] = nil
-	}
-	p.mu.Unlock()
-	if old != nil {
-		_ = old.conn.Close()
-	}
-	if active {
-		return p.activate(h)
+	defer p.mu.Unlock()
+	if !p.bound.currentLocked(tunnel.ServiceForwardingRef(h)) || !p.bound.drainUntil.IsZero() ||
+		p.ctx.Err() != nil || p.revisions[h.ConnectionSlot] != h.Peer.Revision || !p.until.After(time.Now()) {
+		return ErrPrivateStream
 	}
 	return nil
 }
 
-func (p *publicPeer) activate(h tunnelv1.ServiceForwardingHeader) error {
-	p.mu.Lock()
-	carrier := p.pending[h.ConnectionSlot]
-	if carrier == nil || carrier.header.Peer.Revision != h.Peer.Revision || p.ctx.Err() != nil {
-		p.mu.Unlock()
-		return ErrPrivateStream
-	}
-	p.pending[h.ConnectionSlot] = nil
-	p.mu.Unlock()
-	if !p.bound.current(tunnel.ServiceForwardingRef(h)) {
-		_ = carrier.conn.Close()
-		return ErrPrivateStream
-	}
-	return p.paths[h.ConnectionSlot].Install(&peer.StreamCarrier{Conn: carrier.conn})
-}
-
-func (p *publicPeer) activateWhenInstalled(ctx context.Context, h tunnelv1.ServiceForwardingHeader) error {
-	if h.Peer.PeerID != p.id || h.PublicService.IngressID != p.ingress.IngressID || h.PublicService.IngressRunID != p.ingress.IngressRunID || h.PublicService.IngressLeaseRevision != p.ingress.IngressLeaseRevision {
-		return ErrPrivateStream
-	}
-	for {
-		p.mu.Lock()
-		revision, installed := p.revisions[h.ConnectionSlot], p.installing[h.ConnectionSlot]
-		p.mu.Unlock()
-		if revision != h.Peer.Revision {
-			return ErrPrivateStream
-		}
-		if installed == nil {
-			return p.activate(h)
-		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-p.ctx.Done():
-			return ErrPrivateStream
-		case <-installed:
-		}
-	}
-}
-
 func (p *publicPeer) updateAuthorityLocked(authority tunnelv1.VisitorSourceAuthority, now time.Time) {
-	until := time.Now().Add(time.Unix(authority.ValidUntil, 0).Sub(now))
-	mac := [32]byte(authority.MAC)
-	if p.authorityMAC == mac && !p.until.IsZero() && p.until.Before(until) {
-		until = p.until
+	local := time.Now()
+	// accepted control time keeps advancing with local elapsed time, even if
+	// a later observation moves backward or the signed authority changes.
+	if !p.controlStart.IsZero() {
+		floor := p.controlTime.Add(local.Sub(p.controlStart))
+		if now.Before(floor) {
+			now = floor
+		}
 	}
-	p.until, p.authorityMAC = until, mac
+	p.controlTime, p.controlStart = now, local
+	p.until = local.Add(time.Unix(authority.ValidUntil, 0).Sub(now))
 }
 func (p *publicPeer) stop()        { p.cancel() }
 func (p *publicPeer) Close() error { p.stop(); <-p.done; return p.cleanupErr }
@@ -298,7 +325,7 @@ func (p *publicPeer) recordCleanup(err error) {
 
 func (p *publicPeer) serve() {
 	defer close(p.done)
-	var session muxsession.Session
+	var session muxsession.MeasuredSession
 	var control *tunnel.PeerControl
 	watched := make(chan struct{})
 	go func() {
@@ -346,13 +373,6 @@ func (p *publicPeer) serve() {
 		p.recordCleanup(p.listener.Close())
 		p.recordCleanup(p.transport.Close())
 		p.recordCleanup(p.packets.Close())
-		p.mu.Lock()
-		for _, pending := range p.pending {
-			if pending != nil {
-				p.recordCleanup(pending.conn.Close())
-			}
-		}
-		p.mu.Unlock()
 	}()
 	setup, finish := context.WithTimeout(p.ctx, 10*time.Second)
 	var connection *quic.Conn
@@ -419,9 +439,6 @@ func (p *publicPeer) serve() {
 }
 
 func (p *publicPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControlMessage) error {
-	if m.Kind == tunnelv1.PeerControlActivate {
-		return p.activateWhenInstalled(ctx, *m.Header)
-	}
 	if m.Kind != tunnelv1.PeerControlRenew {
 		return ErrPrivateStream
 	}
@@ -443,16 +460,31 @@ func (p *publicPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControlM
 	}
 	p.updateAuthorityLocked(*h.Peer.Authority, now)
 	p.mu.Unlock()
+	if h.NetworkPath != nil && h.NetworkPath.Observation != nil {
+		p.observations.observe(*h.NetworkPath.Observation)
+	}
 	return context.Cause(ctx)
+}
+
+func (p *publicPeer) recordVisitorCleanup(err error) {
+	// retirement also returns ordinary admission and transport termination.
+	// inspect every joined cause before discarding a stream-local result.
+	if !httpAdmissionRoutineError(err) {
+		p.recordCleanup(err)
+	}
 }
 
 func (p *publicPeer) introduce(raw muxsession.Stream) {
 	setup, finish := context.WithTimeout(p.ctx, 10*time.Second)
 	defer finish()
 	until, _ := setup.Deadline()
-	_ = raw.SetDeadline(until)
+	reset := sync.OnceFunc(func() { p.recordVisitorCleanup(raw.Reset(0)) })
+	if err := raw.SetDeadline(until); err != nil {
+		reset()
+		return
+	}
 	stopped := make(chan struct{})
-	stop := context.AfterFunc(setup, func() { defer close(stopped); _ = raw.Reset(0) })
+	stop := context.AfterFunc(setup, func() { defer close(stopped); reset() })
 	promoted := false
 	defer func() {
 		if !promoted && !stop() {
@@ -461,7 +493,7 @@ func (p *publicPeer) introduce(raw muxsession.Stream) {
 	}()
 	h, f, err := tunnelv1.ReadServicePeerIntroduction(raw)
 	if err != nil {
-		_ = raw.Reset(0)
+		reset()
 		return
 	}
 	id, peerID := h.VisitorConnectionID, ""
@@ -472,7 +504,7 @@ func (p *publicPeer) introduce(raw muxsession.Stream) {
 	}
 	if peerID != p.id || f == nil && (h.ServiceID != p.bound.prepared.Preparation.ServiceId || h.ServiceRunID != p.bound.prepared.Preparation.ServiceRunId || h.RunNumber != uint64(p.bound.prepared.Preparation.RunNumber) ||
 		h.PublicService.IngressID != p.ingress.IngressID || h.PublicService.IngressRunID != p.ingress.IngressRunID || h.PublicService.IngressLeaseRevision != p.ingress.IngressLeaseRevision) {
-		_ = raw.Reset(0)
+		reset()
 		return
 	}
 	p.mu.Lock()
@@ -483,9 +515,9 @@ func (p *publicPeer) introduce(raw muxsession.Stream) {
 		}
 	}
 	v := p.visitors[id]
-	if _, seen := p.seen[id]; seen || v == nil && len(p.visitors) >= p.streams {
+	if _, seen := p.seen[id]; seen || v != nil && v.retiring || v == nil && len(p.visitors) >= p.streams {
 		p.mu.Unlock()
-		_ = raw.Reset(0)
+		reset()
 		return
 	}
 	created := v == nil
@@ -496,14 +528,14 @@ func (p *publicPeer) introduce(raw muxsession.Stream) {
 	if f != nil {
 		if v.finish != nil {
 			p.mu.Unlock()
-			_ = raw.Reset(0)
+			reset()
 			return
 		}
 		v.finish = raw
 	} else {
 		if v.data != nil {
 			p.mu.Unlock()
-			_ = raw.Reset(0)
+			reset()
 			return
 		}
 		v.data, v.header = raw, h
@@ -525,9 +557,10 @@ func (p *publicPeer) introduce(raw muxsession.Stream) {
 func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 	timer := time.NewTimer(time.Until(v.until))
 	defer timer.Stop()
+	deliveryOwned := false
 	defer func() {
 		p.mu.Lock()
-		delete(p.visitors, id)
+		v.retiring = true
 		expiry := v.until
 		if !v.header.ExpiresAt.IsZero() {
 			expiry = v.header.ExpiresAt
@@ -537,12 +570,18 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 		}
 		data, finish := v.data, v.finish
 		p.mu.Unlock()
-		if data != nil {
-			_ = data.Close()
+		if !deliveryOwned {
+			if data != nil {
+				p.recordVisitorCleanup(data.Close())
+			}
+			if finish != nil {
+				p.recordVisitorCleanup(finish.Close())
+			}
 		}
-		if finish != nil {
-			_ = finish.Close()
-		}
+		// the peer's visitor slot remains charged until physical ownership joins.
+		p.mu.Lock()
+		delete(p.visitors, id)
+		p.mu.Unlock()
 	}()
 	select {
 	case <-v.ready:
@@ -555,7 +594,7 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 	ref := tunnel.ServiceForwardingRef(h)
 	reject := func(code tunnelv1.ErrorCode) {
 		_ = tunnelv1.WriteReturnFrame(v.data, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: code})
-		_ = v.finish.Reset(0)
+		p.recordVisitorCleanup(v.finish.Reset(0))
 	}
 	if !p.bound.current(ref) || !headerMatches(ref, h, time.Now()) {
 		reject(tunnelv1.StaleConnectionAssignment)
@@ -568,10 +607,11 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 		reject(tunnelv1.InvalidMessage)
 		return
 	}
+	deliveryOwned = true
 	reserve := func(ctx context.Context) error {
 		return p.control.Request(ctx, tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlCapacity, VisitorConnectionID: id})
 	}
-	ctx := context.WithValue(life, publisherTransportKey{}, publisherPathSource{rtt: nil})
+	ctx := withPeerPathSource(life, func() observability.NetworkPath { return p.networkPath(life, h) })
 	if p.bound.prepared.managedProtocol == config.ProtocolHTTP {
 		diagnostic := publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: h, summaryBudget: p.bound.diagnosticBudget}
 		ctx = context.WithValue(ctx, publicVisitorDiagnosticKey{}, &diagnostic)
@@ -579,10 +619,10 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 		if owned == nil {
 			reject(code)
 			diagnostic.finish(ctx, &tunnel.ProtocolError{Code: code})
-			_ = connection.Close()
+			p.recordVisitorCleanup(connection.Close())
 			return
 		}
-		defer owned.http.retire()
+		defer func() { p.recordVisitorCleanup(owned.http.retire()) }()
 		if err = acceptPublicPeerVisitor(v); err != nil {
 			diagnostic.finish(ctx, err)
 			return
@@ -594,11 +634,11 @@ func (p *publicPeer) serveVisitor(id string, v *publicPeerVisitor) {
 		release, ok := p.bound.reserveStream(ref)
 		if !ok {
 			reject(tunnelv1.CapacityExceeded)
-			_ = connection.Close()
+			p.recordVisitorCleanup(connection.Close())
 			return
 		}
 		defer release()
-		defer connection.Close()
+		defer func() { p.recordVisitorCleanup(connection.Close()) }()
 		if err = acceptPublicPeerVisitor(v); err != nil {
 			return
 		}

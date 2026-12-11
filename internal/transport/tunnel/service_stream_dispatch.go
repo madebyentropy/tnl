@@ -224,10 +224,19 @@ func (d *ServiceStreamDispatcher) classify(stream muxsession.Stream) {
 			d.recordError(err)
 			return
 		}
-		d.recordError(tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: tunnelv1.InvalidMessage}))
-		return
+		if err := tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnPeerAccepted}); err != nil {
+			d.recordError(err)
+			return
+		}
+		if err := stream.SetWriteDeadline(time.Time{}); err != nil {
+			return
+		}
+		if _, err := io.ReadFull(stream, prefix[:]); err != nil {
+			return
+		}
+		n = binary.BigEndian.Uint32(prefix[:])
 	}
-	if n > tunnelv1.MaxServiceHeaderBytes {
+	if n == 0 || n > tunnelv1.MaxServiceHeaderBytes {
 		return
 	}
 	select {

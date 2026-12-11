@@ -29,48 +29,52 @@ import (
 // neither a carrier change nor a sibling connector changes this owner. a new
 // pair/run needs a new owner; it cannot transfer the old owner's admissions.
 type PeerSession struct {
-	bound             *Bound
-	identity          peerIdentity
-	network           peerNetworkBinding
-	lease             peerLease
-	owner             peerLease
-	pending           *PeerBinding
-	deliveryState     peerDeliveryState
-	highwater         int64
-	installMu         sync.Mutex
-	packets           *peer.Endpoint
-	connectivity      *peer.Connectivity
-	permissionGate    tunnel.ControlDelivery
-	packetPaths       [2]*peer.CarrierSlot
-	deliverySlots     [2]*Claimed
-	ctx               context.Context
-	cancel            context.CancelFunc
-	seen              map[string]time.Time
-	seenExpirations   connectorOpeningExpirations
-	seenAt            time.Time
-	streams           map[*connectorAdmission]struct{}
-	serveOnce         sync.Once
-	workers           sync.WaitGroup
-	done              chan struct{}
-	changed           chan struct{}
-	replayUntil       time.Time
-	ready             chan struct{}
-	installedUntil    time.Time
-	recoveryStarted   time.Time
-	unbound           bool
-	ownerRetired      bool
-	retiredAt         time.Time
-	retainedUntil     time.Time
-	retirementUntil   time.Time
-	preparationDone   chan struct{}
-	stopPreparation   context.CancelFunc
-	terminalSealed    bool
-	controlFailed     bool
-	terminalEnd       tunnel.ConnectorTerminalEnd
-	stopUntil         time.Time
-	err               error
-	session           muxsession.Session
-	localSessionClose bool
+	bound               *Bound
+	identity            peerIdentity
+	network             peerNetworkBinding
+	lease               peerLease
+	owner               peerLease
+	pending             *PeerBinding
+	deliveryState       peerDeliveryState
+	highwater           int64
+	installMu           sync.Mutex
+	packets             *peer.Endpoint
+	connectivity        *peer.Connectivity
+	permissionGate      tunnel.ControlDelivery
+	packetPaths         [2]*peer.CarrierSlot
+	deliverySlots       [2]*Claimed
+	ctx                 context.Context
+	cancel              context.CancelFunc
+	seen                map[string]time.Time
+	seenExpirations     connectorOpeningExpirations
+	seenAt              time.Time
+	streams             map[*connectorAdmission]struct{}
+	serveOnce           sync.Once
+	workers             sync.WaitGroup
+	done                chan struct{}
+	changed             chan struct{}
+	replayUntil         time.Time
+	ready               chan struct{}
+	installedUntil      time.Time
+	recoveryStarted     time.Time
+	unbound             bool
+	ownerRetired        bool
+	retiredAt           time.Time
+	retainedUntil       time.Time
+	retirementUntil     time.Time
+	preparationDone     chan struct{}
+	stopPreparation     context.CancelFunc
+	terminalSealed      bool
+	controlFailed       bool
+	terminalEnd         tunnel.ConnectorTerminalEnd
+	stopUntil           time.Time
+	err                 error
+	session             muxsession.Session
+	peerRTT             func() muxsession.RTTSample
+	observationProtocol string
+	pathRemote          remotePathObservation
+	pathCarriers        [2]peer.DeliveryObservation
+	localSessionClose   bool
 }
 
 func (b *Bound) BindPeer(ctx context.Context, binding PeerBinding) (*PeerSession, error) {
@@ -289,6 +293,12 @@ func (p *PeerSession) serveSession(session muxsession.Session) (result error) {
 	}
 	control, cancelControl := context.WithCancel(p.ctx)
 	controlDone := make(chan error, 1)
+	p.workers.Go(func() {
+		_ = tunnel.ReceiveConnectorObservations(control, session, p.observationProtocol, p.observeConnectorPath)
+		p.bound.mu.Lock()
+		p.pathRemote.value = tunnelv1.NetworkPathObservation{}
+		p.bound.mu.Unlock()
+	})
 	go func() {
 		controlDone <- tunnel.ServeConnectorPermissionControl(control, permissions, p.controlScope(), p, &p.permissionGate, p.bound.resourceLimits().Connector.Streams)
 	}()
@@ -834,6 +844,9 @@ func (a *connectorAdmission) forwardPeer() (result error) {
 		return err
 	}
 	visitorCtx := observability.WithVisitor(observability.ExtractWireTrace(a.ctx, entry.TraceContext), entry.VisitorConnectionID)
+	visitorCtx = observability.WithNetworkPathSource(visitorCtx, func() observability.NetworkPath {
+		return p.connectorNetworkPath(entry.VisitorConnectionID, entry.TraceContext.TraceParent)
+	})
 	err = b.forwardManaged(visitorCtx, owned, servicestream.ConnectorVisitor{Admission: a, HTTPProof: a}, "", a.finishDelivery)
 	return connectorAbortOperation(err, a)
 }

@@ -503,6 +503,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 		if result = path.carrier.Install(connectorLegCarrier{path.leg}); result != nil {
 			return nil, result
 		}
+		path.leg.observation.Carrier = path.carrier.Generation()
 	}
 	frameKey, result := connectorPairSecret(p.pair.SessionKey)
 	if result != nil {
@@ -533,7 +534,11 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if err != nil {
 		return nil, err
 	}
-	innerConfig.MaxIncomingStreams = -1
+	// the existing byte budget reserves both stream directions. permit one
+	// publisher-opened diagnostic stream without changing application or
+	// permission windows; the publisher still accepts only Streams+1.
+	p.transport.EnableConnectorObservations()
+	innerConfig.MaxIncomingStreams = 1
 	stage = "inner TLS"
 	p.session, p.connection, result = p.transport.Dial(setup, trust, innerConfig)
 	if result != nil {
@@ -593,6 +598,9 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 		p.connectivity.SetBinding(connectorConnectivityBinding(p.pair))
 	}
 	p.servingWorkers.Go(p.watch)
+	p.workers.Go(func() {
+		_ = tunnel.SendConnectorObservations(p.ctx, p.session, p.connection.ConnectionState().TLS.NegotiatedProtocol, p.pathObservation)
+	})
 	p.servingWorkers.Go(p.refresh)
 	p.servingWorkers.Go(func() {
 		for {
@@ -1232,6 +1240,7 @@ func (p *connectorConnection) reconnectLeg(binding context.Context, slot int, pr
 		p.mu.Lock()
 		stateErr = p.reconnectStateErrorLocked(binding, slot, previous, until)
 		if stateErr == nil {
+			next.observation.Carrier = p.paths[slot].carrier.Generation()
 			p.paths[slot].leg = next
 			p.paths[slot].inspected = false
 			p.paths[slot].probeAfter = time.Now().Add(3 * time.Second)

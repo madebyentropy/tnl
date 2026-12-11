@@ -312,11 +312,17 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 	t.Helper()
 	routingObserved := runtime.server.RoutingObservedAt
 	var stopOnce sync.Once
+	pathHeaders := []string{"Tnl-Access-Path", "Tnl-Service-Run-Id", "Tnl-Visitor-Connection-Id", "Tnl-Ingress-Region", "Tnl-Publisher-Rtt-Ms", "Tnl-Publisher-Rtt-Observed-At", "Tnl-Publisher-Version"}
+	for _, direction := range []string{"To-Publisher", "From-Publisher"} {
+		for _, field := range []string{"Delivery", "Delivery-Observed-At", "Relay-Service-Id", "Relay-Id", "Relay-Run-Id", "Relay-Region", "Publisher-Connection-Id", "Publisher-Connection-Slot", "Publisher-Connection-Assignment-Revision", "Ingress-Relay-Transport", "Ingress-Relay-Rtt-Ms", "Ingress-Relay-Rtt-Observed-At", "Relay-Publisher-Transport", "Relay-Publisher-Rtt-Ms", "Relay-Publisher-Rtt-Observed-At"} {
+			pathHeaders = append(pathHeaders, "Tnl-"+direction+"-"+field)
+		}
+	}
+	requestHeaders := append([]string{"Content-Type", "Origin", "X-Keepalive-Ready", "X-Keepalive-Release", "Tnl-Publisher-Transport"}, pathHeaders...)
 	api := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Tnl-Fixture-Token, X-Tnl-Fixture-URL, X-Keepalive-Ready, X-Keepalive-Release, Tnl-Publisher-Transport, Tnl-Service-Run-Id")
+		w.Header().Set("Access-Control-Allow-Headers", strings.Join(append([]string{"X-Tnl-Fixture-Token", "X-Tnl-Fixture-URL"}, requestHeaders...), ", "))
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		pathHeaders := []string{"Tnl-Service-Run-Id", "Tnl-Visitor-Connection-Id", "Tnl-Ingress-Region", "Tnl-Relay-Region", "Tnl-Ingress-Relay-Transport", "Tnl-Publisher-Transport", "Tnl-Ingress-Relay-Rtt-Ms", "Tnl-Publisher-Rtt-Ms", "Tnl-Publisher-Connection-Slot", "Tnl-Publisher-Version"}
 		w.Header().Set("Access-Control-Expose-Headers", strings.Join(pathHeaders, ", "))
 		w.Header().Set("Cache-Control", "no-store")
 		if r.Method == http.MethodOptions {
@@ -349,7 +355,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 				http.Error(w, "build peer fixture visitor", http.StatusBadRequest)
 				return
 			}
-			for _, name := range []string{"Content-Type", "Origin", "X-Keepalive-Ready", "X-Keepalive-Release", "Tnl-Publisher-Transport", "Tnl-Service-Run-Id"} {
+			for _, name := range requestHeaders {
 				if values, present := r.Header[http.CanonicalHeaderKey(name)]; present {
 					request.Header[http.CanonicalHeaderKey(name)] = append([]string(nil), values...)
 				}
@@ -414,7 +420,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 			return
 		}
 		timeout := 40 * time.Second
-		if r.URL.Path == "/await-restartable" {
+		if r.URL.Path == "/await-restartable" || r.URL.Path == "/continuity" {
 			timeout = 150 * time.Second
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), timeout)
@@ -506,6 +512,7 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 			result.PublisherRuntime = response.Header.Get("X-Publisher-Runtime")
 			if r.URL.Path == "/exercise" {
 				if err := exercisePublisherWASMPublicStream(ctx, visitor, body.URL); err != nil {
+					t.Logf("portable public exercise failed: %v", err)
 					http.Error(w, err.Error(), http.StatusBadGateway)
 					return
 				}
@@ -551,23 +558,8 @@ func newPublisherWASMAPI(t *testing.T, f *privateSeparatedFixture, token string,
 }
 
 func exercisePublisherWASMPublicStream(ctx context.Context, visitor *http.Client, origin string) error {
-	pathRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/network-path", nil)
-	if err != nil {
+	if err := exercisePublisherWASMPath(ctx, visitor, origin); err != nil {
 		return err
-	}
-	pathRequest.Header.Set("Tnl-Visitor-Connection-Id", "forged")
-	pathRequest.Header.Set("Connection", "Tnl-Visitor-Connection-Id, Tnl-Publisher-Transport")
-	pathRequest.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
-	pathResponse, err := visitor.Do(pathRequest)
-	if err != nil {
-		return err
-	}
-	var headers map[string]string
-	err = json.NewDecoder(io.LimitReader(pathResponse.Body, 16384)).Decode(&headers)
-	_ = pathResponse.Body.Close()
-	if err != nil || !strings.HasPrefix(headers["tnl-visitor-connection-id"], "vc_") || headers["tnl-publisher-transport"] != "wss" ||
-		headers["tnl-ingress-relay-transport"] == "" || headers["traceparent"] != pathRequest.Header.Get("Traceparent") {
-		return errors.New("portable HTTP handler lost trusted individual network path headers")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/stream", nil)
 	if err != nil {
@@ -641,6 +633,61 @@ func exercisePublisherWASMPublicStream(ctx context.Context, visitor *http.Client
 		select {
 		case <-observation.Done():
 			return errors.New("public cancellation did not reach the Go/WASM handler")
+		case <-ticker.C:
+		}
+	}
+}
+
+func exercisePublisherWASMPath(parent context.Context, visitor *http.Client, origin string) error {
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/network-path", nil)
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Tnl-Visitor-Connection-Id", "forged")
+		request.Header.Set("Tnl-Access-Path", "connector")
+		request.Header.Set("Tnl-From-Publisher-Delivery", "direct")
+		request.Header.Set("Connection", "Tnl-Visitor-Connection-Id, Tnl-From-Publisher-Delivery")
+		request.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
+		response, err := visitor.Do(request)
+		if err != nil {
+			return err
+		}
+		var headers map[string]string
+		err = json.NewDecoder(io.LimitReader(response.Body, 16384)).Decode(&headers)
+		err = errors.Join(err, response.Body.Close())
+		if err != nil || response.StatusCode != http.StatusOK || !strings.HasPrefix(headers["tnl-visitor-connection-id"], "vc_") ||
+			headers["tnl-access-path"] != "public" || headers["traceparent"] != request.Header.Get("Traceparent") ||
+			headers["tnl-publisher-transport"] != "" || headers["tnl-ingress-relay-transport"] != "" {
+			return errors.New("portable HTTP handler lost trusted individual network path headers")
+		}
+		observed := true
+		for _, prefix := range []string{"tnl-to-publisher-", "tnl-from-publisher-"} {
+			delivery := headers[prefix+"delivery"]
+			if delivery == "" {
+				observed = false
+				continue
+			}
+			ingressTransport := headers[prefix+"ingress-relay-transport"]
+			publisherTransport := headers[prefix+"relay-publisher-transport"]
+			if delivery != "relay" || publisherTransport != "" && publisherTransport != "wss" ||
+				ingressTransport != "" && ingressTransport != "quic" && ingressTransport != "wss" {
+				return errors.New("portable HTTP handler reported an unmeasured delivery path")
+			}
+			if ingressTransport == "" || publisherTransport == "" || headers[prefix+"publisher-connection-id"] == "" {
+				observed = false
+			}
+		}
+		if observed {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("portable HTTP delivery observations did not become available")
 		case <-ticker.C:
 		}
 	}

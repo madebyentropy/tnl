@@ -1,10 +1,23 @@
 import { readFile } from "node:fs/promises";
+import { build } from "esbuild";
 import { chromium, type Browser, type Page, type WebSocketRoute } from "playwright";
 import { afterAll, beforeAll, expect, test } from "vitest";
 
 let browser: Browser;
+let script: string;
 beforeAll(async () => {
   browser = await chromium.launch({ channel: "chrome" });
+  const built = await build({
+    entryPoints: [new URL("./ingress.ts", import.meta.url).pathname],
+    bundle: true,
+    minify: true,
+    target: "es2022",
+    format: "iife",
+    write: false,
+  });
+  const output = built.outputFiles[0];
+  if (output === undefined) throw new Error("missing demo script");
+  script = output.text;
 });
 afterAll(async () => {
   await browser?.close();
@@ -12,7 +25,6 @@ afterAll(async () => {
 
 async function demoPage(bootstrap?: () => void) {
   const html = await readFile(new URL("./page.html", import.meta.url), "utf8");
-  const script = await readFile(new URL("./ingress.js", import.meta.url), "utf8");
   return html.replace(
     "<!-- ingress measurement -->",
     () => `<script>${bootstrap ? `(${bootstrap.toString()})();` : ""}${script}</script>`,
@@ -65,7 +77,7 @@ test.each([320, 390, 480, 481, 768, 1440])(
       ).toBe(0);
       expect(await page.locator("#network-diagram").textContent()).not.toContain("ping over HTTPS");
       const hopStyles = await page.evaluate(() =>
-        ["browser-ingress", "ingress-relay", "relay-publisher"].map((id) => {
+        ["browser-ingress", "to-publisher-hops", "from-publisher-hops"].map((id) => {
           const node = document.getElementById(id);
           if (!node) throw new Error("hop label is missing");
           const style = getComputedStyle(node);
@@ -95,7 +107,7 @@ test.each([320, 390, 480, 481, 768, 1440])(
           };
         }),
       );
-      expect(connectors).toHaveLength(4);
+      expect(connectors).toHaveLength(2);
       const markers = connectors.flatMap(({ pipe, arrow }) => [pipe, arrow]);
       expect(Math.max(...markers) - Math.min(...markers)).toBeLessThan(0.5);
       expect(new Set(connectors.map(({ fontSize, color }) => `${fontSize}/${color}`)).size).toBe(1);
@@ -103,8 +115,8 @@ test.each([320, 390, 480, 481, 768, 1440])(
         const browser = document.getElementById("browser-label");
         const url = document.getElementById("public-url");
         const ingress = document.getElementById("ingress-region")?.parentElement;
-        const relay = document.getElementById("relay-region")?.parentElement;
-        return [browser, url, ingress, relay].map((node) => {
+        const direction = document.getElementById("to-publisher")?.parentElement;
+        return [browser, url, ingress, direction].map((node) => {
           if (!node) throw new Error("path node is missing");
           return node.getBoundingClientRect().left;
         });
@@ -281,19 +293,38 @@ test("updates compact hop labels and clears unavailable observations", async () 
             ? {}
             : {
                 network_path: {
+                  access_path: count === 0 ? "public" : "connector",
                   ingress_region: "aws:us-east-1",
                   ingress_id: "<img src=x onerror=alert(1)>",
                   ingress_run_id: "ir-east",
-                  relay_region: count === 0 ? "aws:us-west-1" : "aws:us-east-1",
-                  relay_id: "relay-" + count,
-                  relay_run_id: "rr-" + count,
                   service_run_id: "srun-demo",
-                  connection_slot: count,
-                  publisher_connection_id: "pc-" + count,
                   visitor_connection_id: "vc-" + count,
-                  publisher_transport: count === 0 ? "wss" : "quic",
-                  ingress_relay_transport: count === 0 ? "quic" : "wss",
                   publisher_rtt_ms: 12.3,
+                  publisher_rtt_observed_at: new Date(Date.now() - 1_000).toISOString(),
+                  to_publisher: {
+                    delivery: count === 0 ? "relay" : "direct",
+                    observed_at: new Date(Date.now() - 1_000).toISOString(),
+                    relay_region: "aws:us-west-1",
+                    connection_slot: 0,
+                    connection_assignment_revision: "17",
+                    publisher_connection_id: "pc-to",
+                    ingress_relay_transport: "quic",
+                    relay_publisher_transport: "wss",
+                    relay_publisher_rtt_ms: 4.5,
+                    relay_publisher_rtt_observed_at: new Date(Date.now() - 1_000).toISOString(),
+                  },
+                  from_publisher: {
+                    delivery: count === 0 ? "direct" : "relay",
+                    observed_at: new Date(Date.now() - 1_000).toISOString(),
+                    relay_region: "aws:us-east-1",
+                    connection_slot: 1,
+                    connection_assignment_revision: "19",
+                    publisher_connection_id: "pc-from",
+                    connector_relay_transport: "wss",
+                    relay_publisher_transport: "quic",
+                    relay_publisher_rtt_ms: 6.5,
+                    relay_publisher_rtt_observed_at: new Date(Date.now() - 1_000).toISOString(),
+                  },
                 },
               }),
         },
@@ -305,7 +336,13 @@ test("updates compact hop labels and clears unavailable observations", async () 
     await expect.poll(() => path.textContent()).toContain("relay (aws:us-west-1)");
     expect(await path.textContent()).toContain("ingress (aws:us-east-1)");
     expect(await path.textContent()).toContain("publisher (chase-mac.local)");
-    expect(await path.textContent()).toContain("wss · RTT 12.3 ms · slot 0");
+    expect(await path.textContent()).toContain("access: public");
+    expect(await path.textContent()).toContain("to publisher: relay");
+    expect(await path.textContent()).toContain("from publisher: direct");
+    expect(await path.textContent()).toContain("end-to-end RTT: 12.3 ms");
+    expect(await path.textContent()).toContain("relay (aws:us-west-1) · slot 0");
+    expect(await path.textContent()).toContain("relay–publisher: wss · RTT 4.5 ms");
+    expect(await page.locator("#from-publisher-hops").textContent()).toBe("");
     expect(await path.textContent()).toContain("quic · RTT -- ms");
     expect(await path.textContent()).not.toContain("<->");
     expect(await path.textContent()).not.toContain("publisher computer");
@@ -322,16 +359,20 @@ test("updates compact hop labels and clears unavailable observations", async () 
       true,
     );
     await page.getByRole("button", { name: "ping", exact: true }).click();
-    await expect.poll(() => page.locator("#relay-region").textContent()).toBe("aws:us-east-1");
+    await expect.poll(() => page.locator("#from-publisher").textContent()).toBe("relay");
+    expect(await path.textContent()).toContain("access: connector");
+    expect(await page.locator("#ingress-node").isHidden()).toBe(true);
+    expect(await page.locator("#to-publisher-hops").textContent()).toBe("");
     expect(await path.textContent()).toContain("relay (aws:us-east-1)");
-    expect(await path.textContent()).toContain("quic · RTT 12.3 ms · slot 1");
+    expect(await path.textContent()).toContain("relay–publisher: quic · RTT 6.5 ms");
+    expect(await path.textContent()).toContain("connector–relay: wss · RTT -- ms");
     expect(await path.textContent()).toContain("wss · RTT -- ms");
     await page.getByRole("button", { name: "ping", exact: true }).click();
-    await expect
-      .poll(() => page.locator("#relay-publisher").textContent())
-      .toBe("-- · RTT -- ms · slot --");
+    await expect.poll(() => page.locator("#from-publisher").textContent()).toBe("unknown");
     expect(await path.textContent()).toContain("ingress (--)");
-    expect(await path.textContent()).toContain("relay (--)");
+    expect(await page.locator("#to-publisher").textContent()).toBe("unknown");
+    expect(await page.locator("#publisher-rtt").textContent()).toBe("--");
+    expect(await page.locator("#from-publisher-hops").textContent()).toBe("");
   } finally {
     await page.close();
   }

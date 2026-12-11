@@ -9,8 +9,8 @@ import (
 func TestIngressPathSelectionDefaultOverridesAndOwnership(t *testing.T) {
 	base := []string{"--role=ingress", "--control-hostname=control.example.test", "--enrollment-credential", testClusterSecret, "--forwarding-credential", testForwarding, "--ingress-id=ingress-1"}
 	config, err := Parse(base)
-	if err != nil || config.PathSelection != pathselection.Auto || config.IngressPeerConnectionLimit != 64 {
-		t.Fatal("ingress defaults", config.PathSelection, config.IngressPeerConnectionLimit, err)
+	if err != nil || config.PathSelection != pathselection.Auto || config.IngressPeerLimit != 128 || config.IngressRelayConnectionLimit != 256 {
+		t.Fatal("ingress defaults", config.PathSelection, config.IngressPeerLimit, err)
 	}
 	t.Setenv("TNLD_PATH_SELECTION", "prefer-direct")
 	config, err = Parse(base)
@@ -21,14 +21,26 @@ func TestIngressPathSelectionDefaultOverridesAndOwnership(t *testing.T) {
 	if err != nil || config.PathSelection != pathselection.Auto || config.IngressPeerListen != "127.0.0.1:0" {
 		t.Fatal("ingress explicit override", err)
 	}
-	for _, flag := range []string{"--path-selection=direct-first", "--ingress-peer-connection-limit=0", "--ingress-peer-connection-limit=-1", "--ingress-peer-listen=invalid"} {
+	for _, flag := range []string{"--path-selection=direct-first", "--ingress-peer-limit=0", "--ingress-peer-limit=-1", "--ingress-relay-connection-limit=0", "--ingress-relay-connection-limit=-1", "--ingress-peer-listen=invalid"} {
 		if _, err := Parse(append(append([]string{}, base...), flag)); err == nil {
 			t.Fatal("invalid ingress peer setting was accepted", flag)
 		}
 	}
+	t.Setenv("TNLD_INGRESS_PEER_LIMIT", "9")
+	t.Setenv("TNLD_INGRESS_RELAY_CONNECTION_LIMIT", "18")
+	config, err = Parse(base)
+	if err != nil || config.IngressPeerLimit != 9 || config.IngressRelayConnectionLimit != 18 {
+		t.Fatal("ingress peer budget environment", err)
+	}
+	config, err = Parse(append(append([]string{}, base...), "--ingress-peer-limit=12", "--ingress-relay-connection-limit=24"))
+	if err != nil || config.IngressPeerLimit != 12 || config.IngressRelayConnectionLimit != 24 {
+		t.Fatal("ingress peer budget override", err)
+	}
 	for _, role := range []Role{RoleIngress, RoleStandalone, RoleControl, RoleRelay} {
-		if SettingApplies("path_selection", role) != role.RunsIngress() {
-			t.Fatal("peer policy belongs only to ingress", role)
+		for _, setting := range []string{"path_selection", "ingress_peer_limit", "ingress_relay_connection_limit"} {
+			if SettingApplies(setting, role) != role.RunsIngress() {
+				t.Fatal("peer policy belongs only to ingress", setting, role)
+			}
 		}
 	}
 }

@@ -856,11 +856,53 @@ and the evidence recorded below; an audit recommendation alone does not complete
   integration target for supported Chrome/workerd host paths.
 - #220 at `2360706ff` failed workerd's `close-deployment` phase with
   `sdk.cleanup_failed`. The retained tree contains a connector stream cleanup
-  marker, cancellation, and an independent untyped cleanup result; it contains
+  marker, cancellation, and an additional untyped cleanup result; it contains
   no QUIC stream reset or deadline marker. Preserve run `48804599088`, job
   `150056973968`, and `native220-236-connector-wasm-ci.log`. The successful local
   Chrome/workerd replay does not establish the cause, and the cleanup assertion
   remains unchanged.
+- #214 at `eed562162` also failed connector NAT shard 3/4's
+  `continuity-conntrack` case after all 17 ordered messages crossed its original
+  target connection. The publisher and probe passed; connector cleanup returned
+  a deadline. Preserve run `48804596919`, job `150057037739`, exact artifact
+  `16532444403`, and the `continuity-conntrack-1-f1d2a8` evidence directory.
+  The focused local case at `ea7068c6e` passed with its assertions unchanged;
+  no relationship to workerd's untyped cleanup result is established.
+- A six-run counterbalanced comparison of benchmark head `ed7812cbe` against
+  optimization head `110394d8c` passed all six planned runs. Their only source
+  difference is `peer_packet.go`; benchmark source hashes match. The same
+  five-second echo cells and eight-MiB streaming cells ran sequentially, with
+  `GOMAXPROCS=14`, without competing local workloads. Median echo throughput
+  rose 2.53–9.46%, CPU per exchange fell 3.05–12.15%, allocated bytes fell
+  29.99–38.55%, and allocation counts fell 8.79–9.93%. Median auto streaming
+  throughput rose 9.03–13.38%; prefer-direct rose 8.34–9.61%. Streaming CPU per
+  MiB fell 10.53–13.24%, allocated bytes fell 38.34–40.09%, and allocation counts
+  fell 7.92–9.54%. Preserve `native222-110394-counterbalanced/manifest.json`,
+  all raw logs, `samples.json`, and `summary.json`; the checkout restored its
+  original clean branch.
+- Recovery does not establish no regression: auto fallback medians were
+  2225.6 → 2230.9 ms, with a candidate range reaching 2803.4 ms; auto direct
+  recovery medians were 706.5 → 706.1 ms, with a candidate range reaching
+  1008.1 ms versus a baseline maximum of 756.7 ms. Prefer-direct medians were
+  2222.3 → 2225.0 ms fallback and 713.5 → 708.4 ms recovery. Retain every
+  outlier. This completes the repeated #220/#222 comparison, not Q12's
+  pre-feature comparison or the old-connector backtest.
+- #222 at `110394d8c` repeated the same wildcard TCP 443 and
+  `127.0.0.2:443` bind failures. Preserve run `48808542385`, job
+  `150069667248`, and `native222-110394-binary-ci.log`. Added failure-only,
+  bounded socket-owner diagnostics that report numeric PIDs, fixed process
+  labels, address classes and TCP states, never command lines, environment,
+  addresses or paths. Every bind, failure and preflight is unchanged.
+  The redaction/bounds regression passed 100 race/shuffled repetitions; Linux
+  reserved-listener ownership passed ten shuffled repetitions in a digest-pinned,
+  network-isolated container. The complete daemon owner suite passed three
+  race/shuffled repetitions. Formatting, generation, and Go lint passed.
+- #214 at `ea7068c6e` failed the real portable suite: Chrome's PostgreSQL
+  phase reported cleanup deadlines and workerd's `close-open` phase reported
+  `sdk.connection_unavailable`. Preserve run `48808539721`, job
+  `150070812406`, and `native214-ea706-connector-wasm-ci.log`. These failures
+  remain separate from the native TCP-port conflict and are not explained by
+  the successful local Chrome/workerd run.
 
 ### implementation notes
 

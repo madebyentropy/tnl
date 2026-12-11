@@ -1025,6 +1025,41 @@ and the evidence recorded below; an audit recommendation alone does not complete
   its five-minute whole-suite limit while the active reconnect case had run for
   two seconds; that case passed three focused repetitions. Retain the timed-out
   command and check the complete connector suite in separate normal-budget runs.
+  All three separate complete connector race/shuffled runs then passed within
+  their unchanged five-minute budgets; retain `native-yamux-peer-close-consumers-single-*`.
+- A controlled-time inner-peer regression now reproduces a healthy idle
+  connector expiring while its signed packet-path probes still run. Those
+  probes are outside QUIC and cannot keep its idle timer alive. Public ingress
+  peers already request ten-second QUIC keepalives; connector peers omitted
+  them. Apply that same default at the shared inner-session owner, preserving
+  explicit periods, caller options, stream/byte limits, and idle deadlines.
+  The paired regression requires real delivery loss to retain the same idle
+  timeout and verifies healthy delivery on the original retained stream.
+  Preserve `native-peer-idle-before.log` and `native-peer-idle-*`. This explains
+  a concrete source of inner idle loss, not every earlier portable failure.
+  The paired idle/loss cases and explicit-config checks passed 100
+  race/shuffled repetitions and 100 Linux repetitions. The complete peer suite
+  passed three race/shuffled repetitions; the complete connector and publisher
+  service suites, real Chrome/workerd integration, formatting, generation, and
+  Go lint passed.
+- The isolated CPU-profile overlay at `bc4633b50` retained the exact 160-RPS
+  workload, all 12800 fault requests, and eight held streams without failures
+  or misses. Ingress CPU samples were about 0.31/0.32 cores over five seconds;
+  packet dispatch accounted for about 12% of ingress A's sampled CPU. Profiling
+  perturbs scheduling and this local pass is not qualification. Preserve
+  `native214-bc463-load-profile*` and the uncommitted overlay in the detached
+  `ingress-peer-load-profile` worktree. A separate four-CPU-affinity diagnostic
+  keeps the workload and component quotas but measures host/cgroup CPU pressure.
+  It also passed all requests and eight held streams with no missed offers;
+  ingress cgroup CPU-pressure totals advanced about three seconds over the
+  80-second fault window, while host CPU pressure advanced 13.574 seconds.
+  This does not reproduce the failed CI stalls. A two-CPU-affinity diagnostic
+  is separate from qualification and keeps the same offered workload.
+  It also passed all 12800 fault requests without missed offers and retained
+  eight held streams; its maximum successful fault duration was 1968.218ms.
+  Ingress CPU-pressure totals advanced 14.319/14.496 seconds and host pressure
+  40.943 seconds over that window. Host pressure alone is not sufficient to
+  reproduce the CI failure.
 
 ### implementation notes
 

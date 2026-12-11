@@ -398,7 +398,7 @@ func TestPeerBindingRetainsInnerQUICAndOpenStreams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// there is no keepalive substitute while both registrations are absent.
+	// the binding cut neither mutates caller options nor replaces the session.
 	if config.KeepAlivePeriod != 0 || connection.Context().Err() != nil || publisher.Context().Err() != nil {
 		t.Fatal("binding cut closed QUIC or configured fake keepalives")
 	}

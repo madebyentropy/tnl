@@ -79,7 +79,7 @@ func ServiceSessionConfig(visitors int, client bool) (*quic.Config, error) {
 	}
 	config.HandshakeIdleTimeout = 5 * time.Second
 	config.MaxIdleTimeout = 45 * time.Second
-	config.KeepAlivePeriod = 10 * time.Second
+	config.KeepAlivePeriod = peerKeepAlivePeriod
 	if client {
 		config.MaxIncomingStreams = -1
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -70,11 +71,16 @@ func newSessionTestPair(t *testing.T, ctx context.Context, streams int) *session
 
 func (p *sessionTestPair) connect(t *testing.T, ctx context.Context, streams int) [2]*quic.Conn {
 	t.Helper()
-	serverTLS, trust := peerTLS(t)
 	config, err := (muxsession.QUICResources{Streams: streams, ControlStreams: 1, ControlUniStreams: 1, ReceiveBytes: 8 << 20}).QUICConfig()
 	if err != nil {
 		t.Fatal(err)
 	}
+	return p.connectConfig(t, ctx, config)
+}
+
+func (p *sessionTestPair) connectConfig(t *testing.T, ctx context.Context, config *quic.Config) [2]*quic.Conn {
+	t.Helper()
+	serverTLS, trust := peerTLS(t)
 	listener, err := p.transports[1].Listen(serverTLS, config)
 	if err != nil {
 		t.Fatal(err)
@@ -276,6 +282,77 @@ func TestPeerSessionSetupCancellationDoesNotRetireAcceptedSession(t *testing.T) 
 	}
 }
 
+func TestPeerSessionIdleDeliveryKeepsRetainedStreamButLossStillExpires(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		t.Run(map[bool]string{false: "healthy", true: "delivery lost"}[lost], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				p := newSessionPacketPair(t, ctx)
+				config, err := (muxsession.QUICResources{Streams: 1, ControlStreams: 1, ReceiveBytes: 1 << 20}).QUICConfig()
+				if err != nil {
+					t.Fatal(err)
+				}
+				config.MaxIdleTimeout = time.Second
+				p.connectConfig(t, ctx, config)
+				stream, err := p.sessions[0].OpenStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stream.Close()
+				if _, err := stream.Write([]byte{7}); err != nil {
+					t.Fatal(err)
+				}
+				incoming, err := p.sessions[1].AcceptStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer incoming.Close()
+				var got [1]byte
+				if _, err := io.ReadFull(incoming, got[:]); err != nil || got[0] != 7 {
+					t.Fatal("initial stream delivery", got, err)
+				}
+				if lost {
+					for _, slots := range p.slots {
+						for _, slot := range slots {
+							if err := slot.Install(nil); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+				}
+				time.Sleep(2 * config.MaxIdleTimeout)
+				for _, endpoint := range p.packets {
+					if endpoint.PathHealthy(RelayA) != !lost || endpoint.PathHealthy(RelayB) != !lost {
+						t.Fatal("packet-path probe health did not match delivery", lost)
+					}
+				}
+				for _, session := range p.sessions {
+					if lost {
+						var idle *quic.IdleTimeoutError
+						if !errors.As(session.Err(), &idle) {
+							t.Fatal("delivery loss did not retain the idle deadline", session.Err())
+						}
+					} else if err := session.Err(); err != nil {
+						t.Fatal("healthy idle packet delivery lost its retained QUIC session", err)
+					}
+				}
+				if !lost {
+					if _, err := stream.Write([]byte{9}); err != nil {
+						t.Fatal("idle replaced the original stream", err)
+					}
+					if _, err := io.ReadFull(incoming, got[:]); err != nil || got[0] != 9 {
+						t.Fatal("idle lost the original stream's next bytes", got, err)
+					}
+				}
+				if config.KeepAlivePeriod != 0 || config.MaxIdleTimeout != time.Second {
+					t.Fatal("session setup mutated caller keepalive or idle deadline", config)
+				}
+			})
+		})
+	}
+}
+
 func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
 	serverTLS, trust := peerTLS(t)
 	for _, source := range []*tls.Config{serverTLS, trust} {
@@ -300,8 +377,13 @@ func TestPeerSessionConfigDoesNotMutateCallerTrustOrLimits(t *testing.T) {
 	selected := sessionQUICConfig(source)
 	if selected == source || !source.Allow0RTT || source.DisablePathMTUDiscovery || source.InitialPacketSize != 1400 ||
 		selected.Allow0RTT || !selected.DisablePathMTUDiscovery || selected.InitialPacketSize != tunnelv1.MaxPeerPacketBytes ||
+		source.KeepAlivePeriod != 0 || selected.KeepAlivePeriod != peerKeepAlivePeriod ||
 		selected.MaxIncomingStreams != source.MaxIncomingStreams || selected.MaxIncomingUniStreams != source.MaxIncomingUniStreams ||
 		selected.MaxConnectionReceiveWindow != source.MaxConnectionReceiveWindow || selected.MaxStreamReceiveWindow != source.MaxStreamReceiveWindow {
 		t.Fatal("peer setup changed caller limits or enabled early data", selected)
+	}
+	source.KeepAlivePeriod = time.Second
+	if selected := sessionQUICConfig(source); selected.KeepAlivePeriod != source.KeepAlivePeriod {
+		t.Fatal("peer setup replaced an explicit keepalive period", selected)
 	}
 }

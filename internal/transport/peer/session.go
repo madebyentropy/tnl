@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
+
+const peerKeepAlivePeriod = 10 * time.Second
 
 // SessionTransport owns inner QUIC setup on one peer endpoint. it borrows the
 // endpoint: the role owner closes packet delivery after finishing its streams and
@@ -112,6 +115,11 @@ func sessionQUICConfig(config *quic.Config) *quic.Config {
 	config.Allow0RTT = false
 	config.InitialPacketSize = tunnelv1.MaxPeerPacketBytes
 	config.DisablePathMTUDiscovery = true
+	// packet-path probes prove delivery, not inner QUIC activity. keep a
+	// healthy idle session alive without changing its loss or authority fence.
+	if config.KeepAlivePeriod == 0 {
+		config.KeepAlivePeriod = peerKeepAlivePeriod
+	}
 	return config
 }
 

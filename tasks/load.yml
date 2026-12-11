@@ -4,6 +4,15 @@ env:
   TNL_NO_TELEMETRY: "1"
 
 tasks:
+  go:test:load:connector-udp:
+    desc: Measure real connector UDP latency, duplex goodput, CPU and allocations
+    vars:
+      DURATION: '{{default "5s" .DURATION}}'
+      COUNT: '{{default "1" .COUNT}}'
+      RUN: '{{default "^TestLoadConnectorUDP$" .RUN}}'
+    cmds:
+      - go -C tools/testharness run . postgres -- go test -v ./internal/daemon -run='{{.RUN}}' -count={{.COUNT}} -timeout=15m -args -tnl-test-tier=runtime-load -tnl-connector-udp-measure={{.DURATION}} {{if .STREAM_BYTES}}-tnl-connector-udp-stream-bytes={{.STREAM_BYTES}}{{end}} {{if .CPU_PROFILE}}-test.cpuprofile="{{.CPU_PROFILE}}"{{end}} {{if .HEAP_PROFILE}}-test.memprofile="{{.HEAP_PROFILE}}"{{end}} {{if .BLOCK_PROFILE}}-test.blockprofile="{{.BLOCK_PROFILE}}"{{end}}
+
   go:test:load:ingress-peer-resources:
     desc: Measure native public peers with real relays, visitor TLS and target sockets
     vars:

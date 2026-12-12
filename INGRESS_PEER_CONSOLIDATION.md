@@ -1156,6 +1156,26 @@ and the evidence recorded below; an audit recommendation alone does not complete
   `87e6fc5b12605645b966b6db8af1c22a606c7d7b`; it is not part of this change.
   #220, #222, public docs, deployments, and production image pins remain unchanged.
 
+### 2026-12-11 — portable connector opening preparation
+
+- On `861ad3b3d`, relay-kill CI passed all 16000 requests, including 12800
+  during the fault, with zero missed offers, failures, or timeouts. All eight
+  held streams survived. Both ingress processes reported zero visitors and
+  backend streams at shutdown; both relays reported zero occupied visitor
+  stream slots. Keep artifact `16587123860` beside the failed `16578399265`.
+- The only failing job was connector-WASM and its integration aggregate.
+  Chrome failed during carrier loss and cleanup; workerd timed out preparing
+  PostgreSQL while four other services renewed. Keep run `48907334276`, job
+  `150415704481`, and `native214-861ad3b3d-connector-wasm-ci.log`.
+- In Chrome and Node, a host abort queued by the first ML-DSA proof could not
+  run before all 64 openings were returned as ready. Each service prepares
+  this pool on startup and on authority renewal. Yield to the JavaScript event
+  loop between batches, then check the original context before continuing.
+  Keep signing and verifying each distinct opening before publishing the pool.
+- The cancellation and full-pool regressions passed in Node and optimized
+  Chrome. Focused native race/shuffled tests passed. The reproduction proves
+  host starvation during signing; it does not isolate every historical timeout.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

@@ -78,6 +78,9 @@ jobs:
       - name: Check portable WebSocket capabilities
         run: task go:test:wasm PACKAGES=./internal/transport/muxsession RUN='TestWASMWebSocket|TestWebSocketFailureClassification'
 
+      - name: Check portable connector opening preparation
+        run: task go:test:wasm PACKAGES=./internal/connector/stream RUN='^TestConnectorOpenings'
+
       - name: Check portable path selection
         run: task go:test:wasm PACKAGES='./internal/transport/peer ./internal/policy/pathselection' RUN='Quality|Resolve'
 

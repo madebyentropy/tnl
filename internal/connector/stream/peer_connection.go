@@ -742,7 +742,8 @@ func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 
 func (p *connectorConnection) prepareOpenings(ctx context.Context, run Run, pair controlv1.ConnectorPeerPair, permission controlv1.VisitorTokenResponse, source string, count int) ([]preparedOpening, error) {
 	entries := make([]preparedOpening, 0, count)
-	for range count {
+	for i := range count {
+		yieldOpeningBatch(ctx, i)
 		if err := p.openingContextStop(ctx); err != nil {
 			return nil, err
 		}

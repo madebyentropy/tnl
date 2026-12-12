@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
 )
 
 const (
@@ -306,22 +307,28 @@ func ConnectorPeerBindingProbe(pairID, operationID string, generation int64, cha
 	return probe, nil
 }
 
+// keep the length and signed fragment in one TLS write without allocating
+// another packet per send. the writer borrows this buffer only during Write.
+var peerFrameBuffers = sync.Pool{New: func() any {
+	return new([2 + MaxPeerFrameBytes]byte)
+}}
+
 // WritePeerFrame and ReadPeerFrame preserve packet boundaries on a reliable
 // carrier. readers reject an oversized length before allocating its payload.
 func WritePeerFrame(w io.Writer, b []byte) error {
 	if _, err := ParsePeerPacket(b); err != nil {
 		return err
 	}
-	var header [2]byte
-	binary.BigEndian.PutUint16(header[:], uint16(len(b)))
-	for _, part := range [][]byte{header[:], b} {
-		if n, err := w.Write(part); err != nil {
-			return err
-		} else if n != len(part) {
-			return io.ErrShortWrite
-		}
+	buf := peerFrameBuffers.Get().(*[2 + MaxPeerFrameBytes]byte)
+	size := 2 + len(b)
+	binary.BigEndian.PutUint16(buf[:2], uint16(len(b)))
+	copy(buf[2:], b)
+	n, err := w.Write(buf[:size:size])
+	peerFrameBuffers.Put(buf)
+	if err == nil && n != size {
+		return io.ErrShortWrite
 	}
-	return nil
+	return err
 }
 
 func ReadPeerFrame(r io.Reader) ([]byte, error) {

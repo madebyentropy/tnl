@@ -157,6 +157,11 @@ func TestSeparatedRuntimeSetup(t *testing.T) {
 			hostname = "pebble"
 		}
 		var aliases []string
+		if role == "direct" {
+			for _, app := range plan["apps"] {
+				aliases = append(aliases, "direct-"+app+"."+separatedDomain)
+			}
+		}
 		for _, relay := range plan["relays"] {
 			if plan["relay-service."+relay][0] == role {
 				aliases = append(aliases, plan["relay-id."+relay][0]+"."+hostname)

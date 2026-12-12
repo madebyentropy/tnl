@@ -109,9 +109,7 @@ func (t *fetchTransport) RoundTrip(request *http.Request) (_ *http.Response, res
 	if err != nil {
 		return nil, err
 	}
-	// after headers, Fetch delivers the same abort through the response
-	// stream. keep the request's proof until the reader has joined it.
-	body.fetchContext, body.ownsAbort = request.Context(), ownsAbort
+	body.abortContext, body.ownsAbort = request.Context(), ownsAbort
 	owned = true
 	contentLength := int64(-1)
 	if raw := header.Get("Content-Length"); raw != "" {
@@ -245,8 +243,9 @@ type jsReader struct {
 	once    sync.Once
 	err     error
 	stop    func()
-
-	fetchContext context.Context
+	// only Fetch response bodies carry the request's private abort identity.
+	// request uploads and unrelated host readers never inherit that provenance.
+	abortContext context.Context
 	ownsAbort    func(js.Value) bool
 }
 
@@ -282,13 +281,7 @@ func (r *jsReader) Read(data []byte) (count int, result error) {
 		return 0, io.EOF
 	}
 	for r.pending.IsUndefined() || r.offset >= bridgeByteLength(r.pending) {
-		result, ownedAbort, err := awaitWithAbort(r.reader.Call("read"), r.ownsAbort)
-		if ownedAbort {
-			if cause := context.Cause(r.fetchContext); cause != nil {
-				return 0, cause
-			}
-			return 0, io.ErrClosedPipe
-		}
+		result, err := r.await(r.reader.Call("read"), false)
 		if err != nil {
 			return 0, err
 		}
@@ -313,6 +306,28 @@ func (r *jsReader) Read(data []byte) (count int, result error) {
 	}
 	return n, nil
 }
+
+func (r *jsReader) await(value js.Value, closing bool) (js.Value, error) {
+	result, ownedAbort, err := awaitWithAbort(value, r.ownsAbort)
+	if err != nil && ownedAbort && r.abortContext != nil {
+		if closing {
+			// the body is already errored by this exact request's abort.
+			// cancel echoes that operation; it is not a failed resource close.
+			return result, nil
+		}
+		if cause := context.Cause(r.abortContext); cause != nil {
+			return result, cause
+		}
+		r.mu.Lock()
+		closed := r.closed
+		r.mu.Unlock()
+		if closed {
+			return result, io.ErrClosedPipe
+		}
+	}
+	return result, err
+}
+
 func (r *jsReader) Close() error {
 	r.once.Do(func() {
 		r.mu.Lock()
@@ -324,10 +339,7 @@ func (r *jsReader) Close() error {
 		if !r.reader.IsUndefined() {
 			cancel, callErr := bridgeCall(r.reader, "cancel")
 			if callErr == nil {
-				// cancel on an already errored stream repeats the read rejection.
-				if _, ownedAbort, err := awaitWithAbort(cancel, r.ownsAbort); !ownedAbort {
-					r.err = err
-				}
+				_, r.err = r.await(cancel, true)
 			} else {
 				r.err = callErr
 			}

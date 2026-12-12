@@ -538,6 +538,11 @@ Preserve released contracts when closing gaps.
 
 # tests and benchmarks
 
+- Run `task bench` for performance-sensitive changes. Keep workload changes
+  explicit, preserve metric IDs, and bump the reference suite version when results
+  stop being comparable. Do not drop measurements or widen the 10% regression
+  budget to make a check pass; explain and review any intentional tradeoff.
+
 - Routine tests cover deterministic invariants without external infrastructure.
 - Integration tests use the smallest real setup needed to verify a boundary.
 - Initialize fixture synchronization before starting workers. Keep reserved sockets open through handoff, and synchronize readiness through observable events rather than sleeps.

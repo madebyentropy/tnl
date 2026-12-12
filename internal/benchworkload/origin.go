@@ -21,6 +21,10 @@ func Origin(size int) http.Handler {
 	body := Payload(size)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-TNL-Bench-Host", r.Host)
+		if r.URL.Path == transferPath {
+			serveTransfer(w, r)
+			return
+		}
 		if r.URL.Path == bandwidthPath {
 			serveBandwidth(w, r)
 			return

@@ -1,0 +1,19 @@
+version: "3"
+
+env:
+  TNL_NO_TELEMETRY: "1"
+
+tasks:
+  bench:
+    desc: Measure production-shaped traffic, failure, isolation, stability, and fleet workloads in disposable Linux containers
+    vars:
+      RESULTS: '{{default (printf "bench-results/reference-%s" (now | date "20060102-150405")) .RESULTS}}'
+    cmds:
+      - mkdir -p bench-results
+      - node scripts/benchmarks/run.ts "{{.RESULTS}}"
+
+  bench:test:
+    desc: Check benchmark history, regression rules, and publication safety
+    cmds:
+      - pnpm exec vitest run scripts/benchmarks
+      - go test ./internal/benchworkload ./internal/daemon

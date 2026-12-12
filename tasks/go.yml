@@ -136,28 +136,18 @@ tasks:
     desc: Fuzz Go parser, wire, and policy boundaries
     vars:
       TIME: '{{default "15s" .TIME}}'
+      PACKAGES: '{{default "./..." .PACKAGES}}'
+      FUZZ: '{{default "^Fuzz" .FUZZ}}'
+      SHARD: '{{default "1/1" .SHARD}}'
+      REPORT: '{{default "" .REPORT}}'
+    env:
+      FUZZ_TIME: "{{.TIME}}"
+      FUZZ_PACKAGES: "{{.PACKAGES}}"
+      FUZZ_PATTERN: "{{.FUZZ}}"
+      FUZZ_SHARD: "{{.SHARD}}"
+      FUZZ_REPORT: "{{.REPORT}}"
     cmds:
-      - go test ./internal/ingress/clienthello -run='^$' -fuzz='^FuzzInspectClientHello$' -fuzztime='{{.TIME}}'
-      - go test ./internal/transport/proxyproto -run='^$' -fuzz='^FuzzDecode$' -fuzztime='{{.TIME}}'
-      - go test ./pkg/protocol/tunnelv1 -run='^$' -fuzz='^FuzzReadFrames$' -fuzztime='{{.TIME}}'
-      - go test ./pkg/protocol/tunnelv1 -run='^$' -fuzz='^FuzzReturnFrame$' -fuzztime='{{.TIME}}'
-      - go test ./pkg/protocol/tunnelv1 -run='^$' -fuzz='^FuzzConnectorControlMessage$' -fuzztime='{{.TIME}}' -parallel=2
-      - go test ./pkg/protocol/tunnelv1 -run='^$' -fuzz='^FuzzWireTraceContext$' -fuzztime='{{.TIME}}' -parallel=2
-      - go test ./internal/policy/target -run='^$' -fuzz='^FuzzNormalizeTarget$' -fuzztime='{{.TIME}}'
-      - go test ./internal/naming -run='^$' -fuzz='^FuzzCanonicalize$' -fuzztime='{{.TIME}}'
-      - go test ./internal/naming -run='^$' -fuzz='^FuzzDomainPolicy$' -fuzztime='{{.TIME}}'
-      - go test ./internal/clioutput -run='^$' -fuzz='^FuzzRender$' -fuzztime='{{.TIME}}'
-      - task: test:fuzz:publisherproof
-        vars:
-          TIME: "{{.TIME}}"
-
-  test:fuzz:publisherproof:
-    desc: Fuzz ML-DSA publisher assertions and run proofs
-    vars:
-      TIME: '{{default "15s" .TIME}}'
-    cmds:
-      - go test ./internal/security/publisherproof -run='^$' -fuzz='^FuzzMLDSAAssertion$' -fuzztime='{{.TIME}}' -parallel=2
-      - go test ./internal/security/publisherproof -run='^$' -fuzz='^FuzzMLDSARunProof$' -fuzztime='{{.TIME}}' -parallel=2
+      - node scripts/test/go-fuzz.ts --tnl-fuzz-time="$FUZZ_TIME" --tnl-fuzz-packages="$FUZZ_PACKAGES" --tnl-fuzz-run="$FUZZ_PATTERN" --tnl-test-shard="$FUZZ_SHARD" --tnl-fuzz-report="$FUZZ_REPORT"
 
   build:
     cmds:

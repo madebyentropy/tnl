@@ -4,19 +4,32 @@ on:
   pull_request:
   schedule:
     - cron: "0 8 * * *"
+  workflow_dispatch:
+    inputs:
+      time:
+        description: Time per fuzz target (whole seconds or minutes, at most 30m)
+        default: "10m"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('{0}-{1}', github.workflow, github.ref) || 'tnl-performance-machine' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   fuzz:
-    name: Go fuzz
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Go fuzz (${{ matrix.shard }}/4)
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted","macOS","tnl-benchmark"]') }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 330 || github.event_name == 'schedule' && 60 || 20 }}
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && 4 || 1 }}
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -27,6 +40,86 @@ jobs:
         uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
         with:
           go-cache: build
+          tools: go node task
+
+      - name: Locate fuzz corpus
+        id: corpus
+        run: echo "path=$(go env GOCACHE)/fuzz" >> "$GITHUB_OUTPUT"
+
+      - name: Restore trusted fuzz corpus
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.corpus.outputs.path }}
+          key: fuzz-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ matrix.shard }}-
 
       - name: Run fuzz tests
-        run: task go:test:fuzz TIME=15s
+        id: fuzz
+        env:
+          FUZZ_TIME: ${{ github.event_name == 'workflow_dispatch' && inputs.time || github.event_name == 'schedule' && '2m' || '15s' }}
+          SHARD: ${{ matrix.shard }}
+        run: task go:test:fuzz TIME="$FUZZ_TIME" SHARD="$SHARD/4" REPORT="$RUNNER_TEMP/fuzz"
+
+      - name: Save trusted fuzz corpus
+        if: always() && github.event_name == 'schedule' && steps.corpus.outcome == 'success' && steps.fuzz.outcome != 'cancelled'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # zizmor: ignore[cache-poisoning] v6.1.0; scheduled default-branch runs only
+        with:
+          path: ${{ steps.corpus.outputs.path }}
+          key: fuzz-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod') }}-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Upload fuzz evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-${{ github.run_attempt }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/fuzz
+          retention-days: 30
+          if-no-files-found: warn
+
+  gate:
+    name: Go fuzz
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.fuzz.result != 'skipped') }}
+    needs: [fuzz]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verify all fuzz shards passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq --exit-status 'all(.[]; .result == "success")' <<< "$RESULTS" > /dev/null
+
+  report:
+    name: Report daily fuzz failure
+    needs: fuzz
+    if: always() && github.event_name == 'schedule' && needs.fuzz.result != 'success' && needs.fuzz.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - name: Check out reporting code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: node
+
+      - name: Download this attempt's evidence
+        continue-on-error: true
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: fuzz-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/fuzz-reports
+
+      - name: Open or update assigned issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/test/fuzz-report.ts "$RUNNER_TEMP/fuzz-reports"

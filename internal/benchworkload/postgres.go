@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -14,11 +15,18 @@ import (
 // PostgresVisitor owns authenticated sessions, not a reconnecting connection pool.
 // each worker borrows one already-warm session; failed sessions are never replaced.
 type PostgresVisitor struct {
-	sessions chan *pgx.Conn
-	owned    []*pgx.Conn
-	pids     []uint32
-	dials    atomic.Int64
+	LookupRows bool
+	sessions   chan *pgx.Conn
+	owned      []*pgx.Conn
+	pids       []uint32
+	dials      atomic.Int64
+	lookups    atomic.Uint64
 }
+
+const PostgresLookupQuery = "SELECT payload FROM benchmark_items WHERE id = $1"
+const PostgresLookupSetup = `CREATE TABLE benchmark_items (id integer PRIMARY KEY, payload text NOT NULL);
+	INSERT INTO benchmark_items SELECT i, repeat(lpad(i::text, 4, '0'), 64) FROM generate_series(1, 1000) i;
+	ANALYZE benchmark_items`
 
 // Prepare excludes connection, TLS, authentication, and the first query from Run.
 func (v *PostgresVisitor) Prepare(ctx context.Context, config *pgx.ConnConfig, workers int) (Histogram, error) {
@@ -40,11 +48,7 @@ func (v *PostgresVisitor) Prepare(ctx context.Context, config *pgx.ConnConfig, w
 		conn, err := pgx.ConnectConfig(bounded, cfg)
 		if err == nil {
 			v.owned = append(v.owned, conn)
-			var value int
-			err = conn.QueryRow(bounded, "SELECT 1").Scan(&value)
-			if err == nil && value != 1 {
-				err = errors.New("unexpected PostgreSQL result")
-			}
+			err = v.query(bounded, conn)
 		}
 		cancel()
 		if err != nil {
@@ -117,16 +121,34 @@ func (v *PostgresVisitor) request(parent context.Context, address string, schedu
 	defer func() { v.sessions <- conn }()
 	result.Started = time.Now()
 	result.QueueDelay = result.Started.Sub(scheduled)
-	var value int
-	err := conn.QueryRow(ctx, "SELECT 1").Scan(&value)
+	err := v.query(ctx, conn)
 	result.Duration = time.Since(scheduled)
-	if err == nil && value != 1 {
-		err = fmt.Errorf("unexpected PostgreSQL result: %d", value)
-	}
 	if err != nil {
 		result.Error = safeMeasurementFailure(err)
 		result.Timeout = errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	// this is query completion, not a claimed SQL phase or first wire byte.
 	return
+}
+
+func (v *PostgresVisitor) query(ctx context.Context, conn *pgx.Conn) error {
+	if v.LookupRows {
+		id := (v.lookups.Add(1)-1)%1000 + 1
+		var payload string
+		if err := conn.QueryRow(ctx, PostgresLookupQuery, id).Scan(&payload); err != nil {
+			return err
+		}
+		if payload != strings.Repeat(fmt.Sprintf("%04d", id), 64) {
+			return errors.New("PostgreSQL lookup payload mismatch")
+		}
+		return nil
+	}
+	var value int
+	if err := conn.QueryRow(ctx, "SELECT 1").Scan(&value); err != nil {
+		return err
+	}
+	if value != 1 {
+		return fmt.Errorf("unexpected PostgreSQL result: %d", value)
+	}
+	return nil
 }

@@ -2,9 +2,16 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
-import { fuzzDuration, parseFuzzListing, parseFuzzPackages, selectFuzzTargets } from "./go-fuzz.ts";
+import { describe, expect, test, vi } from "vitest";
+import {
+  fuzzDuration,
+  parseFuzzListing,
+  parseFuzzPackages,
+  selectFuzzTargets,
+  watchGoDeadline,
+} from "./go-fuzz.ts";
 
 const pkg = "github.com/madebyentropy/tnl/internal/example";
 const targets = [
@@ -21,6 +28,41 @@ const targets = [
 }));
 
 describe("Go fuzz runner", () => {
+  test("a cold build does not consume fuzz time and progress cannot extend the target", () => {
+    vi.useFakeTimers();
+    try {
+      const stdout = new PassThrough();
+      const expired = vi.fn();
+      const stop = watchGoDeadline(stdout, 195_000, expired);
+      vi.advanceTimersByTime(500_000);
+      stdout.write("=== RUN   FuzzA\n");
+      vi.advanceTimersByTime(194_999);
+      stdout.write("fuzz: elapsed: 194s\n");
+      expect(expired).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(expired).toHaveBeenCalledExactlyOnceWith("Go fuzz target exceeded 195s");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a stalled build expires once even if output arrives during cleanup", () => {
+    vi.useFakeTimers();
+    try {
+      const stdout = new PassThrough();
+      const expired = vi.fn();
+      const stop = watchGoDeadline(stdout, 195_000, expired);
+      vi.advanceTimersByTime(600_000);
+      stdout.write("late output\n");
+      vi.advanceTimersByTime(195_000);
+      expect(expired).toHaveBeenCalledExactlyOnceWith("Go fuzz build exceeded 600s");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("includes future targets and shards each target exactly once", () => {
     for (const count of [1, 2, 4]) {
       const shards = Array.from({ length: count }, (_, index) =>
@@ -157,7 +199,7 @@ exit 0
         expect(commands).not.toContain(`${pkg}/plain`);
         if (mode !== "discovery") {
           for (const name of ["FuzzA", "FuzzB", "FuzzExternal"]) {
-            expect(commands).toContain(`-fuzz=^${name}$ -fuzztime=1s`);
+            expect(commands).toContain(`-v -run=^$ -fuzz=^${name}$ -fuzztime=1s`);
           }
         } else {
           expect(summary.error).toContain("discovery failed");

@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 
 export interface FuzzTarget {
@@ -112,11 +113,36 @@ export function parseFuzzListing(output: string, packages: GoPackage[]): FuzzTar
   return [...targets.values()];
 }
 
+export function watchGoDeadline(
+  stdout: Readable,
+  targetTimeout: number | undefined,
+  expired: (reason: string) => void,
+): () => void {
+  const start = (phase: string, ms: number) =>
+    setTimeout(() => {
+      stdout.off("data", running);
+      expired(`${phase} exceeded ${ms / 1000}s`);
+    }, ms);
+  // go test -fuzz rebuilds dependencies with instrumentation. -v streams
+  // the run header before the target starts, even for a silent target.
+  let timer = start(targetTimeout === undefined ? "Go fuzz discovery" : "Go fuzz build", 600_000);
+  function running() {
+    if (targetTimeout === undefined) return;
+    clearTimeout(timer);
+    timer = start("Go fuzz target", targetTimeout);
+  }
+  if (targetTimeout !== undefined) stdout.once("data", running);
+  return () => {
+    stdout.off("data", running);
+    clearTimeout(timer);
+  };
+}
+
 async function go(
   arguments_: string[],
   signal: AbortSignal,
   log?: string,
-  timeout = 600_000,
+  targetTimeout?: number,
 ): Promise<{ output: string; status: number }> {
   return new Promise((accept, reject) => {
     const child = spawn("go", arguments_, {
@@ -142,10 +168,10 @@ async function go(
       kill("SIGTERM");
       escalation ??= setTimeout(() => kill("SIGKILL"), 5000);
     };
-    const deadline = setTimeout(() => {
-      failure = new Error(`go ${arguments_[0]} exceeded ${timeout / 1000}s`);
+    const clearDeadline = watchGoDeadline(child.stdout, targetTimeout, (reason) => {
+      failure ??= new Error(reason);
       stop();
-    }, timeout);
+    });
     signal.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
     if (log) writeFileSync(log, "");
@@ -167,7 +193,7 @@ async function go(
       failure = error;
     });
     child.once("close", (status, childSignal) => {
-      clearTimeout(deadline);
+      clearDeadline();
       clearTimeout(escalation);
       signal.removeEventListener("abort", stop);
       if (failure) {
@@ -275,6 +301,7 @@ async function main(): Promise<void> {
       const arguments_ = [
         "test",
         target.package,
+        "-v",
         "-run=^$",
         `-fuzz=^${target.name}$`,
         `-fuzztime=${values["tnl-fuzz-time"]}`,

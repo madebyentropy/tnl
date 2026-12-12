@@ -1261,6 +1261,27 @@ and the evidence recorded below; an audit recommendation alone does not complete
   race runs. The 96-visitor WSS integration case passed all three local runs
   with the race detector. Keep `native214-quic-stop-*` with the CI log.
 
+### 2026-12-11 — publisher startup across assignment replacement
+
+- `31a307bff` passed all nine ingress peer cases, including 96 WSS visitors,
+  eight carrier-switch cases, all 51 NAT scenarios, and the native and portable
+  SDK checks. Relay-kill artifact `16591557531` recorded all 16,000 complete
+  responses and eight surviving streams. Fault p95 was 16.260 ms. One ingress
+  ICE drop and publisher queue drops were still visible.
+- Of 108 checks, 103 passed and three skipped. Runtime shard 2/16 and its
+  aggregate failed. Keep integration run `48916813350`, job `150446790021`.
+  In the standalone QUIC capacity case, the certificate was installed and the
+  publisher asked control about the original pair at 17 seconds. Both slots
+  disconnected and reconnected at 20 seconds. The next regular heartbeat was
+  due after the 30-second startup deadline.
+- The controlled-clock regression reproduced the missing observation in five
+  of five runs. Track the exact assignment keys used for startup confirmation.
+  Once both replacement connections and local prerequisites are ready, use
+  the existing repair delay for one fresh control observation. A state-only
+  update spends no new attempt. The regular heartbeat still takes precedence.
+  The regression passed 100 shuffled race runs. All four local capacity cases
+  passed with the race detector. Keep `native214-startup-repair-*`.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

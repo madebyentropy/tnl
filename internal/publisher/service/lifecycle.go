@@ -728,10 +728,18 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		}
 		result = errors.Join(result, paths.Close())
 	}()
-	for slot := range uint8(2) {
-		if err := paths.Set(slot, bound.assignmentKey(slot)); err != nil {
-			return err
+	var assignments [2]string
+	setAssignments := func() error {
+		for slot := range uint8(2) {
+			assignments[slot] = bound.assignmentKey(slot)
+			if err := paths.Set(slot, assignments[slot]); err != nil {
+				return err
+			}
 		}
+		return nil
+	}
+	if err := setAssignments(); err != nil {
+		return err
 	}
 	// while starting, DNS, certificates or slots can become ready after an
 	// early observation. the longer quiet-run cadence starts after readiness.
@@ -752,14 +760,26 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	var retryDelay time.Duration
 	ready := false
 	heartbeatOK := true
-	startupConfirmationAttempted := false
-	var aliasCheck <-chan time.Time
-	var aliasTimer *time.Timer
+	var startupAttempt [2]string
+	var startupCheck <-chan time.Time
+	var startupTimer *time.Timer
 	defer func() {
-		if aliasTimer != nil {
-			aliasTimer.Stop()
+		if startupTimer != nil {
+			startupTimer.Stop()
 		}
 	}()
+	scheduleStartupCheck := func(delay time.Duration) {
+		if startupCheck != nil || time.Until(due) <= delay {
+			return
+		}
+		if startupTimer == nil {
+			startupTimer = time.NewTimer(delay)
+		} else {
+			startupTimer.Reset(delay)
+		}
+		startupCheck = startupTimer.C
+	}
+	repairDelay := func() time.Duration { return 500*time.Millisecond + rand.N(time.Second) }
 	const aliasCheckDelay = time.Second
 	aliasPending := func() bool {
 		return heartbeatOK && approved.Endpoint.Public && state.EndpointRevision == approved.EndpointRevision &&
@@ -816,10 +836,8 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		}
 		publisherExpires = state.PublisherExpiresAt
 		heartbeatOK = true
-		for slot := range uint8(2) {
-			if err := paths.Set(slot, bound.assignmentKey(slot)); err != nil {
-				return true, err
-			}
+		if err := setAssignments(); err != nil {
+			return true, err
 		}
 		return false, nil
 	}
@@ -852,7 +870,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			// collapse a second loss into the same scheduled renewal. keep asking
 			// until placement and connection setup restore both slots: a valid
 			// heartbeat can still contain the old closed assignment.
-			at := time.Now().Add(500*time.Millisecond + rand.N(time.Second))
+			at := time.Now().Add(repairDelay())
 			if at.Before(due) {
 				schedule(at)
 			}
@@ -902,22 +920,27 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 				startup(nil)
 			}
 		}
-		if !ready && !startupConfirmationAttempted && !controlReadiness() {
+		if !ready && startupAttempt != assignments && !controlReadiness() {
 			// reporting can run user code. confirm current local prerequisites
-			// again before spending the one startup attempt, including on failure.
+			// again before spending this pair's one startup attempt.
 			current, _ := paths.Snapshot()
 			if localReadiness(current, time.Now()) {
-				startupConfirmationAttempted = true
-				if stop, err := refreshHeartbeat(true); stop {
-					return err
+				first := startupAttempt == [2]string{}
+				startupAttempt = assignments
+				if first {
+					if stop, err := refreshHeartbeat(true); stop {
+						return err
+					}
+					// dns publication can follow the two slot claims. the next
+					// regular tick supersedes any pending startup observation.
+					if aliasPending() {
+						scheduleStartupCheck(aliasCheckDelay)
+					}
+					continue
 				}
-				// dns publication can follow the two slot claims. bound observations
-				// before the first regular tick, which supersedes them even on failure.
-				if aliasPending() && time.Until(due) > aliasCheckDelay {
-					aliasTimer = time.NewTimer(aliasCheckDelay)
-					aliasCheck = aliasTimer.C
-				}
-				continue
+				// the old observation predates the replacement claims. allow
+				// relays to report them and spread confirmations across runs.
+				scheduleStartupCheck(repairDelay())
 			}
 		}
 		expires := time.NewTimer(time.Until(state.PublisherExpiresAt))
@@ -946,18 +969,17 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			expires.Stop()
 		case <-prepared.certificateInstalled:
 			expires.Stop()
-		case <-aliasCheck:
+		case <-startupCheck:
 			expires.Stop()
-			aliasCheck = nil
+			startupCheck = nil
 			current, _ := paths.Snapshot()
 			if !ready && localReadiness(current, time.Now()) {
 				if stop, err := refreshHeartbeat(true); stop {
 					return err
 				}
-				if !observedPendingOnce && aliasPending() && time.Until(due) > 2*aliasCheckDelay {
+				if !observedPendingOnce && aliasPending() {
 					observedPendingOnce = true
-					aliasTimer.Reset(2 * aliasCheckDelay)
-					aliasCheck = aliasTimer.C
+					scheduleStartupCheck(2 * aliasCheckDelay)
 				}
 			}
 		case <-localCheck.C:
@@ -975,7 +997,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			}
 		case <-renew.C:
 			expires.Stop()
-			aliasCheck = nil
+			startupCheck = nil
 			if stop, err := refreshHeartbeat(false); stop {
 				return err
 			}

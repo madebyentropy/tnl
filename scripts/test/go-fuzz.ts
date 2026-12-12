@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve } from "node:path";
+import type { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 
 export interface FuzzTarget {
@@ -105,11 +113,36 @@ export function parseFuzzListing(output: string, packages: GoPackage[]): FuzzTar
   return [...targets.values()];
 }
 
+export function watchGoDeadline(
+  stdout: Readable,
+  targetTimeout: number | undefined,
+  expired: (reason: string) => void,
+): () => void {
+  const start = (phase: string, ms: number) =>
+    setTimeout(() => {
+      stdout.off("data", running);
+      expired(`${phase} exceeded ${ms / 1000}s`);
+    }, ms);
+  // go test -fuzz rebuilds dependencies with instrumentation. -v streams
+  // the run header before the target starts, even for a silent target.
+  let timer = start(targetTimeout === undefined ? "Go fuzz discovery" : "Go fuzz build", 600_000);
+  function running() {
+    if (targetTimeout === undefined) return;
+    clearTimeout(timer);
+    timer = start("Go fuzz target", targetTimeout);
+  }
+  if (targetTimeout !== undefined) stdout.once("data", running);
+  return () => {
+    stdout.off("data", running);
+    clearTimeout(timer);
+  };
+}
+
 async function go(
   arguments_: string[],
   signal: AbortSignal,
   log?: string,
-  timeout = 600_000,
+  targetTimeout?: number,
 ): Promise<{ output: string; status: number }> {
   return new Promise((accept, reject) => {
     const child = spawn("go", arguments_, {
@@ -118,13 +151,16 @@ async function go(
     });
     let output = "";
     let failure: Error | undefined;
+    const cleanupErrors: string[] = [];
     let escalation: ReturnType<typeof setTimeout> | undefined;
     const kill = (value: NodeJS.Signals) => {
       try {
         if (process.platform !== "win32" && child.pid) process.kill(-child.pid, value);
         else child.kill(value);
       } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+        if (error instanceof Error && "code" in error && error.code === "ESRCH") return;
+        // a signal error in a timer or close callback must not bypass the report.
+        cleanupErrors.push(`${value}: ${String(error)}`);
       }
     };
     const stop = () => {
@@ -132,10 +168,10 @@ async function go(
       kill("SIGTERM");
       escalation ??= setTimeout(() => kill("SIGKILL"), 5000);
     };
-    const deadline = setTimeout(() => {
-      failure = new Error(`Go fuzz subprocess exceeded ${timeout / 1000}s`);
+    const clearDeadline = watchGoDeadline(child.stdout, targetTimeout, (reason) => {
+      failure ??= new Error(reason);
       stop();
-    }, timeout);
+    });
     signal.addEventListener("abort", stop, { once: true });
     if (signal.aborted) stop();
     if (log) writeFileSync(log, "");
@@ -157,14 +193,20 @@ async function go(
       failure = error;
     });
     child.once("close", (status, childSignal) => {
-      clearTimeout(deadline);
+      clearDeadline();
       clearTimeout(escalation);
       signal.removeEventListener("abort", stop);
       if (failure) {
         // the go driver may exit before its test binary or fuzz workers.
         // fence the whole owned process group before returning to the runner.
         kill("SIGKILL");
-        reject(failure);
+        reject(
+          cleanupErrors.length
+            ? new Error(`${failure.message}; cleanup: ${cleanupErrors.join("; ")}`, {
+                cause: failure,
+              })
+            : failure,
+        );
       } else if (childSignal) {
         reject(new Error(`go ${arguments_[0]} terminated by ${childSignal}`));
       } else {
@@ -185,12 +227,15 @@ async function discover(packages: string[], signal: AbortSignal): Promise<FuzzTa
     signal,
   );
   if (inventory.status !== 0) throw new Error(`Go package discovery failed:\n${inventory.output}`);
-  // let Go discover functions, including external tests and build constraints.
-  // neither filenames nor a source-text search decide which targets exist.
+  // every fuzz declaration contains the literal prefix. skip linking and
+  // launching packages without it; only go test -list decides which targets exist.
   const candidates = parseFuzzPackages(inventory.output).filter((pkg) =>
-    pkg.files.split("|").some(Boolean),
+    pkg.files
+      .split("|")
+      .some((file) => file && readFileSync(join(pkg.directory, file)).includes("Fuzz")),
   );
   if (!candidates.length) throw new Error("no fuzz packages discovered");
+  console.error(`Listing fuzz targets in ${candidates.length} packages`);
   const listing = await go(
     ["test", "-json", "-list=^Fuzz", "-run=^$", ...candidates.map((pkg) => pkg.path)],
     signal,
@@ -256,6 +301,7 @@ async function main(): Promise<void> {
       const arguments_ = [
         "test",
         target.package,
+        "-v",
         "-run=^$",
         `-fuzz=^${target.name}$`,
         `-fuzztime=${values["tnl-fuzz-time"]}`,

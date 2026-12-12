@@ -2,9 +2,16 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
-import { fuzzDuration, parseFuzzListing, parseFuzzPackages, selectFuzzTargets } from "./go-fuzz.ts";
+import { describe, expect, test, vi } from "vitest";
+import {
+  fuzzDuration,
+  parseFuzzListing,
+  parseFuzzPackages,
+  selectFuzzTargets,
+  watchGoDeadline,
+} from "./go-fuzz.ts";
 
 const pkg = "github.com/madebyentropy/tnl/internal/example";
 const targets = [
@@ -21,6 +28,41 @@ const targets = [
 }));
 
 describe("Go fuzz runner", () => {
+  test("a cold build does not consume fuzz time and progress cannot extend the target", () => {
+    vi.useFakeTimers();
+    try {
+      const stdout = new PassThrough();
+      const expired = vi.fn();
+      const stop = watchGoDeadline(stdout, 195_000, expired);
+      vi.advanceTimersByTime(500_000);
+      stdout.write("=== RUN   FuzzA\n");
+      vi.advanceTimersByTime(194_999);
+      stdout.write("fuzz: elapsed: 194s\n");
+      expect(expired).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(expired).toHaveBeenCalledExactlyOnceWith("Go fuzz target exceeded 195s");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a stalled build expires once even if output arrives during cleanup", () => {
+    vi.useFakeTimers();
+    try {
+      const stdout = new PassThrough();
+      const expired = vi.fn();
+      const stop = watchGoDeadline(stdout, 195_000, expired);
+      vi.advanceTimersByTime(600_000);
+      stdout.write("late output\n");
+      vi.advanceTimersByTime(195_000);
+      expect(expired).toHaveBeenCalledExactlyOnceWith("Go fuzz build exceeded 600s");
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("includes future targets and shards each target exactly once", () => {
     for (const count of [1, 2, 4]) {
       const shards = Array.from({ length: count }, (_, index) =>
@@ -101,6 +143,7 @@ describe("Go fuzz runner", () => {
           join(directory, "external_test.go"),
           "package example_test\nfunc FuzzExternal() {}\n",
         );
+        writeFileSync(join(directory, "plain_test.go"), "package plain\nfunc TestPlain() {}\n");
         writeFileSync(
           join(directory, "go"),
           `#!/bin/sh
@@ -129,13 +172,20 @@ exit 0
               PATH: `${directory}:${process.env.PATH}`,
               MODE: mode,
               CALLS: join(directory, "calls"),
-              INVENTORY: JSON.stringify({
-                path: pkg,
-                directory,
-                files: "a_test.go|external_test.go",
-              }),
+              INVENTORY: [
+                { path: pkg, directory, files: "a_test.go|" },
+                { path: `${pkg}/external`, directory, files: "|external_test.go" },
+                { path: `${pkg}/plain`, directory, files: "plain_test.go|" },
+              ]
+                .map((item) => JSON.stringify(item))
+                .join("\n"),
               LISTING: ["FuzzA", "FuzzB", "FuzzExternal"]
-                .map((name) => JSON.stringify({ Package: pkg, Output: `${name}\n` }))
+                .map((name) =>
+                  JSON.stringify({
+                    Package: name === "FuzzExternal" ? `${pkg}/external` : pkg,
+                    Output: `${name}\n`,
+                  }),
+                )
                 .join("\n"),
             },
           },
@@ -145,9 +195,11 @@ exit 0
         expect(summary.status).toBe(mode === "pass" ? "passed" : "failed");
         expect(summary.results).toHaveLength(mode === "discovery" ? 0 : 3);
         const commands = readFileSync(join(directory, "calls"), "utf8");
+        expect(commands).toContain(`-list=^Fuzz -run=^$ ${pkg} ${pkg}/external`);
+        expect(commands).not.toContain(`${pkg}/plain`);
         if (mode !== "discovery") {
           for (const name of ["FuzzA", "FuzzB", "FuzzExternal"]) {
-            expect(commands).toContain(`-fuzz=^${name}$ -fuzztime=1s`);
+            expect(commands).toContain(`-v -run=^$ -fuzz=^${name}$ -fuzztime=1s`);
           }
         } else {
           expect(summary.error).toContain("discovery failed");
@@ -158,8 +210,20 @@ exit 0
     },
   );
 
-  test("cancellation joins the active Go process and preserves partial evidence", async () => {
+  test.each([false, true])("cancellation report (EPERM: %s)", async (denied) => {
     const directory = mkdtempSync(join(tmpdir(), "tnl-fuzz-cancel-"));
+    writeFileSync(join(directory, "a_test.go"), "package example\nfunc FuzzA() {}\n");
+    const preload = join(directory, "cleanup.mjs");
+    writeFileSync(
+      preload,
+      `
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (signal === "SIGKILL") throw Object.assign(new Error("kill EPERM"), {code: "EPERM"});
+  return kill(pid, signal);
+};
+`,
+    );
     const fixture = join(directory, "fake-go.ts");
     writeFileSync(
       fixture,
@@ -189,6 +253,7 @@ if (process.argv[2] === "list") {
     const child = spawn(
       process.execPath,
       [
+        ...(denied ? ["--import", preload] : []),
         fileURLToPath(new URL("go-fuzz.ts", import.meta.url)),
         "--tnl-fuzz-time=10m",
         `--tnl-fuzz-report=${join(directory, "report")}`,
@@ -224,7 +289,9 @@ if (process.argv[2] === "list") {
           package: pkg,
           name: "FuzzA",
           status: "failed",
-          error: "Error: Go fuzz subprocess cancelled",
+          error: denied
+            ? "Error: Go fuzz subprocess cancelled; cleanup: SIGKILL: Error: kill EPERM"
+            : "Error: Go fuzz subprocess cancelled",
         },
       ]);
     } finally {

@@ -148,6 +148,61 @@ func TestFetchAbortReasonDoesNotMatchAnotherRequest(t *testing.T) {
 	}
 }
 
+func TestFetchTransportResponseBodyAbort(t *testing.T) {
+	for _, mode := range []string{"same", "cloned", "independent"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			cause := errors.New("request stopped")
+			var signal, controller js.Value
+			abort := js.FuncOf(func(js.Value, []js.Value) any {
+				reason := signal.Get("reason")
+				switch mode {
+				case "cloned":
+					reason = js.Global().Call("structuredClone", reason)
+				case "independent":
+					reason = js.Global().Get("Error").New("private read failure")
+				}
+				controller.Call("error", reason)
+				return nil
+			})
+			defer abort.Release()
+			// cancel only after headers have arrived and the body read has started.
+			pull := js.FuncOf(func(_ js.Value, args []js.Value) any {
+				controller = args[0]
+				cancel(cause)
+				return nil
+			})
+			defer pull.Release()
+			fetch := js.FuncOf(func(_ js.Value, args []js.Value) any {
+				signal = args[0].Get("signal")
+				signal.Call("addEventListener", "abort", abort, map[string]any{"once": true})
+				stream := js.Global().Get("ReadableStream").New(map[string]any{"pull": pull}, map[string]any{"highWaterMark": 0})
+				return js.Global().Get("Response").New(stream)
+			})
+			defer fetch.Release()
+			request, err := http.NewRequestWithContext(ctx, "GET", "https://control.example.test", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := (&fetchTransport{fetch: fetch.Value}).RoundTrip(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, readErr := io.ReadAll(response.Body)
+			closeErr := response.Body.Close()
+			if mode == "independent" {
+				if readErr == nil || failure.Only(readErr, cause) || closeErr == nil ||
+					strings.Contains(errors.Join(readErr, closeErr).Error(), "private read failure") {
+					t.Fatal("independent host failure lost or exposed", readErr, closeErr)
+				}
+			} else if readErr != cause || closeErr != nil {
+				t.Fatal("request abort became a separate host failure", readErr, closeErr)
+			}
+		})
+	}
+}
+
 func TestFetchTransportRetainsIndependentRejectionAfterCancellation(t *testing.T) {
 	entered, aborted := make(chan struct{}), make(chan struct{})
 	var reject js.Value

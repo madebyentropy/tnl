@@ -109,6 +109,9 @@ func (t *fetchTransport) RoundTrip(request *http.Request) (_ *http.Response, res
 	if err != nil {
 		return nil, err
 	}
+	// after headers, Fetch delivers the same abort through the response
+	// stream. keep the request's proof until the reader has joined it.
+	body.fetchContext, body.ownsAbort = request.Context(), ownsAbort
 	owned = true
 	contentLength := int64(-1)
 	if raw := header.Get("Content-Length"); raw != "" {
@@ -242,6 +245,9 @@ type jsReader struct {
 	once    sync.Once
 	err     error
 	stop    func()
+
+	fetchContext context.Context
+	ownsAbort    func(js.Value) bool
 }
 
 func newJSReader(body js.Value, stop func()) (*jsReader, error) {
@@ -276,7 +282,13 @@ func (r *jsReader) Read(data []byte) (count int, result error) {
 		return 0, io.EOF
 	}
 	for r.pending.IsUndefined() || r.offset >= bridgeByteLength(r.pending) {
-		result, err := await(r.reader.Call("read"))
+		result, ownedAbort, err := awaitWithAbort(r.reader.Call("read"), r.ownsAbort)
+		if ownedAbort {
+			if cause := context.Cause(r.fetchContext); cause != nil {
+				return 0, cause
+			}
+			return 0, io.ErrClosedPipe
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -312,7 +324,10 @@ func (r *jsReader) Close() error {
 		if !r.reader.IsUndefined() {
 			cancel, callErr := bridgeCall(r.reader, "cancel")
 			if callErr == nil {
-				_, r.err = await(cancel)
+				// cancel on an already errored stream repeats the read rejection.
+				if _, ownedAbort, err := awaitWithAbort(cancel, r.ownsAbort); !ownedAbort {
+					r.err = err
+				}
 			} else {
 				r.err = callErr
 			}

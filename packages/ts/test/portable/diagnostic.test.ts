@@ -83,3 +83,46 @@ test("a full diagnostic queue retains the joined terminal observation", async ()
   expect(events[0]).toMatchObject({ suppressed: 1 });
   expect(events.at(-1)).toMatchObject({ phase: "closed", sequence: 33 });
 });
+
+test("audit failure evidence survives a full visitor queue without exposing arbitrary fields", async () => {
+  const report = {
+    number: 1,
+    batchAttempt: 1,
+    events: 256,
+    bodyBytes: 84_409,
+    hostFetchInvoked: false,
+    stage: "body_limit",
+    result: "error",
+    elapsedMS: 0,
+  };
+  const audit = {
+    attempts: 2,
+    retries: 1,
+    delivered: 0,
+    dropped: 256,
+    pendingEvents: 0,
+    pendingBytes: 0,
+    firstFailure: report,
+    lastFailure: { ...report, number: 2, result: "canceled" },
+    last: report,
+  };
+  const events: PublicationDiagnostic[] = [];
+  const receive = publicationDiagnosticReceiver((value) => {
+    events.push(value);
+  });
+  for (let i = 0; i < 32; i++) receive(JSON.stringify({ ...diagnostic, sequence: i + 1 }));
+  receive(JSON.stringify({ ...diagnostic, phase: "audit", sequence: 33, audit }));
+  await Promise.resolve();
+  expect(events.at(-1)?.audit?.firstFailure?.bodyBytes).toBe(84_409);
+  expect(Object.isFrozen(events.at(-1)?.audit?.firstFailure)).toBe(true);
+  expect(events).toHaveLength(32);
+  receive(JSON.stringify({ ...diagnostic, audit: { ...audit, token: "secret" } }));
+  receive(
+    JSON.stringify({
+      ...diagnostic,
+      audit: { ...audit, firstFailure: { ...report, result: "secret" } },
+    }),
+  );
+  await Promise.resolve();
+  expect(events).toHaveLength(32);
+});

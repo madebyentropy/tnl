@@ -41,9 +41,20 @@ const (
 )
 
 type ClientHelloError struct {
-	Code  ClientHelloErrorCode
-	cause error
+	Code       ClientHelloErrorCode
+	cause      error
+	inspection Inspection
 }
+
+// Inspection is bounded metadata about bytes already read, not TLS contents.
+type Inspection struct {
+	Stage         string
+	Bytes         int
+	Records       int
+	ClientHelloID [16]byte
+}
+
+func (e *ClientHelloError) Inspection() Inspection { return e.inspection }
 
 func (e *ClientHelloError) Error() string {
 	return string(e.Code)
@@ -69,22 +80,37 @@ func (h ClientHello) Replay() io.Reader {
 
 func InspectClientHello(connection net.Conn) (ClientHello, error) {
 	if err := connection.SetReadDeadline(time.Now().Add(ClientHelloReadTimeout)); err != nil {
-		return ClientHello{}, &ClientHelloError{Code: ErrorMalformedClientHello, cause: err}
+		return ClientHello{}, &ClientHelloError{Code: ErrorMalformedClientHello, cause: err, inspection: Inspection{Stage: "deadline_setup"}}
 	}
 	defer connection.SetReadDeadline(time.Time{})
 	return inspectClientHello(connection)
 }
 
-func inspectClientHello(reader io.Reader) (ClientHello, error) {
+func inspectClientHello(reader io.Reader) (result ClientHello, resultErr error) {
 	var buffered bytes.Buffer
 	var handshake []byte
 	handshakeLength := -1
+	observed := Inspection{}
+	defer func() {
+		var inspection *ClientHelloError
+		if errors.As(resultErr, &inspection) {
+			if len(handshake) >= 38 && handshake[0] == clientHelloType {
+				digest := sha256.Sum256(handshake[6:38])
+				observed.ClientHelloID = [16]byte(digest[:16])
+			}
+			inspection.inspection = observed
+		}
+	}()
 
 	for range MaxClientHelloRecords {
 		var header [5]byte
-		if _, err := io.ReadFull(reader, header[:]); err != nil {
+		observed.Stage = "record_header"
+		n, err := io.ReadFull(reader, header[:])
+		observed.Bytes += n
+		if err != nil {
 			return ClientHello{}, clientHelloReadError(err)
 		}
+		observed.Records++
 		if header[0] != handshakeRecord {
 			return ClientHello{}, clientHelloError(ErrorUnexpectedTLSRecord)
 		}
@@ -95,12 +121,16 @@ func inspectClientHello(reader io.Reader) (ClientHello, error) {
 		}
 
 		payload := make([]byte, recordLength)
-		if _, err := io.ReadFull(reader, payload); err != nil {
+		observed.Stage = "record_payload"
+		n, err = io.ReadFull(reader, payload)
+		observed.Bytes += n
+		handshake = append(handshake, payload[:n]...)
+		if err != nil {
 			return ClientHello{}, clientHelloReadError(err)
 		}
 		buffered.Write(header[:])
 		buffered.Write(payload)
-		handshake = append(handshake, payload...)
+		observed.Stage = "parse"
 
 		if handshakeLength < 0 && len(handshake) >= 4 {
 			if handshake[0] != clientHelloType {

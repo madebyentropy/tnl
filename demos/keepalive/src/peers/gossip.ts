@@ -1,4 +1,5 @@
 import * as z from "zod/mini";
+import type { AdmissionDecision } from "./admission.ts";
 import { hostNameSchema } from "./host-names.ts";
 import {
   ADMISSION_DEMAND_MS,
@@ -653,30 +654,48 @@ export class Gossip {
     ).length;
   }
 
-  maybeStart(now: number, target: number, offer: () => boolean, random = Math.random): boolean {
-    if (this.#self.left || now < this.#nextStart || now < this.#self.startingUntil) return false;
+  maybeStart(
+    now: number,
+    target: number,
+    offer: () => boolean,
+    random = Math.random,
+    observe?: (value: AdmissionDecision) => void,
+  ): boolean {
+    const window = Math.floor(now / ADMISSION_WINDOW_MS);
+    let facts: Partial<AdmissionDecision> = {};
+    const report = (reason: AdmissionDecision["reason"]) => {
+      try {
+        observe?.({ target, window, ...facts, reason });
+      } catch {}
+      return reason === "offered";
+    };
+    if (this.#self.left) return report("left");
+    if (now < this.#nextStart) return report("cooldown");
+    if (now < this.#self.startingUntil) return report("pending_start");
     const peers = this.#countedPeers(now);
     const starting = peers.filter(({ change }) => change.startingUntil > now).length;
-    if (this.readyBeyondWindow(now) + starting >= target) {
+    const ready = this.readyBeyondWindow(now);
+    facts = { hosts: peers.length + 1, ready, starting };
+    if (ready + starting >= target) {
       this.#demandSince = undefined;
-      return false;
+      return report("target_filled");
     }
     const replacing = (this.#self.endsAt ?? Infinity) <= now + REPLACE_BEFORE_MS;
     if (target > 3 && !replacing) {
       this.#demandSince ??= now;
-      if (now - this.#demandSince < ADMISSION_DEMAND_MS) return false;
+      if (now - this.#demandSince < ADMISSION_DEMAND_MS) return report("demand");
     }
     // a new publisher serves for a full window before recruiting another.
     // gossip can lag or partition; this is backpressure for this roster view,
     // not an exact fleet-wide quota.
-    if (now < this.#joinedAt + ADMISSION_WINDOW_MS) return false;
+    if (now < this.#joinedAt + ADMISSION_WINDOW_MS) return report("young");
     const donors = [this.#self, ...peers.map(({ change }) => change)].filter(
       (host) => !host.left && (host.endsAt ?? Infinity) > now,
     );
     const budget = admissionBudget(donors.length);
-    if (starting >= budget.starting) return false;
-    const window = Math.floor(now / ADMISSION_WINDOW_MS);
-    if (window <= this.#admissionWindow) return false;
+    facts = { ...facts, startsBudget: budget.starts, startingBudget: budget.starting };
+    if (starting >= budget.starting) return report("starting_limit");
+    if (window <= this.#admissionWindow) return report("spent");
     const windowStart = window * ADMISSION_WINDOW_MS;
     donors.sort((left, right) => {
       const replacement = (host: Change) =>
@@ -701,21 +720,19 @@ export class Gossip {
         continue;
       if (donor.publisherID === this.#self.publisherID) {
         selectedAt = at;
+        facts = { ...facts, rank };
         break;
       }
       if (++rank >= budget.starts) break;
     }
-    if (
-      selectedAt === undefined ||
-      now < selectedAt ||
-      !canInvite(now, this.#self.endsAt ?? Infinity) ||
-      !offer()
-    )
-      return false;
+    if (selectedAt === undefined) return report("not_selected");
+    if (now < selectedAt) return report("slot_not_due");
+    if (!canInvite(now, this.#self.endsAt ?? Infinity)) return report("startup_margin");
+    if (!offer()) return report("offer_unavailable");
     this.#admissionWindow = window;
     this.#self = { ...this.#self, startingUntil: now + INVITATION_ACK_MS };
     this.#nextStart = now + COOLDOWN_MS + Math.floor(random() * 5_000);
-    return true;
+    return report("offered");
   }
 
   finishStart() {

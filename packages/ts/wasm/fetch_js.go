@@ -22,6 +22,7 @@ import (
 type fetchTransport struct{ fetch js.Value }
 
 func (t *fetchTransport) RoundTrip(request *http.Request) (_ *http.Response, result error) {
+	serviceaudit.RecordReportFetch(request.Context(), false, false)
 	defer func() {
 		if recover() != nil {
 			result = errArguments
@@ -72,11 +73,14 @@ func (t *fetchTransport) RoundTrip(request *http.Request) (_ *http.Response, res
 			return nil, errors.Join(err, closeErr)
 		}
 		if len(data) > serviceaudit.MaxPayloadBytes {
+			serviceaudit.RecordReportFetch(request.Context(), false, true)
 			return nil, errCapacity
 		}
 		options["body"] = jsBytes(data)
 	}
-	value, err := invoke(t.fetch, js.Global().Get("Request").New(request.URL.String(), options))
+	hostRequest := js.Global().Get("Request").New(request.URL.String(), options)
+	serviceaudit.RecordReportFetch(request.Context(), true, false)
+	value, err := invoke(t.fetch, hostRequest)
 	if err != nil {
 		return nil, err
 	}

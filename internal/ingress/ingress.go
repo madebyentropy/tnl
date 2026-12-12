@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
@@ -71,6 +72,7 @@ type Config struct {
 	ObserveRecovery           func(ingressv1.ServiceRunReference, string, uint64, time.Time, []byte)
 	OnError                   func(error)
 	ObserveEarlyClose         func(reason string)
+	ObserveEarlyCloseDetail   func(EarlyClose)
 	ObserveVisitorClose       func(*VisitorError)
 	ObserveRoutingState       func(RoutingState)
 	Traffic                   TrafficConfig
@@ -325,7 +327,7 @@ func (s *Server) handle(ctx context.Context, public net.Conn, finishInspection f
 		}
 		var inspection *clienthello.ClientHelloError
 		if errors.As(err, &inspection) {
-			s.earlyClose(string(inspection.Code))
+			s.earlyClose(string(inspection.Code), inspection)
 		}
 		return nil
 	}
@@ -443,9 +445,29 @@ func (s *Server) admit(connection net.Conn) bool {
 	return reason == ""
 }
 
-func (s *Server) earlyClose(reason string) {
+type EarlyClose struct {
+	Reason     string
+	Inspection *clienthello.Inspection
+	Result     string
+	NativeCode string
+}
+
+func (s *Server) earlyClose(reason string, failure ...*clienthello.ClientHelloError) {
 	if s.config.ObserveEarlyClose != nil {
 		s.config.ObserveEarlyClose(reason)
+	}
+	if s.config.ObserveEarlyCloseDetail != nil {
+		value := EarlyClose{Reason: reason}
+		if len(failure) != 0 {
+			inspection := failure[0].Inspection()
+			value.Inspection = &inspection
+			value.Result = "invalid"
+			if cause := failure[0].Unwrap(); cause != nil {
+				value.Result = operatorlog.CauseClass(cause)
+				value.NativeCode = operatorlog.NativeCode(cause)
+			}
+		}
+		s.config.ObserveEarlyCloseDetail(value)
 	}
 }
 

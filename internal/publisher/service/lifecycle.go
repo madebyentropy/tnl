@@ -20,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/inspection"
+	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -477,6 +478,9 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	// reporter outlives caller cancellation but retains a fixed shutdown budget.
 	audit, err := serviceaudit.NewQueue(context.WithoutCancel(ctx), serviceaudit.QueueConfig{
 		Metrics: observability.FromContext(ctx),
+		ObserveFailure: func(value serviceaudit.DeliveryDiagnostic) {
+			diagnostics.emit(ctx, Diagnostic{Kind: "lifecycle", Phase: "audit_report", Result: "error", Audit: &value})
+		},
 		Report: func(ctx context.Context, batch serviceaudit.Batch) error {
 			return config.Control.ReportServiceRunObservations(ctx, config.ServiceID, setup.ServiceRunId, setup.RunNumber, runToken, batch)
 		},
@@ -494,7 +498,8 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		diagnostics.phase(ctx, "audit", until)
 		err := audit.Close(flush)
 		result = errors.Join(result, err)
-		diagnostics.finish(ctx, "audit", err)
+		summary := audit.Diagnostic()
+		diagnostics.emit(ctx, Diagnostic{Kind: "lifecycle", Phase: "audit", Result: operatorlog.CauseClass(err), NativeCode: operatorlog.NativeCode(err), Audit: &summary})
 	}()
 	bound.streamCapacity = int(config.StreamCapacity)
 	bound.resources = config.Resources

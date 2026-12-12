@@ -205,12 +205,14 @@ func TestFetchTransportRetainsIndependentRejectionAfterCancellation(t *testing.T
 func TestFetchResponseBodyRetainsAbortOwnershipAfterHeaders(t *testing.T) {
 	for _, test := range []struct {
 		name, rejection string
-		owned           bool
+		wantCause       error
 	}{
-		{"same reason", "signal.reason", true},
-		{"cloned reason", "structuredClone(signal.reason)", true},
-		{"another request", "({tnlFetchAbortNonce: 'another-request'})", false},
-		{"independent abort", "Object.assign(new Error('private host failure'), {name: 'AbortError'})", false},
+		{"same reason", "signal.reason", context.Canceled},
+		{"cloned reason", "structuredClone(signal.reason)", context.Canceled},
+		{"custom cause", "signal.reason", errors.New("request stopped")},
+		{"cloned custom cause", "structuredClone(signal.reason)", errors.New("request stopped")},
+		{"another request", "({tnlFetchAbortNonce: 'another-request'})", nil},
+		{"independent abort", "Object.assign(new Error('private host failure'), {name: 'AbortError'})", nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			body, cancel, entered, aborted := fetchResponseBodyAbortFixture(t, test.rejection)
@@ -220,12 +222,12 @@ func TestFetchResponseBodyRetainsAbortOwnershipAfterHeaders(t *testing.T) {
 				read <- err
 			}()
 			<-entered
-			cancel()
+			cancel(test.wantCause)
 			<-aborted
 			readErr := <-read
 			closeErr := body.Close()
-			if test.owned {
-				if !failure.Only(readErr, context.Canceled) || closeErr != nil {
+			if test.wantCause != nil {
+				if !failure.Only(readErr, test.wantCause) || closeErr != nil {
 					t.Fatal("response body lost the request's exact abort after headers", readErr, closeErr)
 				}
 			} else if readErr == nil || failure.Only(readErr, context.Canceled) || closeErr == nil {
@@ -271,7 +273,7 @@ func TestFetchResponseBodyRetainsIndependentCloseAfterOwnedReadAbort(t *testing.
 		read <- err
 	}()
 	<-entered
-	cancel()
+	cancel(nil)
 	<-aborted
 	if err := <-read; !failure.Only(err, context.Canceled) {
 		t.Fatal("response read lost its owned cancellation", err)
@@ -291,7 +293,7 @@ func TestFetchResponseBodyRetainsIndependentCloseAfterOwnedReadAbort(t *testing.
 	}
 }
 
-func fetchResponseBodyAbortFixture(t *testing.T, rejection string) (*jsReader, context.CancelFunc, <-chan struct{}, <-chan struct{}) {
+func fetchResponseBodyAbortFixture(t *testing.T, rejection string) (*jsReader, context.CancelCauseFunc, <-chan struct{}, <-chan struct{}) {
 	t.Helper()
 	entered, aborted := make(chan struct{}), make(chan struct{})
 	var reads atomic.Int32
@@ -317,8 +319,8 @@ func fetchResponseBodyAbortFixture(t *testing.T, rejection string) (*jsReader, c
 			return Promise.resolve(new Response(body));
 		};
 	`).Invoke(onRead, onAbort)
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(func() { cancel(); onRead.Release(); onAbort.Release() })
+	ctx, cancel := context.WithCancelCause(t.Context())
+	t.Cleanup(func() { cancel(nil); onRead.Release(); onAbort.Release() })
 	request, err := http.NewRequestWithContext(ctx, "GET", "https://control.example.test", nil)
 	if err != nil {
 		t.Fatal(err)

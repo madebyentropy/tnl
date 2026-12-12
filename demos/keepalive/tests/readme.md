@@ -108,6 +108,45 @@ The caller still owns infrastructure observation, credential revocation, and
 endpoint-verified teardown. The harness retains the fresh volunteer profile until
 that owner verifies revocation; it never removes the production seed profile.
 
+### bounded failure evidence
+
+The existing browser diagnostic event carries audit report attempts and
+admission summaries. Audit summaries retain the first failure independently
+of later shutdown cancellation. Admission summaries contain gate counts, the
+last decision's target, publisher/start counts, selected rank and window budget.
+Their sequence and cumulative poll count expose gaps between received summaries;
+they do not reconstruct an omitted roster or prove that an offered slot was ready.
+
+The passive Node Fetch observer reports `clientHelloIDSource: "unavailable"`
+when it did not receive a keylog event. It cannot correlate a pre-handshake
+stall by inventing a random, replacing Fetch, or changing TLS.
+
+For a separately approved campaign, `task js:keepalive:worker-tail` accepts
+`MANIFEST`, `SCRIPT`, and `SECONDS` (at most 1800). It reads existing Worker
+logs and emits allowlisted starts/finals and one bounded warning summary on
+stdout, for the existing campaign evidence. It stores no raw invocation
+headers, bodies, addresses, or CLI warning text, stops on denied access, and
+does not retry credentials. It sends no application requests. Do not save raw
+Wrangler output alongside it.
+
+Reconcile that saved, sanitized evidence offline:
+
+```sh
+mise exec -- task js:keepalive:worker-evidence \
+  MANIFEST=release.json CAMPAIGN=campaign.ndjson \
+  TAIL=worker.ndjson REPORT=worker-completeness.json
+```
+
+The report never overwrites an existing file. It separates parser health,
+missing finals, missing attempt starts, unmatched finals, HTTP error finals,
+warning categories, and exhausted evidence capacity. A missing record is not
+a request failure or proof of sampling. `measuredComplete` requires every
+measured request's final and every attempt start named by those finals; a
+zero-attempt HTTP 503 remains an observed HTTP outcome. An empty measurement
+set cannot pass.
+Completeness is not workload success: a complete report can contain HTTP
+failures. If `sourceSummaryReceived` is false, warning evidence is unknown.
+
 ### publisher runs
 
 `js:keepalive:publishers` replaces the temporary publisher controllers. Copy

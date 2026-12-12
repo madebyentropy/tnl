@@ -6,6 +6,7 @@ import { PULSE_SECONDS } from "./activity.ts";
 import { hostingConfig, invitationSchema } from "../enrollment.ts";
 import { inheritedCertificate } from "./certificate.ts";
 import { failureDiagnostic, turnEndReason } from "../diagnostics.ts";
+import { admissionSnapshotSchema } from "../peers/admission.ts";
 
 export const stopIntent = z.strictObject({
   reason: turnEndReason,
@@ -34,6 +35,11 @@ export const hostCommand = z.discriminatedUnion("type", [
 export type HostStart = Extract<z.infer<typeof hostCommand>, { type: "start" }>;
 
 export const hostUpdate = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("admission_diagnostic"),
+    runID: runIDSchema,
+    diagnostic: admissionSnapshotSchema,
+  }),
   z.strictObject({
     type: z.literal("publisher_diagnostic"),
     // the SDK validates the record; the page transports a bounded envelope.

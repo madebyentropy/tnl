@@ -307,9 +307,10 @@ func (d *daemon) startIngressRuntime(
 		},
 		ObserveEarlyClose: func(reason string) {
 			metrics.ObserveIngressEarlyClose(reason)
+		},
+		ObserveEarlyCloseDetail: func(value ingress.EarlyClose) {
 			if suppressed, allowed := earlyBudget.Take(logCtx, observability.IngressEarlyClose); allowed {
-				operatorlog.Line(ctx, "ingress early close", slog.String("ingress_run_id", runID),
-					slog.String("close_trigger", reason), slog.Int64("suppressed", suppressed))
+				operatorlog.Line(ctx, "ingress early close", ingressEarlyCloseFields(runID, value, suppressed)...)
 			}
 		},
 		ObserveVisitorClose: func(diagnostic *ingress.VisitorError) {

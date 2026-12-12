@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -131,5 +133,81 @@ func TestPublisherAuditStatusClassificationDoesNotDependOnProblemBody(t *testing
 				t.Fatalf("status %d classification: %v", status, err)
 			}
 		})
+	}
+}
+
+func TestAuditDiagnosticUsesEncodedBodyLengthAndKeepsRejectionPrivate(t *testing.T) {
+	o := serviceaudit.Observation{EventID: serviceaudit.NewID(), ServiceID: "svc_0123456789ABCDEFGHIJKL", ServiceKind: "service", EventType: "http.decision", OccurredAt: time.Now(), RunID: "srun_0123456789ABCDEFGHIJKL", RunNumber: 1, VisitorConnectionID: "vc_0123456789ABCDEFGHIJKL", SourceIP: "192.0.2.1", Outcome: "allowed"}
+	var bytes int
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		bytes = len(body)
+		w.WriteHeader(403)
+		_, _ = w.Write([]byte("never-log-private-response"))
+	}))
+	defer server.Close()
+	c, err := New(server.URL, server.Client(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := serviceaudit.NewQueue(t.Context(), serviceaudit.QueueConfig{
+		Report: func(ctx context.Context, batch serviceaudit.Batch) error {
+			return c.ReportServiceRunObservations(ctx, o.ServiceID, o.RunID, 1, "never-log-private-token", batch)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Observe(o)
+	if err := q.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	value := q.Diagnostic()
+	if value.Last.BodyBytes != int64(bytes) || bytes == 0 || value.Last.HTTPStatus != 403 || value.Last.Result != "rejected" || value.Last.HostFetchInvoked != nil || value.Dropped != 1 {
+		t.Fatal("report diagnostic did not match the actual encoded request", value)
+	}
+	wire, err := json.Marshal(value)
+	if err != nil || strings.Contains(string(wire), "private") || strings.Contains(string(wire), "192.0.2") {
+		t.Fatal("unsafe metadata")
+	}
+}
+
+type auditDiagnosticTransport func(*http.Request) (*http.Response, error)
+
+func (f auditDiagnosticTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAuditDiagnosticClassifiesNativeFailureBeforeFlattening(t *testing.T) {
+	// inject a report failure without changing New's production transport checks.
+	api, err := controlv1.NewClient("https://control.example.test", controlv1.WithHTTPClient(&http.Client{Transport: auditDiagnosticTransport(func(*http.Request) (*http.Response, error) {
+		return nil, errors.Join(syscall.ECONNRESET, errors.New("never-log-private-transport"))
+	})}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{api: api, timeout: defaultRequestTimeout}
+	o := serviceaudit.Observation{EventID: serviceaudit.NewID(), ServiceID: "svc_0123456789ABCDEFGHIJKL", ServiceKind: "service", EventType: "http.decision", OccurredAt: time.Now(), RunID: "srun_0123456789ABCDEFGHIJKL", RunNumber: 1, VisitorConnectionID: "vc_0123456789ABCDEFGHIJKL", SourceIP: "192.0.2.1", Outcome: "allowed"}
+	q, err := serviceaudit.NewQueue(t.Context(), serviceaudit.QueueConfig{
+		MaxAttempts: 1,
+		Report: func(ctx context.Context, batch serviceaudit.Batch) error {
+			err := c.ReportServiceRunObservations(ctx, o.ServiceID, o.RunID, 1, "never-log-private-token", batch)
+			if err == nil || err.Error() != "publisher service audit report failed" {
+				t.Error("released safe error changed", err)
+			}
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Observe(o)
+	if err := q.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	value := q.Diagnostic()
+	if value.Last.Result != "reset" || value.Last.HTTPStatus != 0 || value.Dropped != 1 {
+		t.Fatal("flattened error erased native classification", value)
 	}
 }

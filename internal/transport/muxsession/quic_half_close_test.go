@@ -75,6 +75,33 @@ func TestQUICStreamHalfCloseRequiresANativeFailureBeforeUsingSendCause(t *testin
 	}
 }
 
+func TestQUICStreamHalfCloseRacingVisitorReset(t *testing.T) {
+	client, server := newQUICPair(t)
+	for range 64 {
+		outbound, _ := streamPair(t, client, server)
+		// forced visitor retirement can interrupt a graceful half-close.
+		// either the FIN wins or the caller gets this send direction's reset.
+		start := make(chan struct{})
+		closed, reset := make(chan error, 1), make(chan error, 1)
+		go func() { <-start; closed <- outbound.CloseWrite() }()
+		go func() { <-start; reset <- outbound.Reset(0) }()
+		close(start)
+		err := muxAwait(t, closed)
+		if resetErr := muxAwait(t, reset); resetErr != nil {
+			t.Fatal(resetErr)
+		}
+		if err == nil {
+			continue
+		}
+		stream := outbound.(*quicStream).Stream
+		var stopped *quic.StreamError
+		if !errors.As(err, &stopped) || stopped.Remote || stopped.ErrorCode != 0 ||
+			stopped.StreamID != stream.StreamID() || stopped != context.Cause(stream.Context()) {
+			t.Fatalf("half-close lost the concurrent visitor reset: %v", err)
+		}
+	}
+}
+
 func TestQUICStreamHalfCloseWithoutSendStopKeepsCleanEOF(t *testing.T) {
 	outbound, inbound := halfCloseQUICStreams(t)
 	if cause := context.Cause(outbound.Stream.Context()); cause != nil {

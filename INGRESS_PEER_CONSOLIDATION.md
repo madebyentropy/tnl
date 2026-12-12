@@ -1240,6 +1240,27 @@ and the evidence recorded below; an audit recommendation alone does not complete
   the failed shard stopped before `continuity-idle`, `hairpin`, and
   `quality-postgres-auto`. Check the complete inventory on the next run.
 
+### 2026-12-11 — QUIC send reset during visitor retirement
+
+- `56cd972ad` passed all 44 connector and seven ingress NAT scenarios, including
+  the three previously unexecuted cases. Artifact `16589384574` shows the
+  inbound-first probe and both direct-only exchanges on one target connection.
+  Relay-kill artifact `16591070133` has all 16,000 complete responses, eight
+  surviving streams, and zero final reservations. Fault p95 was 16.639 ms.
+- Of 108 checks, 103 passed and three skipped. Runtime shard 9/16 and its
+  aggregate failed. Keep integration run `48914920121`, job `150440625951`.
+  The 96-visitor WSS repair test reported `close called for canceled stream 84`
+  at publisher shutdown. The shared peer's inner streams use QUIC even when
+  both publisher connections use WSS.
+- A visitor reset can land between reading the send context and half-closing
+  the stream. The resulting untyped error hid the exact reset. The native
+  regression reproduced this in 25 of 25 race runs. Read the send cause only
+  after a failed native close. A successful FIN stays successful; local and
+  abnormal remote resets keep their typed cause. A normal peer stop succeeds.
+  The regression and existing half-close and reset cases passed 100 shuffled
+  race runs. The 96-visitor WSS integration case passed all three local runs
+  with the race detector. Keep `native214-quic-stop-*` with the CI log.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

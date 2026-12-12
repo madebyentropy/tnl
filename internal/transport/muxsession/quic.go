@@ -488,15 +488,14 @@ func (s *quicStream) Close() error {
 }
 
 func (s *quicStream) CloseWrite() error {
-	// native send close returns an untyped canceled-send failure. only an
-	// already-observed reset of this exact send direction can refine it;
-	// later context state cannot replace a successful or unrelated result.
-	cause := context.Cause(s.Stream.Context())
 	err := s.Stream.Close()
 	if err == nil {
 		return nil
 	}
-	reset, ok := cause.(*quic.StreamError)
+	// quic-go only fails send close for a reset, and records its cause under
+	// the same lock. reading before Close can miss a concurrent visitor reset.
+	// keep a successful FIN even if the send context is canceled afterward.
+	reset, ok := context.Cause(s.Stream.Context()).(*quic.StreamError)
 	if !ok || reset.StreamID != s.Stream.StreamID() {
 		return err
 	}

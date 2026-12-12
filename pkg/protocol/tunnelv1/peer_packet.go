@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
 )
 
 const (
@@ -220,7 +221,7 @@ func (p PeerPacket) AuthenticatedBytes() ([]byte, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	b := make([]byte, 25+len(p.Payload))
+	b := make([]byte, 25+len(p.Payload), PeerPacketOverhead+len(p.Payload))
 	b[0], b[1], b[2], b[3], b[4] = Version, byte(p.Kind), p.Sender, p.Path, p.Fragment
 	binary.BigEndian.PutUint64(b[5:13], p.Sequence)
 	binary.BigEndian.PutUint16(b[13:15], p.Total)
@@ -260,11 +261,8 @@ func SignPeerPacketFrame(packet PeerPacket, key [32]byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	mac := hmac.New(sha256.New, key[:])
-	_, _ = mac.Write([]byte("connector_peer\x00"))
-	_, _ = mac.Write(unsigned)
-	copy(packet.MAC[:], mac.Sum(nil))
-	return packet.MarshalBinary()
+	tag := peerPacketTag(unsigned, key)
+	return append(unsigned, tag[:]...), nil
 }
 
 func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
@@ -272,11 +270,23 @@ func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
 	if err != nil || key == [32]byte{} {
 		return PeerPacket{}, ErrPeerPacket
 	}
-	signed, err := SignPeerPacketFrame(packet, key)
-	if err != nil || !hmac.Equal(signed[len(signed)-32:], packet.MAC[:]) {
+	// ParsePeerPacket already checked the canonical header and payload bounds.
+	// authenticate the received bytes, rather than allocating another unsigned
+	// packet and reconstructing a signed frame only to compare its final tag.
+	tag := peerPacketTag(frame[:len(frame)-sha256.Size], key)
+	if !hmac.Equal(tag[:], packet.MAC[:]) {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	return packet, nil
+}
+
+func peerPacketTag(unsigned []byte, key [32]byte) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, key[:])
+	_, _ = mac.Write([]byte("connector_peer\x00"))
+	_, _ = mac.Write(unsigned)
+	var tag [sha256.Size]byte
+	mac.Sum(tag[:0])
+	return tag
 }
 
 // ConnectorPeerBindingProbe binds one role-initiated round trip to the exact
@@ -297,22 +307,28 @@ func ConnectorPeerBindingProbe(pairID, operationID string, generation int64, cha
 	return probe, nil
 }
 
+// keep the length and signed fragment in one TLS write without allocating
+// another packet per send. the writer borrows this buffer only during Write.
+var peerFrameBuffers = sync.Pool{New: func() any {
+	return new([2 + MaxPeerFrameBytes]byte)
+}}
+
 // WritePeerFrame and ReadPeerFrame preserve packet boundaries on a reliable
 // carrier. readers reject an oversized length before allocating its payload.
 func WritePeerFrame(w io.Writer, b []byte) error {
 	if _, err := ParsePeerPacket(b); err != nil {
 		return err
 	}
-	var header [2]byte
-	binary.BigEndian.PutUint16(header[:], uint16(len(b)))
-	for _, part := range [][]byte{header[:], b} {
-		if n, err := w.Write(part); err != nil {
-			return err
-		} else if n != len(part) {
-			return io.ErrShortWrite
-		}
+	buf := peerFrameBuffers.Get().(*[2 + MaxPeerFrameBytes]byte)
+	size := 2 + len(b)
+	binary.BigEndian.PutUint16(buf[:2], uint16(len(b)))
+	copy(buf[2:], b)
+	n, err := w.Write(buf[:size:size])
+	peerFrameBuffers.Put(buf)
+	if err == nil && n != size {
+		return io.ErrShortWrite
 	}
-	return nil
+	return err
 }
 
 func ReadPeerFrame(r io.Reader) ([]byte, error) {

@@ -400,10 +400,11 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		}
 		t.Cleanup(transport.CloseIdleConnections)
 		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
+		// measurements may arrive after the first request. every request must succeed.
 		privateWait(t, 15*time.Second, func(ctx context.Context) (bool, error) {
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+privateService.Endpoint.Hostname, nil)
 			if err != nil {
-				return false, err
+				t.Fatal(err)
 			}
 			request.Header.Set("Tnl-Visitor-Connection-Id", "forged")
 			request.Header.Set("Tnl-Ingress-Relay-Transport", "forged")
@@ -413,7 +414,7 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			request.Header.Set("Traceparent", "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
 			response, err := client.Do(request)
 			if err != nil {
-				return false, err
+				t.Fatal("connector-only publisher did not serve a private request", err)
 			}
 			body, err := io.ReadAll(io.LimitReader(response.Body, 2048))
 			err = errors.Join(err, response.Body.Close())

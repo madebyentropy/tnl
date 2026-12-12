@@ -132,15 +132,24 @@ func newICESession() *iceSession {
 }
 
 func newSocketICEMux(packet net.PacketConn) *socketICEMux {
+	m := prepareSocketICEMux(packet)
+	m.start()
+	return m
+}
+
+func prepareSocketICEMux(packet net.PacketConn) *socketICEMux {
 	m := &socketICEMux{packet: packet, conns: make(map[string]*iceSession), transactions: make(map[iceTransactionKey]iceTransaction), servers: make(map[netip.AddrPort]struct{}), done: make(chan struct{}), writes: make(chan iceSocketWrite, iceSocketQueue), writeDone: make(chan struct{})}
 	m.localAddresses = socketInterfaceAddresses
 	m.discoveryCtx, m.discoveryStop = context.WithCancel(context.Background())
 	m.discoveryConn = newICEPacketConn(m, "", nil)
 	logger := &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: logging.LogLevelDisabled}
 	m.discovery = ice.NewUniversalUDPMuxDefault(ice.UniversalUDPMuxParams{UDPConn: m.discoveryConn, Logger: logger.NewLogger("ice"), XORMappedAddrCacheTTL: time.Second})
+	return m
+}
+
+func (m *socketICEMux) start() {
 	go m.readLoop()
 	go m.writeLoop()
-	return m
 }
 
 type agentICEMux struct {

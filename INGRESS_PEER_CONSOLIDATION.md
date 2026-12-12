@@ -1122,6 +1122,40 @@ and the evidence recorded below; an audit recommendation alone does not complete
   run is not qualification or proof of one CI cause; no qualification limit,
   queue, deadline, workload, authentication, or assertion changed.
 
+### 2026-12-11 — shared UDP receive dispatch
+
+- Retain the exact `d07912b0e` relay-kill CI failure and artifact `16578399265`:
+  46 missed steady offers, 610 missed fault offers, and 61 missed shutdown offers.
+  Every started request returned its full body; all eight held streams survived.
+- A separate one-CPU-affinity packet trace reproduced the failure family with
+  the original workload: 39 fault request failures and 879 missed fault offers.
+  Socket queues dropped 29162 packets; publisher inner sessions recorded 16162
+  lost packets and send windows as small as 2400 bytes. This constrained trace
+  is diagnosis, not qualification or proof that every historical stall has one cause.
+- The physical socket passed direct packets through quic-go's shared 32-packet
+  non-QUIC queue before ICE's existing per-peer 64-packet admission queues.
+  A controlled burst now reproduces 31 lost packets with room still available
+  at the peer. All ten failure-before repetitions returned 33 of 64 packets.
+- Dispatch non-QUIC input on the existing physical reader directly into the
+  bounded ICE queues. Keep authentication, source checks, queue bounds, drops
+  on peer exhaustion, sibling progress, transport identities, and joined close.
+  Preserve QUIC batching, packet-buffer ownership, ancillary data, ECN, and GSO.
+  No blocking queue, replay, authentication optimization, or workload change is included.
+- The burst regression passed 1000 race/shuffled repetitions after synchronizing
+  pion's discovery-reader startup. Retain the earlier interrupted startup-mutex
+  stack dump and the OOB fake's capability panic; neither was a qualification pass.
+- The same one-CPU diagnostic with inline dispatch had no request failures and
+  no shared receive drops. It still missed 118 fault offers and recorded 1881
+  publisher packet losses. Preserve both complete traces and their summaries;
+  the remaining misses are not waived or presented as a pass.
+- The unchanged local relay-kill Task then passed: 12800 fault requests, zero
+  failures or missed offers in every phase, eight surviving held streams,
+  maximum fault duration 259.166 ms, and final cleanup assertions. Keep
+  `native214-inline-relay-kill` separate from the diagnostic traces and fresh CI.
+- The unqualified reader-scope candidate remains preserved in stash
+  `87e6fc5b12605645b966b6db8af1c22a606c7d7b`; it is not part of this change.
+  #220, #222, public docs, deployments, and production image pins remain unchanged.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

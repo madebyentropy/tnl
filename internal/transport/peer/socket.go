@@ -97,8 +97,11 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Socket{packet: packet, cancel: cancel}
-	transport := &quic.Transport{Conn: packet, Tracer: &s.drops}
-	mux := newSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
+	dispatch := &socketPacketDispatch{PacketConn: packet}
+	transport := &quic.Transport{Conn: dispatch.packetConn(), Tracer: &s.drops}
+	mux := prepareSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
+	dispatch.dispatch = mux.dispatch
+	mux.start()
 	s.transport, s.mux = transport, mux
 	// watch the parent, not ctx: explicit close cancels the borrowed packet view
 	// without recursively invoking the same sync.Once.

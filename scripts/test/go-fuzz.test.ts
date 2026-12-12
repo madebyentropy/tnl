@@ -101,6 +101,7 @@ describe("Go fuzz runner", () => {
           join(directory, "external_test.go"),
           "package example_test\nfunc FuzzExternal() {}\n",
         );
+        writeFileSync(join(directory, "plain_test.go"), "package plain\nfunc TestPlain() {}\n");
         writeFileSync(
           join(directory, "go"),
           `#!/bin/sh
@@ -129,13 +130,20 @@ exit 0
               PATH: `${directory}:${process.env.PATH}`,
               MODE: mode,
               CALLS: join(directory, "calls"),
-              INVENTORY: JSON.stringify({
-                path: pkg,
-                directory,
-                files: "a_test.go|external_test.go",
-              }),
+              INVENTORY: [
+                { path: pkg, directory, files: "a_test.go|" },
+                { path: `${pkg}/external`, directory, files: "|external_test.go" },
+                { path: `${pkg}/plain`, directory, files: "plain_test.go|" },
+              ]
+                .map((item) => JSON.stringify(item))
+                .join("\n"),
               LISTING: ["FuzzA", "FuzzB", "FuzzExternal"]
-                .map((name) => JSON.stringify({ Package: pkg, Output: `${name}\n` }))
+                .map((name) =>
+                  JSON.stringify({
+                    Package: name === "FuzzExternal" ? `${pkg}/external` : pkg,
+                    Output: `${name}\n`,
+                  }),
+                )
                 .join("\n"),
             },
           },
@@ -145,6 +153,8 @@ exit 0
         expect(summary.status).toBe(mode === "pass" ? "passed" : "failed");
         expect(summary.results).toHaveLength(mode === "discovery" ? 0 : 3);
         const commands = readFileSync(join(directory, "calls"), "utf8");
+        expect(commands).toContain(`-list=^Fuzz -run=^$ ${pkg} ${pkg}/external`);
+        expect(commands).not.toContain(`${pkg}/plain`);
         if (mode !== "discovery") {
           for (const name of ["FuzzA", "FuzzB", "FuzzExternal"]) {
             expect(commands).toContain(`-fuzz=^${name}$ -fuzztime=1s`);
@@ -158,8 +168,20 @@ exit 0
     },
   );
 
-  test("cancellation joins the active Go process and preserves partial evidence", async () => {
+  test.each([false, true])("cancellation report (EPERM: %s)", async (denied) => {
     const directory = mkdtempSync(join(tmpdir(), "tnl-fuzz-cancel-"));
+    writeFileSync(join(directory, "a_test.go"), "package example\nfunc FuzzA() {}\n");
+    const preload = join(directory, "cleanup.mjs");
+    writeFileSync(
+      preload,
+      `
+const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (signal === "SIGKILL") throw Object.assign(new Error("kill EPERM"), {code: "EPERM"});
+  return kill(pid, signal);
+};
+`,
+    );
     const fixture = join(directory, "fake-go.ts");
     writeFileSync(
       fixture,
@@ -189,6 +211,7 @@ if (process.argv[2] === "list") {
     const child = spawn(
       process.execPath,
       [
+        ...(denied ? ["--import", preload] : []),
         fileURLToPath(new URL("go-fuzz.ts", import.meta.url)),
         "--tnl-fuzz-time=10m",
         `--tnl-fuzz-report=${join(directory, "report")}`,
@@ -224,7 +247,9 @@ if (process.argv[2] === "list") {
           package: pkg,
           name: "FuzzA",
           status: "failed",
-          error: "Error: Go fuzz subprocess cancelled",
+          error: denied
+            ? "Error: Go fuzz subprocess cancelled; cleanup: SIGKILL: Error: kill EPERM"
+            : "Error: Go fuzz subprocess cancelled",
         },
       ]);
     } finally {

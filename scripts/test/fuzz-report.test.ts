@@ -2,38 +2,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { fuzzFailureBody, publishFuzzFailure, readFuzzFailures } from "./fuzz-report.ts";
-
-test("creates an assigned issue once and comments on subsequent failures", async () => {
-  const calls: Array<{ path: string; method: string | undefined; body: object | undefined }> = [];
-  let issue: object | undefined;
-  const request = async (path: string, method?: string, body?: object): Promise<unknown> => {
-    calls.push({ path, method, body });
-    if (method !== "POST") return issue ? [issue] : [];
-    if (path.endsWith("/issues")) issue = { ...body, number: 42 };
-    return {};
-  };
-  await publishFuzzFailure(request, "owner/repo", "first failure");
-  expect(calls[1]?.body).toMatchObject({ assignees: ["0xcadams"], title: "Daily fuzzing failed" });
-  await publishFuzzFailure(request, "owner/repo", "repeat failure");
-  expect(calls[3]).toEqual({
-    path: "/repos/owner/repo/issues/42/comments",
-    method: "POST",
-    body: { body: "repeat failure" },
-  });
-});
-
-test("reporting errors stay failures", async () => {
-  await expect(
-    publishFuzzFailure(
-      async () => {
-        throw new Error("403");
-      },
-      "owner/repo",
-      "failure",
-    ),
-  ).rejects.toThrow("403");
-});
+import { dailyFailureBody } from "../ci/daily-failure.ts";
+import { fuzzFailureReport, readFuzzFailures } from "./fuzz-report.ts";
 
 test("reports target, discovery, incomplete, and missing-evidence failures", () => {
   const directory = mkdtempSync(join(tmpdir(), "tnl-fuzz-report-"));
@@ -64,7 +34,8 @@ test("reports target, discovery, incomplete, and missing-evidence failures", () 
     expect(failures.map((failure) => failure.target).join("\n")).toMatch(
       /FuzzSTUN.*\n.*discovery.*\n.*incomplete.*\nMissing shard/s,
     );
-    const body = fuzzFailureBody(
+    const body = dailyFailureBody(
+      fuzzFailureReport,
       "https://github.com/owner/repo/actions/runs/1",
       "abc",
       [...failures, { target: "bad ``` @everyone", detail: "``` <script> @someone" }],

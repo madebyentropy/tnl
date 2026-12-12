@@ -179,6 +179,32 @@ func runRuntime(ctx context.Context, root string) (retErr error) {
 	h := &runtimeHarness{stack: stack, file: file, project: project, results: results, selected: scenario,
 		containers: make(map[string]*testcontainers.DockerContainer), faultDone: make(chan error, 1)}
 	defer func() { retErr = errors.Join(retErr, h.close()) }()
+	// refresh the fixture even when an older local tag already exists.
+	// build outside compose so random project labels and provenance timestamps
+	// do not change the identity of otherwise identical fixture contents.
+	if _, err := h.docker(ctx, "build", "--provenance=false",
+		"--file", filepath.Join(root, "tests/integration/fixtures/separated-stack/runtime-load.Dockerfile"),
+		"--tag", "tnl-runtime-load:local", root); err != nil {
+		return fmt.Errorf("build runtime fixture image: %w", err)
+	}
+	image, err := h.docker(ctx, "image", "inspect", "tnl-runtime-load:local", "--format", "{{.Id}}")
+	if err != nil {
+		return err
+	}
+	image = strings.TrimSpace(image)
+	if !strings.HasPrefix(image, "sha256:") || len(image) != 71 {
+		return errors.New("runtime fixture image has no exact SHA-256 identity")
+	}
+	if _, err := hex.DecodeString(strings.TrimPrefix(image, "sha256:")); err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]string{"id": image})
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(results, "runtime-image.json"), data, 0o644); err != nil {
+		return err
+	}
 	for _, volume := range []string{"tnl-load-go-build", "tnl-load-go-modules"} {
 		if _, err := h.docker(ctx, "volume", "create", volume); err != nil {
 			return err
@@ -212,6 +238,11 @@ func runRuntime(ctx context.Context, root string) (retErr error) {
 		return err
 	}
 	if err := stack.Up(ctx, compose.RunServices(slices.Clone(h.plan["start"])...)); err != nil {
+		// compose can report a dead shared network namespace instead of the
+		// component's validation error. retain its logs before cleanup removes it.
+		if logs, logErr := h.compose(ctx, "logs", "--no-color", "--tail", "200"); logErr == nil {
+			_ = os.WriteFile(filepath.Join(results, "startup.log"), []byte(logs), 0o644)
+		}
 		return fmt.Errorf("start runtime components: %w", err)
 	}
 	if err := h.startLogWatcher(ctx); err != nil {

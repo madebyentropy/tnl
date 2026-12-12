@@ -203,6 +203,12 @@ func separatedCollectVisitors(t *testing.T, phase string, timeout time.Duration)
 		var result separatedVisitorResult
 		separatedWait(t, phase+"."+visitor, timeout, &result)
 		if result.RequestsFile != "" {
+			if *runtimeReference != "" {
+				// reference collection reads the artifact itself; do not duplicate
+				// request rows in the coordinator or its summary JSON.
+				results = append(results, result)
+				continue
+			}
 			path := filepath.Join("/results", result.RequestsFile)
 			if _, err := streamSeparatedRequestFile(path, func(row benchworkload.RequestResult) {
 				result.Requests = append(result.Requests, row)

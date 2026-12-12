@@ -50,6 +50,7 @@ type PublisherConfig struct {
 	Server, Domain, StateRoot, Target string
 	HostnamePrefix                    string
 	Ephemeral                         bool
+	Protected                         bool
 	HTTPClient                        *http.Client
 	RelayTLS                          *tls.Config
 	AllowedIPPrefixes                 []string
@@ -313,6 +314,9 @@ func benchmarkDeclaration(config PublisherConfig) (controlv1.ProjectServiceConfi
 	declaration := controlv1.ProjectServiceConfiguration{
 		Protocol: new(controlv1.ServiceProtocolHTTP), Public: new(true), Ephemeral: &config.Ephemeral,
 		Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: new(controlv1.VisitorAccessMode("anonymous"))}},
+	}
+	if config.Protected {
+		declaration.Http.Access.Mode = new(controlv1.Restricted)
 	}
 	origin, err := targetsyntax.NormalizeTarget(config.Target)
 	if err != nil {

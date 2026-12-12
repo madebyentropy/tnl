@@ -256,6 +256,47 @@ The state shard and pooler tasks default to `TIMEOUT=20m` for the complete
 workflow matrix. Override `TIMEOUT` for repeated runs; individual request and
 workflow deadlines stay fixed.
 
+## reference benchmarks
+
+```sh
+mise exec -- task bench
+mise exec -- task bench:test
+```
+
+`bench` needs Docker. It runs separated, resource-limited Linux processes against
+disposable PostgreSQL and a local CA, without the race detector. Allow roughly
+two hours with no competing builds. Results appear under `bench-results/`;
+the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
+
+For the dedicated Mac, install the pinned tools and Docker, keep its Docker
+CPU/memory settings fixed, and register one GitHub runner with the
+`tnl-benchmark` label. Isolate the runner from your home network and keep secrets
+off it. Only scheduled and manual `main` runs use it; PR code never runs there.
+The full suite runs at 09:00 UTC, not on PRs or main pushes. It shares a
+non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
+overlap even when GitHub delays a start or a maintainer starts a manual campaign.
+
+Install a private benchmark publisher GitHub App on this repository with
+contents-write permission. In the `benchmark-publishing` environment, allow only
+the `main` branch, set `BENCHMARK_APP_CLIENT_ID`, and store the app key as
+`BENCHMARK_APP_PRIVATE_KEY`. A writer ruleset for `bench` must allow only that app;
+keep signed-commit, deletion, and force-push protections in a separate ruleset
+with no bypass.
+
+Both trusted workflows run by default after merge. Comparisons start report-only.
+Qualify at least three unchanged-commit full runs
+against the 10% budget before setting `BENCHMARK_GATE_ENABLED=true`.
+See [the workloads and qualification rules](scripts/benchmarks/README.md).
+Nightly runs compare with the latest passing main measurement from the same
+environment. Once enforcement is enabled, regressions above 10% fail the nightly
+run, not PR checks. Failed main measurements remain visible but never
+become a passing baseline. A changed machine or toolchain needs a new main run.
+The Mac has read-only GitHub access; a separate hosted main job publishes
+`results.json` on `bench`. Its GitHub ruleset requires signed commits and blocks
+deletion and force pushes without blocking the publishing job's direct updates.
+Scheduled failures open or update an assigned issue, including setup failures and
+timeouts. Logs and partial measurements are retained for 30 days.
+
 ## edit generated sources
 
 Edit the source, then regenerate and format:

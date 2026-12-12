@@ -40,6 +40,8 @@ tasks:
       RESULTS: '{{default (printf "bench-results/runtime-%s" (now | date "20060102-150405")) .RESULTS}}'
     env:
       RUNTIME_WORKLOAD: '{{default "public-url" .WORKLOAD}}'
+      REFERENCE_PROFILE: '{{default "" .REFERENCE}}'
+      REFERENCE_REVERSE: '{{default "0" .REVERSE}}'
       CONNECT_PAYLOAD_BYTES: '{{default "256" .PAYLOAD_BYTES}}'
       POSTGRES_DIAGNOSTICS: '{{default "off" .DIAGNOSTICS}}'
       VISITOR_MEMORY: '{{default "128m" .VISITOR_MEMORY}}'

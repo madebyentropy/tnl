@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,11 @@ import (
 // the routine fixture checks pgx session ownership without external infrastructure.
 // the separated load test supplies real PostgreSQL, SCRAM, and verified TLS.
 func TestPostgresVisitorWarmSessions(t *testing.T) {
+	t.Run("select-one", func(t *testing.T) { testPostgresVisitorWarmSessions(t, false) })
+	t.Run("indexed-read", func(t *testing.T) { testPostgresVisitorWarmSessions(t, true) })
+}
+
+func testPostgresVisitorWarmSessions(t *testing.T, lookup bool) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -64,15 +70,27 @@ func TestPostgresVisitorWarmSessions(t *testing.T) {
 						return
 					}
 					query, ok := message.(*pgproto3.Query)
-					if !ok || !slices.Contains([]string{"SELECT 1", "SELECT pg_backend_pid()"}, query.String) {
+					if !ok {
 						t.Errorf("unexpected warm query: %T %+v", message, message)
 						return
 					}
 					value := "1"
+					oid := uint32(23)
+					if lookup && strings.HasPrefix(query.String, "SELECT payload FROM benchmark_items WHERE id = ") {
+						id, err := strconv.Atoi(strings.Trim(strings.TrimPrefix(query.String, "SELECT payload FROM benchmark_items WHERE id = "), " '"))
+						if err != nil || id < 1 || id > 1000 {
+							t.Errorf("invalid lookup key: %s", query.String)
+							return
+						}
+						value, oid = strings.Repeat(fmt.Sprintf("%04d", id), 64), 25
+					} else if !slices.Contains([]string{"SELECT 1", "SELECT pg_backend_pid()"}, query.String) {
+						t.Errorf("unexpected warm query: %s", query.String)
+						return
+					}
 					if query.String == "SELECT pg_backend_pid()" {
 						value = strconv.Itoa(int(pid))
 					}
-					backend.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: 23, DataTypeSize: 4}}})
+					backend.Send(&pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{Name: []byte("value"), DataTypeOID: oid, DataTypeSize: -1}}})
 					backend.Send(&pgproto3.DataRow{Values: [][]byte{[]byte(value)}})
 					backend.Send(&pgproto3.CommandComplete{CommandTag: []byte("SELECT 1")})
 					backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
@@ -88,7 +106,7 @@ func TestPostgresVisitorWarmSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	visitor := &PostgresVisitor{}
+	visitor := &PostgresVisitor{LookupRows: lookup}
 	t.Cleanup(func() { _ = visitor.Close() })
 	setup, err := visitor.Prepare(t.Context(), config, 4)
 	if err != nil || setup.Count != 4 {

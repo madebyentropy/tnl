@@ -216,7 +216,8 @@ func runSeparatedApp(t *testing.T, ctx context.Context, component string) {
 		_ = listener.Close()
 		t.Fatal(err)
 	}
-	tlsServer := &http.Server{ReadHeaderTimeout: time.Second, ReadTimeout: 30 * time.Second, Handler: handler}
+	tlsServer := &http.Server{ReadHeaderTimeout: time.Second,
+		ReadTimeout: separatedAppReadBudget(*runtimeLoadDuration, *runtimeLoadBandwidthMeasure, *runtimeLoadHeldMeasure), Handler: handler}
 	done, tlsDone := make(chan struct{}), make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(listener) }()
 	go func() {
@@ -287,6 +288,7 @@ func runSeparatedPublishers(t *testing.T, ctx context.Context, count, rate, shar
 		Server: "https://control." + separatedDomain,
 		Domain: "routes." + separatedDomain, StateRoot: stateRoot, Target: "http://127.0.0.1:8080",
 		HTTPClient: client, RelayTLS: separatedRelayTLS(t), AllowedIPPrefixes: prefixes,
+		Protected: *runtimeReference != "",
 		Transport: transport, Parallel: 4, StartParallel: max(1, *runtimeLoadStartParallel/len(separatedNames("publishers"))),
 		Concurrency: runtimeLoadAdmission.PublisherConcurrency, RateRequests: rateRequests,
 		ReadyTimeout: *runtimeLoadReadyTimeout, StopTimeout: 10 * time.Second, DrainTime: time.Second,
@@ -388,7 +390,23 @@ func runSeparatedVisitor(t *testing.T, ctx context.Context, component string, ra
 	visitors := separatedNames("visitors")
 	index, sources := slices.Index(visitors, component)+1, len(visitors)
 	visitor := benchworkload.Visitor{Roots: separatedRoots(t, "route-roots.pem"), Address: "ingress:443", PayloadBytes: 32768}
+	if *runtimeReference != "" {
+		visitor.Tokens = readReferenceVisitorTokens(t)
+		for i := index - 1; i < len(publishers.URLs); i += sources {
+			waitForIntegrationCondition(t, 30*time.Second, func(ctx context.Context) (bool, error) {
+				row := visitor.Request(ctx, publishers.URLs[i], time.Now())
+				return row.Error == "", nil
+			})
+		}
+	}
 	publicServiceVisitor := benchworkload.Visitor{Roots: separatedRoots(t, "roots.pem"), Address: "publishers:8444", PayloadBytes: 32768}
+	if *runtimeReference != "" {
+		publicServiceVisitor.Address = ""
+		publicServiceVisitor.Addresses = make(map[string]string)
+		for _, app := range separatedNames("apps") {
+			publicServiceVisitor.Addresses["direct-"+app+"."+separatedDomain+":443"] = separatedAppPublisher(app) + ":8444"
+		}
+	}
 	localRate := benchworkload.Assignment(rate, sources, index-1)
 	cohortByURL := make(map[string]string)
 	for i, url := range publishers.URLs {
@@ -403,15 +421,40 @@ func runSeparatedVisitor(t *testing.T, ctx context.Context, component string, ra
 	separatedWrite(t, component+".ready", time.Now())
 	for sequence := 0; ; sequence++ {
 		var phase benchworkload.Phase
+		phaseVisitor := visitor
+		var session *benchworkload.HTTPSession
+		if *runtimeReference != "" {
+			if !separatedRead(t, ctx, fmt.Sprintf("reference-prepare-%d", sequence), &phase) {
+				return
+			}
+			if phase.Done {
+				break
+			}
+			if phase.Direct {
+				phaseVisitor = publicServiceVisitor
+			}
+			if phase.Reuse {
+				var err error
+				session, err = phaseVisitor.PrepareHTTP(ctx, phase.URLs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(session.Close)
+				phaseVisitor = session.Visitor()
+			}
+			separatedWrite(t, fmt.Sprintf("reference-prepared-%d.%s", sequence, component), true)
+		}
 		if !separatedRead(t, ctx, fmt.Sprintf("phase-%d", sequence), &phase) {
+			if session != nil {
+				session.Close()
+			}
 			return
 		}
 		if phase.Done {
 			break
 		}
 		result := separatedVisitorResult{}
-		phaseVisitor := visitor
-		if phase.Direct {
+		if phase.Direct && *runtimeReference == "" {
 			phaseVisitor = publicServiceVisitor
 		}
 		if phase.HeldStreams > 0 {
@@ -471,13 +514,17 @@ func runSeparatedVisitor(t *testing.T, ctx context.Context, component string, ra
 			localConfig.Start, localConfig.Duration = phase.Start, phase.Duration
 			localConfig.Streams, localConfig.BytesPerSecond = 0, 0
 			var localURLs []string
+			bandwidthURLs := phase.URLs
+			if len(phase.BandwidthURLs) != 0 {
+				bandwidthURLs = phase.BandwidthURLs
+			}
 			for stream := index - 1; stream < phase.Bandwidth.Streams; stream += sources {
 				localConfig.Streams++
 				localConfig.BytesPerSecond += phase.Bandwidth.BytesPerSecond / int64(phase.Bandwidth.Streams)
 				if int64(stream) < phase.Bandwidth.BytesPerSecond%int64(phase.Bandwidth.Streams) {
 					localConfig.BytesPerSecond++
 				}
-				localURLs = append(localURLs, phase.URLs[stream%len(phase.URLs)])
+				localURLs = append(localURLs, bandwidthURLs[stream%len(bandwidthURLs)])
 			}
 			if localConfig.Streams > 0 {
 				bandwidth, err := phaseVisitor.Bandwidth(ctx, localConfig, localURLs)
@@ -543,6 +590,9 @@ func runSeparatedVisitor(t *testing.T, ctx context.Context, component string, ra
 			}
 		}
 		separatedWrite(t, phase.Name+"."+component, result)
+		if session != nil {
+			session.Close()
+		}
 	}
 	separatedWrite(t, component+".done", !t.Failed())
 	<-lifecycle.Done()
@@ -554,7 +604,7 @@ func runSeparatedVisitorFresh(ctx context.Context, visitor benchworkload.Visitor
 	var requestWriter *bufio.Writer
 	var requestEncoder *json.Encoder
 	var requestError error
-	if *runtimeLoadCapacityOnly && int64(localRate)*int64(phase.Duration)/int64(time.Second) > 25_000 {
+	if *runtimeReference != "" || *runtimeLoadCapacityOnly && int64(localRate)*int64(phase.Duration)/int64(time.Second) > 25_000 {
 		result.RequestsFile = fmt.Sprintf("%s-%s-requests.jsonl", phase.Name, component)
 		var err error
 		requestFile, err = os.Create(filepath.Join("/results", result.RequestsFile))
@@ -568,6 +618,10 @@ func runSeparatedVisitorFresh(ctx context.Context, visitor benchworkload.Visitor
 		Workers: benchworkload.Assignment(*runtimeLoadWorkers, sources, index-1), QueueSlots: benchworkload.Assignment(*runtimeLoadQueue, sources, index-1),
 		Start: phase.Start.Add(time.Duration(index-1) * time.Second / time.Duration(rate)), Duration: phase.Duration,
 		OnResult: func(row benchworkload.RequestResult) {
+			row.PublisherTransport = cohortByURL[row.URL]
+			if phase.Direct {
+				row.PublisherTransport = "direct"
+			}
 			if requestEncoder != nil {
 				if requestError == nil {
 					requestError = requestEncoder.Encode(row)

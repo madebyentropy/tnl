@@ -108,9 +108,16 @@ func TestLoadSeparatedRuntime(t *testing.T) {
 		return
 	}
 	publishers := activateSeparatedPublishers(t, database, routes)
+	if *runtimeReference != "" {
+		prepareReferenceVisitorTokens(t, publishers)
+	}
 	separatedWrite(t, "visitors.start", time.Now())
 	for _, visitor := range separatedNames("visitors") {
 		separatedWait(t, visitor+".ready", 15*time.Second, nil)
+	}
+	if *runtimeReference != "" {
+		runSeparatedReference(t, database, publishers)
+		return
 	}
 	sequence := 0
 	if *runtimeLoadDirectPath {
@@ -175,6 +182,11 @@ func TestLoadSeparatedRuntime(t *testing.T) {
 
 func separatedLoadParameters(t *testing.T) (int, int, time.Duration) {
 	t.Helper()
+	if err := (separatedReferenceShape{*runtimeReference, *runtimeLoadWorkload, *runtimeLoadScenario,
+		*runtimeLoadPublicURLs, *runtimeLoadRPS, *runtimeLoadWorkers, *runtimeLoadQueue,
+		*runtimeLoadDuration, *runtimeLoadHATopology, *runtimeLoadCapacityOnly}).validate(); err != nil {
+		t.Fatal(err)
+	}
 	if *runtimeLoadWorkload == "postgres" {
 		if !slices.Contains([]string{"off", "metrics", "cpu", "contention", "trace"}, *postgresLoadDiagnostics) || *postgresLoadDiagnostics != "off" && *runtimeLoadDuration <= publisherDiagnosticGuard {
 			t.Fatal("invalid PostgreSQL diagnostics mode or duration")
@@ -265,7 +277,7 @@ func separatedLoadParameters(t *testing.T) (int, int, time.Duration) {
 	if *runtimeLoadScenario == "control-restart" && !*runtimeLoadHATopology {
 		t.Fatal("control restart requires the two-control topology")
 	}
-	if *runtimeLoadCapacityOnly && *runtimeLoadScenario != "relay-restart" && *runtimeLoadWorkload != "connect" {
+	if *runtimeLoadCapacityOnly && *runtimeLoadScenario != "relay-restart" && *runtimeLoadWorkload != "connect" && *runtimeReference == "" {
 		t.Fatal("capacity-only workload requires the default scenario")
 	}
 	if !slices.Contains([]string{"forwarding", "publisher"}, *runtimeLoadNetworkPath) && !(*runtimeLoadWorkload == "connect" && *runtimeLoadNetworkPath == "connector") {

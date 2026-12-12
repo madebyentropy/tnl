@@ -76,7 +76,7 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - [x] F7: share standard-library-only runtime resource sampling.
 - [x] F8: review neutral fault-fixture ownership and certificate/standalone reuse.
 - [x] M1: retain rebinding compositions: committed-but-lost initial activation still needs their proof.
-- [x] M2: reduce 8-to-4 connection-switch compositions after repaired-only lost-reply proof.
+- [x] M2: keep all eight carrier-switch compositions alongside the repaired-only owner proof.
 - [x] M3: retain long-clock transport compositions and their lifecycle boundaries.
 - [x] M4: retain public stream permutations and their revocation assertions.
 
@@ -1175,6 +1175,38 @@ and the evidence recorded below; an audit recommendation alone does not complete
 - The cancellation and full-pool regressions passed in Node and optimized
   Chrome. Focused native race/shuffled tests passed. The reproduction proves
   host starvation during signing; it does not isolate every historical timeout.
+
+### 2026-12-11 — coverage audit and packet bursts
+
+- Restore the four separated connector cases that lose either the hello or
+  activation reply over QUIC or WSS. The connector owner also loses both
+  replies in one repair, but its fixture cannot check that the real relay,
+  publisher, and control agree. Keep all eight daemon compositions.
+- A native connector-only request must succeed on the first try. Check each
+  status, body, certificate, and trusted header before waiting for missing
+  measurements. A request error fails immediately.
+- `d9a93a58a` passed connector-WASM in Chrome and workerd. Of 108 checks,
+  103 passed, three skipped, and relay-kill and its aggregate failed. Preserve
+  run `48910131274`, job `150423067070`, and artifact `16588793416`. All eight
+  held streams survived and every started request completed. The workload
+  missed 503 fault offers and 144 shutdown offers. Fault p95 was 1941.759 ms.
+- The shared non-QUIC counter stayed at zero. Sampled ingress ICE drops
+  reached 481. The earlier one-CPU inline trace also had per-session input
+  drops: ingress A and B reported 1318 and 1564 at their last observed maxima.
+  Zero shared drops did not mean zero packet loss.
+- Holding one peer's authentication blocked an unrelated reader from draining
+  64 admitted packets in all three reproductions. Protect input and its shared
+  candidate count per ICE session. Removal fences readers under the same lock.
+- In separate one-lane diagnostics, a 96-frame burst dropped 32 frames at ICE
+  input and 31 at endpoint output in each of 100 runs, despite ready consumers.
+  A single yield at half capacity still lost frames in 6 and 15 of 1000 runs.
+  Yielding outside locks on admission at half and full capacity passed both
+  diagnostics 1000 times. These scheduling observations are not guarantees.
+  A stalled peer still drops new input at its original bound.
+- The independent-reader, concurrent close, input accounting, dispatch, blocked
+  TCP, and direct replacement tests passed 100 race/shuffled repetitions.
+  Keep `native214-ice-*`, `native214-writer-burst-before.log`, and
+  `native214-drain-*` with the unchanged CI workload evidence.
 
 ### implementation notes
 

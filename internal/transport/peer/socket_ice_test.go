@@ -275,6 +275,55 @@ func TestSocketICEBoundsQueuesTransactionsRemotesAndSessions(t *testing.T) {
 	}
 }
 
+func TestSocketICEQueuedInputDrainsDuringSiblingAuthentication(t *testing.T) {
+	m, mux := unitICEMux(t)
+	ready := unitICEConn(t, mux, "ready")
+	sibling := unitICEConn(t, mux, "sibling")
+	remote := netip.MustParseAddrPort("127.0.0.1:9000")
+	other := netip.MustParseAddrPort("127.0.0.1:9001")
+	entered, release := make(chan struct{}), make(chan struct{})
+	m.mu.Lock()
+	ready.session.remotes[remote] = ready.icePacketConn
+	sibling.session.remotes[other] = sibling.icePacketConn
+	// hold the next authentication in the physical reader. an already
+	// admitted packet needs no further socket-wide lookup to reach pion.
+	sibling.acceptPacket = func([]byte) bool {
+		close(entered)
+		<-release
+		return true
+	}
+	m.mu.Unlock()
+	for i := range iceSocketQueue {
+		m.dispatch([]byte{0, byte(i)}, remote)
+	}
+	var workers sync.WaitGroup
+	defer func() { close(release); workers.Wait() }()
+	workers.Go(func() { m.dispatch([]byte{0, 99}, other) })
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("sibling packet did not reach authentication")
+	}
+	_ = ready.SetReadDeadline(time.Now().Add(3 * time.Second))
+	drained := make(chan struct{})
+	workers.Go(func() {
+		defer close(drained)
+		for i := range iceSocketQueue {
+			var b [2]byte
+			n, addr, err := ready.ReadFrom(b[:])
+			if err != nil || n != len(b) || b != [2]byte{0, byte(i)} || addr.String() != remote.String() {
+				t.Errorf("queued packet %d: got %v from %v (%v)", i, b[:n], addr, err)
+				return
+			}
+		}
+	})
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("an unrelated authentication blocked delivery of already admitted packets")
+	}
+}
+
 func TestSocketICEAuthenticatedPacketsKeepSiblingQueuesSeparate(t *testing.T) {
 	m, _ := unitICEMux(t)
 	// the real envelope belongs to the attempt owner. this fixture proves the

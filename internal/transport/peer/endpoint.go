@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -365,8 +366,21 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 
 func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carrierRevision) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.enqueueLocked(index, packet, revision)
+	depth := 0
+	if e.enqueueLocked(index, packet, revision) {
+		depth = len(e.paths[index].queue)
+	}
+	e.mu.Unlock()
+	yieldPacketBurst(depth, packetQueue)
+}
+
+// a physical read or inner QUIC burst can fill a queue in one scheduler
+// turn. let runnable consumers drain at half and full capacity, outside
+// all locks. a stalled consumer never makes the producer wait or retry.
+func yieldPacketBurst(depth, capacity int) {
+	if depth == capacity/2 || depth == capacity {
+		runtime.Gosched()
+	}
 }
 
 func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision carrierRevision) bool {

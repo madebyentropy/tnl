@@ -297,8 +297,29 @@ func (h *connectorNATLab) preflight(ctx context.Context) error {
 		if err := h.start(ctx, "preflight-"+side, side, "preflight-"+side); err != nil {
 			return err
 		}
+		checkFlush := h.testCase.Fault == "conntrack" && side == "connector"
+		if checkFlush {
+			if err := h.await(ctx, "preflight-connector.json"); err != nil {
+				return err
+			}
+			if err := h.action(ctx, "conntrack"); err != nil {
+				return err
+			}
+			if err := h.write("preflight-conntrack.done", true); err != nil {
+				return err
+			}
+		}
 		if err := h.join(ctx, "preflight-"+side); err != nil {
 			return err
+		}
+		if checkFlush {
+			drops, err := h.routerDrops(ctx, "router-a", "unmapped_udp")
+			if err != nil {
+				return err
+			}
+			if drops != 1 {
+				return fmt.Errorf("expected one unmapped UDP reply after the preflight flush, got %d", drops)
+			}
 		}
 	}
 	for side, profile := range []string{h.testCase.Connector, h.testCase.Publisher} {

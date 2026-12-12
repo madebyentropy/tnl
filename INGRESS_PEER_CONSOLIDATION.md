@@ -1208,6 +1208,38 @@ and the evidence recorded below; an audit recommendation alone does not complete
   Keep `native214-ice-*`, `native214-writer-burst-before.log`, and
   `native214-drain-*` with the unchanged CI workload evidence.
 
+### 2026-12-11 — inbound UDP after a conntrack flush
+
+- On `19a8068ab`, all eight carrier-switch cases passed in runtime shard 5/16.
+  Node, Bun, and Python passed the native publisher test. Chrome and workerd
+  each retained the PostgreSQL transaction through five carrier interruptions.
+  Local race/shuffled suites passed for peer, ingress, relay, publisher service,
+  and connector streams.
+- Load run `48913127416` passed. Artifact `16590217189` has all 16,000 complete
+  32 KiB responses, no missed offers, failures, or timeouts, eight surviving
+  streams, and zero final visitor, stream, and reservation gauges. Fault p95 was
+  54.160 ms and the maximum was 2622.489 ms. Sampled ingress ICE drops reached
+  two. CPU pressure was also lower than on `d9a93a58a`.
+- Connector NAT shard 3/4 failed `continuity-conntrack`. Keep run `48913127469`,
+  job `150434344409`, and artifact `16590750357`. One target connection carried
+  414 ordered messages, but direct UDP did not recover within 40 seconds.
+  Router A showed a peer-to-router `[UNREPLIED]` entry occupying the original
+  public port instead of a mapping back to the connector.
+- The independent reflector reproduced the collision before native startup.
+  After a flush it sent from a previously contacted port before the connector
+  reopened that mapping. The next outbound probe received no reply. Keep
+  `native214-inbound-first-before` and the router's conntrack dump.
+- On the easy-strict routers, mapped replies still go through forwarding.
+  Drop UDP addressed to the router itself before Linux confirms a local flow.
+  The preflight requires one unmapped drop and the exact original mapping on
+  the next probe. The application still runs its own flush, exchanges messages
+  on the original socket, and proves direct traffic with both relays blocked.
+- All three local `continuity-conntrack` runs passed preflight, both direct-only
+  checks, and cleanup. Each target recorded one connection and 16 ordered
+  messages. Harness race tests, lint, and formatting passed. On `19a8068ab`
+  the failed shard stopped before `continuity-idle`, `hairpin`, and
+  `quality-postgres-auto`. Check the complete inventory on the next run.
+
 ### implementation notes
 
 - Shared visitor introductions now replace inherited trace metadata with the

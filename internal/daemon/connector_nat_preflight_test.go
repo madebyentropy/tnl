@@ -274,4 +274,16 @@ func runConnectorNATPreflight(t *testing.T, ctx context.Context, scenario connec
 			t.Fatal("easy-strict profile did not translate the local port", fmt.Sprint(err))
 		}
 	}
+	if scenario.Fault == "conntrack" && side == "connector" {
+		// contact the second port but have the first reply before it has
+		// a new reverse mapping. the router must discard that late reply.
+		connectorNATAwait(t, ctx, "preflight-conntrack.done", nil)
+		if _, received := probe(1, 0); received {
+			t.Fatal("unmapped peer reply reached the connector after the flush")
+		}
+		if restored, ok := probe(0, 0); !ok || restored != first {
+			t.Fatalf("unmapped reply prevented restoring %s after the flush: got %q", first, restored)
+		}
+		t.Log("restored the original mapping after an inbound-first conntrack flush")
+	}
 }

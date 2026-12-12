@@ -157,7 +157,19 @@ table inet fence {
 	if profile == "easy-address" {
 		fmt.Fprintf(&filter, "  ip daddr %s ip saddr @contacted meta l4proto udp counter accept\n", lan)
 	}
-	filter.WriteString("  counter drop\n }\n}\n")
+	filter.WriteString("  counter drop\n }\n")
+	if profile == "easy-strict" {
+		// after a conntrack flush a previously contacted peer can send first.
+		// mapped replies go through forward. drop unmapped UDP here before
+		// Linux confirms a router-local flow that occupies the next SNAT tuple.
+		fmt.Fprintf(&filter, ` counter unmapped_udp { }
+ chain unmapped {
+  type filter hook input priority filter; policy accept;
+  ip daddr %s meta l4proto udp counter name unmapped_udp drop
+ }
+`, wan)
+	}
+	filter.WriteString("}\n")
 	fmt.Fprintf(&nat, "table ip translation {\n chain prerouting { type nat hook prerouting priority dstnat;\n")
 	if profile == "open" || profile == "easy-address" {
 		fmt.Fprintf(&nat, "  ip daddr %s meta l4proto udp counter dnat to %s\n", wan, lan)
@@ -251,6 +263,30 @@ ip -6 route replace unreachable default
 	return nil
 }
 
+func (h *connectorNATLab) routerDrops(ctx context.Context, router, name string) (uint64, error) {
+	output, err := h.exec(ctx, router, "nft", "-j", "list", "counter", "inet", "fence", name)
+	if err != nil {
+		return 0, err
+	}
+	var counters struct {
+		NFTables []struct {
+			Counter *struct {
+				Name    string
+				Packets uint64
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(output), &counters); err != nil {
+		return 0, err
+	}
+	for _, entry := range counters.NFTables {
+		if entry.Counter != nil && entry.Counter.Name == name {
+			return entry.Counter.Packets, nil
+		}
+	}
+	return 0, fmt.Errorf("%s missing drop counter %s", router, name)
+}
+
 func (h *connectorNATLab) action(ctx context.Context, action string) error {
 	switch action {
 	case "block", "restore":
@@ -258,23 +294,9 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 		if action == "block" {
 			rules += fmt.Sprintf("add rule inet fence faults ip daddr %s.0.3 meta l4proto udp counter name fault_drop drop\nadd rule inet fence faults ip saddr %s.0.3 meta l4proto udp counter name fault_drop drop\n", h.prefix, h.prefix)
 		} else {
-			output, err := h.exec(ctx, "router-a", "nft", "-j", "list", "counter", "inet", "fence", "fault_drop")
+			drops, err := h.routerDrops(ctx, "router-a", "fault_drop")
 			if err != nil {
 				return err
-			}
-			var counters struct {
-				NFTables []struct {
-					Counter *struct{ Packets uint64 }
-				}
-			}
-			if err := json.Unmarshal([]byte(output), &counters); err != nil {
-				return err
-			}
-			var drops uint64
-			for _, entry := range counters.NFTables {
-				if entry.Counter != nil {
-					drops += entry.Counter.Packets
-				}
 			}
 			if drops == 0 {
 				return errors.New("direct-loss fault did not drop any real peer packets")

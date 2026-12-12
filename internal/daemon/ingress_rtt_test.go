@@ -112,6 +112,7 @@ type rttWiringControl struct {
 	wiringControl
 	certificate ingressv1.IngressRTTCertificate
 	requested   chan ingressv1.GetIngressRTTCertificateParams
+	drained     chan struct{}
 }
 
 func (c *rttWiringControl) GetIngressRTTCertificate(_ context.Context, _ ingressv1.IngressID, p ingressv1.GetIngressRTTCertificateParams) (ingressv1.IngressRTTCertificate, error) {
@@ -127,6 +128,14 @@ func (c *rttWiringControl) ReadIngressServices(context.Context, string, ingressv
 	return ingressv1.IngressServices{ObservedAt: now, ValidUntil: now.Add(time.Minute), Runs: []ingressv1.IngressServiceRun{}}, nil
 }
 
+func (c *rttWiringControl) DrainIngress(ctx context.Context, id ingressv1.IngressID, request ingressv1.IngressDrainRequest) (ingressv1.IngressLease, error) {
+	lease, err := c.wiringControl.DrainIngress(ctx, id, request)
+	if err == nil {
+		close(c.drained)
+	}
+	return lease, err
+}
+
 func TestIngressRTTRuntimeServesMountedAndManagedCertificates(t *testing.T) {
 	for _, mounted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "managed", true: "mounted"}[mounted], func(t *testing.T) {
@@ -140,16 +149,27 @@ func TestIngressRTTRuntimeServesMountedAndManagedCertificates(t *testing.T) {
 				certificate: ingressv1.IngressRTTCertificate{Origin: "https://" + host, Hostname: host, IngressPoolId: "ingress-a",
 					CertificatePem: string(material.certificatePEM), PrivateKeyPem: string(material.privateKeyPEM), NotAfter: material.leaf.NotAfter},
 				requested: make(chan ingressv1.GetIngressRTTCertificateParams, 8),
+				drained:   make(chan struct{}),
 			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer listener.Close()
-			d := &daemon{ctx: ctx, cancel: cancel, componentDone: make(chan error, 1)}
+			lifetime, stop := context.WithCancel(context.WithoutCancel(ctx))
+			t.Cleanup(stop)
+			d := &daemon{ctx: lifetime, cancel: stop, componentDone: make(chan error, 1)}
 			t.Cleanup(func() {
 				if err := d.shutdown(time.Second); err != nil {
 					t.Error(err)
+				}
+				select {
+				case <-control.drained:
+				default:
+					t.Error("shutdown did not announce ingress drain")
+				}
+				if lifetime.Err() == nil {
+					t.Error("ingress workers survived shutdown")
 				}
 			})
 			metrics := observability.New("ingress")
@@ -167,7 +187,7 @@ func TestIngressRTTRuntimeServesMountedAndManagedCertificates(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := d.startIngressRuntime(ctx, ingressSettingsFrom(config), metrics, ingressRuntimeConfig{
+			if err := d.startIngressRuntime(lifetime, ingressSettingsFrom(config), metrics, ingressRuntimeConfig{
 				client: control, ingressID: "ingress-test", listener: listener, clusterSecret: "0123456789abcdef0123456789abcdef",
 			}); err != nil {
 				t.Fatal(err)
@@ -226,6 +246,12 @@ func TestIngressRTTRuntimeServesMountedAndManagedCertificates(t *testing.T) {
 			}
 			if err == nil || response == nil || response.StatusCode != http.StatusServiceUnavailable {
 				t.Fatal("draining process accepted a new probe", err)
+			}
+			// caller cancellation starts shutdown; it must not clear the
+			// process lease before shutdown can announce its drain.
+			cancel()
+			if d.ctx.Err() != nil || !runtime.controller.Ready(time.Now()) {
+				t.Fatal("caller cancellation stopped ingress before its drain")
 			}
 		})
 	}

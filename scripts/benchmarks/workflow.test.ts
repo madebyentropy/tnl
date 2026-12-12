@@ -18,7 +18,7 @@ const stepSchema = z.object({
 const workflow = z
   .object({
     on: z.strictObject({
-      schedule: z.array(z.object({ cron: z.literal("0 9 * * *") })).length(1),
+      schedule: z.array(z.object({ cron: z.literal("17 9 * * *") })).length(1),
       workflow_dispatch: z.null(),
     }),
     concurrency: z.object({

@@ -272,7 +272,7 @@ For the dedicated Mac, install the pinned tools and Docker, keep its Docker
 CPU/memory settings fixed, and register one GitHub runner with the
 `tnl-benchmark` label. Isolate the runner from your home network and keep secrets
 off it. Only scheduled and manual `main` runs use it; PR code never runs there.
-The full suite runs at 09:00 UTC, not on PRs or main pushes. It shares a
+The full suite is scheduled for 09:17 UTC each day. It shares a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 

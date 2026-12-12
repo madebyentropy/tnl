@@ -379,11 +379,12 @@ func Serve(ctx context.Context, options Options) (result error) {
 	if err != nil {
 		return err
 	}
+	listener = ownLocalAPIListener(listener)
+	defer func() { result = errors.Join(result, listener.Close()) }()
 	capabilities, err := publisherprotocol.NewCapabilities("http://" + listener.Addr().String())
 	if err != nil {
 		return err
 	}
-	defer listener.Close()
 	state, err := clientstate.Open(ctx, root)
 	if err != nil {
 		return err
@@ -432,7 +433,7 @@ func Serve(ctx context.Context, options Options) (result error) {
 		stopForce := context.AfterFunc(shutdown, func() { forced <- errors.Join(context.DeadlineExceeded, server.Close()) })
 		// fence all registrations and start every drain before waiting for any
 		// one unregister HTTP request or publication to finish.
-		_ = listener.Close()
+		result = errors.Join(result, listener.Close())
 		a.manager.Close()
 		result = errors.Join(result, server.Shutdown(shutdown))
 		if !stopForce() {

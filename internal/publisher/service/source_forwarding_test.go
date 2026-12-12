@@ -18,6 +18,8 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -115,32 +117,153 @@ func (f *sourceForwardingFixture) opening(t *testing.T, slot int, header tunnelv
 	ref := f.prepared.connectionRef(f.bound.connections[slot])
 	header.PublisherConnectionID, header.ConnectionSlot = ref.PublisherConnectionID, ref.ConnectionSlot
 	header.ConnectionAssignmentRevision, header.RelayServiceID = ref.ConnectionAssignmentRevision, ref.RelayServiceID
-	client, server := net.Pipe()
-	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+	visitor, publisher := net.Pipe()
+	if err := visitor.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	joined := make(chan struct{})
 	go func() {
 		defer close(joined)
-		defer server.Close()
-		done <- f.bound.serveBody(t.Context(), ref, server, header, nil, func(context.Context) error {
+		defer publisher.Close()
+		done <- f.bound.serveBody(t.Context(), ref, publisher, header, nil, func(context.Context) error {
 			f.capacity.Add(1)
 			return nil
 		}, nil)
 	}()
 	t.Cleanup(func() {
-		_ = client.Close()
+		_ = visitor.Close()
 		select {
 		case <-joined:
 		case <-time.After(5 * time.Second):
 			t.Error("source forwarding worker outlived its owner")
 		}
 	})
-	if _, err := client.Write(metadata); err != nil {
+	if _, err := visitor.Write(metadata); err != nil {
 		t.Fatal("write signed source metadata", err)
 	}
-	return client, done
+	return visitor, done
+}
+
+func TestIngressPeerPreservesPublicSourceAuthority(t *testing.T) {
+	f := newSourceForwardingFixture(t)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 15*time.Second)
+	defer cancel()
+	f.bound.runContext = ctx
+	claimed, relay := newResourceRepairRelay(t, ctx, f.bound, 0)
+	p := newResourceRepairPeer(t, ctx, f, f.header)
+	p.capacity = func(_ context.Context, m tunnelv1.PeerControlMessage) error {
+		if m.Kind != tunnelv1.PeerControlCapacity {
+			return ErrPrivateStream
+		}
+		f.capacity.Add(1)
+		return nil
+	}
+	ready, done := p.open(t, ctx, relay, nil)
+	if err := claimedAwait(t, ready); err != nil {
+		t.Fatal("authenticated carrier", err)
+	}
+	p.install(t, claimedAwait(t, done))
+	p.connect(t, ctx)
+	f.bound.mu.Lock()
+	admitted := f.bound.publicPeers[p.header.Peer.PeerID]
+	f.bound.mu.Unlock()
+	if admitted == nil {
+		t.Fatal("bootstrap did not admit a run-owned peer")
+	}
+	t.Cleanup(func() {
+		if err := admitted.Close(); err != nil {
+			t.Error("joined public peer", err)
+		}
+	})
+	// the same authenticated peer rejects forged source evidence and then serves
+	// a valid visitor through its real introduction, HTTP admission and capacity.
+	for _, forged := range []bool{true, false} {
+		h := privateHeader(t, claimed.ref)
+		ingress := *p.header.PublicService
+		ingress.DestinationPort = 443
+		h.PublicService = &ingress
+		h.Peer = &tunnelv1.ServicePeerOffer{Mode: tunnelv1.ServicePeerVisitor, PeerID: p.header.Peer.PeerID, ServerName: f.prepared.managedHostname}
+		metadata := publicSourceMetadata(t, f.prepared, h)
+		if forged {
+			decoded, _, err := proxyproto.Decode(bytes.NewReader(metadata))
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof, err := tunnelv1.ReadVisitorSourceProof([]byte(decoded.VisitorSourceProof))
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof.MAC[0] ^= 1
+			wire, err := proof.MarshalBinary()
+			if err != nil {
+				t.Fatal(err)
+			}
+			decoded.VisitorSourceProof = string(wire)
+			metadata, err = proxyproto.Encode(decoded)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw := p.visitor(t, ctx, h)
+		if _, err := raw.Write(metadata); err != nil {
+			t.Fatal(err)
+		}
+		if forged {
+			_, _ = raw.Write([]byte{1})
+			if _, err := raw.Read(make([]byte, 1)); err == nil {
+				t.Fatal("forged source reached visitor serving")
+			}
+			_ = raw.Close()
+			if f.delivered.Load() != 0 || f.capacity.Load() != 0 {
+				t.Fatal("forged source reached the application or reserved capacity")
+			}
+		} else {
+			f.requestOn(t, raw)
+			_ = raw.Close()
+			if f.delivered.Load() != 1 || f.capacity.Load() != 1 {
+				t.Fatal("peer changed public admission")
+			}
+		}
+	}
+}
+
+func (p *resourceRepairPeer) visitor(t *testing.T, ctx context.Context, h tunnelv1.ServiceForwardingHeader) net.Conn {
+	t.Helper()
+	var streams [2]muxsession.Stream
+	for i := range streams {
+		raw, err := p.session.OpenStream(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		streams[i] = raw
+		t.Cleanup(func() { _ = raw.Close() })
+		if err := raw.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			err = tunnelv1.WriteServiceForwardingHeader(raw, h)
+		} else {
+			err = tunnelv1.WriteServicePeerFinish(raw, tunnelv1.ServicePeerFinish{
+				ProtocolVersion: tunnelv1.Version, Kind: tunnelv1.ServicePeerFinishStream,
+				PeerID: h.Peer.PeerID, VisitorConnectionID: h.VisitorConnectionID,
+			})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, raw := range streams {
+		if reply, err := tunnelv1.ReadReturnFrame(raw); err != nil || reply.Kind != tunnelv1.ReturnAccepted {
+			t.Fatal("public peer visitor admission", reply, err)
+		}
+	}
+	connection, err := peer.NewDeliveryConn(ctx, streams[0], streams[1], false, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = connection.Close() })
+	return connection
 }
 
 func sourceForwardingJoined(t *testing.T, done <-chan error) error {
@@ -157,6 +280,13 @@ func sourceForwardingJoined(t *testing.T, done <-chan error) error {
 func (f *sourceForwardingFixture) request(t *testing.T, slot int) {
 	t.Helper()
 	raw, done := f.opening(t, slot, f.header, f.metadata)
+	f.requestOn(t, raw)
+	_ = raw.Close()
+	_ = sourceForwardingJoined(t, done)
+}
+
+func (f *sourceForwardingFixture) requestOn(t *testing.T, raw net.Conn) {
+	t.Helper()
 	secure := tls.Client(raw, f.verification)
 	if err := secure.HandshakeContext(t.Context()); err != nil {
 		t.Fatal("verified visitor TLS", err)
@@ -180,8 +310,6 @@ func (f *sourceForwardingFixture) request(t *testing.T, slot int) {
 	if response.StatusCode != http.StatusNoContent || readErr != nil || closeErr != nil {
 		t.Fatal("source forwarding changed the response", response.Status, readErr, closeErr)
 	}
-	_ = raw.Close()
-	_ = sourceForwardingJoined(t, done)
 }
 
 func TestPublicSourceMetadataOnlyFallbackAndLateByteReplay(t *testing.T) {
@@ -230,6 +358,10 @@ func TestPublicSourceMutationDoesNotConsumeValidEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			header := f.header
+			proof, err := tunnelv1.ReadVisitorSourceProof([]byte(metadata.VisitorSourceProof))
+			if err != nil {
+				t.Fatal(err)
+			}
 			switch mutation {
 			case "source address":
 				metadata.Source = netip.MustParseAddrPort("198.51.100.7:40000")
@@ -239,33 +371,44 @@ func TestPublicSourceMutationDoesNotConsumeValidEvidence(t *testing.T) {
 			case "destination":
 				metadata.Destination = netip.MustParseAddrPort("203.0.113.2:443")
 			case "signature":
-				proof, err := tunnelv1.ReadVisitorSourceProof([]byte(metadata.VisitorSourceProof))
-				if err != nil {
-					t.Fatal(err)
-				}
 				proof.MAC[0] ^= 1
-				wire, err := proof.MarshalBinary()
-				if err != nil {
-					t.Fatal(err)
-				}
-				metadata.VisitorSourceProof = string(wire)
 			}
-			wire, err := proxyproto.Encode(metadata)
+			if err := f.bound.checkVisitorSource(t.Context(), header, metadata, proof); !errors.Is(err, visitortoken.ErrVisitorSource) {
+				t.Fatal("mutated accepted-source facts were not rejected", err)
+			}
+			metadata, _, err = proxyproto.Decode(bytes.NewReader(f.metadata))
 			if err != nil {
 				t.Fatal(err)
 			}
-			raw, done := f.opening(t, 0, header, wire)
-			if _, err := raw.Write([]byte{1}); err != nil {
+			proof, err = tunnelv1.ReadVisitorSourceProof([]byte(metadata.VisitorSourceProof))
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err := sourceForwardingJoined(t, done); !errors.Is(err, visitortoken.ErrVisitorSource) {
-				t.Fatal("mutated accepted-source facts were not rejected", err)
+			if err := f.bound.checkVisitorSource(t.Context(), f.header, metadata, proof); err != nil {
+				t.Fatal("invalid evidence spent the valid fallback", err)
 			}
-			f.request(t, 1)
-			if f.delivered.Load() != 1 || f.capacity.Load() != 1 {
-				t.Fatal("invalid evidence spent the valid fallback or reached the application")
+			if err := f.bound.checkVisitorSource(t.Context(), f.header, metadata, proof); !errors.Is(err, errSourceProofReplay) {
+				t.Fatal("valid source evidence was not committed exactly once", err)
 			}
 		})
+	}
+}
+
+func TestPublicSourceHeaderMismatchDoesNotConsumeValidEvidence(t *testing.T) {
+	f := newSourceForwardingFixture(t)
+	h := f.header
+	h.SourceIP = "198.51.100.7"
+	raw, done := f.opening(t, 0, h, f.metadata)
+	defer raw.Close()
+	if err := sourceForwardingJoined(t, done); !errors.Is(err, ErrPrivateStream) {
+		t.Fatal("header source mismatch reached signed source admission", err)
+	}
+	if f.delivered.Load() != 0 || f.capacity.Load() != 0 {
+		t.Fatal("header source mismatch reached the application or reserved capacity")
+	}
+	f.request(t, 1)
+	if f.delivered.Load() != 1 || f.capacity.Load() != 1 {
+		t.Fatal("header source mismatch spent the valid fallback")
 	}
 }
 

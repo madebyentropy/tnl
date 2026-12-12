@@ -28,10 +28,12 @@ func (m *Metrics) ObserveOperationContext(ctx context.Context, operation ServerO
 	case OpIngressRegister, OpIngressFetchSnapshot, OpIngressFetchEvents, OpIngressRenewLease,
 		OpIngressApplySnapshot, OpIngressApplyEvents,
 		OpIngressRelayConnect, OpIngressForwardingAck, OpIngressForwardingCleanup,
-		OpIngressBackendAttempt, OpIngressBackendCleanup, OpIngressFallback:
+		OpIngressBackendAttempt, OpIngressBackendCleanup, OpIngressFallback,
+		OpIngressOpenPeerConnection, OpIngressPeerCommand:
 		histogram = m.ingressOperations
 	case OpRelayRegister, OpRelayRenewLease, OpRelayBeginDrain, OpRelayDrain,
-		OpRelayAdmitPublisherConnection, OpRelayOpenVisitorStream, OpRelayDisconnectPublisherConnection:
+		OpRelayAdmitPublisherConnection, OpRelayOpenVisitorStream, OpRelayDisconnectPublisherConnection,
+		OpRelayOpenPeerConnection, OpRelayPeerCommand, OpRelayReservePeerVisitors:
 		histogram = m.relayOperations
 	default:
 		return

@@ -14,7 +14,7 @@ import (
 const listIngressServiceRelays = `-- name: ListIngressServiceRelays :many
 SELECT slot.service_run_id,slot.publisher_connection_id,slot.connection_slot,slot.connection_assignment_revision,
     slot.relay_service_id,lease.relay_id,lease.relay_run_id,lease.relay_lease_revision,
-    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name,lease.region
+    lease.internal_relay_address,lease.lease_expires_at,lease.serving_until,service.tls_server_name,lease.region,service.relay_address
 FROM control.service_connection_slots slot
 JOIN control.relay_services service ON service.relay_service_id=slot.relay_service_id
 JOIN control.relay_leases lease ON lease.relay_id=slot.relay_id
@@ -44,6 +44,7 @@ type ListIngressServiceRelaysRow struct {
 	ServingUntil                 pgtype.Timestamptz
 	TlsServerName                string
 	Region                       string
+	RelayAddress                 string
 }
 
 func (q *Queries) ListIngressServiceRelays(ctx context.Context, arg ListIngressServiceRelaysParams) ([]ListIngressServiceRelaysRow, error) {
@@ -69,6 +70,7 @@ func (q *Queries) ListIngressServiceRelays(ctx context.Context, arg ListIngressS
 			&i.ServingUntil,
 			&i.TlsServerName,
 			&i.Region,
+			&i.RelayAddress,
 		); err != nil {
 			return nil, err
 		}
@@ -173,12 +175,14 @@ func (q *Queries) ListIngressServiceRuns(ctx context.Context, arg ListIngressSer
 }
 
 const listLiveIngressRuns = `-- name: ListLiveIngressRuns :many
-SELECT run.id,run.run_token_digest,LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
+SELECT run.id,run.run_token_digest,run.state='ready' AS routable,
+    LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
     recovery.id AS recovery_episode_id
 FROM control.service_runs run JOIN control.services service ON service.id=run.service_id
 LEFT JOIN control.service_recovery_episodes recovery ON recovery.service_run_id=run.id AND recovery.state='open'
 WHERE service.ingress_pool_id=$1 AND service.public AND service.enabled AND service.deleted_at IS NULL
-    AND (service.expires_at IS NULL OR service.expires_at>$2) AND run.state='ready' AND run.healthy AND run.closed_at IS NULL
+    AND (service.expires_at IS NULL OR service.expires_at>$2)
+    AND run.state IN ('ready','starting') AND run.ready_at IS NOT NULL AND run.healthy AND run.closed_at IS NULL
     AND run.serving_until>$2 AND run.certificate_expires_at>$2
 ORDER BY service.id,run.run_number
 `
@@ -191,6 +195,7 @@ type ListLiveIngressRunsParams struct {
 type ListLiveIngressRunsRow struct {
 	ID                string
 	RunTokenDigest    []byte
+	Routable          bool
 	ValidUntil        pgtype.Timestamptz
 	RecoveryEpisodeID pgtype.Int8
 }
@@ -208,6 +213,7 @@ func (q *Queries) ListLiveIngressRuns(ctx context.Context, arg ListLiveIngressRu
 		if err := rows.Scan(
 			&i.ID,
 			&i.RunTokenDigest,
+			&i.Routable,
 			&i.ValidUntil,
 			&i.RecoveryEpisodeID,
 		); err != nil {

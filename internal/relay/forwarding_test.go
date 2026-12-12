@@ -88,8 +88,9 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 			legacy := []byte(`{"protocol_version":1,"kind":"internal_forward","public_url_id":"url_0123456789abcdefghijkl","publish_run_id":"pr_0123456789abcdefghijkl"}`)
 			_, writeErr = stalledClient.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(legacy))), legacy...))
 		} else {
-			// a zero-length frame fails header validation on this stream only.
-			_, writeErr = stalledClient.Write([]byte{0, 0, 0, 0})
+			// incomplete JSON fails header validation on this stream only;
+			// a zero-length frame is the shared-peer capability probe.
+			_, writeErr = stalledClient.Write([]byte{0, 0, 0, 1, '{'})
 		}
 		if writeErr != nil {
 			t.Fatal(writeErr)

@@ -26,7 +26,6 @@ func TestDemoHeaderAndFont(t *testing.T) {
 	html := string(page)
 	for _, want := range []string{
 		"<header>\n        <h1>tnl demo</h1>",
-		`<code>tnl publish --demo</code>`,
 		`href="https://tnl.dev/docs"`,
 		`<span>docs</span>`,
 		`width="16"`,
@@ -59,8 +58,6 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 	html := strings.Join(strings.Fields(string(page)), " ")
 	for _, want := range []string{
 		"<dt>response</dt>",
-		"click ping to see how your browser reaches this app and how fast it responds.",
-		"try it on your computer with <code>tnl publish --demo</code>.",
 		"border: 1px solid #525252",
 		"border-radius: 0",
 		"background: #242424",
@@ -69,14 +66,17 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 		"cursor: progress",
 		`busy(true, "pinging...")`,
 		`ingress (<span id="ingress-region" class="path-label">--</span>)`,
-		`relay (<span id="relay-region" class="path-label">--</span>)`,
+		`to publisher: <span id="to-publisher">unknown</span>`,
+		`from publisher: <span id="from-publisher">unknown</span>`,
+		`access: <span id="access-path">unknown</span>`,
+		`end-to-end RTT: <span id="publisher-rtt">--</span> ms`,
 		`publisher (<span id="publisher-label">your computer</span>)`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("demo page missing %q", want)
 		}
 	}
-	for _, unwanted := range []string{"browser pong", "↓", `id="feedback-guide"`, "open the feedback toolbar and sign in", "demo activity resets at midnight Pacific time.", "tnl -> local demo", "ping over HTTPS", "from your browser"} {
+	for _, unwanted := range []string{"click ping to see", "fallback ready", "browser pong", "↓", `id="feedback-guide"`, "open the feedback toolbar and sign in", "demo activity resets at midnight Pacific time.", "tnl -> local demo", "ping over HTTPS", "from your browser"} {
 		if strings.Contains(html, unwanted) {
 			t.Errorf("demo page still contains %q", unwanted)
 		}
@@ -85,15 +85,15 @@ func TestDemoUsesDocsButtonStylesAndASCIIDiagram(t *testing.T) {
 		`<div id="browser-label">your browser</div>`,
 		"<pre class=\"path-connector\">\n| ping\nv</pre>",
 		"<pre class=\"path-connector\">| <span id=\"browser-ingress\">https · RTT -- ms</span>\nv</pre>",
-		`id="ingress-relay"`,
-		`id="relay-publisher"`,
+		`id="to-publisher-hops"`,
+		`id="from-publisher-hops"`,
 	} {
 		if !strings.Contains(string(page), connector) {
 			t.Errorf("demo diagram missing aligned connector %q", connector)
 		}
 	}
-	if got := strings.Count(string(page), `<pre class="path-connector">`); got != 4 {
-		t.Errorf("demo has %d consistently styled connectors, want 4", got)
+	if got := strings.Count(string(page), `<pre class="path-connector">`); got != 2 {
+		t.Errorf("demo has %d consistently styled browser connectors, want 2", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -310,7 +311,10 @@ printf '#!/bin/sh\nexit 0\n' > "$2"
 				t.Fatalf("CLI race instrumentation changed: %s", lines[1])
 			}
 			cli := filepath.Join(prepared.directory, "tnl")
-			if !strings.Contains(strings.Join(prepared.arguments, " "), "-tnl-cli-binary="+cli) {
+			if consumer == "tests/integration/connector" {
+				cli += "-race"
+			}
+			if !slices.Contains(prepared.arguments, "-tnl-cli-binary="+cli) {
 				t.Fatal("missing prepared CLI argument")
 			}
 			info, err := os.Stat(cli)

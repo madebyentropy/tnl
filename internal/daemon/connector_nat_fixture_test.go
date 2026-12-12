@@ -42,6 +42,7 @@ type connectorNATScenario struct {
 	PathSelection                                       pathselection.Mode
 	Quality                                             string
 	Direct                                              bool
+	Ingress                                             bool
 }
 
 func connectorNATWrite(t *testing.T, name string, value any) {
@@ -256,18 +257,26 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 		t.Fatal(err)
 	}
 	secure := serviceRuntimeTLS(t, ca, "control.nat.integration.test", "control.private.integration.test")
-	config := daemonconfig.Config{
-		Role: daemonconfig.RoleControl, ServerDomain: "private.integration.test", ManagedDomain: "apps.private.integration.test", ManagedURLMode: naming.ManagedURLModeSimple,
-		ControlURL: connectorNATOrigin,
-		OIDCIssuer: testOIDCIssuer, OIDCClientID: "server", StorageKey: serviceRuntimeStorageKey,
-		AccessTokenLifetime: time.Hour, RefreshTokenLifetime: 24 * time.Hour,
-		ControlOutageTolerance: controloutage.DefaultTolerance, ServiceRunLeaseDuration: controloutage.DefaultServiceRunLease,
-		IngressLeaseDuration: 30 * time.Second, RelayLeaseDuration: 30 * time.Second, LeaseRenewalInterval: 10 * time.Second, ControlRetryInterval: time.Second,
-		VisitorConnectionLimit: 128, PublisherConnectionLimit: 64, RelayStreamCapacity: 128, PublisherConnectionStreamLimit: 128,
-		QUICIdleTimeout: time.Minute, DrainTimeout: time.Second, ClientHelloConnectionLimit: 128,
-	}
+	config := connectorNATControlConfig()
 	listener := serviceRuntimeListener(t, owner)
-	private := serviceRuntimeListener(t, owner)
+	var private net.Listener
+	if scenario.Ingress {
+		private, err = net.Listen("tcp4", scenario.Prefix+".0.10:9444")
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.cleanupResource(t, func() { _ = private.Close() })
+		ports, err := config.ServicePortInventory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.ConfigureIngressServicePorts(ctx, controlstate.PrimaryIngressPoolID, ports.Ranges()); err != nil {
+			t.Fatal(err)
+		}
+		connectorNATWrite(t, "ingress.control", private.Addr().String())
+	} else {
+		private = serviceRuntimeListener(t, owner)
+	}
 	config.ControlListen, config.PrivateControlListen = listener.Addr().String(), private.Addr().String()
 	config.ControlTrustedProxies, config.ControlProxyMode = []string{"127.0.0.1/32"}, "single-xff"
 	public, err := net.Listen("tcp4", scenario.Prefix+".0.10:9443")
@@ -300,7 +309,25 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 			t.Fatal(err)
 		}
 		owner.cleanupResource(t, func() { _ = udp.Close() })
-		planned = append(planned, planFixtureRelaySockets(t, owner, config, ca, id, tcp, udp))
+		settings := planFixtureRelaySockets(t, owner, config, ca, id, tcp, udp)
+		if scenario.Ingress {
+			// ingress lives across the NAT, not in this process's loopback.
+			_ = settings.internalListener.Close()
+			_ = settings.internalPacket.Close()
+			internalAddress := fmt.Sprintf("%s.0.%d:8444", scenario.Prefix, 10+index)
+			internal, err := net.Listen("tcp4", internalAddress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			forwarding, err := net.ListenPacket("udp4", internalAddress)
+			if err != nil {
+				_ = internal.Close()
+				t.Fatal(err)
+			}
+			owner.cleanupResource(t, func() { _ = internal.Close(); _ = forwarding.Close() })
+			settings.internalListener, settings.internalPacket, settings.internalAddress = internal, forwarding, internalAddress
+		}
+		planned = append(planned, settings)
 	}
 	config.ProcessEnrollmentFile = relayservices.File(t,
 		relayservices.New("relay-a", "local", planned[0].tlsServerName, planned[0].relayAddress),
@@ -362,6 +389,20 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// both NAT compositions use the same control, lease, capacity and relay defaults.
+func connectorNATControlConfig() daemonconfig.Config {
+	return daemonconfig.Config{
+		Role: daemonconfig.RoleControl, ServerDomain: "private.integration.test", ManagedDomain: "apps.private.integration.test", ManagedURLMode: naming.ManagedURLModeSimple,
+		ControlURL: connectorNATOrigin,
+		OIDCIssuer: testOIDCIssuer, OIDCClientID: "server", StorageKey: serviceRuntimeStorageKey,
+		AccessTokenLifetime: time.Hour, RefreshTokenLifetime: 24 * time.Hour,
+		ControlOutageTolerance: controloutage.DefaultTolerance, ServiceRunLeaseDuration: controloutage.DefaultServiceRunLease,
+		IngressLeaseDuration: 30 * time.Second, RelayLeaseDuration: 30 * time.Second, LeaseRenewalInterval: 10 * time.Second, ControlRetryInterval: time.Second,
+		VisitorConnectionLimit: 128, PublisherConnectionLimit: 64, RelayStreamCapacity: 128, PublisherConnectionStreamLimit: 128,
+		QUICIdleTimeout: time.Minute, DrainTimeout: time.Second, ClientHelloConnectionLimit: 128,
 	}
 }
 

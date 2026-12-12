@@ -38,10 +38,7 @@ const handler = (request: Request) => {
     );
   return new Response(`${instance}:${key.value ? "initial" : "reopened"}`, {
     headers: {
-      "X-Observed-Visitor": request.headers.get("Tnl-Visitor-Connection-Id") ?? "",
-      "X-Observed-Transport": request.headers.get("Tnl-Ingress-Relay-Transport") ?? "",
-      "X-Observed-Publisher": request.headers.get("Tnl-Publisher-Transport") ?? "",
-      "X-Observed-Traceparent": request.headers.get("Traceparent") ?? "",
+      "X-Observed-Headers": JSON.stringify(Object.fromEntries(request.headers)),
     },
   });
 };

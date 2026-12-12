@@ -14,6 +14,7 @@ import (
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -28,6 +29,12 @@ type httpAdmissionTestConn struct {
 	entered  chan struct{}
 	release  <-chan struct{}
 	closeErr error
+}
+
+func blockedHTTPAdmissionTestConn(conn net.Conn, closeErr error) (*httpAdmissionTestConn, func()) {
+	release := make(chan struct{})
+	return &httpAdmissionTestConn{Conn: conn, entered: make(chan struct{}), release: release, closeErr: closeErr},
+		sync.OnceFunc(func() { close(release) })
 }
 
 func (c *httpAdmissionTestConn) Close() error {
@@ -98,7 +105,7 @@ func openHTTPAdmissionTest(t *testing.T, bound *Bound, slot uint8, wire *httpAdm
 	bound.mu.Unlock()
 	header := privateHeader(t, ref)
 	header.PublicService.DestinationPort = 443
-	visitor, code := bound.reserveHTTP(t.Context(), ref, wire, header)
+	visitor, code := bound.reserveHTTP(t.Context(), ref, wire, header, nil)
 	if visitor == nil {
 		_ = client.Close()
 		_ = server.Close()
@@ -499,18 +506,18 @@ func TestHTTPAdmissionRunAndRelayAllowancesUseCapturedAssignment(t *testing.T) {
 		client, server := net.Pipe()
 		defer client.Close()
 		defer server.Close()
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.CapacityExceeded {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.CapacityExceeded {
 			t.Fatal("pending setup bypassed the configured run allowance", visitor, code)
 		}
 		header.ConnectionAssignmentRevision++
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.StaleConnectionAssignment {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.StaleConnectionAssignment {
 			t.Fatal("full capacity hid stale exact assignment", visitor, code)
 		}
 		// a current claim cannot borrow a full sibling relay's setup slots.
 		_ = owned[bound.resourceLimits().HTTPPendingRelay].retire()
 		header = privateHeader(t, ref)
 		header.PublicService.DestinationPort = 443
-		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header); visitor != nil || code != tunnelv1.CapacityExceeded {
+		if visitor, code := bound.reserveHTTP(t.Context(), ref, server, header, nil); visitor != nil || code != tunnelv1.CapacityExceeded {
 			t.Fatal("free run capacity bypassed the captured relay allowance", visitor, code)
 		}
 	})
@@ -561,6 +568,37 @@ func TestHTTPAdmissionDrainJoinsMetadataOwnerBeforeBodyWorkerEntry(t *testing.T)
 	})
 }
 
+func TestHTTPAdmissionDrainKeepsLocalResetRoutineWithoutHidingCleanup(t *testing.T) {
+	for _, independent := range []bool{false, true} {
+		t.Run(map[bool]string{false: "reset", true: "reset_and_cleanup"}[independent], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bound := newHTTPAdmissionTestRun(t, 1)
+				failure := errors.New("pending visitor physical cleanup failed")
+				reset := error(&quic.StreamError{StreamID: 64, ErrorCode: 0})
+				if independent {
+					reset = errors.Join(reset, failure)
+				}
+				a, client := openHTTPAdmissionTest(t, bound, 0, &httpAdmissionTestConn{
+					closeErr: errors.Join(reset, context.Canceled),
+				})
+				defer client.Close()
+				defer a.retire()
+				err := bound.startDrain(time.Now().Add(5 * time.Second))
+				if independent {
+					if !errors.Is(err, failure) {
+						t.Fatal("pending reset hid independent physical cleanup", err)
+					}
+				} else if err != nil {
+					t.Fatal("pending visitor's expected local reset failed run shutdown", err)
+				}
+				assertHTTPAdmissionCharges(t, a, 1, 0, 0)
+				_ = a.retire()
+				assertHTTPAdmissionCharges(t, a, 0, 0, 0)
+			})
+		})
+	}
+}
+
 func TestHTTPAdmissionFiringTimerCancellationAndRetirementJoinOnePhysicalClose(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		bound := newHTTPAdmissionTestRun(t, 1)
@@ -577,7 +615,7 @@ func TestHTTPAdmissionFiringTimerCancellationAndRetirementJoinOnePhysicalClose(t
 		ref := bound.prepared.connectionRef(bound.connections[0])
 		header := privateHeader(t, ref)
 		header.PublicService.DestinationPort = 443
-		visitor, code := bound.reserveHTTP(owner, ref, wire, header)
+		visitor, code := bound.reserveHTTP(owner, ref, wire, header, nil)
 		if visitor == nil {
 			t.Fatal(code)
 		}
@@ -700,6 +738,21 @@ func TestHTTPAdmissionRoutineTerminationCannotHideIndependentCleanup(t *testing.
 		}
 		if httpAdmissionRoutineError(errors.Join(termination, cleanup)) {
 			t.Fatal("ordinary rejection/cancellation hid independent cleanup", termination)
+		}
+		physical := &muxsession.QUICTransportCloseError{Err: termination}
+		if httpAdmissionRoutineError(errors.Join(context.Canceled, physical)) {
+			t.Fatal("physical close marker became routine through its cause", termination)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		p := &publicPeer{ctx: ctx}
+		p.recordVisitorCleanup(termination)
+		if p.cleanupErr != nil {
+			t.Fatal("peer retained routine visitor termination", p.cleanupErr)
+		}
+		p.recordVisitorCleanup(errors.Join(context.Canceled, physical))
+		if !errors.Is(p.cleanupErr, physical) {
+			t.Fatal("peer discarded physical close marker", p.cleanupErr)
 		}
 	}
 }

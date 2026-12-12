@@ -79,8 +79,10 @@ type httpAdmission struct {
 	bound      *Bound
 	visitor    *boundVisitor
 	ref        tunnelv1.ServicePublisherConnectionRef
+	peerID     string
 	ctx        context.Context
 	cancel     context.CancelFunc
+	interrupt  func()
 	setupUntil time.Time
 	state      httpAdmissionState // protected by Bound.mu
 	decision   *httpCapacityDecision
@@ -121,11 +123,11 @@ func (a *httpAdmission) retireLocked() {
 
 // reserveHTTP registers ownership before acceptance, without spending final
 // visitor capacity. exact assignment checks precede every accounting change.
-func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader) (*boundVisitor, tunnelv1.ErrorCode) {
+func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader, interrupt func()) (*boundVisitor, tunnelv1.ErrorCode) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := time.Now()
-	if !b.currentLocked(ref) || !headerMatches(ref, header, now) {
+	if !b.currentAdmissionLocked(ref, peerHeaderID(header)) || !headerMatches(ref, header, now) {
 		return nil, tunnelv1.StaleConnectionAssignment
 	}
 	if ctx == nil || ctx.Err() != nil || stream == nil || header.PublicService == nil || b.active[stream] != nil {
@@ -156,8 +158,8 @@ func (b *Bound) reserveHTTP(ctx context.Context, ref tunnelv1.ServicePublisherCo
 	}
 	life, cancel := context.WithCancel(ctx)
 	v := &boundVisitor{Conn: stream}
-	a := &httpAdmission{bound: b, visitor: v, ref: ref, ctx: life, cancel: cancel,
-		setupUntil: until, state: unverifiedHTTPAdmission{}, timerDone: make(chan struct{}),
+	a := &httpAdmission{bound: b, visitor: v, ref: ref, ctx: life, cancel: cancel, interrupt: interrupt,
+		setupUntil: until, peerID: peerHeaderID(header), state: unverifiedHTTPAdmission{}, timerDone: make(chan struct{}),
 		ownerDone: make(chan struct{}), completed: make(chan struct{})}
 	v.http = a
 	b.active[stream] = v
@@ -182,7 +184,7 @@ func (a *httpAdmission) verifySource(source netip.Addr) error {
 	defer b.mu.Unlock()
 	network := trafficlimits.SourceNetwork(source)
 	if _, pending := a.state.(unverifiedHTTPAdmission); !pending || !network.IsValid() ||
-		a.ctx.Err() != nil || !b.currentLocked(a.ref) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) {
+		a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) {
 		return ErrPrivateStream
 	}
 	if b.httpPendingSources[network] >= b.resourceLimits().HTTPPendingSource {
@@ -225,7 +227,7 @@ func (a *httpAdmission) reserveCapacity(waiter context.Context, reserve func(con
 			limit = defaultStreamCapacity
 		}
 		switch {
-		case !verified || a.ctx.Err() != nil || !b.currentLocked(a.ref) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) || reserve == nil:
+		case !verified || a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID) || !b.drainUntil.IsZero() || !time.Now().Before(a.setupUntil) || reserve == nil:
 			decision.result = ErrPrivateStream
 			close(decision.done)
 		case b.reservedStreams >= limit:
@@ -262,7 +264,7 @@ func (a *httpAdmission) decideCapacity(decision *httpCapacityDecision, reserve f
 		joinTimer := false
 		_, final := a.state.(finalHTTPAdmission)
 		switch {
-		case !final || a.ctx.Err() != nil || !b.currentLocked(a.ref):
+		case !final || a.ctx.Err() != nil || !b.currentAdmissionLocked(a.ref, a.peerID):
 			err = ErrPrivateStream
 		case !time.Now().Before(a.setupUntil):
 			err = context.DeadlineExceeded
@@ -298,6 +300,9 @@ func (a *httpAdmission) close() error {
 	a.retireLocked()
 	a.bound.mu.Unlock()
 	a.cancel()
+	if a.interrupt != nil {
+		a.interrupt()
+	}
 	return a.closePhysical()
 }
 
@@ -345,6 +350,10 @@ func (a *httpAdmission) retire() error {
 // normal denial/transport termination stays stream-local. inspect every joined
 // cause so cancellation cannot hide an independent physical cleanup failure.
 func httpAdmissionRoutineError(err error) bool {
+	return visitorRoutineError(err, false)
+}
+
+func visitorRoutineError(err error, localReset bool) bool {
 	if err == nil {
 		return true
 	}
@@ -355,12 +364,14 @@ func httpAdmissionRoutineError(err error) bool {
 		return true
 	}
 	switch cause := err.(type) {
+	case *muxsession.QUICTransportCloseError:
+		return false
 	case *tunnel.ProtocolError:
 		return true
 	case *yamux.StreamError:
-		return cause != nil && (cause.Remote || cause.ErrorCode == 0)
+		return cause != nil && (localReset || cause.Remote || cause.ErrorCode == 0)
 	case *quic.StreamError:
-		return cause != nil && (cause.Remote || cause.ErrorCode == 0)
+		return cause != nil && (localReset || cause.Remote || cause.ErrorCode == 0)
 	case *quic.ApplicationError:
 		return cause != nil && cause.Remote && cause.ErrorCode == 0
 	case interface{ Unwrap() []error }:
@@ -369,14 +380,14 @@ func httpAdmissionRoutineError(err error) bool {
 			return false
 		}
 		for _, child := range children {
-			if !httpAdmissionRoutineError(child) {
+			if !visitorRoutineError(child, localReset) {
 				return false
 			}
 		}
 		return true
 	case interface{ Unwrap() error }:
 		child := cause.Unwrap()
-		return child != nil && httpAdmissionRoutineError(child)
+		return child != nil && visitorRoutineError(child, localReset)
 	default:
 		return false
 	}

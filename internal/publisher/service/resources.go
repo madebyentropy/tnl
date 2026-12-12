@@ -12,6 +12,9 @@ import (
 // retired peer records are retained until their authority and replay deadlines;
 // they never consume live peer admission or evict another peer.
 type ResourceLimits struct {
+	// IngressPeers bounds distinct ingress process peers, including setup and
+	// retirement until joined. excess peers receive capacity_exceeded.
+	IngressPeers      int                       `json:"ingress_peers,omitempty"`
 	Streams           int                       `json:"streams,omitempty"`
 	ConnectorPeers    int                       `json:"connector_peers,omitempty"`
 	ConnectorWorkers  int                       `json:"connector_workers,omitempty"`
@@ -31,6 +34,7 @@ func (r ResourceLimits) Resolve(lookup func(string) (string, bool)) (ResourceLim
 		fallback int
 	}{
 		{"STREAMS", &r.Streams, defaultStreamCapacity},
+		{"INGRESS_PEERS", &r.IngressPeers, 64},
 		{"CONNECTOR_PEERS", &r.ConnectorPeers, 256},
 		{"CONNECTOR_WORKERS", &r.ConnectorWorkers, 8},
 		{"CONNECTOR_PENDING", &r.ConnectorPending, 1024},
@@ -64,9 +68,12 @@ func (r ResourceLimits) Resolve(lookup func(string) (string, bool)) (ResourceLim
 	return r, err
 }
 
-// RelayStreamCapacity includes live visitors, pending HTTP setups, peer carriers,
-// and two control streams on one publisher connection. either relay can carry
-// the whole run. the result must fit both QUIC and yamux on the current platform.
+// RelayStreamCapacity includes live visitors, pending HTTP setups, connector
+// carriers, and two control streams on each publisher connection. each ingress
+// peer also needs its live carrier plus one serialized replacement through
+// authenticated bootstrap and predecessor retirement. other pending openings
+// share this finite transport ceiling. either relay can carry the whole run;
+// the result must fit both QUIC and yamux on the current platform.
 func (r ResourceLimits) RelayStreamCapacity() (int, error) {
 	r, err := r.Resolve(nil)
 	if err != nil {
@@ -74,7 +81,7 @@ func (r ResourceLimits) RelayStreamCapacity() (int, error) {
 	}
 	maximum := min(uint64(^uint(0)>>1), uint64(math.MaxUint32))
 	total := uint64(2)
-	for _, count := range []int{r.Streams, min(r.HTTPPending, r.HTTPPendingRelay), r.ConnectorPeers} {
+	for _, count := range []int{r.Streams, min(r.HTTPPending, r.HTTPPendingRelay), r.ConnectorPeers, r.IngressPeers, r.IngressPeers} {
 		if uint64(count) > maximum-total {
 			return 0, fmt.Errorf("publisher resource counts exceed the relay transport's stream range")
 		}

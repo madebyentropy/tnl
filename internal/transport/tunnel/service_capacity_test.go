@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -343,6 +344,58 @@ func TestServiceCapacityPreservesStreamCloseFailures(t *testing.T) {
 				if !errors.As(err, &cleanup) {
 					t.Fatal("capacity reader did not distinguish owned cleanup from session loss", err)
 				}
+			}
+		})
+	}
+}
+
+func TestServiceCapacityWSSSessionLossRetainsOnlyIndependentCleanup(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failed_close=%t", failed), func(t *testing.T) {
+			ctx := tunnelContext(t)
+			left, right := realTunnelTransportPair(t, ctx, "wss")
+			fault := errors.New("independent capacity stream cleanup")
+			remote := capacityCloseTransport{Session: right}
+			if failed {
+				remote.acceptFailure = fault
+			}
+			client := &Session{transport: left, role: tunnelv1.Ingress}
+			server := &Session{transport: remote, role: tunnelv1.Ingress}
+			entered, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			header := maximumServiceHeader("relay-a")
+			unregister, err := server.RegisterServiceCapacity(ctx, header, func(context.Context) error {
+				close(entered)
+				<-release
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { unblock(); unregister() }()
+			served := tunnelWorker(t, func() { unblock(); _ = server.Close() }, func() error {
+				return server.ServeServiceCapacity(ctx)
+			})
+			request := tunnelWorker(t, func() { _ = client.Close() }, func() error {
+				return client.RequestServiceCapacity(ctx, header)
+			})
+			await(t, entered)
+			if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			await(t, server.Done())
+			if err := server.Close(); err != nil {
+				t.Fatal(err)
+			}
+			unblock()
+			if err := await(t, request); err == nil {
+				t.Fatal("lost session falsely completed capacity request")
+			}
+			err = await(t, served)
+			var cleanup *SessionCleanupError
+			if errors.As(err, &cleanup) != failed || errors.Is(err, fault) != failed {
+				t.Fatal("session loss confused with independently failed cleanup", err)
 			}
 		})
 	}

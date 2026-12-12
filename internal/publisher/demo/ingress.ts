@@ -1,5 +1,6 @@
 import { ingress } from "../../../packages/ts/src/internal/ingress.ts";
 import * as z from "zod";
+import { showPath } from "./path.ts";
 
 const stateSchema = z.object({
   control_url: z.string(),
@@ -16,6 +17,15 @@ let active: { state: State; lifetime: AbortController } | undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let stopped = false;
 let retryAt = 0;
+let pathState: unknown;
+let pathTimer: ReturnType<typeof setTimeout> | undefined;
+
+function renderPath() {
+  clearTimeout(pathTimer);
+  showPath(pathState);
+  // expire the last response's facts without another state request or ping.
+  if (!stopped && !document.hidden) pathTimer = setTimeout(renderPath, 1_000);
+}
 
 function samePath(left: State | undefined, right: State | undefined) {
   return (
@@ -76,18 +86,21 @@ function refresh() {
 function pause() {
   active?.lifetime.abort();
   clearTimeout(timer);
+  clearTimeout(pathTimer);
   render();
 }
 
 function resume() {
   retryAt = 0;
+  renderPath();
   refresh();
 }
 
 window.addEventListener("tnl-demo-path", (event) => {
-  const parsed = stateSchema.safeParse(
-    event instanceof CustomEvent ? (event.detail as unknown) : undefined,
-  );
+  const detail: unknown = event instanceof CustomEvent ? event.detail : undefined;
+  pathState = detail;
+  renderPath();
+  const parsed = stateSchema.safeParse(detail);
   const next = parsed.success ? parsed.data : undefined;
   if (!samePath(state, next)) {
     sample = undefined;

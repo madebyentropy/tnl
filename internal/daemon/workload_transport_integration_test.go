@@ -1028,6 +1028,10 @@ func workloadPublicEndpointDialer(t *testing.T, server *ingress.Server, port int
 				netip.AddrPortFrom(netip.MustParseAddr("203.0.113.10"), uint16(port)), hostname, nil)
 			if err != nil && life.Err() == nil {
 				t.Logf("workload public endpoint forwarding failed: %v", err)
+				var visitor *ingress.VisitorError
+				if errors.As(err, &visitor) {
+					t.Logf("public visitor phase=%s operation=%v guard=%v cleanup=%v attempts=%+v", visitor.ForwardingPhase(), visitor.ForwardingOperation(), visitor.ForwardingGuard(), visitor.ForwardingCleanup(), visitor.RelayAttempts())
+				}
 			}
 		}()
 		t.Cleanup(func() { cancel(); _ = conn.Close(); <-done })

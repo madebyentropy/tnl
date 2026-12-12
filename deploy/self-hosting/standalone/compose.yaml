@@ -37,6 +37,7 @@ services:
       TNLD_CONTROL_TRUSTED_PROXIES: ${TNLD_CONTROL_TRUSTED_PROXIES:?set the HTTPS edge peer CIDRs}
       TNLD_CONTROL_PROXY_MODE: ${TNLD_CONTROL_PROXY_MODE:?select single-xff or last-xff for the HTTPS proxy}
       TNLD_SERVICE_PORT_RANGES: 20000-20015
+      TNLD_INGRESS_PEER_LISTEN: :9446
       TNLD_INGRESS_LISTEN: :443
       TNLD_METRICS_LISTEN: 0.0.0.0:9090
       TNLD_ROLE: standalone
@@ -45,6 +46,7 @@ services:
       - "${TNL_CONTROL_BIND:-127.0.0.1}:8080:8080/tcp"
       - "${TNL_PUBLIC_BIND:-0.0.0.0}:443:443/tcp"
       - "${TNL_PUBLIC_BIND:-0.0.0.0}:443:443/udp"
+      - "${TNL_PUBLIC_BIND:-0.0.0.0}:9446:9446/udp"
       - "${TNL_PUBLIC_BIND:-0.0.0.0}:20000-20015:20000-20015/tcp"
     expose:
       - "9090"

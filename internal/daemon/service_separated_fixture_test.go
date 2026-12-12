@@ -26,6 +26,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/security/credentials"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -62,10 +63,13 @@ type privateSeparatedFixture struct {
 	sharedTCP, sharedQUIC       string
 	defaultTiming               bool
 	configureIngress            func(*ingress.Config)
+	configurePeerForwarder      func(*ingress.ForwarderConfig)
 	visitorRoots                *tls.Config
 	visitorRootPEM              []byte
 	processContext              func(string) context.Context
 	publisherConnections        chan<- *publisherservice.Claimed
+	publisherReadiness          func(publisherservice.RunStatus)
+	publisherExitCheck          func(error)
 	publisherTCPOnly            bool
 	plannedRelays               map[string]relayProcessSettings
 	relayProcesses              map[string]*privateRelayFixture
@@ -76,6 +80,22 @@ type privateRelayFixture struct {
 	process  *daemon
 	settings relayProcessSettings
 	stop     func() error
+}
+
+func (f *privateSeparatedFixture) publisherControlClient(t *testing.T) *clientcontrol.Client {
+	t.Helper()
+	stored, found, err := f.identity.state.ControlSession(t.Context())
+	if err != nil || !found {
+		t.Fatal("publisher fixture lacks its control session", err)
+	}
+	// native control calls carry their own deadlines. the fixture's ordinary
+	// ten-second http.Client cap must not truncate a twenty-second watch.
+	client, err := clientcontrol.New(f.controlConfig.ControlOrigin(), &http.Client{Transport: f.publicHTTP.Transport},
+		credentials.AccessToken(stored.AccessToken))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
 }
 
 // the topology has one real control database/API and two relay runtimes. tests
@@ -199,6 +219,7 @@ func newServiceRuntimeFixturePlan(t *testing.T, standalone bool, opened chan<- p
 		}
 		owner.cleanupResource(t, func() { _ = settings.publicListener.Close() })
 		settings.relayTransportTLS = serviceRuntimeTLS(t, ca, settings.relayHostname)
+		settings.publisherTLS = &tls.Config{RootCAs: pebble.roots}
 		settings.configureIngress = func(config *ingress.Config) {
 			if !defaults {
 				config.RecheckInterval, config.RecheckTimeout, config.HardAuthorizationTTL = 500*time.Millisecond, 500*time.Millisecond, 3*time.Second

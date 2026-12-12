@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
@@ -388,6 +389,9 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 func connectivitySTUNURLs(ctx context.Context, addresses [2]string) ([]*stun.URI, error) {
 	urls := make([]*stun.URI, 0, 4)
 	for _, address := range addresses {
+		if address == "" {
+			continue
+		}
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
 			return nil, connectivityInvalid(err)
@@ -431,6 +435,9 @@ func (c *Connectivity) admitOutboundFrame(frame []byte) bool {
 
 func gatherConnectivity(ctx context.Context, agent *ice.Agent, binding ConnectivityBinding, attempt uint64) (tunnelv1.ConnectorPeerConnectivity, error) {
 	message := tunnelv1.ConnectorPeerConnectivity{ProtocolVersion: tunnelv1.Version, Kind: "connector_peer_connectivity", PairID: binding.Revision.PairID, DeliveryID: binding.DeliveryID, DeliveryGeneration: binding.Revision.Generation, Attempt: attempt}
+	if opaqueid.Valid(binding.Revision.PairID, tunnelv1.IngressPeerPrefix) {
+		message.Kind = "service_peer_connectivity"
+	}
 	var err error
 	message.UsernameFragment, message.Password, err = agent.GetLocalUserCredentials()
 	if err != nil {

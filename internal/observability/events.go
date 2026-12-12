@@ -92,6 +92,10 @@ func (m *Metrics) ObserveRelayTransfer(toPublisher, toVisitor int64, err error) 
 		return
 	}
 	m.relayCompletions.With(OutcomeKey.Dimension(ErrorOutcome(err))).Inc()
+	m.observeRelayBytes(toPublisher, toVisitor)
+}
+
+func (m *Metrics) observeRelayBytes(toPublisher, toVisitor int64) {
 	if toPublisher >= 0 {
 		m.relayBytes.With(Direction.Dimension("visitor_to_publisher")).Add(float64(toPublisher))
 	}

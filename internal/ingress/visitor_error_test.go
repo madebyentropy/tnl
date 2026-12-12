@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 )
 
 func TestVisitorErrorKeepsIndependentCleanupAndRunlessCandidate(t *testing.T) {
@@ -40,6 +41,38 @@ func TestVisitorErrorKeepsIndependentCleanupAndRunlessCandidate(t *testing.T) {
 				t.Fatal("diagnostic error presentation exposed cleanup")
 			}
 		}
+	}
+}
+
+func TestVisitorErrorDetachesPeerPacketCounters(t *testing.T) {
+	packets, err := peer.New(t.Context(), peer.Config{Key: [32]byte{1},
+		Paths: [2]peer.Carrier{peer.NewCarrierSlot(), peer.NewCarrierSlot()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer packets.Close()
+	d := &visitorDiagnostic{packets: packets}
+	var scoped *VisitorError
+	if !errors.As(d.finish(ErrServiceAdmission, nil), &scoped) {
+		t.Fatal("missing visitor diagnostic")
+	}
+	before, ok := scoped.PeerPackets()
+	if !ok || before.SelectedPath != peer.RelayA {
+		t.Fatal("missing selected peer path", before)
+	}
+	before.Paths[peer.RelayA].SentFrames = 42
+	before.Healthy[peer.Direct] = true
+	after, ok := scoped.PeerPackets()
+	if !ok || after.Paths[peer.RelayA].SentFrames != 0 || after.Healthy[peer.Direct] ||
+		packets.LastSelectedPath() != peer.RelayA || packets.Stats(peer.RelayA).SentFrames != 0 {
+		t.Fatal("diagnostic consumer changed the saved snapshot or live peer")
+	}
+	d.packets = nil
+	if got, _ := scoped.PeerPackets(); got != after {
+		t.Fatal("diagnostic snapshot retained its mutable carrier")
+	}
+	if _, ok := (&VisitorError{}).PeerPackets(); ok {
+		t.Fatal("ordinary forwarding invented peer packet evidence")
 	}
 }
 

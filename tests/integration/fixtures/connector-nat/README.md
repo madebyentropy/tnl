@@ -1,4 +1,4 @@
-# connector NAT lab
+# connector and ingress NAT lab
 
 Run all 44 cases:
 
@@ -17,6 +17,16 @@ Run one of the four CI shards:
 ```sh
 mise exec -- task go:test:integration:connector-direct:nat SHARD=2/4
 ```
+
+Run the seven focused ingress compositions with the same lab:
+
+```sh
+mise exec -- task go:test:integration:connector-direct:nat SCENARIO=ingress
+```
+
+Select one by its full name, such as `SCENARIO=ingress-wss-postgres`.
+`SCENARIO=all` and an omitted scenario still select exactly 44 connector cases.
+Ingress selections also accept `SHARD` and `COUNT`.
 
 CI runs all four shards. Each case appears once, and each still creates and
 removes its own network. The shard jobs reuse the race-enabled Linux daemon
@@ -52,7 +62,7 @@ Setup commands configure the routers and firewalls. The native processes then
 run as an unprivileged user with no capabilities; the tests check `/proc` to
 confirm this.
 
-Nothing uses AWS, ingress, public DNS, or ACME. A lab-only CA supplies the
+Nothing uses AWS, public DNS, or ACME. A lab-only CA supplies the
 certificates through the existing supplied-certificate API. Only lab processes
 receive `SSL_CERT_FILE`; your host trust store is unchanged.
 
@@ -183,6 +193,60 @@ mise exec -- task go:test:integration:connector-direct:nat SCENARIO=quality-post
 mise exec -- task go:test:integration:connector-direct:nat SCENARIO=continuity-postgres
 ```
 
+## public ingress compositions
+
+The ingress cases run ingress and its public visitor in the connector-side
+namespace. The existing routers, preflight probes, two relays, publisher, and
+databases are reused. No connector carries the public visitor's traffic.
+
+```sh
+mise exec -- task go:test:integration:ingress-peer:nat
+mise exec -- task go:test:integration:ingress-peer:nat SCENARIO=ingress-wss-postgres
+```
+
+These seven cases are separate from the unchanged 44-case connector inventory.
+CI uses two ingress shards and four connector shards. Ingress registers before
+the public publication becomes ready. Relay forwarding uses TCP and UDP 8444
+across the lab network; faults cover it as well as publisher transport on 8443.
+
+```text
+visitor -- ingress -- router-a -- transit -- router-b -- publisher -- target
+                                    |
+                               control + relays
+```
+
+The visitor enters the existing public-admission fixture with source
+`192.0.2.44`. It verifies the publisher's service certificate over TLS.
+HTTP cases retain one upgrade and one target socket; the target checks that
+`X-Forwarded-For` contains the admitted visitor source. Numbered random
+request/reply messages continue across each fault.
+
+| Case                            | Required result                                                                                                                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ingress-http-default-auto`     | Default path selection; direct-only traffic, relay fallback, and direct recovery retain the HTTP upgrade                                                                |
+| `ingress-quality-auto`          | Peer delay moves traffic to relay; delaying relay instead restores direct                                                                                               |
+| `ingress-quality-prefer-direct` | Reachable direct remains selected under the same peer delay                                                                                                             |
+| `ingress-mapping`               | Replacing ingress's UDP mapping establishes fresh direct connectivity on the original visitor                                                                           |
+| `ingress-relay-recovery`        | With direct blocked, relay A, relay B, and restored relay A each carry the original upgrade                                                                             |
+| `ingress-wss-http`              | Both UDP-blocked endpoints use WSS, preserve the visitor source, and retain the upgrade through relay recovery                                                          |
+| `ingress-wss-postgres`          | Both UDP-blocked endpoints use WSS; one PostgreSQL backend, transaction, temporary table, and settings survive relay recovery; device revocation closes that connection |
+
+Relay recovery blocks both QUIC and WSS to one relay at a time, in both
+directions, while leaving control reachable. Fresh application replies must
+arrive through the remaining relay. UDP-blocked cases retain direct discovery
+and normal transport selection; both routers must record real UDP drops and
+TCP/TLS relay traffic, and both publisher connection slots must report WSS.
+
+Default-auto cases leave the policy unset. Where an assertion requires direct
+recovery, the existing quality fault makes relay UDP slower than direct.
+The tests do not require auto to abandon an equally healthy relay.
+
+The left-side observations remain named `connector.connectivity` so both
+compositions use the same path assertions and evidence format. In ingress
+cases they come from the ingress forwarder. The scenario manifest includes
+`Ingress: true`; `ingress.admission` records the checked public peer admission
+and visitor source. HTTP targets also save that source in `ingress.source`.
+
 ## other network layouts
 
 Each layout also gets an independent peer-to-peer UDP check before tnl starts.
@@ -211,7 +275,8 @@ Results include the probe observations, capped process logs, addresses, routes,
 firewall counters, UDP connection-tracking entries, and traffic-shaping stats.
 They do not include credentials, certificates, or packet keys.
 
-Cleanup stops the connector, then the publisher, then control and relays.
+Cleanup stops the connector (or ingress and its visitor), then the publisher,
+then control and relays.
 It waits for their workers and removes the containers, networks, database
 storage, and private files.
 

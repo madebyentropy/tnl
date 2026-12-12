@@ -592,12 +592,15 @@ func TestServiceHTTPCompositionMalformedSiblingKeepsClaimedSession(t *testing.T)
 	if err := malformed.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := malformed.Write([]byte{0, 0, 0, 0}); err != nil {
+	// a nonempty frame containing incomplete JSON is malformed; an empty
+	// frame is the shared-peer capability probe.
+	if _, err := malformed.Write([]byte{0, 0, 0, 1, '{'}); err != nil {
 		t.Fatal(err)
 	}
-	rejection, err := tunnelv1.ReadReturnFrame(malformed)
-	if err != nil || rejection.Kind != tunnelv1.ReturnRejected || rejection.Code != tunnelv1.InvalidMessage {
-		t.Fatal("malformed same-session sibling lost its stream-local rejection", rejection, err)
+	if response, err := tunnelv1.ReadReturnFrame(malformed); err == nil {
+		t.Fatal("malformed same-session sibling received a reply instead of closing", response)
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("malformed same-session sibling timed out instead of closing", err)
 	}
 	if err := healthy.raw.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)

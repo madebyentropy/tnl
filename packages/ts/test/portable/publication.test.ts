@@ -160,10 +160,10 @@ test("individual path headers reach portable handlers and standard Request clone
   const f = fixture();
   const remote = deployment();
   const published = await remote.publish("app", async (request) => {
-    expect(request.clone().headers.get("Tnl-Relay-Region")).toBe(
-      request.headers.get("Tnl-Relay-Region"),
+    expect(request.clone().headers.get("Tnl-To-Publisher-Relay-Region")).toBe(
+      request.headers.get("Tnl-To-Publisher-Relay-Region"),
     );
-    return Response.json(request.headers.get("Tnl-Relay-Region"));
+    return Response.json(request.headers.get("Tnl-To-Publisher-Relay-Region"));
   });
   const host = f.publications[0]?.host;
   if (host === undefined) throw new Error("missing publication fixture");
@@ -171,7 +171,7 @@ test("individual path headers reach portable handlers and standard Request clone
   const replies = await Promise.all(
     requests.map(async (region) => {
       const request = new Request("https://app.example.test/", {
-        headers: region ? { "Tnl-Relay-Region": region } : {},
+        headers: region ? { "Tnl-To-Publisher-Relay-Region": region } : {},
       });
       return (await host.fetch(request)).json();
     }),

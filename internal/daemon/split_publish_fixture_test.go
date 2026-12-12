@@ -42,6 +42,7 @@ type splitPublishFixture struct {
 	controlOptions           integrationProcessOptions
 	ingressConfig            daemonconfig.Config
 	control, ingress         *integrationProcess
+	additionalIngresses      []*integrationProcess
 	relayA, relayB           splitRelayFixture
 	serviceHTTP, controlHTTP *http.Client
 	identity                 *integrationPublishingIdentity
@@ -206,7 +207,7 @@ func newSplitPublishFixtureWithOptions(t *testing.T, hostnameLabel string, optio
 	f.relayB.process = f.startRelay(t, relayBConfig)
 	f.ingress = startIntegrationProcessWithOptions(t, ingressConfig, integrationProcessOptions{
 		context:        f.contextFor("ingress"),
-		acmeHTTPClient: pebble.httpClient, serviceHTTPClient: serviceHTTP, relayClientTLS: f.roots, owner: owner, listeners: ingressSockets,
+		acmeHTTPClient: pebble.httpClient, serviceHTTPClient: serviceHTTP, publisherTLS: &tls.Config{RootCAs: pebble.roots}, relayClientTLS: f.roots, owner: owner, listeners: ingressSockets,
 		observeOperationalReport: options.observeOperationalReport,
 	})
 	for _, process := range []*integrationProcess{f.relayA.process, f.relayB.process, f.ingress} {
@@ -395,6 +396,30 @@ func (f *splitPublishFixture) waitReadyHostname(t *testing.T, handle *integratio
 		t.Fatalf("publisher ready event = %#v", ready)
 	}
 	waitForReadyPublisherConnections(t, f.inspect, ready.ServiceId, ready.RunNumber, 2)
-	waitForAppliedServiceRouting(t, f.inspect, ready.ServiceRunId, f.ingress.metricsAddress)
+	addresses := []string{f.ingress.metricsAddress}
+	for _, process := range f.additionalIngresses {
+		addresses = append(addresses, process.metricsAddress)
+	}
+	if len(addresses) > 1 {
+		waitForIngressRoutingCurrent(t, f.inspect, len(addresses))
+	}
+	waitForAppliedServiceRouting(t, f.inspect, ready.ServiceRunId, addresses...)
 	return ready
+}
+
+func (f *splitPublishFixture) addIngress(t *testing.T, id string) *integrationVisitor {
+	t.Helper()
+	config := f.ingressConfig
+	listeners := runtimeListeners{ingress: serviceRuntimeListener(t, f.owner), metrics: serviceRuntimeListener(t, f.owner)}
+	config.IngressID = id
+	config.IngressListen, config.MetricsListen = listeners.ingress.Addr().String(), listeners.metrics.Addr().String()
+	process := startIntegrationProcessWithOptions(t, config, integrationProcessOptions{
+		publisherTLS:      &tls.Config{RootCAs: f.pebble.roots},
+		serviceHTTPClient: f.serviceHTTP, relayClientTLS: f.roots, owner: f.owner, listeners: listeners,
+	})
+	waitForProcessReady(t, process)
+	f.additionalIngresses = append(f.additionalIngresses, process)
+	public := serviceRuntimeListener(t, f.owner)
+	startSplitIngressProxy(t, f.owner, public, config.IngressListen)
+	return newIntegrationVisitor(t, f.pebble.roots, public.Addr().String(), f.owner)
 }

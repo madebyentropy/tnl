@@ -419,6 +419,8 @@
         "relay_tcp_connections",
         "ingress_rtt_connections",
         "ingress_rtt_source_connections",
+        "ingress_shared_peers",
+        "ingress_relay_connections",
         "publisher_connections",
         "connector_sessions",
         "connector_run_sessions",
@@ -2353,6 +2355,14 @@
       ]
     },
     {
+      "name": "tnl_ingress_relay_connections",
+      "semantics": "Pooled connections to relay processes, including setup and retirement; shared peers and ordinary forwarding borrow them.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
       "name": "tnl_ingress_routing_acknowledged_revision",
       "semantics": "Last routing-table revision acknowledged by a successful ingress lease renewal.",
       "kind": "gauge",
@@ -2435,6 +2445,30 @@
     {
       "name": "tnl_ingress_service_routing_observed_timestamp_seconds",
       "semantics": "Control timestamp of the last routing snapshot applied by ingress; zero before the first refresh.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_ingress_shared_peer_healthy_carriers",
+      "semantics": "Connections through relays with recent authenticated peer health evidence.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_ingress_shared_peer_visitors",
+      "semantics": "Visitor reservations held by shared ingress-publisher peers.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_ingress_shared_peers",
+      "semantics": "Shared ingress-publisher peers, including setup and retirement.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
@@ -3225,6 +3259,32 @@
     {
       "name": "tnl_relay_publisher_connections_registered",
       "semantics": "Locally registered publisher connections, including those not yet ready; not authoritative database claims.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_relay_shared_peer_connection_completions_total",
+      "semantics": "Shared peer connections whose relay copy ended; independent of visitor completions.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow",
+        "tnl.outcome",
+        "tnl.reason"
+      ]
+    },
+    {
+      "name": "tnl_relay_shared_peer_connections",
+      "semantics": "Authenticated ingress-publisher peer connections held by this process, including retirement.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
+      ]
+    },
+    {
+      "name": "tnl_relay_shared_peer_visitor_reservations",
+      "semantics": "Visitor allowances held by shared peer connections on this relay process; not bandwidth.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"

@@ -15,6 +15,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure/diagnostic"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -31,6 +32,8 @@ type publicVisitorDiagnostic struct {
 	refusal                                               string
 	used, limit                                           int
 	summaryBudget                                         *operatorlog.Budget
+	packets                                               *peer.Endpoint
+	socket                                                *peer.Socket
 	httpReceived, capacityRequested, capacityAcknowledged atomic.Bool
 }
 
@@ -166,6 +169,29 @@ func (d *publicVisitorDiagnostic) finish(ctx context.Context, err error) {
 	}
 	if d.limit != 0 {
 		fields = append(fields, slog.Int("used", d.used), slog.Int("limit", d.limit))
+	}
+	if d.packets != nil {
+		// these are cumulative peer counters at visitor completion, not counts
+		// attributed to this visitor. never inspect packets or endpoint keys.
+		names := [...]string{"relay_a", "relay_b", "direct"}
+		fields = append(fields, slog.String("peer_selected_path", names[d.packets.LastSelectedPath()]))
+		for index, name := range names {
+			stats := d.packets.Stats(index)
+			prefix := "peer_" + name + "_"
+			fields = append(fields,
+				slog.Bool(prefix+"healthy", d.packets.PathHealthy(index)),
+				slog.Uint64(prefix+"sent_frames", stats.SentFrames),
+				slog.Uint64(prefix+"received_frames", stats.ReceivedFrames),
+				slog.Uint64(prefix+"dropped_frames", stats.DroppedFrames),
+				slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
+				slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
+		}
+	}
+	if d.socket != nil {
+		stats := d.socket.Stats()
+		fields = append(fields,
+			slog.Uint64("socket_non_quic_queue_drops", stats.NonQUICQueueDrops),
+			slog.Uint64("socket_ice_queue_drops", stats.ICEQueueDrops))
 	}
 	operatorlog.ClientLine(ctx, summary, "publisher visitor", fields...)
 }

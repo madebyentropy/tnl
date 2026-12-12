@@ -296,9 +296,15 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			SourceIP:      source.Addr().Unmap().String(), VisitorConnectionID: selected.visitorID, PublisherConnectionID: relay.PublisherConnectionId, ConnectionAssignmentRevision: uint64(relay.ConnectionAssignmentRevision), ExpiresAt: deadline,
 		}, ConnectionSlot: uint8(relay.ConnectionSlot), RelayServiceID: relay.RelayServiceId, RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, RelayLeaseRevision: uint64(relay.RelayLeaseRevision), ServingUntil: relay.ServingUntil,
 			NetworkPath: &tunnelv1.ServiceNetworkPath{Version: 1, IngressRegion: lease.Region}}
+		if selected.publisherHostname != "" {
+			header.Peer = &tunnelv1.ServicePeerOffer{ServerName: selected.publisherHostname}
+		}
 		attemptCtx, stopAttempt := backendAttemptContext(setup, len(relays)-attempt)
 		attemptStarted := time.Now()
 		attemptUntil, _ := attemptCtx.Deadline()
+		if diagnostic != nil {
+			diagnostic.peerAdmission = PeerAdmissionTimings{}
+		}
 		backend, err := p.openPrivateRelay(setup, attemptCtx, relay, header, proxy, initial, deadline, func(call context.Context) error {
 			return reserveCapacity(call, relay)
 		})
@@ -306,6 +312,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		if diagnostic != nil {
 			a := RelayAttempt{RelayID: relay.RelayId, RelayRunID: relay.RelayRunId, PublisherConnectionID: relay.PublisherConnectionId, Slot: relay.ConnectionSlot,
 				AssignmentRevision: relay.ConnectionAssignmentRevision,
+				PeerAdmission:      diagnostic.peerAdmission,
 				Elapsed:            time.Since(attemptStarted), Budget: attemptUntil.Sub(attemptStarted), Err: err, Step: "open_relay", Committed: err == nil && len(initial) > 0}
 			var opening *tunnel.OpeningError
 			if errors.As(err, &opening) {
@@ -406,12 +413,13 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			return reserveWrite(true, size)
 		}}
 		done := make(chan struct{})
+		copyDone := make(chan struct{})
 		var guardErr error
 		var guardCleanup error
 		go func() {
 			defer close(done)
 			defer cancel()
-			guardErr = waitCopyCapacity(live, setupDeadline, capacityDone, &capacityErr)
+			guardErr = waitCopyCapacity(live, p.admissions.Done(), setupDeadline, capacityDone, &capacityErr)
 			if guardErr == nil {
 				switch selected.access {
 				case clientCertificateAccess:
@@ -423,27 +431,13 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 					guardErr = ErrServiceAdmission
 				}
 			}
-			guardCleanup = errors.Join(connection.Close(), backend.Close())
+			guardCleanup = closeVisitorCopy(connection, backend, copyDone)
 			guardErr = errors.Join(guardErr, guardCleanup)
 		}()
 		_, finishForward := observability.Start(ctx, "ingress.forward_connector_visitor")
 		var observePublisherWrite func(int64)
-		if selected.recoveryEpisodeID != nil && p.config.ObserveRecovery != nil {
-			var firstPublisherByte sync.Once
-			ref := ingressv1.ServiceRunReference{ServiceId: selected.serviceID, ServiceRunId: selected.runID, RunNumber: selected.number}
-			var evidence []byte
-			if selected.access == httpRequestAccess {
-				evidence = proxy
-			}
-			observePublisherWrite = func(int64) {
-				firstPublisherByte.Do(func() {
-					at := time.Now().UTC()
-					if selected.access == httpRequestAccess {
-						at = selected.http.authorityTime(at).UTC()
-					}
-					p.config.ObserveRecovery(ref, selected.visitorID, uint64(*selected.recoveryEpisodeID), at, evidence)
-				})
-			}
+		if p.config.ObserveRecovery != nil {
+			observePublisherWrite = p.visitorRecoveryObserver(selected, lease, proxy)
 		}
 		if diagnostic != nil {
 			diagnostic.phase = "copy"
@@ -451,6 +445,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		var leftDoneFirst bool
 		copyPublic, copyUpstream, observed := copyDiagnosticArguments(public, upstream)
 		copied, err := streamcopy.CopyWithProgress(copyPublic, copyUpstream, nil, observePublisherWrite, func(left bool) { leftDoneFirst = left })
+		close(copyDone)
 		finishForward(err)
 		cancel()
 		<-done
@@ -496,6 +491,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			// response. observe it without changing forwarding or its result.
 			if result == nil && ctx.Err() == nil && selected.access == httpRequestAccess && diagnostic.sent > 0 &&
 				(diagnostic.returned == 0 || observability.ForwardingDiagnosticSample(selected.visitorID)) && p.config.ObserveVisitorClose != nil {
+				diagnostic.peerPackets = diagnostic.samplePeerPackets()
 				p.config.ObserveVisitorClose(&diagnostic.VisitorError)
 			}
 		}
@@ -508,6 +504,21 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 	return errors.Join(ErrServiceAdmission, openingErr)
 }
 
+func closeVisitorCopy(connection, backend net.Conn, copyDone <-chan struct{}) error {
+	var interrupted error
+	select {
+	case <-copyDone:
+		// both directions already joined; retain graceful delivery completion.
+	default:
+		// admission expiry, revocation, cancellation, or a failed copy is an
+		// earlier fence than packet recovery. wake both directions and the
+		// delivery acknowledgment before joining physical cleanup.
+		until := time.Now()
+		interrupted = errors.Join(connection.SetDeadline(until), backend.SetDeadline(until))
+	}
+	return errors.Join(interrupted, connection.Close(), backend.Close())
+}
+
 // a full close must wake channel- and bandwidth-blocked http copies before
 // physical cleanup. admission capacity remains owned until both copies join.
 func httpCopyConn(connection net.Conn, cancel context.CancelFunc) net.Conn {
@@ -517,10 +528,10 @@ func httpCopyConn(connection net.Conn, cancel context.CancelFunc) net.Conn {
 	})}
 }
 
-// prefer a completed decision over an obsolete setup timer, but never treat a
-// failed decision as permission. done publishes result before it is read here.
-// after success the guard watches live, not this pending-only deadline.
-func waitCopyCapacity(ctx context.Context, deadline time.Time, done <-chan struct{}, result *error) error {
+// prefer a completed decision over an obsolete setup timer or admission stop,
+// but never treat a failed decision as permission. done publishes result before
+// it is read here. after success the guard watches live, not pending-only fences.
+func waitCopyCapacity(ctx context.Context, admissionsStopped <-chan struct{}, deadline time.Time, done <-chan struct{}, result *error) error {
 	timer := time.NewTimer(time.Until(deadline))
 	defer timer.Stop()
 	select {
@@ -530,6 +541,12 @@ func waitCopyCapacity(ctx context.Context, deadline time.Time, done <-chan struc
 		case <-done:
 		default:
 			return context.Cause(ctx)
+		}
+	case <-admissionsStopped:
+		select {
+		case <-done:
+		default:
+			return ErrServiceAdmission
 		}
 	case <-timer.C:
 		select {
@@ -673,7 +690,19 @@ func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.
 	if header.Validate() != nil {
 		return nil, ErrServiceAdmission
 	}
-	connection, err := p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)
+	opening := attempt
+	shared := p.config.SharedPeerDelivery && header.Peer != nil
+	if shared {
+		opening = ctx
+	}
+	connection, err := p.config.Forwarder.OpenService(opening, relay, header, reserveCapacity)
+	if shared && errors.Is(err, errSharedPeerUnsupported) {
+		// only clean unsupported capability permits fallback before any
+		// metadata or visitor byte enters the ordinary stream.
+		shared = false
+		header.Peer = nil
+		connection, err = p.config.Forwarder.OpenService(attempt, relay, header, reserveCapacity)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -683,7 +712,11 @@ func (p *Server) openPrivateRelay(ctx, attempt context.Context, relay ingressv1.
 	}
 	setup, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	boundedAttempt, stop := context.WithDeadline(attempt, deadline)
+	delivery := attempt
+	if shared {
+		delivery = ctx
+	}
+	boundedAttempt, stop := context.WithDeadline(delivery, deadline)
 	defer stop()
 	// metadata is retryable, but any inspected visitor byte commits this relay.
 	// join setup cancellation before the successful stream enters live copying.

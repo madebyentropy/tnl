@@ -10,6 +10,7 @@ import (
 
 func TestServiceCapacityRequestBindsTheWholeStream(t *testing.T) {
 	header := publicServiceAdmissionFixture()
+	header.Peer = &ServicePeerOffer{ServerName: "app.example.test", Direct: true}
 	request := ServiceCapacityRequest{Kind: "service_capacity", Stream: header, Deadline: time.Now().Add(time.Second)}
 	var wire bytes.Buffer
 	if err := WriteServiceCapacityRequest(&wire, request); err != nil {
@@ -37,12 +38,17 @@ func TestServiceCapacityRequestBindsTheWholeStream(t *testing.T) {
 		"port":           func(h *ServiceForwardingHeader) { h.PublicService.DestinationPort++ },
 		"expiry":         func(h *ServiceForwardingHeader) { h.ExpiresAt = h.ExpiresAt.Add(time.Second) },
 		"serving-expiry": func(h *ServiceForwardingHeader) { h.ServingUntil = h.ServingUntil.Add(time.Second) },
+		"peer-absent":    func(h *ServiceForwardingHeader) { h.Peer = nil },
+		"peer-hostname":  func(h *ServiceForwardingHeader) { h.Peer.ServerName = "other.example.test" },
+		"peer-direct":    func(h *ServiceForwardingHeader) { h.Peer.Direct = false },
 	}
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			other := header
 			admission := *header.PublicService
 			other.PublicService = &admission
+			offer := *header.Peer
+			other.Peer = &offer
 			change(&other)
 			if SameServiceStream(header, other) {
 				t.Fatal("capacity request accepted a different stream")

@@ -1,4 +1,6 @@
 import * as z from "zod/mini";
+import { observePathFacts, type PathDirection, type PathFacts } from "../src/path.ts";
+import { navigationObservation } from "../src/path-display.ts";
 
 const regions = [
   "aws:us-east-1",
@@ -8,25 +10,66 @@ const regions = [
 ] as const;
 const region = z.nullable(z.enum(regions));
 const transport = z.nullable(z.enum(["quic", "wss"]));
-export const campaignPathSchema = z.strictObject({
-  source: z.nullable(z.enum(["native_headers", "edge_server_timing"])),
-  ingressRegion: region,
+const direction = z.strictObject({
+  delivery: z.nullable(z.enum(["direct", "relay"])),
   relayRegion: region,
   ingressRelayTransport: transport,
-  publisherTransport: transport,
+  connectorRelayTransport: transport,
+  relayPublisherTransport: transport,
+});
+export const campaignPathSchema = z.strictObject({
+  source: z.nullable(z.enum(["native_headers", "edge_server_timing"])),
+  accessPath: z.nullable(z.enum(["public", "connector"])),
+  ingressRegion: region,
+  toPublisher: direction,
+  fromPublisher: direction,
 });
 export type CampaignPath = z.infer<typeof campaignPathSchema>;
-export const unknownCampaignPath = (): CampaignPath => ({
-  source: null,
-  ingressRegion: null,
+
+// portable browser publishers require complete relay evidence in both directions.
+export function completeBrowserPath(path: PathFacts) {
+  return (
+    path.accessPath === "public" &&
+    path.ingressRegion !== null &&
+    [path.toPublisher, path.fromPublisher].every(
+      (direction) =>
+        direction.delivery === "relay" &&
+        direction.relayRegion !== null &&
+        direction.ingressRelayTransport !== null &&
+        direction.relayPublisherTransport === "wss",
+    )
+  );
+}
+const unknownDirection = () => ({
+  delivery: null,
   relayRegion: null,
   ingressRelayTransport: null,
-  publisherTransport: null,
+  connectorRelayTransport: null,
+  relayPublisherTransport: null,
+});
+export const unknownCampaignPath = (): CampaignPath => ({
+  source: null,
+  accessPath: null,
+  ingressRegion: null,
+  toPublisher: unknownDirection(),
+  fromPublisher: unknownDirection(),
 });
 const observedRegion = (value: string | null | undefined) =>
   regions.find((region) => region === value) ?? null;
-const observedTransport = (value: string | null | undefined) =>
-  value === "quic" || value === "wss" ? value : null;
+const observedDirection = (path: PathDirection) => ({
+  delivery: path.delivery,
+  relayRegion: observedRegion(path.relayRegion),
+  ingressRelayTransport: path.ingressRelayTransport,
+  connectorRelayTransport: path.connectorRelayTransport,
+  relayPublisherTransport: path.relayPublisherTransport,
+});
+const observedPath = (path: PathFacts, source: CampaignPath["source"]): CampaignPath => ({
+  source,
+  accessPath: path.accessPath,
+  ingressRegion: observedRegion(path.ingressRegion),
+  toPublisher: observedDirection(path.toPublisher),
+  fromPublisher: observedDirection(path.fromPublisher),
+});
 
 export class CampaignPathObservationError extends Error {
   readonly code = "keepalive.path_observation_failed";
@@ -55,13 +98,7 @@ export function campaignPath(headers: Headers): CampaignPath {
   const run = headers.get("Tnl-Service-Run-Id");
   const visitor = headers.get("Tnl-Visitor-Connection-Id");
   if (run && /^srun_[A-Za-z0-9]{22}$/.test(run) && visitor && /^vc_[A-Za-z0-9]{22}$/.test(visitor))
-    return {
-      source: "native_headers",
-      ingressRegion: observedRegion(headers.get("Tnl-Ingress-Region")),
-      relayRegion: observedRegion(headers.get("Tnl-Relay-Region")),
-      ingressRelayTransport: observedTransport(headers.get("Tnl-Ingress-Relay-Transport")),
-      publisherTransport: observedTransport(headers.get("Tnl-Publisher-Transport")),
-    };
+    return observedPath(observePathFacts(headers, run), "native_headers");
   const timing = headers.get("Server-Timing");
   const publicRun = headers.get("X-Keepalive-Run");
   if (!timing || timing.length > 8192 || !publicRun || !/^srun_[A-Za-z0-9]{22}$/.test(publicRun))
@@ -70,29 +107,8 @@ export function campaignPath(headers: Headers): CampaignPath {
   if (entries.length !== 1) return unknownCampaignPath();
   const encoded = entries[0]?.[1];
   if (!encoded) return unknownCampaignPath();
-  let diagram: string;
-  try {
-    diagram = decodeURIComponent(encoded);
-  } catch {
-    return unknownCampaignPath();
-  }
-  if (diagram.length > 4096) return unknownCampaignPath();
-  const lines = diagram.split("\n");
-  if (
-    lines.length !== 13 ||
-    lines[0] !== "you" ||
-    lines[5] !== " v" ||
-    lines[8] !== " v" ||
-    lines[11] !== " v"
-  )
-    return unknownCampaignPath();
-  return {
-    source: "edge_server_timing",
-    ingressRegion: observedRegion(/^ingress \(([^()]+)\)$/.exec(lines[6] ?? "")?.[1]),
-    relayRegion: observedRegion(/^relay \(([^()]+)\)$/.exec(lines[9] ?? "")?.[1]),
-    ingressRelayTransport: observedTransport(/^ \| (quic|wss) · RTT /.exec(lines[7] ?? "")?.[1]),
-    publisherTransport: observedTransport(/^ \| (quic|wss) · RTT /.exec(lines[10] ?? "")?.[1]),
-  };
+  const observation = navigationObservation([{ name: "keepalive", description: encoded }]);
+  return observation ? observedPath(observation.path, "edge_server_timing") : unknownCampaignPath();
 }
 
 export function campaignPathTotals() {
@@ -104,10 +120,19 @@ export function campaignPathTotals() {
   return {
     record(workload: "reader" | "presence" | "verification" | "publisher", path: CampaignPath) {
       samples++;
-      if (path.ingressRegion === "aws:us-west-1" && path.relayRegion === "aws:us-west-1")
+      const directions = [path.toPublisher, path.fromPublisher];
+      if (
+        path.accessPath === "public" &&
+        path.ingressRegion === "aws:us-west-1" &&
+        directions.every(
+          (value) =>
+            value.delivery === "direct" ||
+            (value.delivery === "relay" && value.relayRegion === "aws:us-west-1"),
+        )
+      )
         westOnly++;
       else if (
-        [path.ingressRegion, path.relayRegion].some(
+        [path.ingressRegion, ...directions.map((value) => value.relayRegion)].some(
           (region) => region !== null && region !== "aws:us-west-1",
         )
       )

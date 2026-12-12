@@ -6,12 +6,17 @@ import (
 	"net/netip"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 )
 
 // service forwarding includes up to three configured 256-byte process IDs,
 // each of which may expand sixfold in JSON, plus fixed opaque IDs and metadata.
 const MaxServiceHeaderBytes = 8 << 10
+
+// MaxServicePeerReserveBatchIDs bounds one reservation command, not a carrier's
+// visitor capacity. every command must also fit within MaxServiceHeaderBytes.
+const MaxServicePeerReserveBatchIDs = 128
 
 // ServiceStreamHeader is trusted public service ingress state forwarded through a relay.
 // it has no connector visitor identity: the publisher authenticates application TLS
@@ -46,6 +51,16 @@ func (h ServiceStreamHeader) validate() error {
 	if err := h.TraceContext.Validate(); err != nil {
 		return err
 	}
+	if h.Kind == ServicePeerCarrierStream {
+		if h.ProtocolVersion != Version || !opaqueid.Valid(h.ServiceID, opaqueid.ServicePrefix) || !opaqueid.Valid(h.ServiceRunID, opaqueid.ServiceRunPrefix) ||
+			h.RunNumber == 0 || !opaqueid.Valid(h.PublisherConnectionID, opaqueid.PublisherConnectionPrefix) || h.ConnectionAssignmentRevision == 0 ||
+			h.ExpiresAt.IsZero() || h.PublicService == nil || !validIdentifier(h.PublicService.IngressID) ||
+			!opaqueid.Valid(h.PublicService.IngressRunID, opaqueid.IngressRunPrefix) || h.PublicService.IngressLeaseRevision == 0 ||
+			h.PublicService.DestinationPort != 0 || h.SourceIP != "" {
+			return errors.New("tunnelv1: invalid service peer carrier")
+		}
+		return nil
+	}
 	if h.ProtocolVersion != Version || h.Kind != ServiceForwardingStream ||
 		!opaqueid.Valid(h.ServiceID, opaqueid.ServicePrefix) ||
 		!opaqueid.Valid(h.ServiceRunID, opaqueid.ServiceRunPrefix) || h.RunNumber == 0 ||
@@ -67,6 +82,7 @@ func validPrivateSourceIP(value string) bool {
 // admission. it never accepts a connector admission.
 type ServiceForwardingHeader struct {
 	ServiceStreamHeader
+	Peer               *ServicePeerOffer   `json:"peer,omitempty"`
 	NetworkPath        *ServiceNetworkPath `json:"network_path,omitempty"`
 	ConnectionSlot     uint8               `json:"connection_slot"`
 	RelayServiceID     string              `json:"relay_service_id"`
@@ -79,6 +95,60 @@ type ServiceForwardingHeader struct {
 func (h ServiceForwardingHeader) Validate() error {
 	if err := h.ServiceStreamHeader.validate(); err != nil {
 		return err
+	}
+	if h.Peer != nil {
+		if h.Peer.Mode != ServicePeerReserveBatch && h.Peer.VisitorConnectionIDs != nil {
+			return errors.New("tunnelv1: visitor batch requires a batch reservation")
+		}
+		hostname, err := naming.CanonicalizeHostname(h.Peer.ServerName)
+		if err != nil || hostname != h.Peer.ServerName {
+			return errors.New("tunnelv1: invalid service peer hostname")
+		}
+		if h.Peer.Mode != "" {
+			if !opaqueid.Valid(h.Peer.PeerID, IngressPeerPrefix) {
+				return errors.New("tunnelv1: invalid service peer identity")
+			}
+			if h.Kind == ServicePeerCarrierStream {
+				p := h.Peer
+				if p.Revision == 0 || p.Authority == nil || !p.Authority.ValidBinding() || len(p.Authority.MAC) != 32 ||
+					p.Authority.ServiceID != h.ServiceID || p.Authority.ServiceRunID != h.ServiceRunID || p.Authority.RunNumber != h.RunNumber ||
+					p.Authority.IngressID != h.PublicService.IngressID || p.Authority.IngressRunID != h.PublicService.IngressRunID ||
+					p.Authority.IngressLeaseRevision != h.PublicService.IngressLeaseRevision {
+					return errors.New("tunnelv1: invalid service peer delegation")
+				}
+				switch p.Mode {
+				case ServicePeerCarrier, ServicePeerRenew:
+					if h.VisitorConnectionID != "" {
+						return errors.New("tunnelv1: carrier borrowed a visitor identity")
+					}
+				case ServicePeerReserve, ServicePeerRelease:
+					if !opaqueid.Valid(h.VisitorConnectionID, opaqueid.VisitorConnectionPrefix) {
+						return errors.New("tunnelv1: invalid carrier reservation")
+					}
+				case ServicePeerReserveBatch:
+					if h.VisitorConnectionID != "" || len(p.VisitorConnectionIDs) == 0 || len(p.VisitorConnectionIDs) > MaxServicePeerReserveBatchIDs {
+						return errors.New("tunnelv1: invalid carrier reservation batch")
+					}
+					seen := make(map[string]struct{}, len(p.VisitorConnectionIDs))
+					for _, id := range p.VisitorConnectionIDs {
+						if !opaqueid.Valid(id, opaqueid.VisitorConnectionPrefix) {
+							return errors.New("tunnelv1: invalid carrier reservation batch visitor")
+						}
+						if _, duplicate := seen[id]; duplicate {
+							return errors.New("tunnelv1: duplicate carrier reservation batch visitor")
+						}
+						seen[id] = struct{}{}
+					}
+				default:
+					return errors.New("tunnelv1: invalid carrier operation")
+				}
+			} else if h.Peer.Mode != ServicePeerVisitor || h.Peer.Authority != nil || h.Peer.Revision != 0 {
+				return errors.New("tunnelv1: invalid peer visitor")
+			}
+		}
+	}
+	if h.Kind == ServicePeerCarrierStream && (h.Peer == nil || h.Peer.Mode == "") {
+		return errors.New("tunnelv1: missing carrier operation")
 	}
 	if h.ConnectionSlot > 1 || !validIdentifier(h.RelayServiceID) || !validIdentifier(h.RelayID) ||
 		!opaqueid.Valid(h.RelayRunID, opaqueid.RelayRunPrefix) || h.RelayLeaseRevision == 0 || h.ServingUntil.IsZero() {

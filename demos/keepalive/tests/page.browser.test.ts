@@ -15,6 +15,7 @@ import { ARTIFACT_PREFIX, digest, WASM_PATH, WORKER_PATH, type Release } from ".
 import { pageBundle } from "./page-bundle.ts";
 import { PATH_CHECK, observePath } from "../src/path.ts";
 import { pagePathTiming } from "../src/path-display.ts";
+import { pathHeaders } from "./path-headers.ts";
 
 let site:
   | {
@@ -23,6 +24,7 @@ let site:
       turn: string;
       tree: string;
       path: string;
+      pathFiles: Set<string>;
       release: Release;
     }
   | undefined;
@@ -57,11 +59,33 @@ beforeAll(async () => {
     })),
   );
   const release = { id: await digest(new TextEncoder().encode(JSON.stringify(assets))), assets };
-  site = { files, initial, turn: `/${turn}`, tree: `/${tree}`, path: `/${path}`, release };
+  const pathFiles = new Set<string>();
+  const collectPath = (name: string) => {
+    if (pathFiles.has(`/${name}`)) return;
+    const chunk = chunks.find((chunk) => chunk.fileName === name);
+    if (!chunk) throw new Error("Missing path dependency.");
+    pathFiles.add(`/${name}`);
+    chunk.imports.forEach(collectPath);
+  };
+  collectPath(path);
+  site = {
+    files,
+    initial,
+    turn: `/${turn}`,
+    tree: `/${tree}`,
+    path: `/${path}`,
+    pathFiles,
+    release,
+  };
 });
 
 async function fixture(
-  options: { bootstrap?: boolean; javaScriptEnabled?: boolean; clock?: boolean } = {},
+  options: {
+    bootstrap?: boolean;
+    javaScriptEnabled?: boolean;
+    clock?: boolean;
+    ingressAgeMs?: number;
+  } = {},
 ) {
   const built = site;
   if (!built) throw new Error("Missing built fixture.");
@@ -119,18 +143,14 @@ async function fixture(
         ? startPage(index.toString(), "keepalive.example.test")
         : index;
       const headers: Record<string, string> = siteHeaders("text/html");
+      const measuredAt = Date.now() - (options.ingressAgeMs ?? 0);
       if (state.pagePath && !options.bootstrap)
         headers["Server-Timing"] = pagePathTiming(
           observePath(
             new Headers({
-              "Tnl-Visitor-Connection-Id": "vc-fixture",
-              "Tnl-Service-Run-Id": host.runID,
-              "Tnl-Ingress-Region": "aws:us-east-1",
-              "Tnl-Relay-Region": "aws:us-west-1",
-              "Tnl-Ingress-Relay-Transport": "quic",
-              "Tnl-Publisher-Transport": "wss",
+              ...pathHeaders(host.runID),
               "Tnl-Publisher-Rtt-Ms": "12",
-              "Tnl-Publisher-Connection-Slot": "1",
+              "Tnl-To-Publisher-Publisher-Connection-Slot": "1",
             }),
             built.release.id,
             host.runID,
@@ -138,7 +158,16 @@ async function fixture(
           ),
           "SJC",
           "quiet-pine",
-          { clientRTTMs: 8.25 },
+          {
+            clientRTTMs: 8.25,
+            ...(options.ingressAgeMs === undefined
+              ? {}
+              : {
+                  ingressRTTMs: 21.25,
+                  ingressRTTObservedAt: new Date(measuredAt).toISOString(),
+                  ingressRTTExpiresAt: new Date(measuredAt + 15_000).toISOString(),
+                }),
+          },
         );
       response.writeHead(200, headers);
       response.end(body);
@@ -345,7 +374,7 @@ test("the production page checks in, expands hosts, volunteers and stops under C
     await expect.poll(() => f.state.checkins).toBe(1);
     expect(f.state.treeReads).toBe(0);
     await f.page.getByLabel("network path", { exact: true }).waitFor();
-    expect(f.scripts).toEqual(new Set([...f.built.initial, f.built.path]));
+    expect(f.scripts).toEqual(new Set([...f.built.initial, ...f.built.pathFiles]));
     await f.page.getByText("hosts", { exact: true }).click();
     await f.page.getByText("quiet-pine", { exact: true }).waitFor();
     expect(f.state.treeReads).toBe(1);
@@ -411,7 +440,12 @@ test.each([320, 390, 480, 481, 768, 1440])(
       expect(await diagram.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       expect(await diagram.textContent()).toContain("relay (aws:us-west-1)");
       expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
-      expect(await diagram.textContent()).toContain("wss · RTT 12.0 ms · slot 1");
+      expect(await diagram.textContent()).toContain("access: public");
+      expect(await diagram.textContent()).toContain("to publisher: relay");
+      expect(await diagram.textContent()).toContain("from publisher: direct");
+      expect(await diagram.textContent()).toContain("end-to-end RTT: 12.0 ms");
+      expect(await diagram.textContent()).toContain("relay-publisher\n   wss · RTT 4.5 ms");
+      expect(await diagram.textContent()).toContain("slot 1");
       expect(await f.page.locator("section[aria-label=keepalive] > pre").count()).toBe(1);
       expect(await f.page.getByRole("button", { name: /check path/ }).count()).toBe(0);
       expect(await f.page.locator("main").innerText()).not.toMatch(
@@ -437,6 +471,52 @@ test.each([320, 390, 480, 481, 768, 1440])(
     }
   },
 );
+
+test("the navigation display clears expired samples without making a path request", async () => {
+  const f = await fixture({ clock: false });
+  try {
+    await f.open();
+    const diagram = f.page.getByLabel("network path", { exact: true });
+    await expect.poll(() => diagram.textContent()).toContain("to publisher: relay");
+    expect(await diagram.textContent()).toContain("from publisher: direct");
+    await f.page.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 60_001;
+    });
+    await expect
+      .poll(() => diagram.textContent(), { timeout: 3_000 })
+      .toContain("to publisher: unknown");
+    expect(await diagram.textContent()).toContain("from publisher: unknown");
+    expect(await diagram.textContent()).toContain("end-to-end RTT: -- ms");
+    expect(await diagram.textContent()).not.toContain("relay (");
+    expect(await diagram.textContent()).toContain("hosting browser (quiet-pine)");
+    expect(await diagram.textContent()).toContain("edge (cloudflare:sjc)");
+    expect(f.state.pathReads).toBe(0);
+    expect(f.errors).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("a cached edge ingress sample expires on its measurement clock without a path request", async () => {
+  const f = await fixture({ clock: false, ingressAgeMs: 10_000 });
+  try {
+    await f.open();
+    const diagram = f.page.getByLabel("network path", { exact: true });
+    await expect.poll(() => diagram.textContent()).toContain("https · RTT 21.3 ms");
+    await f.page.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 6_000;
+    });
+    await expect.poll(() => diagram.textContent(), { timeout: 3_000 }).not.toContain("RTT 21.3 ms");
+    expect(await diagram.textContent()).toContain("RTT 8.3 ms");
+    expect(await diagram.textContent()).toContain("to publisher: relay");
+    expect(f.state.pathReads).toBe(0);
+    expect(f.errors).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
 
 test("stopping while the volunteer chunk loads never starts a late turn", async () => {
   const f = await fixture();

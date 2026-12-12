@@ -3,6 +3,7 @@ package tunnelv1
 import (
 	"errors"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -46,6 +47,19 @@ func SameServiceStream(a, b ServiceForwardingHeader) bool {
 	if !a.ExpiresAt.Equal(b.ExpiresAt) || !a.ServingUntil.Equal(b.ServingUntil) {
 		return false
 	}
+	if (a.Peer == nil) != (b.Peer == nil) {
+		return false
+	}
+	if a.Peer != nil {
+		ap, bp := a.Peer, b.Peer
+		if ap.ServerName != bp.ServerName || ap.Direct != bp.Direct || ap.Mode != bp.Mode ||
+			ap.PeerID != bp.PeerID || ap.Revision != bp.Revision || ap.Authority != bp.Authority ||
+			len(ap.VisitorConnectionIDs) > MaxServicePeerReserveBatchIDs || len(bp.VisitorConnectionIDs) > MaxServicePeerReserveBatchIDs ||
+			!slices.Equal(ap.VisitorConnectionIDs, bp.VisitorConnectionIDs) {
+			return false
+		}
+	}
+	a.Peer, b.Peer = nil, nil
 	a.PublicService, b.PublicService = nil, nil
 	a.TraceContext, b.TraceContext = TraceContext{}, TraceContext{}
 	a.NetworkPath, b.NetworkPath = nil, nil

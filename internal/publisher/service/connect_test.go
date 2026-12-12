@@ -57,7 +57,7 @@ func TestPrivateConnectOptionsCarryConfiguredCapacityOnEitherRelay(t *testing.T)
 	}
 	udp := options.QUIC.(muxsession.QUICConnector)
 	tcp := options.WebSocket.(muxsession.WebSocketConnector)
-	const expected = 16384 + 1024 + 512 + 2
+	const expected = 16384 + 1024 + 512 + 64 + 64 + 2
 	if udp.Config.Config.MaxIncomingStreams != expected || tcp.Config.MaxIncomingStreams != expected {
 		t.Fatal("relay transport retained a lower ceiling than run admission")
 	}

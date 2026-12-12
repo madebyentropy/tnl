@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -18,6 +19,8 @@ import (
 	"github.com/pion/logging"
 	"github.com/pion/stun/v4"
 	quic "github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/qlog"
+	"github.com/quic-go/quic-go/qlogwriter"
 )
 
 const (
@@ -38,6 +41,25 @@ type Socket struct {
 	stop      func() bool
 	once      sync.Once
 	err       error
+	drops     socketQueueDrops
+}
+
+type socketQueueDrops struct{ nonQUIC atomic.Uint64 }
+
+var _ qlogwriter.Recorder = (*socketQueueDrops)(nil)
+
+func (d *socketQueueDrops) RecordEvent(event qlogwriter.Event) {
+	if dropped, ok := event.(qlog.PacketDropped); ok && dropped.Trigger == qlog.PacketDropDOSPrevention {
+		// the socket transport uses this event for its bounded non-QUIC queue.
+		// retain only the count, never packet contents, addresses, or tokens.
+		d.nonQUIC.Add(1)
+	}
+}
+
+func (*socketQueueDrops) Close() error { return nil }
+
+func (s *Socket) Stats() SocketStats {
+	return SocketStats{NonQUICQueueDrops: s.drops.nonQUIC.Load(), ICEQueueDrops: s.mux.queueDrops.Load()}
 }
 
 // HostUDP indicates whether the build can open physical UDP sockets.
@@ -74,9 +96,13 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 		return nil, errors.Join(ErrConfiguration, packet.Close())
 	}
 	ctx, cancel := context.WithCancel(parent)
-	transport := &quic.Transport{Conn: packet}
-	mux := newSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
-	s := &Socket{transport: transport, packet: packet, mux: mux, cancel: cancel}
+	s := &Socket{packet: packet, cancel: cancel}
+	dispatch := &socketPacketDispatch{PacketConn: packet}
+	transport := &quic.Transport{Conn: dispatch.packetConn(), Tracer: &s.drops}
+	mux := prepareSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
+	dispatch.dispatch = mux.dispatch
+	mux.start()
+	s.transport, s.mux = transport, mux
 	// watch the parent, not ctx: explicit close cancels the borrowed packet view
 	// without recursively invoking the same sync.Once.
 	s.stop = context.AfterFunc(parent, func() { _ = s.close() })

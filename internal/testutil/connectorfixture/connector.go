@@ -329,7 +329,7 @@ func (n *Connector) serve(p *connectorPair, ready chan<- error) {
 		control.Retire()
 	}
 	defer control.Retire()
-	var permissionGate tunnel.ConnectorPermissionGate
+	var permissionGate tunnel.ControlDelivery
 	workers.Go(func() {
 		_ = control.Serve(permissions, &permissionGate)
 	})

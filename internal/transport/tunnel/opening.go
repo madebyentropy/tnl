@@ -23,38 +23,60 @@ func (e *OpeningError) Unwrap() error { return e.Err }
 
 // service openings retain their metadata-only acceptance boundary.
 func (s *Session) OpenServiceForwardingStream(ctx context.Context, h tunnelv1.ServiceForwardingHeader) (muxsession.Stream, error) {
-	h.TraceContext = observability.WireTrace(ctx)
-	return s.openStream(ctx, func(w muxsession.Stream) (int, error) { return tunnelv1.WriteServiceOpening(w, h) })
+	stream, _, err := s.OpenServiceForwardingDelivery(ctx, h)
+	return stream, err
 }
 
-func (s *Session) openStream(ctx context.Context, write func(muxsession.Stream) (int, error)) (result muxsession.Stream, err error) {
+// OpenServiceForwardingDelivery returns the publisher's explicit peer capability.
+// ordinary acceptance never implies support for peer packet framing.
+func (s *Session) OpenServiceForwardingDelivery(ctx context.Context, h tunnelv1.ServiceForwardingHeader) (muxsession.Stream, bool, error) {
+	h.TraceContext = observability.WireTrace(ctx)
+	return s.openStream(ctx, func(w muxsession.Stream) (int, error) {
+		if err := h.Validate(); err != nil {
+			return 0, err
+		}
+		if h.Kind == tunnelv1.ServicePeerCarrierStream && h.Peer.Mode == tunnelv1.ServicePeerCarrier {
+			if err := probeServicePeer(w); err != nil {
+				return 0, err
+			}
+		}
+		return tunnelv1.WriteServiceOpening(w, h)
+	})
+}
+
+func (s *Session) openStream(ctx context.Context, write func(muxsession.Stream) (int, error)) (result muxsession.Stream, peer bool, err error) {
 	stream, err := s.transport.OpenStream(ctx)
 	if err != nil {
-		return nil, &OpeningError{Step: "open_stream", Err: err}
+		return nil, false, &OpeningError{Step: "open_stream", Err: err}
 	}
 	step := "set_deadline"
 	written := 0
 	defer func() {
 		if err != nil {
 			result = nil
-			err = &OpeningError{Step: step, Committed: written > 0, VisitorBytes: int64(written), Err: errors.Join(controlContextError(ctx, err), stream.Close())}
+			peer = false
+			var cleanup error
+			if closeErr := stream.Close(); closeErr != nil {
+				cleanup = &SessionCleanupError{Err: closeErr}
+			}
+			err = &OpeningError{Step: step, Committed: written > 0, VisitorBytes: int64(written), Err: errors.Join(controlContextError(ctx, err), cleanup)}
 		}
 	}()
 	finish, err := setupDeadline(ctx, stream)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { err = errors.Join(err, finish(err == nil)) }()
 	step = "write_opening"
 	written, err = write(stream)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	step = "wait_for_ack"
 	response := &returnStream{Stream: stream}
 	if err := response.accept(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	step = "clear_deadline"
-	return response, nil
+	return response, response.peer, nil
 }

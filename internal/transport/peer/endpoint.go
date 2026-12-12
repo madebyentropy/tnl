@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,11 +55,12 @@ type fragment struct {
 }
 
 type path struct {
-	carrier   Carrier
-	queue     chan queuedFrame
-	revision  carrierRevision
-	closeOnce sync.Once
-	closeErr  error
+	carrier    Carrier
+	queue      chan queuedFrame
+	failedDone chan struct{}
+	revision   carrierRevision
+	closeOnce  sync.Once
+	closeErr   error
 	// health, measurements, and counters are protected by Endpoint.mu.
 	alive, failed bool
 	ack           time.Time
@@ -77,6 +79,7 @@ type queuedFrame struct {
 	epoch    uint64
 	kind     tunnelv1.PeerPacketKind
 	probe    uint64
+	flushed  chan struct{}
 }
 
 type queuedPacket struct {
@@ -163,6 +166,13 @@ type logicalAddr struct {
 	role uint8
 }
 
+// DeliveryDrainTimeout leaves one path-failure interval for detection and another
+// for QUIC retransmission, plus one probe period for recovered-path evidence.
+// completion still ends earlier when the visitor's authority or owner expires.
+func (e *Endpoint) DeliveryDrainTimeout() time.Duration {
+	return 2*e.config.PathTimeout + e.config.ProbeInterval
+}
+
 func (a logicalAddr) Network() string { return "tnl-peer" }
 func (a logicalAddr) String() string {
 	if a.role == 0 {
@@ -193,7 +203,7 @@ func New(parent context.Context, config Config) (*Endpoint, error) {
 	ctx, cancel := context.WithCancel(parent)
 	if config.Binding == (BindingRevision{}) {
 		config.Binding.Generation = 1
-	} else if config.Binding.Generation < 1 || !opaqueid.Valid(config.Binding.PairID, "cpp_") ||
+	} else if config.Binding.Generation < 1 || !(opaqueid.Valid(config.Binding.PairID, "cpp_") || opaqueid.Valid(config.Binding.PairID, tunnelv1.IngressPeerPrefix)) ||
 		(config.Binding.OperationID != "" || config.Binding.Challenge != "") && !config.Binding.valid() {
 		cancel()
 		return nil, ErrConfiguration
@@ -204,11 +214,11 @@ func New(parent context.Context, config Config) (*Endpoint, error) {
 		if carrier == nil {
 			continue
 		}
-		p := &path{carrier: carrier, queue: make(chan queuedFrame, packetQueue)}
+		p := &path{carrier: carrier, queue: make(chan queuedFrame, packetQueue), failedDone: make(chan struct{})}
 		e.paths[index] = p
 	}
 	if config.Direct != nil {
-		e.paths[Direct] = &path{carrier: config.Direct, queue: make(chan queuedFrame, packetQueue)}
+		e.paths[Direct] = &path{carrier: config.Direct, queue: make(chan queuedFrame, packetQueue), failedDone: make(chan struct{})}
 	}
 	for index, p := range e.paths {
 		if p == nil {
@@ -239,6 +249,37 @@ func (e *Endpoint) ActivePath() int {
 	defer e.mu.Unlock()
 	e.chooseLocked()
 	return e.active
+}
+
+// LastSelectedPath samples the last selection without running path selection.
+// diagnostics must report health separately; the last path can be unavailable.
+func (e *Endpoint) LastSelectedPath() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.active
+}
+
+// DeliveryObservation samples selection and its exact carrier under one lock.
+// it is not a per-packet trace. an unavailable or unproven path stays unknown.
+type DeliveryObservation struct {
+	Path       int
+	Binding    BindingRevision
+	Carrier    carrierRevision
+	ObservedAt time.Time
+}
+
+func (e *Endpoint) ObserveDelivery() (DeliveryObservation, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	now := time.Now()
+	if e.ctx.Err() != nil || !e.bindingActive {
+		return DeliveryObservation{}, false
+	}
+	e.chooseAtLocked(now)
+	if !e.healthyLocked(e.active, now) {
+		return DeliveryObservation{}, false
+	}
+	return DeliveryObservation{Path: e.active, Binding: e.binding, Carrier: e.paths[e.active].revision, ObservedAt: now}, true
 }
 
 // PathHealthy reports fresh packet-probe evidence, not merely the last selected
@@ -325,8 +366,21 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 
 func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carrierRevision) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.enqueueLocked(index, packet, revision)
+	depth := 0
+	if e.enqueueLocked(index, packet, revision) {
+		depth = len(e.paths[index].queue)
+	}
+	e.mu.Unlock()
+	yieldPacketBurst(depth, packetQueue)
+}
+
+// a physical read or inner QUIC burst can fill a queue in one scheduler
+// turn. let runnable consumers drain at half and full capacity, outside
+// all locks. a stalled consumer never makes the producer wait or retry.
+func yieldPacketBurst(depth, capacity int) {
+	if depth == capacity/2 || depth == capacity {
+		runtime.Gosched()
+	}
 }
 
 func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision carrierRevision) bool {
@@ -372,6 +426,10 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 		case <-e.ctx.Done():
 			return
 		case frame := <-p.queue:
+			if frame.flushed != nil {
+				close(frame.flushed)
+				continue
+			}
 			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
 			var err error
 			e.mu.Lock()
@@ -409,9 +467,49 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 	}
 }
 
+// flush hands already-queued frames to their carriers before their owner closes
+// the packet transport. it proves local submission, not remote packet delivery.
+func (e *Endpoint) flush(ctx context.Context) error {
+	for _, p := range e.paths {
+		if p == nil {
+			continue
+		}
+		e.mu.Lock()
+		failed := p.failed
+		e.mu.Unlock()
+		if failed {
+			continue
+		}
+		done := make(chan struct{})
+		select {
+		case p.queue <- queuedFrame{flushed: done}:
+		case <-p.failedDone:
+			continue
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-e.ctx.Done():
+			return net.ErrClosed
+		}
+		select {
+		case <-done:
+		case <-p.failedDone:
+			// a failed sender cannot consume its queued flush marker.
+			// it is no more flushable than a path already failed above.
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-e.ctx.Done():
+			return net.ErrClosed
+		}
+	}
+	return nil
+}
+
 func (e *Endpoint) fail(index int) {
 	e.mu.Lock()
 	p := e.paths[index]
+	if !p.failed && p.failedDone != nil {
+		close(p.failedDone)
+	}
 	p.failed, p.alive = true, false
 	e.chooseLocked()
 	terminal := true

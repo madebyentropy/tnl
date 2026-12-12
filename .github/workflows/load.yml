@@ -41,19 +41,22 @@ jobs:
         with:
           go-cache: build
 
+      - name: Prepare checked database workload executable
+        run: task ci:tests:build GROUP=state-load
+
       - name: Run load tests
         env:
           DELAY: ${{ github.event_name == 'schedule' && '5ms' || inputs.delay || '0ms' }}
           PUBLIC_URLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1000' || '32' }}
           WORKFLOWS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '64' || '32' }}
           SHARD: ${{ matrix.shard }}
-        run: task go:test:load:database SHARD="$SHARD" DELAY="$DELAY" PUBLIC_URLS="$PUBLIC_URLS" WORKFLOWS="$WORKFLOWS"
+        run: task go:test:load:database SHARD="$SHARD" DELAY="$DELAY" PUBLIC_URLS="$PUBLIC_URLS" WORKFLOWS="$WORKFLOWS" BUILD_DIRECTORY="$PWD/dist/ci/go-state-load"
 
       - name: Profile shared-service endpoint readiness
         if: matrix.shard == '1/2'
         env:
           PUBLIC_URLS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1000' || '32' }}
-        run: task go:test:load:database RUN='^TestProfileServiceRunEndpointReadiness$' DELAY=0ms PUBLIC_URLS="$PUBLIC_URLS"
+        run: task go:test:load:database RUN='^TestProfileServiceRunEndpointReadiness$' DELAY=0ms PUBLIC_URLS="$PUBLIC_URLS" BUILD_DIRECTORY="$PWD/dist/ci/go-state-load"
 
   database-pooler:
     name: Transaction-pooled database workload

@@ -227,6 +227,7 @@ func assertIntegrationTCPAddressAvailable(t *testing.T, address string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
+		logBinaryPortOwners(t, "tcp", address)
 		t.Fatalf("binary integration requires TCP %s: %v", address, err)
 	}
 	_ = listener.Close()

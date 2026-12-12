@@ -971,8 +971,8 @@ func TestPeerSharedMixedCarrierKeepsInnerStreamAndSibling(t *testing.T) {
 		}
 	})
 	for i := range 2 {
-		clientTransport := &quic.Transport{Conn: endpoints[i][0]}
-		serverTransport := &quic.Transport{Conn: endpoints[i][1]}
+		clientTransport := NewSessionTransport(endpoints[i][0])
+		serverTransport := NewSessionTransport(endpoints[i][1])
 		t.Cleanup(func() { _ = clientTransport.Close(); _ = serverTransport.Close() })
 		config := &quic.Config{InitialPacketSize: 1200, DisablePathMTUDiscovery: true, MaxIdleTimeout: 5 * time.Second, KeepAlivePeriod: 50 * time.Millisecond}
 		listener, err := serverTransport.Listen(serverTLS, config)
@@ -980,15 +980,15 @@ func TestPeerSharedMixedCarrierKeepsInnerStreamAndSibling(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = listener.Close() })
-		conn, err := clientTransport.Dial(ctx, endpoints[i][0].RemoteAddr(), clientTLS, config)
+		local, conn, err := clientTransport.Dial(ctx, clientTLS, config)
 		if err != nil {
 			t.Fatal("inner QUIC", err)
 		}
-		peer, err := listener.Accept(ctx)
+		remote, peer, err := listener.Accept(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = conn.CloseWithError(0, ""); _ = peer.CloseWithError(0, "") })
+		t.Cleanup(func() { _ = local.Close(); _ = remote.Close() })
 		stream, err := conn.OpenStreamSync(ctx)
 		if err != nil {
 			t.Fatal(err)

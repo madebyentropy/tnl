@@ -2,9 +2,7 @@ package httpstream
 
 import (
 	"io"
-	"math"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/madebyentropy/tnl/internal/observability"
@@ -73,47 +71,18 @@ func headerFields(header http.Header) int {
 	return fields
 }
 
-func safePathHeader(value string) bool {
-	if value == "" || len(value) > 256 {
-		return false
-	}
-	for _, c := range value {
-		if c < 0x20 || c > 0x7e {
-			return false
-		}
-	}
-	return true
-}
-
-func pathHeaders(p observability.NetworkPath) map[string]string {
-	return map[string]string{
-		"Tnl-Ingress-Region": p.IngressRegion, "Tnl-Ingress-Id": p.IngressID, "Tnl-Ingress-Run-Id": p.IngressRunID,
-		"Tnl-Relay-Region": p.RelayRegion, "Tnl-Relay-Service-Id": p.RelayServiceID,
-		"Tnl-Relay-Id": p.RelayID, "Tnl-Relay-Run-Id": p.RelayRunID,
-		"Tnl-Service-Id": p.ServiceID, "Tnl-Service-Run-Id": p.ServiceRunID,
-		"Tnl-Publisher-Connection-Id":                  p.PublisherConnectionID,
-		"Tnl-Publisher-Connection-Slot":                strconv.FormatUint(uint64(p.ConnectionSlot), 10),
-		"Tnl-Publisher-Connection-Assignment-Revision": strconv.FormatUint(p.ConnectionAssignmentRevision, 10),
-		"Tnl-Visitor-Connection-Id":                    p.VisitorConnectionID, "Tnl-Traceparent": p.TraceParent,
-		"Tnl-Publisher-Transport": p.PublisherTransport, "Tnl-Ingress-Relay-Transport": p.IngressRelayTransport,
-		"Tnl-Ingress-Relay-Rtt-Ms": rttMillis(p.IngressRelayRTTMillis),
-		"Tnl-Publisher-Rtt-Ms":     rttMillis(p.PublisherRTTMillis),
-	}
-}
-
-func rttMillis(value float64) string {
-	if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
-		return ""
-	}
-	return strconv.FormatFloat(value, 'f', 3, 64)
-}
-
 var reservedPathHeaders = func() map[string]bool {
 	names := map[string]bool{
 		"tnl-network-path": true, "tnl-local-network-path": true,
 		"tnl-publisher-version": true, "tnl-publisher-commit": true,
+
+		// retired singular names remain reserved only to strip spoofs.
+		"tnl-relay-service-id": true, "tnl-relay-id": true, "tnl-relay-run-id": true, "tnl-relay-region": true,
+		"tnl-publisher-connection-id": true, "tnl-publisher-connection-slot": true,
+		"tnl-publisher-connection-assignment-revision": true, "tnl-publisher-transport": true,
+		"tnl-ingress-relay-transport": true, "tnl-ingress-relay-rtt-ms": true, "tnl-ingress-relay-rtt-observed-at": true,
 	}
-	for name := range pathHeaders(observability.NetworkPath{}) {
+	for _, name := range activePathHeaderNames() {
 		names[strings.ToLower(name)] = true
 	}
 	return names
@@ -123,7 +92,7 @@ func stripPathHeaders(headers http.Header) {
 	for name, values := range headers {
 		if reservedPathHeaders[strings.ToLower(name)] {
 			delete(headers, name)
-		} else if strings.EqualFold(name, "Connection") {
+		} else if strings.EqualFold(name, "Connection") || strings.EqualFold(name, "Trailer") {
 			var kept []string
 			for _, value := range values {
 				for _, token := range strings.Split(value, ",") {

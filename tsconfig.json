@@ -12,6 +12,7 @@
   },
   "include": [
     "internal/client/project/loader.ts",
+    "internal/observability/*.ts",
     "internal/publisher/demo/*.ts",
     "internal/transport/muxsession/testdata/websocket-wasm.ts",
     "internal/transport/muxsession/testdata/websocket-workerd.ts",

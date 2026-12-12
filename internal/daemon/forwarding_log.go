@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/relay"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -34,6 +35,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		}
 	}
 	addCause := func(prefix string, err error) {
+		if rejection := ingress.PeerCarrierRejection(err); rejection != "" {
+			fields = append(fields, slog.String(prefix+"peer_carrier_rejection", rejection))
+		}
 		if code := operatorlog.NativeCode(err); code != "" {
 			fields = append(fields, slog.String(prefix+"native_code", code))
 		}
@@ -70,6 +74,9 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		addID("ingress_run_id", v.IngressRunID(), opaqueid.IngressRunPrefix)
 		sent, returned := v.Forwarded()
 		fields = append(fields, slog.Int64("visitor_bytes_to_relay", sent), slog.Int64("bytes_to_visitor", returned))
+		if packets, ok := v.PeerPackets(); ok {
+			fields = appendPeerPacketLogFields(fields, packets)
+		}
 		if id := v.ClientHelloID(); id != [16]byte{} {
 			fields = append(fields, slog.String("client_hello_id", hex.EncodeToString(id[:])))
 		}
@@ -87,6 +94,15 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 				slog.String(prefix+"attempt_result", operatorlog.CauseClass(a.Err)), slog.Int64(prefix+"attempt_ms", a.Elapsed.Milliseconds()),
 				slog.Int64(prefix+"budget_ms", a.Budget.Milliseconds()), slog.Bool(prefix+"visitor_committed", a.Committed))
 			addCause(prefix, a.Err)
+			if timing := a.PeerAdmission; timing != (ingress.PeerAdmissionTimings{}) {
+				fields = append(fields,
+					slog.Int64(prefix+"peer_gate_ms", timing.Gate.Milliseconds()),
+					slog.Int64(prefix+"peer_reservation_ms", timing.Reservation.Milliseconds()),
+					slog.Int64(prefix+"peer_stream_open_ms", timing.Streams.Milliseconds()),
+					slog.Int64(prefix+"peer_stream_create_ms", timing.Create.Milliseconds()),
+					slog.Int64(prefix+"peer_introduction_ms", timing.Introduction.Milliseconds()),
+					slog.Int64(prefix+"peer_acceptance_ms", timing.Acceptance.Milliseconds()))
+			}
 		}
 	case errors.As(cause, &r):
 		service, run, visitor, number = r.ForwardingScope()
@@ -94,6 +110,11 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		lastProgress, trigger = r.CloseProgress()
 		copyResult = r.ForwardingCopyResult()
 		fields = append(fields, slog.Bool("copy_methods_observed", r.ForwardingCopyMethodsObserved()))
+		if peer, revision, mode := r.PeerScope(); peer != "" {
+			addID("peer_id", peer, tunnelv1.IngressPeerPrefix)
+			fields = append(fields, slog.String("forwarding_scope", "peer_connection"),
+				slog.Uint64("peer_revision", revision), slog.String("peer_mode", string(mode)))
+		}
 		name, relayRun, publisher := r.RelayScope()
 		addRelay("", name, relayRun, publisher)
 		addID("ingress_run_id", r.IngressRunID(), opaqueid.IngressRunPrefix)
@@ -146,6 +167,24 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 		fields = append(fields, slog.String("last_progress", lastProgress), slog.String("close_trigger", trigger))
 	}
 	return ctx, fields
+}
+
+func appendPeerPacketLogFields(fields []slog.Attr, packets ingress.PeerPacketStats) []slog.Attr {
+	names := [...]string{"relay_a", "relay_b", "direct"}
+	fields = append(fields, slog.String("peer_selected_path", names[packets.SelectedPath]),
+		slog.Uint64("socket_non_quic_queue_drops", packets.Socket.NonQUICQueueDrops),
+		slog.Uint64("socket_ice_queue_drops", packets.Socket.ICEQueueDrops))
+	for index, name := range names {
+		stats, prefix := packets.Paths[index], "peer_"+name+"_"
+		fields = append(fields,
+			slog.Bool(prefix+"healthy", packets.Healthy[index]),
+			slog.Uint64(prefix+"sent_frames", stats.SentFrames),
+			slog.Uint64(prefix+"received_frames", stats.ReceivedFrames),
+			slog.Uint64(prefix+"dropped_frames", stats.DroppedFrames),
+			slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
+			slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
+	}
+	return fields
 }
 
 type copyCauseMarker struct {

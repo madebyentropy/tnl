@@ -228,10 +228,11 @@ func newStartupConfirmationFixture(t *testing.T, protocol controlv1.ServiceProto
 			t.Error("startup confirmation selected a different run owner")
 		}
 		control.bound = bound
+		allowSecondSlot := f.allowSecondSlot
 		control.recordMu.Unlock()
 		if slot == 1 {
 			select {
-			case <-f.allowSecondSlot:
+			case <-allowSecondSlot:
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -587,6 +588,72 @@ func TestServiceRunStartupConfirmationDefaultTimeline(t *testing.T) {
 		if !deadline.Equal(f.startedAt.Add(30*time.Second)) || !time.Now().Before(deadline) {
 			t.Fatal("startup fixture changed or exceeded the original thirty-second budget")
 		}
+	})
+}
+
+func TestServiceRunStartupConfirmationAfterAssignmentReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newStartupConfirmationFixture(t, controlv1.ServiceProtocolHTTP, true)
+		defer f.stop()
+		f.releaseSlot()
+		f.start()
+		initial := f.assertCalls(1)[0].at
+		// the certificate arrives between the first two regular observations.
+		// the old pair spends the early confirmation before the endpoint is ready.
+		f.advance(initial.Add(17 * time.Second))
+		f.releaseACK()
+		synctest.Wait()
+		f.assertCalls(3)
+		f.assertReadiness(false, 0)
+
+		// control replaces both assignments at the twenty-second heartbeat.
+		// hold the second claim until after the first one is serving.
+		f.control.mu.Lock()
+		f.control.setup.PublisherConnections = slices.Clone(f.control.setup.PublisherConnections)
+		for i, id := range []string{"pc_bbbbbbbbbbbbbbbbbbbbbb", "pc_cccccccccccccccccccccc"} {
+			slot := &f.control.setup.PublisherConnections[i]
+			slot.PublisherConnectionId = id
+			slot.ConnectionAssignmentRevision++
+			slot.State = controlv1.PublisherConnectionStateAssigned
+		}
+		f.control.mu.Unlock()
+		f.control.recordMu.Lock()
+		old := f.control.slots
+		f.control.slots = [2]*startupConfirmationSlot{}
+		f.allowSecondSlot = make(chan struct{})
+		f.control.recordMu.Unlock()
+		f.advance(initial.Add(20 * time.Second))
+		for _, slot := range old {
+			startupConfirmationRequireClosed(t, slot.joined, "replaced slot worker")
+			startupConfirmationRequireClosed(t, slot.stopped, "replaced slot close")
+		}
+		f.advance(initial.Add(22 * time.Second))
+		f.assertCalls(4)
+		f.assertReadiness(false, 0)
+		close(f.allowSecondSlot)
+		synctest.Wait()
+		f.assertReadiness(false, 0)
+		f.assertCalls(4)
+
+		// the relay can publish readiness after the local handshake. only a
+		// fresh control observation can confirm the replacement pair.
+		f.control.mu.Lock()
+		for i := range f.control.setup.PublisherConnections {
+			f.control.setup.PublisherConnections[i].State = controlv1.PublisherConnectionStateReady
+		}
+		f.control.mu.Unlock()
+		f.control.recordMu.Lock()
+		f.control.endpointReady = true
+		f.control.recordMu.Unlock()
+		f.advance(initial.Add(24 * time.Second))
+		last := f.assertCalls(5)[4]
+		if gap := last.at.Sub(initial.Add(22 * time.Second)); gap < 500*time.Millisecond || gap > 1500*time.Millisecond {
+			t.Fatal("replacement confirmation missed the relay repair window", gap)
+		}
+		f.assertReadiness(true, 1)
+		f.advance(initial.Add(29 * time.Second))
+		f.assertCalls(5)
+		f.assertReadiness(true, 1)
 	})
 }
 

@@ -1,5 +1,6 @@
 import type { IngressMeasurement, IngressOptions } from "@madebyentropy/tnl";
-import type { PathObservation } from "../path.ts";
+import { INGRESS_MAX_AGE_MS, pathRTT, type PathObservation } from "../path.ts";
+import type { EdgeRTTs } from "../path-display.ts";
 
 export function edgeRayID(request: Request): string | null {
   const ray = request.headers.get("CF-Ray");
@@ -35,21 +36,26 @@ export function clientRTT(request: Request): number | null {
     : null;
 }
 export type MeasureIngress = (options: IngressOptions) => Promise<IngressMeasurement>;
-const freshMs = 15_000;
+const freshMs = INGRESS_MAX_AGE_MS;
 
-export function matchingIngressRTT(
+export function matchingIngressTiming(
   path: PathObservation,
   measurement: IngressMeasurement | undefined,
   now = Date.now(),
-): number | null {
+): EdgeRTTs {
   const at = Date.parse(measurement?.measuredAt ?? "");
   return measurement !== undefined &&
+    pathRTT(measurement.rttMs) &&
     path.ingressId === measurement.ingressId &&
     path.ingressRunId === measurement.ingressRunId &&
     at <= now + 5_000 &&
     at > now - freshMs
-    ? measurement.rttMs
-    : null;
+    ? {
+        ingressRTTMs: measurement.rttMs,
+        ingressRTTObservedAt: measurement.measuredAt,
+        ingressRTTExpiresAt: new Date(at + freshMs).toISOString(),
+      }
+    : {};
 }
 
 // share completed observations only. a request owns and joins its own probe;

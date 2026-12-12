@@ -84,7 +84,7 @@ func (h *permissionTestHandlers) Observed(observed tunnelv1.ConnectorVisitorTerm
 
 func (h *permissionTestHandlers) Failed(*ConnectorControlFailure) { h.failed() }
 
-func servePermissionTestControl(ctx context.Context, stream muxsession.Stream, update func(tunnelv1.ConnectorPermissionUpdate, *ConnectorPermissionResponder), completed func(tunnelv1.ConnectorVisitorCompletion), failed func(), gate *ConnectorPermissionGate) error {
+func servePermissionTestControl(ctx context.Context, stream muxsession.Stream, update func(tunnelv1.ConnectorPermissionUpdate, *ConnectorPermissionResponder), completed func(tunnelv1.ConnectorVisitorCompletion), failed func(), gate *ControlDelivery) error {
 	life, cancel := context.WithCancel(ctx)
 	handlers := &permissionTestHandlers{ctx: life, update: update, completed: completed, failed: failed, results: make(map[uint64]tunnelv1.ConnectorVisitorTerminalResult)}
 	defer func() {

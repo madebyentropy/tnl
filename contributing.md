@@ -107,6 +107,16 @@ To reuse a compiled native test group, commit source changes first, run
 Reuse rejects a different checkout, toolchain, build flags, or modified artifact;
 omit `BUILD_DIRECTORY` to compile normally.
 
+`task ci:sdk:build` also prepares checked portable fixture WASM. Add
+`PORTABLE_BUILD_DIRECTORY="$PWD/dist/ci/sdk/fixture"` to the `publisher-wasm:run`
+or `connector-wasm:run` integration task to reuse it. Omit that setting to compile
+the fixture normally; shipped SDK WASM is separate.
+
+Database workloads can use `task ci:tests:build GROUP=state-load` followed by
+`task go:test:load:database BUILD_DIRECTORY="$PWD/dist/ci/go-state-load"`.
+This group preserves the load tests' non-race build; it does not replace the
+race-enabled state integration group.
+
 Inspect server configuration without starting it:
 
 ```sh
@@ -140,6 +150,17 @@ local runs compile inside Docker by default. Phase times are printed and saved
 with each case's evidence.
 See the [fixture](tests/integration/fixtures/connector-nat/README.md) for profiles
 and scenarios. The existing loopback direct-UDP suite remains separate.
+
+`task go:test:integration:ingress-peer` checks public HTTP upgrades and PostgreSQL
+transactions through ingress, direct UDP, relay fallback, and UDP recovery.
+It owns disposable PostgreSQL and runs with the race detector. Use `RUN` and
+`COUNT` to select or repeat cases.
+
+`task go:test:integration:ingress-peer:nat` runs seven focused public-ingress cases
+in the same NAT lab: default selection, both quality policies, mapping recovery,
+relay-path recovery, and UDP-blocked WSS HTTP and PostgreSQL. Select one with
+`SCENARIO=ingress-wss-http`; evidence is saved under `bench-results/ingress-nat`.
+CI runs these in two shards beside the four unchanged connector shards.
 
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
@@ -201,6 +222,23 @@ mise exec -- task go:test:integration:runtime:shard SHARD=1/16
 Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
 For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
 it also accepts `COUNT` and `FLAGS`.
+
+Measure shared peer and visitor memory in native Go and JS/WASM:
+
+```sh
+mise exec -- task go:test:load:peer-resources PEERS=1 VISITORS=96
+```
+
+The measurement includes both peer endpoints and idle or buffered visitor streams.
+It excludes outer relay transports, target sockets, and the JavaScript host.
+Measure real QUIC and WSS outer transports separately with
+`task go:test:load:transport-resources SESSIONS=8 STREAMS=16`. This includes both
+endpoints, TLS listeners, and idle peer streams; it excludes inner peers and
+application connections.
+`task go:test:load:ingress-peer-resources VISITORS=96` measures the native
+separated topology with visitor TLS and target sockets, using disposable
+PostgreSQL. Its process totals include control, ingress, both relays, the
+publisher, and fixture workers; PostgreSQL and kernel buffers are separate.
 
 For complete shared-service publisher workflows:
 

@@ -178,14 +178,16 @@ func (c *gatedYamuxSocketClose) Close() error {
 }
 
 func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
-	for _, name := range []string{"local close", "failed local close", "peer close"} {
+	for _, name := range []string{"local close", "failed local close", "peer close", "failed peer close"} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				peerClose := name == "peer close" || name == "failed peer close"
+				failedClose := name == "failed local close" || name == "failed peer close"
 				local, remote := net.Pipe()
 				socket := &gatedYamuxSocketClose{Conn: local, started: make(chan struct{}), release: make(chan struct{})}
 				release := sync.OnceFunc(func() { close(socket.release) })
 				physical := errors.New("independent socket close failure")
-				if name == "failed local close" {
+				if failedClose {
 					socket.err = errors.Join(net.ErrClosed, physical)
 				}
 				client, err := newYamuxSession(socket, true, 1)
@@ -208,7 +210,7 @@ func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
 				read := make(chan error, 1)
 				go func() { _, err := stream.Read(make([]byte, 1)); read <- err }()
 				closed := make(chan error, 1)
-				if name == "peer close" {
+				if peerClose {
 					if err := server.Close(); err != nil {
 						t.Fatal(err)
 					}
@@ -218,7 +220,7 @@ func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
 				<-socket.started
 				// publish the shutdown reason before the physical close can
 				// induce a competing read error on the socket.
-				if name != "peer close" {
+				if !peerClose {
 					select {
 					case <-client.Done():
 					default:
@@ -234,7 +236,7 @@ func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
 				}
 				release()
 				closeErr, readErr := <-closed, <-read
-				if name == "failed local close" {
+				if failedClose {
 					if !errors.Is(closeErr, physical) {
 						t.Fatal("joined socket close failure was lost", closeErr)
 					}
@@ -245,13 +247,26 @@ func TestYamuxLocalShutdownJoinsPhysicalClose(t *testing.T) {
 					if err := errors.Join(stream.CloseWrite(), stream.Close()); err != nil {
 						t.Fatal("closing streams after joined local shutdown failed", err)
 					}
-				} else if err := stream.Close(); err == nil {
-					t.Fatal("stream close hid an independent session or socket failure")
+				} else if failedClose {
+					if err := stream.Close(); !errors.Is(err, physical) {
+						t.Fatal("stream close hid an independent socket failure", err)
+					}
+				} else {
+					// the failed operation remains in Read and Err; cleanup
+					// succeeds only after the physical socket and workers join.
+					if err := stream.Close(); err != nil {
+						_, terminal := client.session.OpenStream(context.Background())
+						t.Fatal("joined peer shutdown reported failed cleanup", err,
+							"stream cause", stream.(*yamuxStream).Stream.Close(), "session cause", terminal)
+					}
+					if reason := client.Err(); reason == nil || NormalSessionCloseOnly(reason) {
+						t.Fatal("cleanup lost the peer failure", reason)
+					}
 				}
 				if readErr == nil || JoinedLocalClose(stream, readErr) != (name == "local close") {
 					t.Fatal("wrong evidence for closed stream", readErr, closeErr)
 				}
-				if name == "peer close" && JoinedLocalClose(stream, yamux.ErrSessionShutdown) {
+				if peerClose && JoinedLocalClose(stream, yamux.ErrSessionShutdown) {
 					t.Fatal("local shutdown sentinel obscured the session's actual peer failure", readErr)
 				}
 			})

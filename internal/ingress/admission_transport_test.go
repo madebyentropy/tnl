@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/relay"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -68,9 +70,11 @@ func (c admissionRelayControl) DisconnectServicePublisherConnection(context.Cont
 // both hops use the real service-only relay acceptors and verified WSS/yamux.
 // control supplies one exact claim; no legacy publisher or forwarding adapter runs.
 type admissionTransportObservers struct {
-	report         func(error)
-	close          func(*relay.ForwardingError)
-	connectionLoss func(relay.PublisherConnectionLoss)
+	report             func(error)
+	close              func(*relay.ForwardingError)
+	connectionLoss     func(relay.PublisherConnectionLoss)
+	publisherTransport func(muxsession.Session) muxsession.Session
+	relayTransport     func(muxsession.Session) muxsession.Session
 }
 
 func newAdmissionTransportFixture(t *testing.T, observers ...admissionTransportObservers) *admissionTransportFixture {
@@ -141,6 +145,9 @@ func newAdmissionTransportFixture(t *testing.T, observers ...admissionTransportO
 	if err != nil {
 		t.Fatal(err)
 	}
+	if observe.publisherTransport != nil {
+		transport = observe.publisherTransport(transport)
+	}
 	publisher, err := tunnel.Dial(ingressContext(t), transport, tunnelv1.Message{Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version,
 		Role: tunnelv1.Publisher, Credential: "publisher-secret", ServiceConnection: &ref})
 	if err != nil {
@@ -162,7 +169,18 @@ func newAdmissionTransportFixture(t *testing.T, observers ...admissionTransportO
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.server = startForwardingTestServer(t, material, forwarding.Accept)
+	f.server = startForwardingTestServer(t, material, func(ctx context.Context, session muxsession.Session) error {
+		if observe.relayTransport != nil {
+			session = observe.relayTransport(session)
+		}
+		err := forwarding.Accept(ctx, session)
+		var detail *relay.ForwardingError
+		if errors.As(err, &detail) {
+			return fmt.Errorf("forwarding phase=%s operation=%v cleanup=%v: %w",
+				detail.ForwardingPhase(), detail.ForwardingOperation(), detail.ForwardingCleanup(), err)
+		}
+		return err
+	})
 	f.relay = ingressv1.ServiceRelay{PublisherConnectionId: ref.PublisherConnectionID, ConnectionSlot: int(ref.ConnectionSlot),
 		ConnectionAssignmentRevision: int64(ref.ConnectionAssignmentRevision), RelayServiceId: ref.RelayServiceID,
 		RelayId: lease.RelayId, RelayRunId: lease.RelayRunId, RelayLeaseRevision: lease.RelayLeaseRevision,
@@ -235,7 +253,8 @@ func TestServiceForwardingBindsIdentityBeforeVisitorBytes(t *testing.T) {
 func TestServiceForwardingLeaseAndCapacityRejectionBeforeAcknowledgment(t *testing.T) {
 	for _, boundary := range []string{"lease", "capacity", "cancellation"} {
 		t.Run(boundary, func(t *testing.T) {
-			f := newAdmissionTransportFixture(t)
+			reports := make(chan error, 4)
+			f := newAdmissionTransportFixture(t, admissionTransportObservers{report: func(err error) { reports <- err }})
 			ctx, cancel := context.WithCancel(ingressContext(t))
 			defer cancel()
 			type result struct {
@@ -277,7 +296,23 @@ func TestServiceForwardingLeaseAndCapacityRejectionBeforeAcknowledgment(t *testi
 				if got.err != nil || got.connection == nil {
 					t.Fatal("healthy pending opening was changed by sibling capacity rejection", got.err)
 				}
-				got.connection.Close()
+				// finish both directions before the fixture stops their parent
+				// sessions. an owner shutdown must not hide an unfinished copy.
+				if err := got.connection.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.Copy(io.Discard, incoming.Stream()); err != nil {
+					t.Fatal(err)
+				}
+				if err := incoming.CloseWrite(ingressContext(t)); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.Copy(io.Discard, got.connection); err != nil {
+					t.Fatal(err)
+				}
+				if err := got.connection.Close(); err != nil {
+					t.Fatal(err)
+				}
 			} else {
 				if got.connection != nil || got.err == nil {
 					t.Fatal("canceled or lease-stale setup was accepted")
@@ -286,6 +321,20 @@ func TestServiceForwardingLeaseAndCapacityRejectionBeforeAcknowledgment(t *testi
 					assertAdmissionCode(t, got.err, tunnelv1.StaleConnectionAssignment)
 				}
 			}
+			if boundary == "cancellation" {
+				// the deliberately incomplete publisher acknowledgment ends at
+				// EOF. join its reported failure before stopping either session.
+				if err := incoming.Stream().Close(); err != nil {
+					t.Fatal(err)
+				}
+				err := ingressAwait(t, reports)
+				var detail *relay.ForwardingError
+				if !errors.As(err, &detail) || detail.ForwardingCleanup() != nil ||
+					!failure.OnlyAny(err, io.ErrUnexpectedEOF, context.Canceled) {
+					t.Fatalf("canceled opening lost an independent failure: %v", err)
+				}
+			}
+			ingressAwait(t, f.released)
 		})
 	}
 }
@@ -313,7 +362,13 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 		if err != nil {
 			return err
 		}
-		return incoming.CloseWrite(ingressContext(t))
+		if err := incoming.CloseWrite(ingressContext(t)); err != nil {
+			return err
+		}
+		// join ingress's half-close before releasing the publisher stream.
+		// returning after the final frame alone can reset the other copy.
+		_, err = io.Copy(io.Discard, incoming.Stream())
+		return err
 	})
 	connection, err := f.forwarder.OpenService(ingressContext(t), f.relay, f.header, nil)
 	if err != nil {
@@ -323,6 +378,9 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 	if err := connection.SetDeadline(time.Now().Add(fixtureTimeout)); err != nil {
 		t.Fatal(err)
 	}
+	if err := connection.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
 	payload, err := io.ReadAll(connection)
 	if err != nil || string(payload) != "encrypted" {
 		t.Fatal("repeated acknowledgment duplicated a decision or visitor bytes", err)
@@ -330,4 +388,8 @@ func TestServiceForwardingAcknowledgmentIsIdempotentAndKeepsDataOnce(t *testing.
 	if err := ingressAwait(t, worker); err != nil {
 		t.Fatal(err)
 	}
+	if err := connection.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ingressAwait(t, f.released)
 }

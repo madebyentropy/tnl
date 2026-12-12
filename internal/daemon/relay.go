@@ -384,24 +384,17 @@ func (d *daemon) startRelayRuntime(
 			}
 		},
 		Report: func(err error) {
-			var forwarded *relay.ForwardingError
-			var invalid *tunnel.StreamHeaderError
-			if errors.As(err, &forwarded) || errors.As(err, &invalid) {
-				if suppressed, allowed := closeBudget.Take(logCtx, observability.RelayVisitorClose); allowed {
-					d.reportOperationalError(ctx, "forward through relay", failure.ServerRelayFailed, err, slog.Int64("suppressed", suppressed))
-				}
-				return
-			}
-			d.reportOperationalError(ctx, "forward through relay", failure.ServerRelayFailed, err)
+			d.reportRelayForwarding(logCtx, closeBudget, err)
 		},
 		ObserveClose: func(diagnostic *relay.ForwardingError) {
-			logForwardingClose(logCtx, observability.RelayVisitorClose, closeBudget, diagnostic)
+			logForwardingClose(logCtx, relayForwardingDiagnosticKind(diagnostic), closeBudget, diagnostic)
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	listenAddress := runtimeConfig.internalListener.Addr().String()
+	runtimeConfig.metrics.RegisterRelayPeers(forwardingAcceptor.PeerSnapshot)
 	quicConfig := muxsession.QUICConfig{Config: &quic.Config{MaxIncomingStreams: int64(streamCapacity)}}
 	var internalUDP *muxsession.QUICListener
 	if packet := runtimeConfig.internalPacket; packet != nil {
@@ -429,6 +422,30 @@ func (d *daemon) startRelayRuntime(
 	})
 	log.Printf("relay internal forwarding listening on %s", runtimeConfig.internalListener.Addr())
 	return runtime, nil
+}
+
+func relayForwardingDiagnosticKind(diagnostic *relay.ForwardingError) observability.DiagnosticKind {
+	if peer, _, _ := diagnostic.PeerScope(); peer != "" {
+		return observability.RelayPeerClose
+	}
+	return observability.RelayVisitorClose
+}
+
+func (d *daemon) reportRelayForwarding(ctx context.Context, budget *operatorlog.Budget, err error) {
+	var forwarded *relay.ForwardingError
+	var invalid *tunnel.StreamHeaderError
+	kind := observability.RelayVisitorClose
+	scoped := errors.As(err, &forwarded)
+	if scoped {
+		kind = relayForwardingDiagnosticKind(forwarded)
+	}
+	if scoped || errors.As(err, &invalid) {
+		if suppressed, allowed := budget.Take(ctx, kind); allowed {
+			d.reportOperationalError(ctx, "forward through relay", failure.ServerRelayFailed, err, slog.Int64("suppressed", suppressed))
+		}
+		return
+	}
+	d.reportOperationalError(ctx, "forward through relay", failure.ServerRelayFailed, err)
 }
 
 func relayLeaseMetricState(lease relayv1.RelayLease) string {

@@ -212,3 +212,55 @@ func awaitEndpointSignal(t *testing.T, ctx context.Context, signal <-chan struct
 		t.Fatal(ctx.Err())
 	}
 }
+
+type failedFlushCarrier struct {
+	Carrier
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *failedFlushCarrier) Send(context.Context, []byte) error {
+	close(c.entered)
+	<-c.release
+	return net.ErrClosed
+}
+
+func TestPeerFlushObservesSenderFailureAfterQueuingItsMarker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	left, right := memoryPair()
+	defer right.Close()
+	carrier := &failedFlushCarrier{Carrier: left, entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(carrier.release) })
+	defer release()
+	e, err := New(ctx, Config{Key: [32]byte{1}, Paths: [pathCount]Carrier{carrier, NewCarrierSlot()},
+		ProbeInterval: time.Hour, PathTimeout: 3 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { release(); _ = e.Close() }()
+	awaitEndpointSignal(t, ctx, carrier.entered)
+	result := make(chan error, 1)
+	go func() { result <- e.flush(ctx) }()
+	// the failed sender is still inside Send. consume only the marker to prove
+	// flush passed its initial failed-path check before the sender retires.
+	for {
+		select {
+		case frame := <-e.paths[RelayA].queue:
+			if frame.flushed != nil {
+				release()
+				select {
+				case err := <-result:
+					if err != nil {
+						t.Fatal("flush waited for a retired sender", err)
+					}
+				case <-ctx.Done():
+					t.Fatal("flush did not join its sender", ctx.Err())
+				}
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("flush did not queue its marker", ctx.Err())
+		}
+	}
+}

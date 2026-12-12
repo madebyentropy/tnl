@@ -62,7 +62,7 @@ func TestServiceHTTPSourceDenialIsObservedBeforeJoinedCleanup(t *testing.T) {
 	defer unblock()
 	cleanup := errors.New("independent physical cleanup failure")
 	wire := sourceDenialClose{Conn: server, entered: entered, release: release, cause: cleanup}
-	owned, _ := f.bound.reserveHTTP(t.Context(), ref, wire, f.header)
+	owned, _ := f.bound.reserveHTTP(t.Context(), ref, wire, f.header, nil)
 	if owned == nil {
 		t.Fatal("source denial did not enter the real pending admission")
 	}

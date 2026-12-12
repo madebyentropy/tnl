@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,9 +15,11 @@ import (
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/transport/httpstream"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -25,9 +29,8 @@ import (
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 	t.Helper()
-	// install DNS before opening the database: pgx can start asynchronous dials
-	// during fixture startup, and net.Dialer reads net.DefaultResolver even for
-	// literal IPs. this earlier owner restores DNS after the runtime has joined.
+	// install this fixture's DNS target before opening the database, and retain
+	// it until the runtime joins. the process resolver itself never changes.
 	dnsOwner := newRuntimeTopology(t)
 	var mu sync.RWMutex
 	hosts := make(map[string]bool)
@@ -51,11 +54,15 @@ func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
 		}
 		_ = w.WriteMsg(response)
 	})}, dnsOwner)
-	previous := net.DefaultResolver
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "udp4", packet.LocalAddr().String())
-	}}
-	dnsOwner.cleanupResource(t, func() { net.DefaultResolver = previous })
+	target := &fixtureDNSAddress{address: packet.LocalAddr().String()}
+	if !directFixtureDNS.CompareAndSwap(nil, target) {
+		t.Fatal("direct fixture DNS overlaps another fixture")
+	}
+	dnsOwner.cleanupResource(t, func() {
+		if !directFixtureDNS.CompareAndSwap(target, nil) {
+			t.Error("direct fixture lost its DNS target before runtime cleanup")
+		}
+	})
 	plan := func(owner *runtimeTopology, config daemonconfig.Config, ca *testCertificateAuthority) []relayProcessSettings {
 		var planned []relayProcessSettings
 		mu.Lock()
@@ -307,15 +314,40 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 	if err != nil {
 		t.Fatal(err)
 	}
+	publisherControl := f.publisherControlClient(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, done := make(chan struct{}), make(chan error, 1)
 	go func() {
-		config := publisherservice.RunConfig{Control: f.identity.routes, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
+		config := publisherservice.RunConfig{Control: publisherControl, State: f.identity.state, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId, ServiceID: service.Id, Target: target,
 			Metadata:     controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
-			PathSelection: mode,
-			Ready:         func() error { close(ready); return nil }}
-		if socket != nil {
+			PathSelection:    mode,
+			WebSocketOnly:    f.publisherTCPOnly,
+			ObserveReadiness: f.publisherReadiness,
+			Ready:            func() error { close(ready); return nil }}
+		if service.Protocol == controlv1.ServiceProtocolHTTP {
+			config.HTTPResponseHooks = func(publisherservice.HTTPRun) httpstream.ResponseHooks {
+				return httpstream.ResponseHooks{ObserveStatus: func(r *http.Request, status int) {
+					if status == 0 {
+						t.Logf("disposable loopback HTTP target failed: %v", observability.PublisherHTTPFailure(r.Context()))
+					}
+				}}
+			}
+		}
+		if f.publisherConnections != nil {
+			config.Connect = func(ctx context.Context, bound *publisherservice.Bound, slot uint8, options publisherservice.ConnectOptions) (publisherservice.SlotSession, error) {
+				claimed, err := bound.ConnectSlot(ctx, slot, options)
+				if err == nil {
+					select {
+					case f.publisherConnections <- claimed:
+					case <-ctx.Done():
+						return nil, errors.Join(context.Cause(ctx), claimed.Close())
+					}
+				}
+				return claimed, err
+			}
+		}
+		if socket != nil && !config.WebSocketOnly {
 			// the physical UDP fence must cover every relay carrier in direct-only
 			// exchanges. default composition separately exercises both transports.
 			config.RelayWebSocket = privateDisabledConnector()
@@ -326,7 +358,9 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 		cancel()
 		select {
 		case err := <-done:
-			if err != nil {
+			if f.publisherExitCheck != nil {
+				f.publisherExitCheck(err)
+			} else if err != nil {
 				t.Errorf("direct publisher shutdown: %v", err)
 			}
 		case <-time.After(12 * time.Second):

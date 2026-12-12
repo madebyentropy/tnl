@@ -22,14 +22,16 @@ type separatedResourceSample struct {
 }
 
 type separatedSampledResource struct {
-	Memory              uint64 `json:"memory"`
-	MemoryAnon          uint64 `json:"memory_anon"`
-	Peak                uint64 `json:"cumulative_peak"`
-	MemoryMaxEvents     uint64 `json:"memory_max_events"`
-	OOMKills            uint64 `json:"oom_kills"`
-	CPUUsec             uint64 `json:"cpu_usec"`
-	ThrottledUsec       uint64 `json:"throttled_usec"`
-	OpenFileDescriptors int    `json:"open_file_descriptors"`
+	Memory                  uint64  `json:"memory"`
+	MemoryAnon              uint64  `json:"memory_anon"`
+	Peak                    uint64  `json:"cumulative_peak"`
+	MemoryMaxEvents         uint64  `json:"memory_max_events"`
+	OOMKills                uint64  `json:"oom_kills"`
+	CPUUsec                 uint64  `json:"cpu_usec"`
+	ThrottledUsec           uint64  `json:"throttled_usec"`
+	CPUSomePressureUsec     *uint64 `json:"cpu_some_pressure_usec,omitempty"`
+	HostCPUSomePressureUsec *uint64 `json:"host_cpu_some_pressure_usec,omitempty"`
+	OpenFileDescriptors     int     `json:"open_file_descriptors"`
 }
 
 type separatedResourceTrend struct {
@@ -156,6 +158,7 @@ func sampleSeparatedResources(t *testing.T, phase string) func() {
 					Memory: resource.Memory, MemoryAnon: resource.MemoryAnon, Peak: resource.Peak,
 					MemoryMaxEvents: resource.MemoryMaxEvents, OOMKills: resource.OOMKills,
 					CPUUsec: resource.CPUUsec, ThrottledUsec: resource.ThrottledUsec,
+					CPUSomePressureUsec: resource.CPUSomePressureUsec, HostCPUSomePressureUsec: resource.HostCPUSomePressureUsec,
 					OpenFileDescriptors: resource.OpenFileDescriptors,
 				}
 			}

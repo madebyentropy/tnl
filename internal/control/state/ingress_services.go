@@ -3,13 +3,11 @@ package state
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
-	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -36,9 +34,10 @@ type IngressServiceRun struct {
 }
 
 type IngressServices struct {
-	ObservedAt time.Time
-	ValidUntil time.Time
-	Runs       []IngressServiceRun
+	ObservedAt      time.Time
+	ValidUntil      time.Time
+	Runs            []IngressServiceRun
+	UnavailableRuns []IngressServiceRun
 }
 
 // ReadIngressServices reads current serving facts without locking publication
@@ -105,6 +104,7 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 	relays := make(map[string][]ServiceRelay, len(rows))
 	for _, slot := range connections {
 		relays[slot.ServiceRunID] = append(relays[slot.ServiceRunID], ServiceRelay{
+			RelayAddress:          slot.RelayAddress,
 			PublisherConnectionID: slot.PublisherConnectionID, ConnectionSlot: slot.ConnectionSlot,
 			ConnectionAssignmentRevision: slot.ConnectionAssignmentRevision, RelayServiceID: slot.RelayServiceID,
 			RelayID: slot.RelayID, RelayRunID: slot.RelayRunID, RelayLeaseRevision: slot.RelayLeaseRevision,
@@ -124,8 +124,10 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			continue
 		}
 		connected := relays[run.ID]
-		if len(connected) == 0 {
-			continue
+		// loss of the last relay demotes a previously ready run to starting.
+		// its publisher heartbeat still authorizes existing peer visitors.
+		if !run.Routable {
+			connected = nil
 		}
 		until := minTime(result.ValidUntil, run.ValidUntil.Time)
 		if row.PermissionUntil.Valid {
@@ -163,25 +165,9 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 		entry.RegionalRouting = row.Protocol == "http" && (settings == nil || settings.Routing == nil || *settings.Routing != "round-robin")
 		if settings != nil && settings.Access != nil {
 			entry.Anonymous = row.Protocol == "http" && settings.Access.VisitorMode() == "anonymous"
-			if len(settings.Access.IP) != 0 {
-				key, err := d.storageKey.IPPolicyKey(d.storageKey.CurrentID(), "visitor-policy:service:"+row.ServiceID)
-				if err != nil {
-					return result, err
-				}
-				entry.IP = &controlv1.VisitorPolicyIP{Key: key[:], Prefixes: []controlv1.HashedIPPrefix{}}
-				for _, raw := range settings.Access.IP {
-					prefix, err := netip.ParsePrefix(raw)
-					if err != nil {
-						return result, err
-					}
-					hashed, err := ippolicy.Hash(key, prefix)
-					if err != nil {
-						return result, err
-					}
-					entry.IP.Prefixes = append(entry.IP.Prefixes, controlv1.HashedIPPrefix{
-						Family: controlv1.HashedIPPrefixFamily(hashed.Family), PrefixLength: hashed.Bits, Digest: hashed.Digest,
-					})
-				}
+			entry.IP, err = d.serviceIPPolicy(row.ServiceID, settings.Access.IP)
+			if err != nil {
+				return result, err
 			}
 		}
 		master, err := visitortoken.ServiceVisitorSourceKey(run.RunTokenDigest, run.ID, uint64(row.RunNumber))
@@ -202,7 +188,11 @@ func (d *Database) ReadIngressServices(ctx context.Context, identity IngressLeas
 			return result, err
 		}
 		entry.SourceKey = key[:]
-		result.Runs = append(result.Runs, entry)
+		if len(connected) == 0 {
+			result.UnavailableRuns = append(result.UnavailableRuns, entry)
+		} else {
+			result.Runs = append(result.Runs, entry)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, err

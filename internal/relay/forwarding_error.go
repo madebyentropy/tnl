@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -28,6 +29,32 @@ type ForwardingError struct {
 	sent, returned             int64
 	acknowledged               time.Duration
 	closeTrigger               string
+	peer                       string
+	peerRevision               uint64
+	peerMode                   tunnelv1.ServicePeerMode
+}
+
+func newForwardingDiagnostic(ctx trace.SpanContext, h tunnelv1.ServiceForwardingHeader) ForwardingError {
+	d := ForwardingError{
+		span: ctx, service: h.ServiceID, run: h.ServiceRunID, number: h.RunNumber,
+		relay: h.RelayID, relayRun: h.RelayRunID, publisher: h.PublisherConnectionID,
+		visitor: h.VisitorConnectionID, step: "admit", phase: "open",
+		slot: h.ConnectionSlot, assignmentRevision: h.ConnectionAssignmentRevision,
+	}
+	if h.PublicService != nil {
+		d.ingressRun = h.PublicService.IngressRunID
+	}
+	if h.Kind == tunnelv1.ServicePeerCarrierStream {
+		d.peer, d.peerRevision, d.peerMode = h.Peer.PeerID, h.Peer.Revision, h.Peer.Mode
+		// sideband reservations name visitors, but the operation belongs to the
+		// shared connection. never borrow one visitor's diagnostic identity.
+		d.visitor = ""
+	}
+	return d
+}
+
+func (e *ForwardingError) PeerScope() (string, uint64, tunnelv1.ServicePeerMode) {
+	return e.peer, e.peerRevision, e.peerMode
 }
 
 func (e *ForwardingError) SpanContext() trace.SpanContext { return e.span }
@@ -56,7 +83,12 @@ func (e *ForwardingError) CloseProgress() (string, string) {
 	return progress, e.closeTrigger
 }
 
-func (*ForwardingError) Error() string      { return "relay: visitor forwarding failed" }
+func (e *ForwardingError) Error() string {
+	if e.peer != "" {
+		return "relay: peer connection forwarding failed"
+	}
+	return "relay: visitor forwarding failed"
+}
 func (e *ForwardingError) GoString() string { return e.Error() }
 func (e *ForwardingError) Unwrap() error    { return e.result }
 

@@ -33,7 +33,11 @@ func TestIntegrationConnectorNATComponent(t *testing.T) {
 	}
 	connectorNATRequireUnprivileged(t)
 	component := *connectorNATComponent
-	t.Cleanup(func() { connectorNATWrite(t, component+".joined", true) })
+	lifecycle := component
+	if component == "ingress" {
+		lifecycle = "connector"
+	}
+	t.Cleanup(func() { connectorNATWrite(t, lifecycle+".joined", true) })
 	var scenario connectorNATScenario
 	connectorNATAwait(t, t.Context(), "scenario.json", &scenario)
 	if scenario.Name == "" || scenario.Name != *connectorNATSelected {
@@ -46,7 +50,7 @@ func TestIntegrationConnectorNATComponent(t *testing.T) {
 		ticker := time.NewTicker(25 * time.Millisecond)
 		defer ticker.Stop()
 		for {
-			found, err := connectorNATRead(component+".stop", nil)
+			found, err := connectorNATRead(lifecycle+".stop", nil)
 			if found || err != nil {
 				cancel()
 				return
@@ -72,6 +76,11 @@ func TestIntegrationConnectorNATComponent(t *testing.T) {
 		runConnectorNATPublisher(t, ctx, scenario)
 	case "connector":
 		runConnectorNATClient(t, ctx, scenario)
+	case "ingress":
+		if !scenario.Ingress {
+			t.Fatal("ingress component requires an ingress NAT scenario")
+		}
+		runIngressNATClient(t, ctx, scenario)
 	default:
 		t.Fatal("unknown Linux NAT lab component")
 	}
@@ -88,12 +97,26 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 		t.Fatal(err)
 	}
 	metadata := controlv1.ServiceMetadata{Protocol: controlv1.Tcp}
+	target := ""
 	if scenario.Fault == "postgres" {
 		// the application database intentionally stays plaintext across the lab
 		// network; this suite proves retained sessions, not database TLS.
 		metadata.TargetSecurity = &controlv1.TargetSecurity{AllowPlaintext: true}
+		target = scenario.Prefix + ".2.30:5432"
+	} else if scenario.Ingress {
+		metadata.Protocol = controlv1.ServiceProtocolHTTP
+		target = startIngressNATHTTP(t, ctx)
+	} else {
+		target = startConnectorNATEcho(t, ctx)
 	}
-	service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, "nat-proof", key, metadata, nil)
+	var configuration *controlv1.ProjectServiceConfiguration
+	if scenario.Ingress {
+		configuration = &controlv1.ProjectServiceConfiguration{Protocol: &metadata.Protocol, Target: target, TargetSecurity: metadata.TargetSecurity, Public: new(true)}
+		if metadata.Protocol == controlv1.ServiceProtocolHTTP {
+			configuration.Http = &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: new(controlv1.Anonymous)}}
+		}
+	}
+	service, err := authenticated.Control.CreateService(ctx, person.PersonalTeamId, "nat-proof", key, metadata, configuration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +128,6 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 	native, identity, err := publisheridentity.EnrollNative(ctx, profile, publisheridentity.NativeControl{Services: authenticated.Control}, authenticated.Authority, enrollment.EnrollmentKey)
 	if err != nil {
 		t.Fatal(err)
-	}
-	target := ""
-	if scenario.Fault == "postgres" {
-		target = scenario.Prefix + ".2.30:5432"
-	} else {
-		target = startConnectorNATEcho(t, ctx)
 	}
 	var observation connectorNATObservation
 	ready := sync.OnceFunc(func() { connectorNATWrite(t, "publisher.ready", service) })

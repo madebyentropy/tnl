@@ -67,6 +67,7 @@ func TestServiceDrainClassifiesWriteFailuresBeforeSessionNotification(t *testing
 		{"close with deadline", errors.Join(muxsession.ErrClosed, context.DeadlineExceeded), false, false},
 		{"close with short write", errors.Join(muxsession.ErrClosed, io.ErrShortWrite), false, false},
 		{"close with cleanup failure", errors.Join(muxsession.ErrClosed, errors.New("independent slot cleanup failed")), false, false},
+		{"close with physical marker", errors.Join(muxsession.ErrClosed, &muxsession.QUICTransportCloseError{Err: net.ErrClosed}), false, false},
 		{"caller canceled during normal close", errors.Join(muxsession.ErrClosed, net.ErrClosed), false, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {

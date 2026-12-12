@@ -85,7 +85,7 @@ boundaries beyond this reference topology. Preview restart is not measured.
 
 ## regression history
 
-The full suite runs nightly at 09:00 UTC, or manually, on `main` only. PRs and
+The full suite runs nightly at 09:17 UTC, or manually, on `main` only. PRs and
 main pushes do not start reference measurements. Register one macOS runner with
 the `tnl-benchmark` label. CI installs tools through the existing pinned mise
 action. Nightly benchmarks and the daily 08:00 UTC fuzz campaign run by default

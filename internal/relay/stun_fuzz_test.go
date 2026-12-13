@@ -25,9 +25,14 @@ func FuzzSTUNBindingResponse(f *testing.F) {
 				t.Fatal("invalid source or unbounded request received a response")
 			}
 		}
-		// keep header and checksum valid so mutations reach attribute parsing.
+		// build a valid padding attribute before the fingerprint. copying arbitrary
+		// attributes can make the appended bytes part of a padded attribute value.
 		if len(request) >= 20 && len(request) <= stunRequestLimit-8 && len(request)%4 == 0 {
-			packet := append(bytes.Clone(request), make([]byte, 8)...)
+			packet := make([]byte, max(64, len(request)+8))
+			copy(packet[8:20], request[8:20])
+			binary.BigEndian.PutUint16(packet[20:], 0x0026)
+			binary.BigEndian.PutUint16(packet[22:], uint16(len(packet)-32))
+			copy(packet[24:len(packet)-8], request[20:])
 			binary.BigEndian.PutUint16(packet, 1)
 			binary.BigEndian.PutUint16(packet[2:], uint16(len(packet)-20))
 			binary.BigEndian.PutUint32(packet[4:], stunCookie)

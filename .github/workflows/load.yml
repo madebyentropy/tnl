@@ -101,6 +101,10 @@ jobs:
 
       - name: Run relay-kill fallback workload
         if: matrix.scenario == 'relay-kill'
+        # on the four-CPU runner, each of the seven driver processes has at
+        # most one CPU of quota. avoid competing with tnl for a second one.
+        env:
+          LOAD_DRIVER_GOMAXPROCS: "1"
         run: task go:test:load:runtime SCENARIO=relay-kill RPS=160 RESULTS=bench-results/ci-relay-kill
 
       - name: Run connector load smoke

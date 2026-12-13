@@ -68,6 +68,12 @@ x-runtime: &runtime
         -tnl-runtime-load-trace='${TRACE:-0}' \
         -tnl-runtime-load-duration='${DURATION:-10s}'
 
+# only the load generators, target apps and coordinator share this setting.
+# an empty GOMAXPROCS leaves scheduling to the Go runtime.
+x-driver-environment: &driver-environment
+  <<: *environment
+  GOMAXPROCS: "${LOAD_DRIVER_GOMAXPROCS:-}"
+
 x-visitor: &visitor
   <<: *runtime
   cap_add: [NET_ADMIN]
@@ -339,7 +345,7 @@ services:
   visitor-1:
     <<: *visitor
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: visitor-1
   connector:
     <<: *runtime
@@ -353,17 +359,17 @@ services:
   visitor-2:
     <<: *visitor
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: visitor-2
   visitor-3:
     <<: *visitor
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: visitor-3
   visitor-4:
     <<: *visitor
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: visitor-4
 
   app:
@@ -373,7 +379,7 @@ services:
     mem_limit: "${APP_MEMORY:-512m}"
     memswap_limit: "${APP_MEMORY:-512m}"
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: app
 
   app-2:
@@ -383,7 +389,7 @@ services:
     mem_limit: "${APP_MEMORY:-512m}"
     memswap_limit: "${APP_MEMORY:-512m}"
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: app-2
 
   app-3:
@@ -393,7 +399,7 @@ services:
     mem_limit: "${APP_MEMORY:-512m}"
     memswap_limit: "${APP_MEMORY:-512m}"
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: app-3
 
   app-4:
@@ -403,7 +409,7 @@ services:
     mem_limit: "${APP_MEMORY:-512m}"
     memswap_limit: "${APP_MEMORY:-512m}"
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: app-4
 
   dns:
@@ -432,7 +438,7 @@ services:
     mem_limit: "${COORDINATOR_MEMORY:-128m}"
     memswap_limit: "${COORDINATOR_MEMORY:-128m}"
     environment:
-      <<: *environment
+      <<: *driver-environment
       SEPARATED_COMPONENT: coordinator
       # leave room for race-detector state and artifact page cache in the cgroup.
       # this limits the observer's go memory, not any serving process or workload.

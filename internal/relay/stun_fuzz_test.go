@@ -6,6 +6,8 @@ import (
 	"hash/crc32"
 	"net"
 	"testing"
+
+	"github.com/pion/stun/v4"
 )
 
 func FuzzSTUNBindingResponse(f *testing.F) {
@@ -40,13 +42,31 @@ func FuzzSTUNBindingResponse(f *testing.F) {
 			binary.BigEndian.PutUint16(packet[at:], 0x8028)
 			binary.BigEndian.PutUint16(packet[at+2:], 4)
 			binary.BigEndian.PutUint32(packet[at+4:], crc32.ChecksumIEEE(packet[:at])^stunFingerprint)
+			var decoded stun.Message
+			if err := stun.Decode(packet, &decoded); err != nil {
+				t.Fatalf("decode fingerprint fixture: %v", err)
+			}
+			if !decoded.Contains(stun.AttrFingerprint) {
+				t.Fatal("fingerprint fixture has no fingerprint attribute")
+			}
+			if err := stun.Fingerprint.Check(&decoded); err != nil {
+				t.Fatalf("fingerprint fixture has invalid checksum: %v", err)
+			}
 			validSource := &net.UDPAddr{IP: net.ParseIP("192.0.2.1"), Port: 54321}
-			if reply := stunBindingResponse(packet, validSource); reply != nil {
-				assertSTUNTestResponse(t, packet, reply, validSource)
-				packet[at+4] ^= 1
-				if stunBindingResponse(packet, validSource) != nil {
-					t.Fatal("invalid fingerprint was accepted")
-				}
+			reply := stunBindingResponse(packet, validSource)
+			if reply == nil {
+				t.Fatal("valid fingerprint fixture was rejected")
+			}
+			assertSTUNTestResponse(t, packet, reply, validSource)
+			packet[at+4] ^= 1
+			if err := stun.Decode(packet, &decoded); err != nil {
+				t.Fatalf("decode corrupted fingerprint fixture: %v", err)
+			}
+			if !decoded.Contains(stun.AttrFingerprint) || stun.Fingerprint.Check(&decoded) == nil {
+				t.Fatal("corruption did not invalidate the decoded fingerprint")
+			}
+			if stunBindingResponse(packet, validSource) != nil {
+				t.Fatal("invalid fingerprint was accepted")
 			}
 		}
 	})

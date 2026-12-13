@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -32,6 +33,23 @@ type VisitorError struct {
 	ingressRun                 string
 	sent, returned             int64
 	lastProgress, closeTrigger string
+	peerPackets                *PeerPacketStats
+}
+
+// PeerPacketStats is a detached completion-time observation, not per-visitor
+// accounting. socket drops are shared by every peer using that socket.
+type PeerPacketStats struct {
+	SelectedPath int
+	Paths        [3]peer.PathStats
+	Healthy      [3]bool
+	Socket       peer.SocketStats
+}
+
+func (e *VisitorError) PeerPackets() (PeerPacketStats, bool) {
+	if e.peerPackets == nil {
+		return PeerPacketStats{}, false
+	}
+	return *e.peerPackets, true
 }
 
 // RelayAttempt describes one actual opening, including a failed preferred relay
@@ -44,6 +62,16 @@ type RelayAttempt struct {
 	Step                                       string
 	Committed                                  bool
 	Err                                        error
+	PeerAdmission                              PeerAdmissionTimings
+}
+
+// PeerAdmissionTimings separates shared-peer setup waits. stream opening includes
+// the publisher's introduction acknowledgments and any failed-opening cleanup.
+type PeerAdmissionTimings struct {
+	Gate, Reservation, Streams time.Duration
+	// the inner-stream total also includes deadlines, cancellation joins and
+	// failed-opening cleanup; these three fields measure only wire operations.
+	Create, Introduction, Acceptance time.Duration
 }
 
 func (e *VisitorError) ClientHelloID() [16]byte         { return e.hello }
@@ -93,6 +121,9 @@ type visitorDiagnostic struct {
 	VisitorError
 	admitted       atomic.Bool
 	routingStopped atomic.Bool
+	peerAdmission  PeerAdmissionTimings
+	packets        *peer.Endpoint
+	socket         *peer.Socket
 }
 
 type visitorDiagnosticKey struct{}
@@ -107,8 +138,23 @@ func (d *visitorDiagnostic) finish(operation, release error) error {
 		return nil
 	}
 	result := d.VisitorError
+	result.peerPackets = d.samplePeerPackets()
 	result.operation, result.result = operation, errors.Join(operation, release)
 	result.cleanup = errors.Join(result.cleanup, release)
 	result.admitted = d.admitted.Load()
 	return &result
+}
+
+func (d *visitorDiagnostic) samplePeerPackets() *PeerPacketStats {
+	if d.packets == nil {
+		return nil
+	}
+	stats := &PeerPacketStats{SelectedPath: d.packets.LastSelectedPath()}
+	for index := range stats.Paths {
+		stats.Paths[index], stats.Healthy[index] = d.packets.Stats(index), d.packets.PathHealthy(index)
+	}
+	if d.socket != nil {
+		stats.Socket = d.socket.Stats()
+	}
+	return stats
 }

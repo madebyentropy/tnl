@@ -409,7 +409,13 @@ func validateRelayKillVisitor(row benchworkload.RequestResult, relayExited time.
 
 func assertRelayOpenedVisitors(t *testing.T, before, after separatedSnapshot, role string) {
 	t.Helper()
-	count := func(snapshot separatedSnapshot) uint64 {
+	if !relayVisitorOpeningObserved(before, after, role) {
+		t.Errorf("%s accepted no ordinary visitor streams or shared-peer visitor reservations during measurement", role)
+	}
+}
+
+func relayVisitorOpeningObserved(before, after separatedSnapshot, role string) bool {
+	count := func(snapshot separatedSnapshot, operation observability.ServerOperation) uint64 {
 		var count uint64
 		for _, family := range snapshot.Metrics[role] {
 			if family.GetName() != "tnl_relay_operation_duration_seconds" {
@@ -420,14 +426,63 @@ func assertRelayOpenedVisitors(t *testing.T, before, after separatedSnapshot, ro
 				for _, label := range metric.Label {
 					labels[label.GetName()] = label.GetValue()
 				}
-				if labels["tnl_operation"] == "RelayOpenVisitorStream" && labels["tnl_outcome"] == "success" {
+				if labels["tnl_operation"] == operation.String() && labels["tnl_outcome"] == "success" {
 					count += metric.GetHistogram().GetSampleCount()
 				}
 			}
 		}
 		return count
 	}
-	if count(after) <= count(before) {
-		t.Errorf("%s accepted no visitor streams during measurement", role)
+	ordinary := observability.OpRelayOpenVisitorStream
+	reserve := observability.OpRelayReservePeerVisitors
+	// shared connections outlive measurement windows. require a successfully
+	// opened peer and a successful visitor reservation within this window;
+	// renewal, release, and failed commands are not visitor-opening evidence.
+	return count(after, ordinary) > count(before, ordinary) ||
+		count(after, observability.OpRelayOpenPeerConnection) > 0 && count(after, reserve) > count(before, reserve)
+}
+
+func TestRelayVisitorOpeningEvidenceKeepsOrdinaryAndSharedScopes(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		before, after []observability.ServerOperation
+		failed        bool
+		want          bool
+	}{
+		{name: "ordinary", after: []observability.ServerOperation{observability.OpRelayOpenVisitorStream}, want: true},
+		{name: "old ordinary", before: []observability.ServerOperation{observability.OpRelayOpenVisitorStream}},
+		{name: "new peer and visitor", after: []observability.ServerOperation{observability.OpRelayOpenPeerConnection, observability.OpRelayReservePeerVisitors}, want: true},
+		{name: "reused peer", before: []observability.ServerOperation{observability.OpRelayOpenPeerConnection, observability.OpRelayReservePeerVisitors}, after: []observability.ServerOperation{observability.OpRelayReservePeerVisitors}, want: true},
+		{name: "peer only", after: []observability.ServerOperation{observability.OpRelayOpenPeerConnection}},
+		{name: "unopened peer", after: []observability.ServerOperation{observability.OpRelayReservePeerVisitors}},
+		{name: "renewal or release", before: []observability.ServerOperation{observability.OpRelayOpenPeerConnection}, after: []observability.ServerOperation{observability.OpRelayPeerCommand}},
+		{name: "failed reserve", before: []observability.ServerOperation{observability.OpRelayOpenPeerConnection}, after: []observability.ServerOperation{observability.OpRelayReservePeerVisitors}, failed: true},
+		{name: "failed ordinary", after: []observability.ServerOperation{observability.OpRelayOpenVisitorStream}, failed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			metrics := observability.New("relay")
+			defer metrics.Shutdown(t.Context())
+			snapshot := func() separatedSnapshot {
+				families, err := metrics.Gather()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return separatedSnapshot{Metrics: map[string][]*dto.MetricFamily{"relay": families}}
+			}
+			for _, operation := range test.before {
+				metrics.ObserveOperationContext(t.Context(), operation, nil, time.Millisecond)
+			}
+			before := snapshot()
+			var failure error
+			if test.failed {
+				failure = errors.New("opening failed")
+			}
+			for _, operation := range test.after {
+				metrics.ObserveOperationContext(t.Context(), operation, failure, time.Millisecond)
+			}
+			if got := relayVisitorOpeningObserved(before, snapshot(), "relay"); got != test.want {
+				t.Fatalf("visitor opening evidence=%t want=%t", got, test.want)
+			}
+		})
 	}
 }

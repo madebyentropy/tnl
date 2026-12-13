@@ -68,7 +68,7 @@ jobs:
     timeout-minutes: ${{ matrix.suite == 'state:shard' && 25 || matrix.suite == 'runtime:shard' && 16 || matrix.suite == 'runtime:workload' && 14 || 12 }}
     needs: [sdk-build, go-build]
     env:
-      BUILD_GROUP: ${{ matrix.suite == 'state:shard' && 'state' || (matrix.suite != 'api' && matrix.suite != 'connector-rebinding') && 'daemon' || '' }}
+      BUILD_GROUP: ${{ matrix.suite == 'state:shard' && 'state' || matrix.suite != 'api' && 'daemon' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -137,7 +137,7 @@ jobs:
             shard: 1/1
           - suite: runtime:workload:public
             shard: 1/1
-          - suite: connector-rebinding
+          - suite: connector-rebinding:runtime
             shard: 1/1
           - suite: connector-direct
             shard: 1/1
@@ -182,7 +182,7 @@ jobs:
         run: |
           target="go:test:integration:$TEST_SUITE"
           if [ "$TEST_SUITE" = runtime:shard ]; then target="$target:run"; fi
-          task "$target" SHARD="$SHARD" BUILD_DIRECTORY="${BUILD_GROUP:+$PWD/dist/ci/go-$BUILD_GROUP}"
+          task "$target" SHARD="$SHARD" BUILD_DIRECTORY="${BUILD_GROUP:+$PWD/dist/ci/go-$BUILD_GROUP}" PORTABLE_BUILD_DIRECTORY="$PWD/dist/ci/sdk/fixture"
 
   clients:
     name: Clients (${{ matrix.suite }}, ${{ matrix.shard }})
@@ -275,7 +275,7 @@ jobs:
           case "$TEST_SUITE" in
             connections|tcp-clients|local-database|management-sdk|publisher-native|publisher-wasm|connector-wasm|keepalive|ingress-rtt) target="$target:run" ;;
           esac
-          task "$target" SHARD="$SHARD" BUILD_DIRECTORY="${BUILD_GROUP:+$PWD/dist/ci/go-$BUILD_GROUP}"
+          task "$target" SHARD="$SHARD" BUILD_DIRECTORY="${BUILD_GROUP:+$PWD/dist/ci/go-$BUILD_GROUP}" PORTABLE_BUILD_DIRECTORY="$PWD/dist/ci/sdk/fixture"
 
   binary:
     name: Binary (${{ matrix.suite }})
@@ -372,14 +372,20 @@ jobs:
         run: task go:test:integration:dns
 
   connector-nat:
-    name: Connector Linux NAT lab (${{ matrix.shard }})
+    name: ${{ matrix.kind }} Linux NAT lab (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: [go-build]
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/4, 2/4, 3/4, 4/4]
+        include:
+          - { kind: connector, suite: connector-direct:nat, shard: 1/4 }
+          - { kind: connector, suite: connector-direct:nat, shard: 2/4 }
+          - { kind: connector, suite: connector-direct:nat, shard: 3/4 }
+          - { kind: connector, suite: connector-direct:nat, shard: 4/4 }
+          - { kind: ingress, suite: ingress-peer:nat, shard: 1/2 }
+          - { kind: ingress, suite: ingress-peer:nat, shard: 2/2 }
     permissions:
       contents: read
     steps:
@@ -401,13 +407,14 @@ jobs:
       - name: Check verified NAT profiles and retained application sessions
         env:
           SHARD: ${{ matrix.shard }}
-        run: task go:test:integration:connector-direct:nat SHARD="$SHARD" BUILD_DIRECTORY="$PWD/dist/ci/go-daemon"
+          TEST_SUITE: ${{ matrix.suite }}
+        run: task "go:test:integration:$TEST_SUITE" SHARD="$SHARD" BUILD_DIRECTORY="$PWD/dist/ci/go-daemon"
       - name: Retain bounded network evidence
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: connector-nat-${{ strategy.job-index }}-${{ github.sha }}
-          path: bench-results/connector-nat
+          name: ${{ matrix.kind }}-nat-${{ strategy.job-index }}-${{ github.sha }}
+          path: bench-results/${{ matrix.kind }}-nat
           if-no-files-found: error
           retention-days: 7
 

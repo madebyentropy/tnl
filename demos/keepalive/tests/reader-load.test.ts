@@ -5,6 +5,7 @@ import { expect, it } from "vitest";
 import { digest } from "../src/release.ts";
 import { readerConnections, readerOpen, type ReaderTransfer } from "./reader-load.ts";
 import { vi } from "vitest";
+import { pathHeaders } from "./path-headers.ts";
 
 const expectedRun = `srun_${"a".repeat(22)}`;
 const actualRun = `srun_${"b".repeat(22)}`;
@@ -20,12 +21,9 @@ it("verifies compressed bytes and makes connection reuse observable", async () =
       "Content-Encoding": "gzip",
       "X-Keepalive-Run": expectedRun,
       "Server-Timing": 'keepalive;desc="bounded%20path"',
-      "Tnl-Service-Run-Id": expectedRun,
-      "Tnl-Visitor-Connection-Id": `vc_${"c".repeat(22)}`,
+      ...pathHeaders(expectedRun),
       "Tnl-Ingress-Region": "aws:us-west-1",
-      "Tnl-Relay-Region": "aws:us-east-1",
-      "Tnl-Ingress-Relay-Transport": "quic",
-      "Tnl-Publisher-Transport": "wss",
+      "Tnl-To-Publisher-Relay-Region": "aws:us-east-1",
     });
     res.end(gzipSync(mode === "corrupt" ? bytes.slice().fill(1) : bytes));
   });
@@ -62,15 +60,17 @@ it("verifies compressed bytes and makes connection reuse observable", async () =
     expect(samples[0]?.route).toMatchObject({
       source: "native_headers",
       ingressRegion: "aws:us-west-1",
-      relayRegion: "aws:us-east-1",
-      ingressRelayTransport: "quic",
-      publisherTransport: "wss",
+      toPublisher: {
+        relayRegion: "aws:us-east-1",
+        ingressRelayTransport: "quic",
+        relayPublisherTransport: "wss",
+      },
     });
     mode = "corrupt";
     expect(await open()).toMatchObject({ ok: false, reason: "integrity" });
     mode = "unavailable";
     expect(await open()).toMatchObject({ ok: false, reason: "upstream_status" });
-    expect(samples.at(-1)?.route?.relayRegion).toBe("aws:us-east-1");
+    expect(samples.at(-1)?.route?.toPublisher.relayRegion).toBe("aws:us-east-1");
   } finally {
     connections.close();
     server.closeAllConnections();

@@ -352,6 +352,7 @@ func testIntegrationGuestDemo(t *testing.T, deadlineProof bool) {
 		dns: dns, listeners: listeners,
 		acmeHTTPClient:    pebble.httpClient,
 		serviceHTTPClient: withOutage(&http.Client{Timeout: 2 * time.Second}),
+		publisherTLS:      &tls.Config{RootCAs: pebble.roots},
 		relayClientTLS:    &tls.Config{RootCAs: ca.roots, MinVersion: tls.VersionTLS13}, owner: owner,
 	})
 	t.Cleanup(func() {

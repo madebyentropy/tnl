@@ -1,19 +1,13 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { open, readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { build } from "esbuild";
 import * as z from "zod/mini";
-import {
-  campaignPlan,
-  campaignInfrastructure,
-  loadWorkerSchema,
-  readerSSH,
-} from "../tests/campaign.ts";
+import { campaignPlan, campaignInfrastructure, loadWorkerSchema } from "../tests/campaign.ts";
 import { parseRelease, readBytes } from "../src/release.ts";
 import { periodic } from "../tests/measure.ts";
+import { campaignProgram, startCampaignProgram } from "./campaign-process.ts";
 
 const { values } = parseArgs({
   options: {
@@ -52,18 +46,7 @@ const readers = plan.config.readers.map((reader) => {
   assert(worker);
   return worker;
 });
-const bundle = await build({
-  entryPoints: [new URL("../tests/campaign-reader.ts", import.meta.url).pathname],
-  bundle: true,
-  platform: "node",
-  format: "esm",
-  target: "node24",
-  minify: true,
-  write: false,
-});
-const output = bundle.outputFiles[0];
-assert(output);
-const code = output.text;
+const code = await campaignProgram(new URL("../tests/campaign-reader.ts", import.meta.url));
 assert(Buffer.byteLength(code) < 120_000, "remote reader exceeds the bounded SSH command size");
 const report = await open(values.report, "wx", 0o600);
 const campaign = randomUUID();
@@ -99,9 +82,7 @@ let complete = false;
 
 function startReader(worker: (typeof readers)[number]) {
   const ready = Promise.withResolvers<void>();
-  // only our bundled program is shell-quoted; all job settings travel on stdin.
-  const command = `/usr/local/bin/node --input-type=module -e '${code.replaceAll("'", "'\\''")}'`;
-  const child = spawn("ssh", [...readerSSH(worker), command], { stdio: ["pipe", "pipe", "pipe"] });
+  const child = startCampaignProgram(worker, code);
   let ended = false;
   child.stdin.on("error", () => {
     if (!ended) lifetime.abort();

@@ -101,7 +101,7 @@ func TestHTTPAdmissionRestoredCancellationCloseAndDrainJoinPhysicalCleanup(t *te
 					ref := bound.prepared.connectionRef(bound.connections[0])
 					header := privateHeader(t, ref)
 					header.PublicService.DestinationPort = 443
-					visitor, code := bound.reserveHTTP(owner, ref, wire, header)
+					visitor, code := bound.reserveHTTP(owner, ref, wire, header, nil)
 					if visitor == nil {
 						t.Fatal(code)
 					}

@@ -24,6 +24,7 @@ const (
 type selectedServiceRun struct {
 	access                      visitorAccessKind
 	serviceID, runID, visitorID string
+	publisherHostname           string
 	number                      int64
 	expiresAt                   time.Time
 	relays                      []ingressv1.ServiceRelay
@@ -86,8 +87,9 @@ func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLea
 				continue
 			}
 			selected = selectedServiceRun{
-				access:    httpRequestAccess,
-				serviceID: run.run.ServiceId, runID: run.run.ServiceRunId, number: run.run.RunNumber,
+				publisherHostname: hostname,
+				access:            httpRequestAccess,
+				serviceID:         run.run.ServiceId, runID: run.run.ServiceRunId, number: run.run.RunNumber,
 				expiresAt: until, limits: run.traffic, anonymous: run.run.Anonymous, http: cloneServiceRoute(run),
 				recoveryEpisodeID: run.run.RecoveryEpisodeId,
 				denialReason:      controlv1.ObservationUnavailable,
@@ -184,8 +186,9 @@ func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLea
 			}
 		}
 		selected = selectedServiceRun{
-			access:    clientCertificateAccess,
-			serviceID: admitted.ServiceId, runID: admitted.ServiceRunId, number: admitted.RunNumber, visitorID: admitted.VisitorConnectionId,
+			publisherHostname: admitted.PublisherHostname,
+			access:            clientCertificateAccess,
+			serviceID:         admitted.ServiceId, runID: admitted.ServiceRunId, number: admitted.RunNumber, visitorID: admitted.VisitorConnectionId,
 			expiresAt: admitted.ExpiresAt, relays: admitted.ConnectedRelays, certificate: lookup, recoveryEpisodeID: admitted.RecoveryEpisodeId,
 		}
 		selected.limits, err = routingTraffic(admitted.Traffic)

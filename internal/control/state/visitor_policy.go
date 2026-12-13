@@ -4,12 +4,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
-	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
-	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
@@ -54,8 +52,6 @@ func (d *Database) readVisitorPolicy(ctx context.Context, tx pgx.Tx, scope visit
 	for _, key := range keys {
 		policy.VerificationKeys = append(policy.VerificationKeys, controlv1.VisitorVerificationKey{Id: key.ID, PublicKey: key.PublicKey})
 	}
-	var prefixes []netip.Prefix
-	ipRestricted := false
 	team := ""
 	guestID := ""
 	row, err := q.ReadVisitorPolicyService(ctx, scope.ID)
@@ -81,14 +77,10 @@ func (d *Database) readVisitorPolicy(ctx context.Context, tx pgx.Tx, scope visit
 		return result, err
 	}
 	policy.Anonymous = settings != nil && settings.Access != nil && settings.Access.VisitorMode() == "anonymous"
-	if settings != nil && settings.Access != nil && len(settings.Access.IP) > 0 {
-		ipRestricted = true
-		for _, raw := range settings.Access.IP {
-			prefix, err := netip.ParsePrefix(raw)
-			if err != nil {
-				return result, err
-			}
-			prefixes = append(prefixes, prefix)
+	if settings != nil && settings.Access != nil {
+		policy.Ip, err = d.serviceIPPolicy(scope.ID, settings.Access.IP)
+		if err != nil {
+			return result, err
 		}
 	}
 	var activeTeam bool
@@ -114,21 +106,6 @@ func (d *Database) readVisitorPolicy(ctx context.Context, tx pgx.Tx, scope visit
 		}
 	}
 	policy.Enabled = policy.Enabled && activeTeam
-	if ipRestricted && policy.Ip == nil {
-		key, err := d.storageKey.IPPolicyKey(d.storageKey.CurrentID(), "visitor-policy:"+string(scope.Kind)+":"+scope.ID)
-		if err != nil {
-			return result, err
-		}
-		ip := controlv1.VisitorPolicyIP{Key: key[:], Prefixes: []controlv1.HashedIPPrefix{}}
-		for _, prefix := range prefixes {
-			entry, err := ippolicy.Hash(key, prefix)
-			if err != nil {
-				return result, err
-			}
-			ip.Prefixes = append(ip.Prefixes, controlv1.HashedIPPrefix{Family: controlv1.HashedIPPrefixFamily(entry.Family), PrefixLength: entry.Bits, Digest: entry.Digest})
-		}
-		policy.Ip = &ip
-	}
 	if scope.Kind == visitorscope.Service {
 		// a renewal may commit after the request clock but before this snapshot.
 		// retain that current session, bounded by this observation's lease budget;

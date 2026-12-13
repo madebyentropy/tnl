@@ -175,7 +175,12 @@ func (t *SelectedTransport) RoundTrip(r *http.Request) (response *http.Response,
 					t.mu.Unlock()
 					return nil, errors.Join(ErrClosed, started.err)
 				}
-				if started.client == nil || started.client.Err() != nil {
+				// another waiter may have borrowed this socket first, including
+				// for an upgrade. its completion is not this request's failure:
+				// this request has not reserved a connection or sent any bytes.
+				if !t.strict && started.used {
+					started = nil
+				} else if started.client == nil || started.client.Err() != nil {
 					t.mu.Unlock()
 					return nil, ErrClosed
 				}

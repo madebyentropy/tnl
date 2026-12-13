@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/madebyentropy/tnl/internal/control/api/private/process"
+	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
@@ -28,19 +29,30 @@ func (s *service) ReadIngressServices(ctx context.Context, id string, body ingre
 	result.ObservedAt, result.ValidUntil = current.ObservedAt, current.ValidUntil
 	result.Runs = make([]ingressv1.IngressServiceRun, 0, len(current.Runs))
 	for _, run := range current.Runs {
-		result.Runs = append(result.Runs, ingressv1.IngressServiceRun{
-			ServiceId: run.ServiceID, ServiceRunId: run.RunID, RunNumber: run.RunNumber,
-			Protocol: controlv1.ServiceProtocol(run.Protocol), Hostname: run.Hostname, Port: run.Port,
-			RunHostname:      run.RunHostname,
-			AliasDnsUntil:    run.AliasDNSUntil,
-			EndpointRevision: run.EndpointRevision, ValidUntil: run.ValidUntil, Anonymous: run.Anonymous,
-			Ip: run.IP, Traffic: ingressTraffic(run.Traffic), ConnectedRelays: privateRelayResponses(run.Relays),
-			SourceAuthority: run.SourceAuthority, SourceKey: run.SourceKey,
-			RecoveryEpisodeId: run.RecoveryEpisodeID,
-			RegionalRouting:   new(run.RegionalRouting),
-		})
+		result.Runs = append(result.Runs, ingressv1.IngressServiceRun(ingressRunState(run)))
+	}
+	if len(current.UnavailableRuns) != 0 {
+		unavailable := make([]ingressv1.IngressServiceRunState, 0, len(current.UnavailableRuns))
+		for _, run := range current.UnavailableRuns {
+			unavailable = append(unavailable, ingressRunState(run))
+		}
+		result.UnavailableRuns = &unavailable
 	}
 	return result, nil
+}
+
+func ingressRunState(run controlstate.IngressServiceRun) ingressv1.IngressServiceRunState {
+	return ingressv1.IngressServiceRunState{
+		ServiceId: run.ServiceID, ServiceRunId: run.RunID, RunNumber: run.RunNumber,
+		Protocol: controlv1.ServiceProtocol(run.Protocol), Hostname: run.Hostname, Port: run.Port,
+		RunHostname:      run.RunHostname,
+		AliasDnsUntil:    run.AliasDNSUntil,
+		EndpointRevision: run.EndpointRevision, ValidUntil: run.ValidUntil, Anonymous: run.Anonymous,
+		Ip: run.IP, Traffic: ingressTraffic(run.Traffic), ConnectedRelays: privateRelayResponses(run.Relays),
+		SourceAuthority: run.SourceAuthority, SourceKey: run.SourceKey,
+		RecoveryEpisodeId: run.RecoveryEpisodeID,
+		RegionalRouting:   new(run.RegionalRouting),
+	}
 }
 
 func (s generatedServer) ReadIngressServices(w http.ResponseWriter, r *http.Request, id ingressv1.IngressID) {

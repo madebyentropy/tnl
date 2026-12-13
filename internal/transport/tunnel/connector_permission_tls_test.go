@@ -20,7 +20,7 @@ func TestConnectorTLSHalfCloseKeepsBoundedRenewalAndResponse(t *testing.T) {
 			defer cancel()
 			permission := connectorPermissionFixture()
 			renewed := make(chan struct{}, 1)
-			var permissionGate ConnectorPermissionGate
+			var permissionGate ControlDelivery
 			done := tunnelWorker(t, cancel, func() error {
 				return servePermissionTestControl(ctx, control, func(got tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 					if got != permission {

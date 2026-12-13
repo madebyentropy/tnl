@@ -3,10 +3,11 @@ package relay
 import (
 	"context"
 	"errors"
-	"net"
+	"io"
 	"sync"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -42,6 +43,9 @@ type ForwardingAcceptor struct {
 	report           func(error)
 	observeClose     func(*ForwardingError)
 	observer         ForwardingObserver
+	peerMu           sync.Mutex
+	peers            map[servicePeerCarrierKey]*servicePeerCarrier
+	peerOwners       map[*servicePeerCarrier]struct{}
 }
 
 func NewForwardingAcceptor(config ForwardingAcceptorConfig) (*ForwardingAcceptor, error) {
@@ -75,7 +79,7 @@ func (a *ForwardingAcceptor) Accept(ctx context.Context, transport muxsession.Se
 }
 
 // AcceptSetup separates bounded authentication from the pooled session lifetime.
-func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport muxsession.Session, authenticated func()) error {
+func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport muxsession.Session, authenticated func()) (result error) {
 	if authenticated == nil {
 		return errors.New("relay: setup completion callback is required")
 	}
@@ -94,12 +98,32 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 	const headerReaders = 4
 	acceptCtx, cancel := context.WithCancel(ctx)
 	var group sync.WaitGroup
+	var mu sync.Mutex
+	var shutdownErr error
+	retain := func(err error) {
+		if err = forwardingOwnerError(acceptCtx, err); err != nil {
+			mu.Lock()
+			shutdownErr = errors.Join(shutdownErr, err)
+			mu.Unlock()
+		}
+	}
+	report := func(err error) {
+		if err == nil {
+			return
+		}
+		if acceptCtx.Err() == nil {
+			a.report(err)
+		} else {
+			retain(err)
+		}
+	}
 	defer func() {
 		cancel()
-		_ = session.Close()
+		retain(session.Close())
 		group.Wait()
+		result = errors.Join(result, shutdownErr)
 	}()
-	results := make(chan error, headerReaders)
+	stopped := make(chan struct{}, headerReaders)
 	for range headerReaders {
 		group.Go(func() {
 			for {
@@ -107,22 +131,19 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 				if err != nil {
 					var headerErr *tunnel.StreamHeaderError
 					if errors.As(err, &headerErr) {
-						if acceptCtx.Err() == nil {
-							a.report(err)
-						}
+						report(err)
 						continue
 					}
-					results <- err
+					retain(err)
+					stopped <- struct{}{}
 					return
 				}
 				if acceptCtx.Err() != nil {
-					_ = incoming.Stream().Close()
+					retain(incoming.Stream().Close())
 					return
 				}
 				group.Go(func() {
-					if err := a.forwardService(incoming.Context(), incoming); err != nil && acceptCtx.Err() == nil {
-						a.report(err)
-					}
+					report(a.forwardService(incoming.Context(), incoming))
 				})
 			}
 		})
@@ -130,12 +151,17 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 	select {
 	case <-ctx.Done():
 		return nil
-	case err := <-results:
-		if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, muxsession.ErrClosed) {
-			return nil
-		}
-		return err
+	case <-stopped:
+		return nil
 	}
+}
+
+func forwardingOwnerError(ctx context.Context, err error) error {
+	if err == nil || muxsession.NormalSessionCloseOnly(err) ||
+		ctx.Err() != nil && failure.OnlyAny(err, context.Cause(ctx), io.ErrClosedPipe) {
+		return nil
+	}
+	return err
 }
 
 func (a *ForwardingAcceptor) acquireStream() bool {

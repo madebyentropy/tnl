@@ -4,13 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"os"
 	"sync"
 	"testing"
 	"time"
 
+	yamux "github.com/libp2p/go-yamux/v5"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 func TestPeerCarrierReplacementCutsInputAndRetainsReplay(t *testing.T) {
@@ -338,5 +343,242 @@ func TestPeerCarrierForwardCompletionJoinsOnlyItsPredecessor(t *testing.T) {
 	nextComplete()
 	if err := <-installed; err != nil {
 		t.Fatal(err)
+	}
+}
+
+type carrierCleanupFault struct {
+	Carrier
+	operation, cleanup error
+	closed             chan struct{}
+	once               sync.Once
+}
+
+func (c *carrierCleanupFault) Send(ctx context.Context, b []byte) error {
+	if c.operation != nil {
+		return c.operation
+	}
+	return c.Carrier.Send(ctx, b)
+}
+func (c *carrierCleanupFault) Receive(ctx context.Context) ([]byte, error) {
+	if c.operation != nil {
+		return nil, c.operation
+	}
+	return c.Carrier.Receive(ctx)
+}
+func (c *carrierCleanupFault) Close() error {
+	err := c.Carrier.Close()
+	c.once.Do(func() { close(c.closed) })
+	return errors.Join(err, c.cleanup)
+}
+
+func TestPeerCarrierReplacementRetainsCleanupWithoutRejectingSuccessor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	slot := NewCarrierSlot()
+	faults := []error{errors.New("replaced carrier close"), errors.New("removed carrier close"), errors.New("current carrier close")}
+	for index, fault := range faults {
+		carrier, remote := memoryPair()
+		defer remote.Close()
+		next := &carrierCleanupFault{Carrier: carrier, cleanup: errors.Join(context.Canceled, fault), closed: make(chan struct{})}
+		if err := slot.Install(next); err != nil {
+			t.Fatal("successful replacement returned a predecessor cleanup failure", err)
+		}
+		if err := slot.Send(ctx, []byte("installed")); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := remote.Receive(ctx); err != nil || string(got) != "installed" {
+			t.Fatal("successor was not owned and writable", err)
+		}
+		if index == 1 {
+			if err := slot.Install(nil); err != nil {
+				t.Fatal("successful removal returned a retired cleanup failure", err)
+			}
+		}
+	}
+	result := slot.Close()
+	for _, fault := range faults {
+		if !errors.Is(result, fault) {
+			t.Error("slot close lost retired physical cleanup", fault, result)
+		}
+	}
+	if repeated := slot.Close(); repeated != result {
+		t.Fatal("slot close did not cache its complete result", repeated)
+	}
+}
+
+func TestPeerCarrierRetirementRetainsCleanupNotTransportOperation(t *testing.T) {
+	for _, read := range []bool{false, true} {
+		t.Run(map[bool]string{false: "send", true: "receive"}[read], func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			slot := NewCarrierSlot()
+			defer slot.Close()
+			old, remote := memoryPair()
+			defer remote.Close()
+			operation, cleanup := errors.New("carrier transport operation"), errors.New("retired carrier close")
+			fault := &carrierCleanupFault{Carrier: old, operation: operation, cleanup: errors.Join(context.Canceled, cleanup), closed: make(chan struct{})}
+			if err := slot.Install(fault); err != nil {
+				t.Fatal(err)
+			}
+			result := make(chan error, 1)
+			if read {
+				go func() {
+					got, err := slot.Receive(ctx)
+					if err == nil && string(got) != "successor" {
+						err = ErrConfiguration
+					}
+					result <- err
+				}()
+			} else if err := slot.Send(ctx, []byte("lost")); err != nil {
+				t.Fatal("recoverable send failure escaped the slot", err)
+			}
+			awaitEndpointSignal(t, ctx, fault.closed)
+			next, sender := memoryPair()
+			defer sender.Close()
+			if err := slot.Install(next); err != nil {
+				t.Fatal(err)
+			}
+			if read {
+				if err := sender.Send(ctx, []byte("successor")); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-result; err != nil {
+					t.Fatal("reader did not recover on the successor", err)
+				}
+			}
+			if err := slot.Close(); !errors.Is(err, cleanup) || errors.Is(err, operation) {
+				t.Fatal("retirement lost cleanup or cached its transport operation", err)
+			}
+		})
+	}
+}
+
+func TestPeerCarrierClosingReplacementJoinsAndRetainsBothCleanupFailures(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	slot := NewCarrierSlot()
+	old, remote := memoryPair()
+	defer remote.Close()
+	oldErr, nextErr := errors.New("predecessor close"), errors.New("rejected successor close")
+	prior := &carrierCleanupFault{Carrier: old, cleanup: errors.Join(context.Canceled, oldErr), closed: make(chan struct{})}
+	if err := slot.Install(prior); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := slot.trackForward(ctx, slot.Generation())
+	if err != nil || complete == nil {
+		t.Fatal("missing entered predecessor work", err)
+	}
+	defer complete()
+	next, successor := memoryPair()
+	defer successor.Close()
+	rejected := &carrierCleanupFault{Carrier: next, cleanup: errors.Join(context.Canceled, nextErr), closed: make(chan struct{})}
+	installed := make(chan error, 1)
+	go func() { installed <- slot.Install(rejected) }()
+	awaitEndpointSignal(t, ctx, prior.closed)
+	slot.mu.Lock()
+	fenced := slot.changed
+	slot.mu.Unlock()
+	closed := make(chan error, 1)
+	go func() { closed <- slot.Close() }()
+	awaitEndpointSignal(t, ctx, fenced)
+	select {
+	case err := <-closed:
+		t.Fatal("slot close returned before predecessor work joined", err)
+	default:
+	}
+	complete()
+	if err := <-installed; !errors.Is(err, net.ErrClosed) || !errors.Is(err, nextErr) {
+		t.Fatal("rejected installation lost its immediate cleanup result", err)
+	}
+	if err := <-closed; !errors.Is(err, oldErr) {
+		t.Fatal("slot close lost its predecessor cleanup", err)
+	}
+	awaitEndpointSignal(t, ctx, rejected.closed)
+	late, unused := memoryPair()
+	defer unused.Close()
+	lateErr := errors.New("late rejected close")
+	if err := slot.Install(&carrierCleanupFault{Carrier: late, cleanup: lateErr, closed: make(chan struct{})}); !errors.Is(err, net.ErrClosed) || !errors.Is(err, lateErr) {
+		t.Fatal("installation after close lost its cleanup", err)
+	}
+}
+
+func TestPeerCarrierWSSRetirementSeparatesPropagationFromCleanup(t *testing.T) {
+	for _, lost := range []string{"remote-reset", "connection-end"} {
+		for _, failed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/cleanup=%t", lost, failed), func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				serverTLS, clientTLS := peerTLS(t)
+				left, right := sharedTLSPair(t, ctx, serverTLS, clientTLS)
+				local, err := left.OpenStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := local.Write([]byte{0}); err != nil {
+					t.Fatal(err)
+				}
+				remote, err := right.AcceptStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer remote.Close()
+				var intro [1]byte
+				if _, err := io.ReadFull(remote, intro[:]); err != nil {
+					t.Fatal(err)
+				}
+				independent := errors.New("physical carrier close failed")
+				cleanup := error(context.Canceled)
+				if failed {
+					cleanup = errors.Join(cleanup, independent)
+				}
+				slot := NewCarrierSlot()
+				defer slot.Close()
+				if err := slot.Install(&carrierCleanupFault{Carrier: &StreamCarrier{Conn: local}, cleanup: cleanup, closed: make(chan struct{})}); err != nil {
+					t.Fatal(err)
+				}
+				if lost == "remote-reset" {
+					if err := remote.Reset(1); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := right.Close(); err != nil {
+					t.Fatal(err)
+				}
+				_ = local.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := local.Read(intro[:]); !errors.Is(err, yamux.ErrStreamReset) {
+					t.Fatal("fixture did not observe the prior yamux termination", err)
+				}
+				if err := slot.Install(nil); err != nil {
+					t.Fatal(err)
+				}
+				err = slot.Close()
+				if failed && !errors.Is(err, independent) || !failed && err != nil {
+					t.Fatal("retired carrier confused termination with physical cleanup", err)
+				}
+			})
+		}
+	}
+}
+
+func TestPeerCarrierCleanupRetainsIndependentJoinedCauses(t *testing.T) {
+	reset := &yamux.StreamError{Remote: true, ErrorCode: 1}
+	independent := errors.New("physical close failed")
+	for _, fault := range []error{
+		independent,
+		&muxsession.QUICTransportCloseError{Err: net.ErrClosed},
+		&quic.IdleTimeoutError{},
+		&yamux.StreamError{Remote: false, ErrorCode: 7},
+		fmt.Errorf("unexpected physical EOF: %w", io.EOF),
+		fmt.Errorf("%w: unrelated close: %w", yamux.ErrStreamReset, io.EOF),
+	} {
+		carrier, remote := memoryPair()
+		defer remote.Close()
+		slot := NewCarrierSlot()
+		err := slot.Install(&carrierCleanupFault{Carrier: carrier, cleanup: errors.Join(reset, context.Canceled, fault), closed: make(chan struct{})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := slot.Close(); !errors.Is(err, fault) {
+			t.Fatal("remote reset hid an independent close failure", fault, err)
+		}
 	}
 }

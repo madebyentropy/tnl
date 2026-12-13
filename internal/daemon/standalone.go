@@ -42,6 +42,7 @@ type standaloneSettings struct {
 	serverHostname         string
 	relayHostname          string
 	relayTransportTLS      *tls.Config
+	publisherTLS           *tls.Config
 	allowClassicalRelayTLS bool
 	ingressLeaseDuration   time.Duration
 	relayLeaseDuration     time.Duration
@@ -176,6 +177,7 @@ func (d *daemon) startStandalone(
 	}
 	if err := d.startIngressRuntime(ctx, settings.ingress, metrics, ingressRuntimeConfig{
 		client: ingressClient, ingressID: standaloneIngressID, listener: publicListener,
+		publisherTLS:  settings.publisherTLS,
 		clusterSecret: d.clusterSecret,
 		configure: func(ingressConfig *ingress.Config) {
 			// only publisher transport is handed off from raw visitor ingress.

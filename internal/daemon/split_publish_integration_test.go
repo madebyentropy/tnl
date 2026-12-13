@@ -43,7 +43,7 @@ func TestIntegrationSplitPublishAndVisit(t *testing.T) {
 	}
 	assertSplitRoutePlacement(t, fixture.inspect, ready.ServiceId, ready.RunNumber)
 	assertRuntimeOperations(t, []*integrationProcess{fixture.relayA.process, fixture.relayB.process}, map[string]uint64{
-		"RelayRegister": 2, "RelayRenewLease": 1, "RelayAdmitPublisherConnection": 2, "RelayOpenVisitorStream": 1,
+		"RelayRegister": 2, "RelayRenewLease": 1, "RelayAdmitPublisherConnection": 2, "RelayOpenPeerConnection": 1, "RelayReservePeerVisitors": 1,
 	})
 }
 

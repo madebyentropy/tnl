@@ -34,7 +34,9 @@ func (ConnectorPeerConnectivity) String() string   { return "connector peer conn
 func (ConnectorPeerConnectivity) GoString() string { return "connector peer connectivity" }
 
 func (m ConnectorPeerConnectivity) Validate() error {
-	if m.ProtocolVersion != Version || m.Kind != "connector_peer_connectivity" || !opaqueid.Valid(m.PairID, "cpp_") || m.DeliveryGeneration < 1 || m.Attempt == 0 {
+	pair := m.Kind == "connector_peer_connectivity" && opaqueid.Valid(m.PairID, "cpp_") ||
+		m.Kind == "service_peer_connectivity" && opaqueid.Valid(m.PairID, IngressPeerPrefix)
+	if m.ProtocolVersion != Version || !pair || m.DeliveryGeneration < 1 || m.Attempt == 0 {
 		return ErrConnectorPeerConnectivity
 	}
 	if _, err := ParsePeerDeliveryIdentifier(m.DeliveryID); err != nil {

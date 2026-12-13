@@ -20,10 +20,11 @@ import (
 )
 
 type serviceConnection struct {
-	ref     tunnelv1.ServicePublisherConnectionRef
-	lease   relayv1.RelayLease
-	paths   *streamLifetime
-	packets *connectorPacketSession
+	ref          tunnelv1.ServicePublisherConnectionRef
+	lease        relayv1.RelayLease
+	paths        *streamLifetime
+	packets      *connectorPacketSession
+	peerReserved atomic.Int64
 }
 
 // PublisherConnectionLoss reports the streams still owned when a carrier
@@ -152,14 +153,25 @@ func (r *ServiceRegistry) remove(c *serviceConnection) error {
 }
 
 func (r *ServiceRegistry) candidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time) (*serviceConnection, bool) {
-	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) || lease.Draining || !lease.ServingUntil.After(now) ||
+	return r.findCandidate(h, lease, now, false)
+}
+
+// existing carriers keep their captured authority during drain. this grants no
+// new visitor reservation and never extends the publisher's physical lifetime.
+func (r *ServiceRegistry) establishedCarrier(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time) (*serviceConnection, bool) {
+	return r.findCandidate(h, lease, now, true)
+}
+
+func (r *ServiceRegistry) findCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
+	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) ||
+		lease.Draining && (!established || lease.DrainDeadline == nil || !lease.DrainDeadline.After(now)) || !lease.ServingUntil.After(now) ||
 		h.RelayServiceID != lease.RelayServiceId || h.RelayID != lease.RelayId || h.RelayRunID != lease.RelayRunId || h.RelayLeaseRevision != uint64(lease.RelayLeaseRevision) {
 		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[h.PublisherConnectionID]
-	if c == nil || r.closed || r.draining || tunnel.ServiceForwardingRef(h) != c.ref ||
+	if c == nil || r.closed || r.draining && !established || tunnel.ServiceForwardingRef(h) != c.ref ||
 		c.lease.RelayServiceId != lease.RelayServiceId || c.lease.RelayId != lease.RelayId ||
 		c.lease.RelayRunId != lease.RelayRunId || c.lease.RelayLeaseRevision != lease.RelayLeaseRevision {
 		return nil, false
@@ -185,7 +197,13 @@ func (r *ServiceRegistry) Load() (connections, streams int64) {
 	for _, c := range r.snapshot() {
 		connections++
 		c.paths.mu.Lock()
-		streams += int64(c.paths.opening + len(c.paths.streams))
+		streams += int64(c.paths.opening - c.paths.carrierOpening)
+		for stream := range c.paths.streams {
+			if !stream.carrier {
+				streams++
+			}
+		}
+		streams += c.peerReserved.Load()
 		c.paths.mu.Unlock()
 	}
 	return
@@ -376,6 +394,9 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 }
 
 func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (retErr error) {
+	if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
+		return a.forwardPeerCarrier(ctx, incoming)
+	}
 	ctx, endSpan := observability.Start(ctx, "relay.open_connector_visitor_stream")
 	observability.Visitor(ctx, incoming.Header.VisitorConnectionID)
 	finishOpen := startOperation(ctx, a.observer, observability.OpRelayOpenVisitorStream)
@@ -388,16 +409,7 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 			endSpan(err)
 		}
 	}()
-	diagnostic := ForwardingError{
-		span:    trace.SpanContextFromContext(ctx),
-		service: incoming.Header.ServiceID, run: incoming.Header.ServiceRunID,
-		relay: incoming.Header.RelayID, relayRun: incoming.Header.RelayRunID, publisher: incoming.Header.PublisherConnectionID, step: "admit",
-		visitor: incoming.Header.VisitorConnectionID, number: incoming.Header.RunNumber, phase: "open",
-		slot: incoming.Header.ConnectionSlot, assignmentRevision: incoming.Header.ConnectionAssignmentRevision,
-	}
-	if incoming.Header.PublicService != nil {
-		diagnostic.ingressRun = incoming.Header.PublicService.IngressRunID
-	}
+	diagnostic := newForwardingDiagnostic(trace.SpanContextFromContext(ctx), incoming.Header)
 	started := time.Now()
 	defer func() {
 		diagnostic.elapsed = time.Since(started)
@@ -433,17 +445,12 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 	// supplied for a different relay or inferred from its public address.
 	path.RelayRegion = lease.Region
 	header.NetworkPath = &path
-	if err := connection.paths.beginOpen(); err != nil {
-		a.streamRejected("publisher_unavailable")
-		rejected = err
-		return incoming.Reject(tunnelv1.DrainingPublisherConnection)
-	}
 	diagnostic.step = "open_publisher_stream"
-	stream, err := connection.paths.session.OpenServiceForwardingStream(ctx, header)
-	publisher, err := connection.paths.finishOpen(stream, err)
-	if err != nil {
+	publisher, peerAccepted, code, err := connection.openForwarding(ctx, header, publisherVisitorOpen)
+	if code != "" {
 		a.streamRejected("publisher_unavailable")
-		return errors.Join(incoming.Reject(tunnelv1.Unavailable), err)
+		rejected = &tunnel.ProtocolError{Code: code}
+		return errors.Join(incoming.Reject(code), err)
 	}
 	defer func() { diagnostic.cleanup = errors.Join(diagnostic.cleanup, publisher.Close()) }()
 	diagnostic.step = "register_capacity"
@@ -471,7 +478,11 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 		return incoming.Reject(tunnelv1.StaleConnectionAssignment)
 	}
 	diagnostic.step = "ack_ingress"
-	if err := incoming.Accept(); err != nil {
+	accept := incoming.Accept
+	if header.Peer != nil && peerAccepted {
+		accept = incoming.AcceptPeer
+	}
+	if err := accept(); err != nil {
 		return err
 	}
 	opened = true

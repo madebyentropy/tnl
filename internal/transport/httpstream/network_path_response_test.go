@@ -26,12 +26,19 @@ import (
 const pathTestParent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
 
 func responseTestPath() observability.NetworkPath {
+	now := time.Now().UTC()
 	return observability.NetworkPath{
-		Version: 1, IngressID: "ingress-process", IngressRunID: "ingress-run", IngressRegion: "aws:us-east-1",
-		RelayServiceID: "relay-service", RelayID: "relay-process", RelayRunID: "relay-run", RelayRegion: "aws:us-west-1",
-		ServiceID: "service", ServiceRunID: "service-run", PublisherConnectionID: "publisher-connection",
-		ConnectionSlot: 7, ConnectionAssignmentRevision: 19, VisitorConnectionID: "visitor-connection", TraceParent: pathTestParent,
-		PublisherTransport: "wss", IngressRelayTransport: "quic", PublisherRTTMillis: 28.75, IngressRelayRTTMillis: 72.125,
+		Version: 1, AccessPath: "public", IngressID: "ingress-process", IngressRunID: "ingress-run", IngressRegion: "aws:us-east-1",
+		ServiceID: "service", ServiceRunID: "service-run", VisitorConnectionID: "visitor-connection", TraceParent: pathTestParent,
+		PublisherRTTMillis: 28.75, PublisherRTTObservedAt: now,
+		ToPublisher: observability.NetworkDirection{
+			Delivery: "relay", ObservedAt: now,
+			RelayServiceID: "relay-service", RelayID: "relay-process", RelayRunID: "relay-run", RelayRegion: "aws:us-west-1",
+			PublisherConnectionID: "publisher-connection", ConnectionSlot: 1, ConnectionAssignmentRevision: 19,
+			RelayPublisherTransport: "wss", RelayPublisherRTTMillis: 4.25, RelayPublisherRTTObservedAt: now,
+			IngressRelayTransport: "quic", IngressRelayRTTMillis: 72.125, IngressRelayRTTObservedAt: now,
+		},
+		FromPublisher: observability.NetworkDirection{Delivery: "direct", ObservedAt: now},
 	}
 }
 
@@ -52,13 +59,20 @@ func assertPathResponse(t *testing.T, header http.Header, details bool) {
 	if header.Get("Tnl-Traceparent") != pathTestParent {
 		t.Fatal("missing trusted trace correlation", header)
 	}
-	for name, value := range pathHeaders(responseTestPath()) {
+	for name, value := range pathHeadersAt(responseTestPath(), time.Now()) {
 		if name == "Tnl-Traceparent" {
 			continue
 		}
 		want := ""
 		if details {
 			want = value
+		}
+		if details && strings.HasSuffix(name, "-Observed-At") {
+			observedAt, err := time.Parse(time.RFC3339Nano, header.Get(name))
+			if err != nil || !freshPathObservation(observedAt, time.Now()) || len(header.Values(name)) != 1 {
+				t.Fatal("missing or invalid observation timestamp", name, header.Values(name), err)
+			}
+			continue
 		}
 		if got := header.Values(name); want == "" && len(got) != 0 || want != "" && !slices.Equal(got, []string{want}) {
 			t.Fatalf("%s = %q, want %q", name, got, want)
@@ -96,7 +110,7 @@ func TestNetworkPathResponseDetailsAndApplicationHeaders(t *testing.T) {
 			t.Run(strings.Join([]string{map[bool]string{false: "limited", true: "verified"}[details], map[bool]string{false: "handler", true: "proxy"}[proxied]}, "/"), func(t *testing.T) {
 				handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					forgedPathResponse(w.Header())
-					w.Header().Set("Connection", "keep-alive, Tnl-Relay-Region")
+					w.Header().Set("Connection", "keep-alive, Tnl-Relay-Region, Tnl-To-Publisher-Delivery")
 					w.Header().Set("CDN-Cache-Control", "public, max-age=120")
 					w.Header().Set("Cloudflare-CDN-Cache-Control", "public, max-age=120")
 					w.Header().Set("Surrogate-Control", "max-age=120")
@@ -153,13 +167,15 @@ func TestNetworkPathResponseTrailersCannotRestoreDiagnostics(t *testing.T) {
 		for _, details := range []bool{false, true} {
 			t.Run(strings.Join([]string{map[bool]string{false: "http1", true: "http2"}[h2], map[bool]string{false: "limited", true: "verified"}[details]}, "/"), func(t *testing.T) {
 				server := httptest.NewUnstartedServer(withResponseTestPath(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					w.Header().Set("Trailer", "Tnl-Relay-Region, Server-Timing, X-App")
+					w.Header().Set("Trailer", "Tnl-Relay-Region, Tnl-To-Publisher-Delivery, Server-Timing, X-App")
 					w.WriteHeader(http.StatusOK)
 					if err := http.NewResponseController(w).Flush(); err != nil {
 						t.Error(err)
 					}
 					_, _ = io.WriteString(w, "body")
 					w.Header().Set("Tnl-Relay-Region", "forged")
+					w.Header().Set("Tnl-To-Publisher-Delivery", "forged")
+					w.Header().Set(http.TrailerPrefix+"Tnl-From-Publisher-Relay-Id", "forged")
 					w.Header().Set(http.TrailerPrefix+"Tnl-Service-Id", "forged")
 					w.Header().Set("Server-Timing", `finish;dur=2;desc="done, really"`)
 					w.Header().Set("X-App", "kept")
@@ -177,7 +193,7 @@ func TestNetworkPathResponseTrailersCannotRestoreDiagnostics(t *testing.T) {
 					t.Fatal("streaming response changed", string(body), response.Proto, err)
 				}
 				assertPathResponse(t, response.Header, details)
-				if response.Trailer.Get("Tnl-Relay-Region") != "" || response.Trailer.Get("Tnl-Service-Id") != "" || response.Trailer.Get("X-App") != "kept" {
+				if response.Trailer.Get("Tnl-Relay-Region") != "" || response.Trailer.Get("Tnl-Service-Id") != "" || response.Trailer.Get("Tnl-To-Publisher-Delivery") != "" || response.Trailer.Get("Tnl-From-Publisher-Relay-Id") != "" || response.Trailer.Get("X-App") != "kept" {
 					t.Fatal("reserved or application trailers changed", response.Trailer)
 				}
 				if timing := strings.Join(response.Trailer.Values("Server-Timing"), ","); timing != `finish;dur=2;desc="done, really"` {
@@ -259,8 +275,12 @@ func TestNetworkPathResponseOmitsUnknownOrInvalidFacts(t *testing.T) {
 	for _, details := range []bool{false, true} {
 		request := httptest.NewRequest(http.MethodGet, "/", nil)
 		request = request.WithContext(observability.WithNetworkPath(request.Context(), observability.NetworkPath{
-			TraceParent: "forged", IngressRegion: "bad\r\ninjected", RelayRegion: strings.Repeat("a", 257),
-			IngressRelayRTTMillis: math.Inf(1), PublisherRTTMillis: math.NaN(),
+			AccessPath: "public", TraceParent: "forged", IngressRegion: "bad\r\ninjected",
+			PublisherRTTMillis: math.NaN(), PublisherRTTObservedAt: time.Now(),
+			ToPublisher: observability.NetworkDirection{
+				Delivery: "relay", ObservedAt: time.Now(), RelayRegion: strings.Repeat("a", 257),
+				IngressRelayRTTMillis: math.Inf(1), IngressRelayRTTObservedAt: time.Now(),
+			},
 		}))
 		recorder := httptest.NewRecorder()
 		NetworkPathHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +289,7 @@ func TestNetworkPathResponseOmitsUnknownOrInvalidFacts(t *testing.T) {
 			}
 		})).ServeHTTP(recorder, request)
 		header := recorder.Result().Header
-		for _, name := range []string{"Tnl-Traceparent", "Tnl-Ingress-Region", "Tnl-Relay-Region", "Tnl-Ingress-Relay-Rtt-Ms", "Tnl-Publisher-Rtt-Ms", "Server-Timing"} {
+		for _, name := range []string{"Tnl-Traceparent", "Tnl-Ingress-Region", "Tnl-To-Publisher-Relay-Region", "Tnl-To-Publisher-Ingress-Relay-Rtt-Ms", "Tnl-Publisher-Rtt-Ms", "Server-Timing"} {
 			if len(header.Values(name)) != 0 {
 				t.Fatal("invalid diagnostic escaped", name, header)
 			}
@@ -280,7 +300,7 @@ func TestNetworkPathResponseOmitsUnknownOrInvalidFacts(t *testing.T) {
 		AllowResponsePathDetails(r)
 	})).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	header := recorder.Result().Header
-	if header.Get("Tnl-Publisher-Version") != buildinfo.Version || header.Get("Tnl-Publisher-Connection-Slot") != "" || header.Get("Tnl-Ingress-Id") != "" {
+	if header.Get("Tnl-Publisher-Version") != buildinfo.Version || header.Get("Tnl-To-Publisher-Publisher-Connection-Slot") != "" || header.Get("Tnl-Ingress-Id") != "" {
 		t.Fatal("unknown path was invented", header)
 	}
 }
@@ -329,7 +349,7 @@ func TestNetworkPathForwardedTrailersCannotRestoreSpoofs(t *testing.T) {
 			if err != nil || string(body) != "body" {
 				t.Fatal(string(body), err)
 			}
-			if r.Header.Get("Tnl-Ingress-Relay-Rtt-Ms") != "72.125" || r.Header.Get("Tnl-Publisher-Rtt-Ms") != "28.750" {
+			if r.Header.Get("Tnl-To-Publisher-Ingress-Relay-Rtt-Ms") != "72.125" || r.Header.Get("Tnl-Publisher-Rtt-Ms") != "28.750" {
 				t.Fatal("request lacks trusted timing", r.Header)
 			}
 			for _, header := range []http.Header{r.Header, r.Trailer, out.Trailer} {
@@ -359,7 +379,7 @@ func TestNetworkPathRequestAndResponseUseTheSameHeaders(t *testing.T) {
 			observed <- headers
 			// neither application mutation nor response echoing changes the
 			// publisher's frozen observation.
-			r.Header.Set("Tnl-Relay-Region", "application-mutated")
+			r.Header.Set("Tnl-To-Publisher-Relay-Region", "application-mutated")
 			forgedPathResponse(w.Header())
 			_, _ = io.WriteString(w, "app")
 		}), details))

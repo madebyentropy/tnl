@@ -11,7 +11,7 @@ import (
 )
 
 func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
-	for _, outcome := range []string{"revoke", "rollback", "expire"} {
+	for _, outcome := range []string{"revoke", "rollback", "expire", "expire-offset-clock"} {
 		t.Run(outcome, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "runtime_authority_wait")
 			r := appliedProjectRequest(t, d, now)
@@ -55,8 +55,13 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			request := PublisherRuntimeRequest{PublisherIdentityID: first.member.PublisherIdentityID,
 				ScopeID: first.member.DeploymentID, ProcessRunID: strings.Repeat("a", 32), Action: "start",
 				Audience: "https://control.example/v1/publisher-runtime", Now: time.Now()}
+			if outcome == "expire-offset-clock" {
+				// the authorization clock is relative to the supplied entry time,
+				// not the wall clock when this test observes the row wait.
+				request.Now = request.Now.Add(-time.Minute)
+			}
 			signedAt := request.Now
-			if outcome == "expire" {
+			if strings.HasPrefix(outcome, "expire") {
 				signedAt = signedAt.Add(-publisherproof.AssertionLifetime + 2*time.Second)
 			}
 			request.Assertion, err = publisherproof.Sign(request.PublisherIdentityID, first.member.KeyID,
@@ -74,6 +79,7 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			})
 			waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), done)
 			independent := request
+			independent.Now = time.Now()
 			independent.PublisherIdentityID = second.member.PublisherIdentityID
 			independent.Assertion, err = publisherproof.Sign(independent.PublisherIdentityID, second.member.KeyID,
 				publisherproof.RuntimeScope(independent.ScopeID, independent.Action, independent.ProcessRunID, 0, ""),
@@ -87,11 +93,12 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			if err != nil || started.Epoch != 1 || started.DeploymentLease == nil {
 				t.Fatal("identity wait excluded a sibling deployment publisher", err)
 			}
-			if outcome == "expire" {
-				// wait for the signed credential deadline, after proving the row
-				// wait. this is not a scheduling delay used to infer blocking.
+			if strings.HasPrefix(outcome, "expire") {
+				// after proving the row wait, spend the credential's remaining
+				// entry-time budget on the operation's elapsed clock. wall time
+				// also includes signing and scheduling before the operation began.
 				until := signedAt.Add(publisherproof.AssertionLifetime).Truncate(time.Second)
-				timer := time.NewTimer(time.Until(until))
+				timer := time.NewTimer(until.Sub(request.Now))
 				select {
 				case <-timer.C:
 				case <-ctx.Done():

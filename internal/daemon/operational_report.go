@@ -21,6 +21,11 @@ type operationalReport struct {
 	operation                                    failure.Operation
 	reason                                       failure.Reason
 	service, run, visitor                        string
+	peer, peerMode                               string
+	peerRevision                                 uint64
+	ingressRun, relayRun, publisher              string
+	slot                                         uint8
+	assignmentRevision                           uint64
 	number                                       uint64
 	candidate                                    string
 	candidateNumber                              uint64
@@ -70,6 +75,11 @@ func snapshotOperationalReport(operation failure.Operation, reason failure.Reaso
 	switch {
 	case errors.As(cause, &forwarded):
 		result.service, result.run, result.visitor, result.number = forwarded.ForwardingScope()
+		peer, revision, mode := forwarded.PeerScope()
+		result.peer, result.peerRevision, result.peerMode = peer, revision, string(mode)
+		result.ingressRun = forwarded.IngressRunID()
+		_, result.relayRun, result.publisher = forwarded.RelayScope()
+		result.slot, result.assignmentRevision = forwarded.Assignment()
 		result.phase = forwarded.ForwardingPhase()
 		result.copyMethodsObserved = forwarded.ForwardingCopyMethodsObserved()
 		result.operationResult = snapshotCauses(forwarded.ForwardingOperation())

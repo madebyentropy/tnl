@@ -1,0 +1,44 @@
+{
+  "protocol_version": 1,
+  "kind": "service_peer_carrier",
+  "service_id": "svc_aaaaaaaaaaaaaaaaaaaaaa",
+  "service_run_id": "srun_aaaaaaaaaaaaaaaaaaaaaa",
+  "public_service": {
+    "ingress_id": "ingress-a",
+    "ingress_run_id": "ir_aaaaaaaaaaaaaaaaaaaaaa",
+    "ingress_lease_revision": 1,
+    "destination_port": 0
+  },
+  "source_ip": "",
+  "run_number": 1,
+  "visitor_connection_id": "",
+  "publisher_connection_id": "pc_aaaaaaaaaaaaaaaaaaaaaa",
+  "connection_assignment_revision": 2,
+  "expires_at": "2027-01-15T08:00:00Z",
+  "peer": {
+    "server_name": "app.example",
+    "direct": false,
+    "mode": "reserve_batch",
+    "peer_id": "ipp_aaaaaaaaaaaaaaaaaaaaaa",
+    "revision": 1,
+    "authority": {
+      "service_id": "svc_aaaaaaaaaaaaaaaaaaaaaa",
+      "service_run_id": "srun_aaaaaaaaaaaaaaaaaaaaaa",
+      "run_number": 1,
+      "endpoint_revision": 1,
+      "ingress_id": "ingress-a",
+      "ingress_run_id": "ir_aaaaaaaaaaaaaaaaaaaaaa",
+      "ingress_lease_revision": 1,
+      "visitor_policy_revision": 1,
+      "valid_until": 1800000000,
+      "mac": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+    },
+    "visitor_connection_ids": ["vc_aaaaaaaaaaaaaaaaaaaaaa", "vc_bbbbbbbbbbbbbbbbbbbbbb"]
+  },
+  "connection_slot": 0,
+  "relay_service_id": "relay",
+  "relay_id": "relay-a",
+  "relay_run_id": "rr_aaaaaaaaaaaaaaaaaaaaaa",
+  "relay_lease_revision": 1,
+  "serving_until": "2027-01-15T08:00:01Z"
+}

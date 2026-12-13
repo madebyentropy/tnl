@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall/js"
 	"testing"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/httpstream"
@@ -68,8 +69,8 @@ func TestPublisherFetchReceivesIndividualPathHeaders(t *testing.T) {
 	handler := publisherTestHandler(t, `async request => {
 		if (request.headers.has("tnl-network-path")) throw Error("retained spoof");
 		return new Response(JSON.stringify({
-			relay_region: request.headers.get("tnl-relay-region"),
-			publisher_transport: request.headers.get("tnl-publisher-transport")
+			relay_region: request.headers.get("tnl-to-publisher-relay-region"),
+			publisher_transport: request.headers.get("tnl-to-publisher-relay-publisher-transport")
 		}));
 	}`)
 	for _, known := range []bool{false, true} {
@@ -77,8 +78,9 @@ func TestPublisherFetchReceivesIndividualPathHeaders(t *testing.T) {
 		request.Header.Set("Tnl-Network-Path", "forged")
 		if known {
 			request = request.WithContext(observability.WithNetworkPath(request.Context(), observability.NetworkPath{
-				Version: 1, IngressRegion: "aws:us-east-1", RelayRegion: "aws:us-west-1", ConnectionSlot: 1,
-				PublisherConnectionID: "pc-current", VisitorConnectionID: "vc-current", PublisherTransport: "wss",
+				Version: 2, AccessPath: "public", IngressRegion: "aws:us-east-1", VisitorConnectionID: "vc-current",
+				ToPublisher: observability.NetworkDirection{Delivery: "relay", ObservedAt: time.Now(), RelayRegion: "aws:us-west-1",
+					ConnectionSlot: 1, ConnectionAssignmentRevision: 1, PublisherConnectionID: "pc-current", RelayPublisherTransport: "wss"},
 			}))
 		}
 		response := httptest.NewRecorder()

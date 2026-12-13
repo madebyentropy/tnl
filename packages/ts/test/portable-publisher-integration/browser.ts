@@ -54,6 +54,8 @@ export async function smoke(input: unknown) {
       publication.run !== undefined && publication.publisherURL === undefined,
       "canonical-only publication lost its run metadata or enabled an alias implicitly",
     );
+    step("shared-peer-continuity");
+    await fixtureCall(fixture, "/continuity", publication.url);
     step("public-exercise");
     const publicProof = await fixtureCall(fixture, "/exercise", publication.url);
     const exported = await publication.exportCertificate();

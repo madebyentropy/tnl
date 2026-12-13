@@ -26,7 +26,12 @@ import { digest, readAssetResponse } from "../src/release.ts";
 import { ADMISSION_WINDOW_MS, HOST_TURN_MS, startupDeadline } from "../src/policy.ts";
 import { HTTPFailure, TransportFailure } from "../src/network.ts";
 import { installPeerFixture } from "./peer-fixture.ts";
-import { PATH_CHECK, observePath, parsePathObservation } from "../src/path.ts";
+import {
+  PATH_CHECK,
+  observePath,
+  parsePathObservation,
+  type PathObservation,
+} from "../src/path.ts";
 export {
   startSuspensionHost,
   holdSuspensionBody,
@@ -36,6 +41,40 @@ export {
   suspensionSample,
   suspensionAttempts,
 } from "./suspension-fixture.ts";
+
+async function requirePublisherPath(
+  signal: AbortSignal,
+  read: (signal: AbortSignal) => Promise<PathObservation>,
+) {
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  for (;;) {
+    bounded.throwIfAborted();
+    const path = await read(bounded);
+    const observed =
+      path.accessPath === "public" &&
+      path.ingressId !== null &&
+      path.ingressRunId !== null &&
+      path.publisherRTTMs !== null &&
+      path.publisherRTTObservedAt !== null &&
+      [path.toPublisher, path.fromPublisher].every(
+        (direction) =>
+          direction.delivery === "relay" &&
+          direction.observedAt !== null &&
+          direction.slot !== null &&
+          direction.relayPublisherTransport === "wss" &&
+          direction.relayPublisherRTTMs !== null &&
+          direction.relayPublisherRTTObservedAt !== null &&
+          (direction.ingressRelayTransport === "quic" ||
+            direction.ingressRelayTransport === "wss") &&
+          direction.ingressRelayRTTMs !== null &&
+          direction.ingressRelayRTTObservedAt !== null,
+      );
+    if (observed) return;
+    // retry the observable request until both independently measured directions
+    // are present; an early response with unknown measurements is not a pass.
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+}
 
 function classifyFailure(cause: unknown, phase: string): unknown[] {
   if (cause instanceof AggregateError)
@@ -152,38 +191,45 @@ export async function smoke(input: unknown) {
       { endsAt: donorEndsAt },
     );
     const challenge = crypto.randomUUID();
-    const pathResponse = await fetch(`${donorHost.origin}${PATH_CHECK}?challenge=${challenge}`, {
-      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
-      signal: donorLife.signal,
+    const forgedHeaders = {
+      "Tnl-Publisher-Transport": "quic",
+      "Tnl-To-Publisher-Delivery": "direct",
+      "Tnl-To-Publisher-Relay-Publisher-Transport": "quic",
+      "Tnl-From-Publisher-Delivery": "direct",
+      "Tnl-From-Publisher-Relay-Publisher-Transport": "quic",
+      "Tnl-Service-Run-Id": "visitor-supplied",
+      "Tnl-Ingress-Id": "visitor-supplied",
+      "Tnl-Ingress-Run-Id": "visitor-supplied",
+    };
+    await requirePublisherPath(donorLife.signal, async (signal) => {
+      const response = await fetch(`${donorHost.origin}${PATH_CHECK}?challenge=${challenge}`, {
+        headers: forgedHeaders,
+        signal,
+      });
+      const path = parsePathObservation(await response.json());
+      check(
+        response.ok &&
+          path?.challenge === challenge &&
+          path.runID === donorHost.runID &&
+          path.releaseID === releaseID &&
+          path.ingressId !== "visitor-supplied",
+        "path check omitted the current publisher or trusted a visitor header",
+      );
+      return path;
     });
-    const path = parsePathObservation(await pathResponse.json());
-    check(
-      path?.challenge === challenge &&
-        path.runID === donorHost.runID &&
-        path.releaseID === releaseID &&
-        path.publisherTransport === "wss" &&
-        path.slot !== null,
-      "path check omitted the current real publisher path or trusted a visitor header",
-    );
-    const pageResponse = await fetch(`${donorHost.origin}/`, {
-      headers: { "Tnl-Publisher-Transport": "quic", "Tnl-Service-Run-Id": "visitor-supplied" },
-      signal: donorLife.signal,
+    await requirePublisherPath(donorLife.signal, async (signal) => {
+      const response = await fetch(`${donorHost.origin}/`, { headers: forgedHeaders, signal });
+      const path = observePath(response.headers, releaseID, donorHost.runID, crypto.randomUUID());
+      check(
+        response.ok &&
+          (await response.text()) === "keepalive-donor" &&
+          response.headers.get("Tnl-Service-Run-Id") === donorHost.runID &&
+          response.headers.get("Tnl-Ingress-Id") !== "visitor-supplied" &&
+          response.headers.get("Tnl-Publisher-Version") !== null,
+        "HTML response omitted its real publisher path or changed the page bytes",
+      );
+      return path;
     });
-    const pagePath = observePath(
-      pageResponse.headers,
-      releaseID,
-      donorHost.runID,
-      crypto.randomUUID(),
-    );
-    check(
-      (await pageResponse.text()) === "keepalive-donor" &&
-        pagePath?.runID === donorHost.runID &&
-        pagePath.releaseID === releaseID &&
-        pagePath.publisherTransport === "wss" &&
-        pagePath.slot !== null &&
-        pageResponse.headers.get("Tnl-Publisher-Version") !== null,
-      "HTML response omitted its real publisher path or changed the page bytes",
-    );
     const invitation = await waitForWork(donorHost, donorLife.signal);
     check(
       invitation !== null && donorPeers.pendingHandoff,

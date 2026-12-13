@@ -1,10 +1,8 @@
 package tunnelv1
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/netip"
 	"time"
 
@@ -65,9 +63,7 @@ func ReadVisitorSourceAuthority(wire []byte) (VisitorSourceAuthority, error) {
 	if len(wire) == 0 || len(wire) > MaxVisitorSourceAuthorityBytes {
 		return authority, ErrVisitorSourceProof
 	}
-	decoder := json.NewDecoder(bytes.NewReader(wire))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&authority) != nil || decoder.Decode(new(any)) != io.EOF {
+	if decodeJSONPayload(wire, &authority) != nil {
 		return VisitorSourceAuthority{}, ErrVisitorSourceProof
 	}
 	if _, err := authority.MarshalBinary(); err != nil {
@@ -137,9 +133,7 @@ func ReadVisitorSourceProof(wire []byte) (VisitorSourceProof, error) {
 	if len(wire) == 0 || len(wire) > MaxVisitorSourceProofBytes {
 		return VisitorSourceProof{}, ErrVisitorSourceProof
 	}
-	decoder := json.NewDecoder(bytes.NewReader(wire))
-	decoder.DisallowUnknownFields()
-	if decoder.Decode(&proof) != nil || decoder.Decode(new(any)) != io.EOF {
+	if decodeJSONPayload(wire, &proof) != nil {
 		return VisitorSourceProof{}, ErrVisitorSourceProof
 	}
 	if _, err := proof.MarshalBinary(); err != nil {

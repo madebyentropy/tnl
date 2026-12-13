@@ -363,7 +363,7 @@ func TestPendingHTTPCopyFailedPromotionJoinsBlockedCopy(t *testing.T) {
 		left := &pendingHTTPRecorder{read: bytes.NewReader([]byte{1}).Read, closeErr: leftClose}
 		capacityErr := denied
 		right := &pendingHTTPRecorder{closeErr: rightClose, read: func([]byte) (int, error) {
-			return 0, waitCopyCapacity(ctx, admission.deadline, failed, &capacityErr)
+			return 0, waitCopyCapacity(ctx, nil, admission.deadline, failed, &capacityErr)
 		}}
 		public := pendingHTTPBudget(ctx, admission, httpCopyConn(left, cancel), false)
 		upstream := pendingHTTPBudget(ctx, admission, httpCopyConn(right, cancel), true)
@@ -561,7 +561,7 @@ func TestPendingHTTPCopyBandwidthWaitUsesCapacityGuard(t *testing.T) {
 				capacityDone := make(chan struct{})
 				var capacityErr error
 				guard := ingressWorker(t, cancel, func() error {
-					err := waitCopyCapacity(ctx, deadline, capacityDone, &capacityErr)
+					err := waitCopyCapacity(ctx, nil, deadline, capacityDone, &capacityErr)
 					if err != nil {
 						return errors.Join(err, connection.Close())
 					}
@@ -630,7 +630,7 @@ func TestPendingHTTPCopyCompletedCapacityOutlivesSetupTimer(t *testing.T) {
 		var capacityErr error
 		close(done)
 		time.Sleep(time.Until(deadline))
-		if err := waitCopyCapacity(context.Background(), deadline, done, &capacityErr); err != nil {
+		if err := waitCopyCapacity(context.Background(), nil, deadline, done, &capacityErr); err != nil {
 			t.Fatal("completed capacity decision lost to an obsolete timer", err)
 		}
 	})
@@ -645,7 +645,7 @@ func TestPendingHTTPCopyCompletedDecisionSurvivesCancellation(t *testing.T) {
 		done := make(chan struct{})
 		close(done)
 		for range 100 {
-			err := waitCopyCapacity(ctx, time.Now().Add(time.Minute), done, &decision)
+			err := waitCopyCapacity(ctx, nil, time.Now().Add(time.Minute), done, &decision)
 			if decision == nil && err != nil ||
 				decision != nil && (!errors.Is(err, ErrServiceAdmission) || !errors.Is(err, denied)) {
 				t.Fatal("completed capacity decision lost to copy cancellation", err)
@@ -653,7 +653,7 @@ func TestPendingHTTPCopyCompletedDecisionSurvivesCancellation(t *testing.T) {
 		}
 	}
 	var pending error
-	if err := waitCopyCapacity(ctx, time.Now().Add(time.Minute), make(chan struct{}), &pending); !errors.Is(err, canceled) {
+	if err := waitCopyCapacity(ctx, nil, time.Now().Add(time.Minute), make(chan struct{}), &pending); !errors.Is(err, canceled) {
 		t.Fatal("unfinished capacity decision lost its cancellation", err)
 	}
 }

@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
-import { build } from "esbuild";
 import playwright, {
   type Browser,
   type BrowserContext,
@@ -18,7 +17,8 @@ import { parseMessage } from "../src/peers/gossip.ts";
 import { MAX_MESSAGE_BYTES } from "../src/peers/report.ts";
 import { noReachableHost } from "../src/network.ts";
 import { parseRelease, readJSON } from "../src/release.ts";
-import { loadWorkerSchema, readerSSH, type LoadWorker } from "../tests/campaign.ts";
+import { loadWorkerSchema, type LoadWorker } from "../tests/campaign.ts";
+import { campaignProgram, startCampaignProgram } from "./campaign-process.ts";
 import { networkFailure } from "../tests/connection-diagnostics.ts";
 import { readTurn, stopTurn, turnDiagnostic } from "../tests/browser-samples.ts";
 import {
@@ -501,14 +501,7 @@ function checkRound(worker: LoadWorker, value: unknown) {
 function startWorker(worker: LoadWorker, code: string, index: number, startAt: number) {
   const allocation = workerPlan.allocations[index];
   assert(allocation);
-  const child = spawn(
-    "ssh",
-    [
-      ...readerSSH(worker),
-      `/usr/local/bin/node --input-type=module -e '${code.replaceAll("'", "'\\''")}'`,
-    ],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const child = startCampaignProgram(worker, code);
   child.stderr.pipe(process.stderr);
   child.stdin.on("error", () => {
     if (!lifetime.signal.aborted) stop("worker_disconnected");
@@ -663,18 +656,7 @@ try {
       await attach(slot, await browser.newContext({ serviceWorkers: "block" }));
     }
   }
-  const bundle = await build({
-    entryPoints: [new URL("../tests/publisher-load-worker.ts", import.meta.url).pathname],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    target: "node24",
-    minify: true,
-    write: false,
-  });
-  const output = bundle.outputFiles[0];
-  assert(output);
-  const code = output.text;
+  const code = await campaignProgram(new URL("../tests/publisher-load-worker.ts", import.meta.url));
   const startAt = Date.now() + 5_000;
   for (const [index, worker] of workers.entries())
     sessions.push(startWorker(worker, code, index, startAt));

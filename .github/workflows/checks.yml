@@ -64,7 +64,7 @@ jobs:
         run: task js:check
 
       - name: Check bounded reader controllers on loopback
-        run: task js:keepalive:load:check
+        run: task js:keepalive:load:check:run
 
       - name: Check passive TCP evidence on isolated Linux loopback
         run: task js:keepalive:tcp-capture:check
@@ -78,6 +78,9 @@ jobs:
       - name: Check portable WebSocket capabilities
         run: task go:test:wasm PACKAGES=./internal/transport/muxsession RUN='TestWASMWebSocket|TestWebSocketFailureClassification'
 
+      - name: Check portable connector opening preparation
+        run: task go:test:wasm PACKAGES=./internal/connector/stream RUN='^TestConnectorOpenings'
+
       - name: Check portable path selection
         run: task go:test:wasm PACKAGES='./internal/transport/peer ./internal/policy/pathselection' RUN='Quality|Resolve'
 
@@ -88,7 +91,7 @@ jobs:
         run: google-chrome --version
 
       - name: Check production smoke guards on loopback
-        run: task js:keepalive:smoke-guards
+        run: task js:keepalive:smoke-guards:run
 
       - name: Execute browser Go/WASM bridge tests
         run: task go:test:wasm:optimized PACKAGES=./packages/ts/wasm RUNTIME=chrome TAGS=tnlsdk

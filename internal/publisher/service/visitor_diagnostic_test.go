@@ -19,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/publisher/proxy"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -197,7 +198,7 @@ func TestClientAdmissionDiagnosticSeparatesDrainAndCapacity(t *testing.T) {
 			client, server := net.Pipe()
 			defer client.Close()
 			defer server.Close()
-			visitor, code := bound.reserveHTTP(ctx, ref, server, header)
+			visitor, code := bound.reserveHTTP(ctx, ref, server, header, nil)
 			if visitor != nil || code != tunnelv1.CapacityExceeded {
 				t.Fatal("wire rejection changed", code)
 			}
@@ -252,6 +253,28 @@ func TestPublicVisitorDiagnosticSeesRequestStallAfterTLS(t *testing.T) {
 }
 
 func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
+	packets, err := peer.New(t.Context(), peer.Config{Key: [32]byte{1},
+		Paths: [2]peer.Carrier{peer.NewCarrierSlot(), peer.NewCarrierSlot()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := packets.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	var socket *peer.Socket
+	if peer.HostUDP {
+		socket, err = peer.ListenSocket(t.Context(), "udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := socket.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
 	var output bytes.Buffer
 	previous := log.Writer()
 	previousBudget := publicVisitorLogBudget
@@ -265,7 +288,7 @@ func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
 		ServiceStreamHeader: tunnelv1.ServiceStreamHeader{
 			VisitorConnectionID: "vc_test", PublicService: &tunnelv1.PublicServiceAdmission{},
 		},
-	}, started: time.Now(), step: "visitor_tls", transport: tunnel.TransportWSS}
+	}, started: time.Now(), step: "visitor_tls", transport: tunnel.TransportWSS, packets: packets, socket: socket}
 	d.finish(t.Context(), nil)
 	if output.Len() != 0 {
 		t.Fatal("a normal visitor emitted new log lines")
@@ -277,5 +300,19 @@ func TestPublicVisitorDiagnosticBoundsLogVolume(t *testing.T) {
 	if strings.Count(text, "\n") != 2 || strings.Count(text, "visitor_connection_id=vc_test") != 2 ||
 		!strings.Contains(text, "step=visitor_tls") || strings.Contains(text, "private failure text") {
 		t.Fatalf("publisher log lost its bound or exposed a raw error: %q", text)
+	}
+	if !strings.Contains(text, "peer_selected_path=relay_a") {
+		t.Fatal("publisher log lost the peer's selected path", text)
+	}
+	if socket != nil && (!strings.Contains(text, "socket_non_quic_queue_drops=0") ||
+		!strings.Contains(text, "socket_ice_queue_drops=0")) {
+		t.Fatal("publisher log lost socket-scoped receive drops", text)
+	}
+	for _, name := range []string{"relay_a", "relay_b", "direct"} {
+		for _, field := range []string{"healthy=false", "sent_frames=0", "received_frames=0", "dropped_frames=0", "queue_drops=0", "unanswered_probes=0"} {
+			if !strings.Contains(text, "peer_"+name+"_"+field) {
+				t.Fatal("publisher log lost a bounded peer counter", name, field, text)
+			}
+		}
 	}
 }

@@ -2,6 +2,7 @@ package ingress
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -35,6 +36,10 @@ func TestReadIngressServicesHTTPAndDirectReturnTheSameSnapshot(t *testing.T) {
 			SourceAuthority: []byte("source evidence"), SourceKey: []byte("source key"),
 		}},
 	}
+	unavailable := current.Runs[0]
+	unavailable.RunID = "srun_" + strings.Repeat("b", 22)
+	unavailable.Relays = nil
+	current.UnavailableRuns = []controlstate.IngressServiceRun{unavailable}
 	calls := 0
 	store := &ingressStoreStub{readIngressServices: func(_ context.Context, got controlstate.IngressLeaseIdentity, at time.Time) (controlstate.IngressServices, error) {
 		calls++
@@ -79,6 +84,27 @@ func TestReadIngressServicesHTTPAndDirectReturnTheSameSnapshot(t *testing.T) {
 	relay := run.ConnectedRelays[0]
 	if relay.Region != "aws:us-west-1" || !relay.LeaseExpiresAt.Equal(now.Add(30*time.Second)) || !relay.ServingUntil.Equal(now.Add(time.Minute)) {
 		t.Fatal("routing response mixed availability with serving authority", relay)
+	}
+	if want.UnavailableRuns == nil || len(*want.UnavailableRuns) != 1 {
+		t.Fatal("routing response dropped unavailable run authority")
+	}
+	waiting := (*want.UnavailableRuns)[0]
+	if waiting.ServiceRunId != unavailable.RunID || len(waiting.ConnectedRelays) != 0 ||
+		!reflect.DeepEqual(waiting.SourceAuthority, unavailable.SourceAuthority) || !waiting.ValidUntil.Equal(unavailable.ValidUntil) {
+		t.Fatal("unavailable run lost authority or acquired a relay")
+	}
+	// older ingress decodes only its existing ready-run list.
+	var legacy struct {
+		ObservedAt time.Time                     `json:"observed_at"`
+		ValidUntil time.Time                     `json:"valid_until"`
+		Runs       []ingressv1.IngressServiceRun `json:"runs"`
+	}
+	wire, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(wire, &legacy); err != nil || len(legacy.Runs) != 1 || len(legacy.Runs[0].ConnectedRelays) == 0 {
+		t.Fatal("unavailable run changed the legacy routing response", err)
 	}
 }
 

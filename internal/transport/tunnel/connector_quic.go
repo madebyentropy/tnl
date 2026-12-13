@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/quicvarint"
@@ -49,12 +50,13 @@ func (r ConnectorResources) Resolve(lookup func(string) (string, bool), prefix s
 	if uint64(r.ReceiveBytes) > quicvarint.Max {
 		return r, fmt.Errorf("%s_RECEIVE_BYTES exceeds the QUIC protocol maximum", prefix)
 	}
-	// reserve twice every stream window, including permission and signaling.
-	// division first also bounds multiplication and conversion on wasm32.
-	if streams > r.ReceiveBytes/(2*(4<<10))-3 || int64(int(streams)) != streams {
+	if int64(int(streams)) != streams {
 		return r, fmt.Errorf("%s_RECEIVE_BYTES must provide at least 8 KiB per stream plus three control streams", prefix)
 	}
 	r.Streams = int(streams)
+	if _, err := (muxsession.QUICResources{Streams: r.Streams, ControlStreams: 1, ControlUniStreams: 2, ReceiveBytes: r.ReceiveBytes}).QUICConfig(); err != nil {
+		return r, fmt.Errorf("%s_RECEIVE_BYTES must provide at least 8 KiB per stream plus three control streams", prefix)
+	}
 	return r, nil
 }
 
@@ -71,12 +73,11 @@ func (r ConnectorResources) QUICConfig() (*quic.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	maximum := uint64(r.ReceiveBytes / (2 * (int64(r.Streams) + 3)))
-	return &quic.Config{
-		InitialPacketSize: tunnelv1.MaxPeerPacketBytes, DisablePathMTUDiscovery: true,
-		MaxIncomingStreams: int64(r.Streams) + 1, MaxIncomingUniStreams: 2,
-		InitialStreamReceiveWindow: min(512<<10, maximum), MaxStreamReceiveWindow: maximum,
-		InitialConnectionReceiveWindow: uint64(r.ReceiveBytes), MaxConnectionReceiveWindow: uint64(r.ReceiveBytes),
-		MaxIdleTimeout: 30 * time.Second, KeepAlivePeriod: 10 * time.Second,
-	}, nil
+	config, err := (muxsession.QUICResources{Streams: r.Streams, ControlStreams: 1, ControlUniStreams: 2, ReceiveBytes: r.ReceiveBytes}).QUICConfig()
+	if err != nil {
+		return nil, err
+	}
+	config.InitialPacketSize, config.DisablePathMTUDiscovery = tunnelv1.MaxPeerPacketBytes, true
+	config.MaxIdleTimeout, config.KeepAlivePeriod = 30*time.Second, 10*time.Second
+	return config, nil
 }

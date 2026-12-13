@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/policy/visitorlease"
 	"github.com/madebyentropy/tnl/internal/policy/visitorscope"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
@@ -40,7 +43,7 @@ func TestIntegrationIngressServicesReadsReadyRunsWithoutVisitorWrites(t *testing
 			for _, assignment := range f.run.Connections {
 				if relay.PublisherConnectionID == assignment.PublisherConnectionID &&
 					relay.ConnectionSlot == assignment.ConnectionSlot && relay.ConnectionAssignmentRevision == assignment.Revision &&
-					relay.RelayServiceID == assignment.RelayServiceID {
+					relay.RelayServiceID == assignment.RelayServiceID && relay.RelayAddress == assignment.RelayAddress {
 					matched = true
 				}
 			}
@@ -84,6 +87,53 @@ func TestIntegrationIngressServicesReadsReadyRunsWithoutVisitorWrites(t *testing
 	}
 	if after != before {
 		t.Fatal("routing reads wrote visitor records", before, after)
+	}
+}
+
+func TestIntegrationIngressAndPublisherShareSavedIPPolicy(t *testing.T) {
+	f := newPublicServiceHTTPAdmissionFixture(t)
+	ctx := t.Context()
+	lease := registerServiceHTTPAdmissionIngress(t, ctx, f, "routing-ip-policy")
+	scope := visitorscope.Scope{Kind: visitorscope.Service, ID: f.service.ID}
+	declaration, _, err := f.database.GetServiceConfiguration(ctx, f.service.ID, f.project.ActorID)
+	if err != nil || declaration == nil {
+		t.Fatal("missing service configuration", err)
+	}
+	for _, prefixes := range [][]string{{"192.0.2.0/24", "2001:db8::/32"}, nil} {
+		declaration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous", IP: prefixes}}
+		local, err := f.database.RealizeLocalProjectService(ctx, RealizeLocalProjectServiceRequest{
+			TeamID: f.project.TeamID, ActorID: f.project.ActorID, ProjectKey: f.project.ProjectKey,
+			SourceFingerprint: f.project.SourceFingerprint, Service: "web", WorktreeKey: "review",
+			Configuration: *declaration, Now: f.now,
+		})
+		if err != nil || local.ServiceID != f.service.ID {
+			t.Fatal("IP policy update changed the saved service", err)
+		}
+		routing, err := f.database.ReadIngressServices(ctx, lease.IngressLeaseIdentity, f.now)
+		if err != nil || len(routing.Runs) != 1 {
+			t.Fatal("configuration lost the existing routable run", err, len(routing.Runs))
+		}
+		update, err := f.database.ReadPublisherVisitorPolicy(ctx, scope, f.run.RunID, f.run.RunNumber, f.run.Token, 0, f.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(routing.Runs[0].IP, update.Policy.Ip) {
+			t.Fatal("ingress and publisher projected different IP authority")
+		}
+		policy, err := visitorlease.Decode(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prefixes) == 0 {
+			if policy.IP != nil || routing.Runs[0].IP != nil {
+				t.Fatal("removed IP policy remained restricted")
+			}
+			continue
+		}
+		if policy.IP == nil || !policy.IP.Allows(netip.MustParseAddr("192.0.2.7")) ||
+			!policy.IP.Allows(netip.MustParseAddr("2001:db8::7")) || policy.IP.Allows(netip.MustParseAddr("198.51.100.7")) {
+			t.Fatal("shared projection changed saved IPv4 or IPv6 policy")
+		}
 	}
 }
 
@@ -148,23 +198,26 @@ func TestIntegrationIngressServicesDoesNotWaitForPublicationLocks(t *testing.T) 
 
 func TestIntegrationIngressServicesDropsUnavailableRuns(t *testing.T) {
 	for _, test := range []struct {
-		name  string
-		query string
+		name        string
+		query       string
+		unavailable bool
 	}{
-		{"private", `UPDATE control.services SET public=false WHERE id=$1`},
-		{"disabled", `UPDATE control.services SET enabled=false WHERE id=$1`},
-		{"retired endpoint", `UPDATE control.service_endpoints SET retired_at=clock_timestamp(),reusable_after=clock_timestamp()+interval '1 minute' WHERE service_id=$1`},
-		{"unhealthy", `UPDATE control.service_runs SET healthy=false WHERE service_id=$1`},
-		{"expired publisher", `UPDATE control.service_runs SET serving_until=serving_observed_at+interval '1 microsecond' WHERE service_id=$1`},
-		{"expired certificate", `UPDATE control.service_runs SET certificate_expires_at='2000-01-01' WHERE service_id=$1`},
-		{"old certificate", `UPDATE control.service_runs SET certificate_hostname='old.example' WHERE service_id=$1`},
-		{"closed run", `UPDATE control.service_runs SET state='closed',closed_at=clock_timestamp() WHERE service_id=$1`},
-		{"closed connections", `UPDATE control.service_connection_slots SET state='closed' WHERE service_id=$1`},
-		{"old relay process", `UPDATE control.relay_leases SET relay_lease_revision=relay_lease_revision+1 WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"expired relays", `UPDATE control.relay_leases SET serving_until=renewed_at+interval '1 microsecond' WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"draining relays", `UPDATE control.relay_leases SET draining=true WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`},
-		{"revoked grant", `UPDATE control.publisher_grants SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_grant_id FROM control.service_runs WHERE service_id=$1)`},
-		{"revoked publisher", `UPDATE control.publisher_identities SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_identity_id FROM control.service_runs WHERE service_id=$1)`},
+		{"private", `UPDATE control.services SET public=false WHERE id=$1`, false},
+		{"disabled", `UPDATE control.services SET enabled=false WHERE id=$1`, false},
+		{"retired endpoint", `UPDATE control.service_endpoints SET retired_at=clock_timestamp(),reusable_after=clock_timestamp()+interval '1 minute' WHERE service_id=$1`, false},
+		{"unhealthy", `UPDATE control.service_runs SET healthy=false WHERE service_id=$1`, false},
+		{"expired publisher", `UPDATE control.service_runs SET serving_until=serving_observed_at+interval '1 microsecond' WHERE service_id=$1`, false},
+		{"expired certificate", `UPDATE control.service_runs SET certificate_expires_at='2000-01-01' WHERE service_id=$1`, false},
+		{"old certificate", `UPDATE control.service_runs SET certificate_hostname='old.example' WHERE service_id=$1`, false},
+		{"closed run", `UPDATE control.service_runs SET state='closed',closed_at=clock_timestamp() WHERE service_id=$1`, false},
+		{"recovering run", `UPDATE control.service_runs SET state='starting' WHERE service_id=$1`, true},
+		{"never ready", `UPDATE control.service_runs SET state='starting',ready_at=NULL WHERE service_id=$1`, false},
+		{"closed connections", `UPDATE control.service_connection_slots SET state='closed' WHERE service_id=$1`, true},
+		{"old relay process", `UPDATE control.relay_leases SET relay_lease_revision=relay_lease_revision+1 WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"expired relays", `UPDATE control.relay_leases SET serving_until=renewed_at+interval '1 microsecond' WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"draining relays", `UPDATE control.relay_leases SET draining=true WHERE relay_id IN (SELECT relay_id FROM control.service_connection_slots WHERE service_id=$1)`, true},
+		{"revoked grant", `UPDATE control.publisher_grants SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_grant_id FROM control.service_runs WHERE service_id=$1)`, false},
+		{"revoked publisher", `UPDATE control.publisher_identities SET revoked_at=clock_timestamp() WHERE id IN (SELECT publisher_identity_id FROM control.service_runs WHERE service_id=$1)`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPublicServiceHTTPAdmissionFixture(t)
@@ -179,6 +232,19 @@ func TestIntegrationIngressServicesDropsUnavailableRuns(t *testing.T) {
 			after, err := f.database.ReadIngressServices(t.Context(), lease.IngressLeaseIdentity, f.now.Add(time.Second))
 			if err != nil || len(after.Runs) != 0 {
 				t.Fatal("routing retained an unavailable run", err, len(after.Runs))
+			}
+			if test.unavailable {
+				if len(after.UnavailableRuns) != 1 {
+					t.Fatal("relay loss revoked current run authority")
+				}
+				run := after.UnavailableRuns[0]
+				if run.RunID != before.Runs[0].RunID || run.RunNumber != before.Runs[0].RunNumber ||
+					run.EndpointRevision != before.Runs[0].EndpointRevision || len(run.Relays) != 0 ||
+					len(run.SourceAuthority) == 0 || len(run.SourceKey) != 32 || !run.ValidUntil.After(after.ObservedAt) {
+					t.Fatal("relay loss changed run identity or lost bounded source authority")
+				}
+			} else if len(after.UnavailableRuns) != 0 {
+				t.Fatal("withdrawn authority survived as an unavailable run")
 			}
 		})
 	}

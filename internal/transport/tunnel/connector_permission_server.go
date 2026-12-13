@@ -23,7 +23,7 @@ type ConnectorPermissionResponder struct {
 	stream     muxsession.Stream
 	gate       chan struct{}
 	fail       func(*ConnectorControlFailure)
-	suspension *ConnectorPermissionGate
+	suspension *ControlDelivery
 	mu         sync.Mutex
 	closed     bool
 	uses       sync.WaitGroup
@@ -53,13 +53,13 @@ func (r *ConnectorPermissionResponder) respond(ctx context.Context, update tunne
 // the admission owner registers its immutable result before entering this write.
 // actual observed dispatch may run before the framed write returns.
 func (r *ConnectorPermissionResponder) Result(ctx context.Context, result tunnelv1.ConnectorVisitorTerminalResult) error {
-	delivery := ConnectorPermissionGate{failed: func(err error) { r.fail(&ConnectorControlFailure{Origin: ConnectorControlWriterFailure, Err: err}) }}
+	delivery := ControlDelivery{failed: func(err error) { r.fail(&ConnectorControlFailure{Origin: ConnectorControlWriterFailure, Err: err}) }}
 	return r.write(ctx, &delivery, func(out io.Writer) error {
 		return tunnelv1.WriteConnectorVisitorTerminalResult(out, result)
 	})
 }
 
-func (r *ConnectorPermissionResponder) write(ctx context.Context, delivery *ConnectorPermissionGate, write func(io.Writer) error) error {
+func (r *ConnectorPermissionResponder) write(ctx context.Context, delivery *ControlDelivery, write func(io.Writer) error) error {
 	if ctx == nil {
 		return context.DeadlineExceeded
 	}
@@ -91,7 +91,7 @@ type connectorTerminalRejection struct {
 	until   time.Time
 }
 
-func ServeConnectorPermissionControl(ctx context.Context, stream muxsession.Stream, scope tunnelv1.ConnectorControlScope, handlers ConnectorPermissionControlHandlers, suspension *ConnectorPermissionGate, streams ...int) (result error) {
+func ServeConnectorPermissionControl(ctx context.Context, stream muxsession.Stream, scope tunnelv1.ConnectorControlScope, handlers ConnectorPermissionControlHandlers, suspension *ControlDelivery, streams ...int) (result error) {
 	if ctx == nil || stream == nil || handlers == nil || suspension == nil || scope.Validate() != nil {
 		return errors.New("tunnel: connector control requires scope, handlers, stream, context, and suspension gate")
 	}

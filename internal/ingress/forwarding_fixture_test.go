@@ -99,6 +99,9 @@ func newTestForwarder(t *testing.T, material forwardingTestMaterial) *Forwarder 
 	if err != nil {
 		t.Fatalf("NewForwarder: %v", err)
 	}
+	// these fixtures exercise ordinary relay forwarding and its retry boundary.
+	// peer negotiation is qualified separately with an actual publisher owner.
+	forwarder.peerTLS = nil
 	t.Cleanup(func() {
 		if err := forwarder.Close(); err != nil && !errors.Is(err, muxsession.ErrClosed) && !errors.Is(err, io.EOF) {
 			t.Errorf("Forwarder.Close: %v", err)

@@ -59,7 +59,9 @@ func TestNetworkPathResponseDetailsRequireBoundVerifiedPermission(t *testing.T) 
 				test.prepare(request, token)
 			}
 			request = request.WithContext(observability.WithNetworkPath(request.Context(), observability.NetworkPath{
-				ServiceID: "service", ServiceRunID: "service-run", RelayRegion: "aws:us-west-1", PublisherRTTMillis: 28.75,
+				Version: 2, AccessPath: "public", ServiceID: "service", ServiceRunID: "service-run",
+				ToPublisher:        observability.NetworkDirection{Delivery: "relay", ObservedAt: time.Now(), RelayRegion: "aws:us-west-1"},
+				PublisherRTTMillis: 28.75, PublisherRTTObservedAt: time.Now(),
 				TraceParent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
 			}))
 			response := httptest.NewRecorder()
@@ -83,12 +85,12 @@ func TestNetworkPathResponseDetailsRequireBoundVerifiedPermission(t *testing.T) 
 			}
 			if test.details {
 				if header.Get("Tnl-Service-Id") != "service" || header.Get("Tnl-Service-Run-Id") != "service-run" ||
-					header.Get("Tnl-Relay-Region") != "aws:us-west-1" || header.Get("Tnl-Publisher-Version") == "" ||
+					header.Get("Tnl-To-Publisher-Relay-Region") != "aws:us-west-1" || header.Get("Tnl-Publisher-Version") == "" ||
 					header.Get("Tnl-Publisher-Rtt-Ms") != "28.750" {
 					t.Fatal("verified visitor lacks full details", header)
 				}
 			} else {
-				for _, name := range []string{"Tnl-Service-Id", "Tnl-Service-Run-Id", "Tnl-Relay-Region", "Tnl-Publisher-Version", "Tnl-Publisher-Rtt-Ms"} {
+				for _, name := range []string{"Tnl-Service-Id", "Tnl-Service-Run-Id", "Tnl-To-Publisher-Relay-Region", "Tnl-Publisher-Version", "Tnl-Publisher-Rtt-Ms"} {
 					if header.Get(name) != "" {
 						t.Fatal("unverified visitor received full details", name, header)
 					}
@@ -178,7 +180,9 @@ func TestNetworkPathResponseCacheUsesCurrentVisitorAndObservation(t *testing.T) 
 				}
 				parent := "00-0123456789abcdef0123456789abcdef-0123456789abcde" + strconv.Itoa(i) + "-01"
 				request = request.WithContext(observability.WithNetworkPath(request.Context(), observability.NetworkPath{
-					TraceParent: parent, RelayRegion: "aws:us-west-1", PublisherRTTMillis: float64(20 + i),
+					Version: 2, AccessPath: "public", TraceParent: parent,
+					ToPublisher:        observability.NetworkDirection{Delivery: "relay", ObservedAt: time.Now(), RelayRegion: "aws:us-west-1"},
+					PublisherRTTMillis: float64(20 + i), PublisherRTTObservedAt: time.Now(),
 				}))
 				response := httptest.NewRecorder()
 				httpstream.NetworkPathHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,7 +205,7 @@ func TestNetworkPathResponseCacheUsesCurrentVisitorAndObservation(t *testing.T) 
 					t.Fatal("cache replayed another request's trace", header)
 				}
 				if verified {
-					if header.Get("Tnl-Relay-Region") != "aws:us-west-1" ||
+					if header.Get("Tnl-To-Publisher-Relay-Region") != "aws:us-west-1" ||
 						header.Get("Tnl-Publisher-Rtt-Ms") != strconv.Itoa(20+i)+".000" {
 						t.Fatal("cache replayed an earlier path observation", header)
 					}

@@ -41,7 +41,7 @@ type ConnectorPermissionWriter struct {
 	err          error
 	uses         sync.WaitGroup
 	maxStreams   int
-	suspension   ConnectorPermissionGate
+	suspension   ControlDelivery
 }
 
 func OpenConnectorPermissionControl(lifetime, setup context.Context, session muxsession.Session, scope tunnelv1.ConnectorControlScope, streams ...int) (*ConnectorPermissionWriter, error) {
@@ -212,15 +212,8 @@ func (w *ConnectorPermissionWriter) Renew(ctx context.Context, update tunnelv1.C
 	w.mu.Unlock()
 	defer w.uses.Done()
 	defer func() { w.mu.Lock(); delete(w.pending, update.UpdateNumber); w.mu.Unlock() }()
-	call, cancel := context.WithCancelCause(ctx)
-	stopped := make(chan struct{})
-	stop := context.AfterFunc(w.ctx, func() { defer close(stopped); cancel(context.Cause(w.ctx)) })
-	defer func() {
-		cancel(context.Canceled)
-		if !stop() {
-			<-stopped
-		}
-	}()
+	call, finish := connectorControlCall(ctx, w.ctx)
+	defer finish()
 	sharedFailure, err := w.suspension.write(call, w.stream, w.gate, func(w io.Writer) error {
 		return tunnelv1.WriteConnectorPermissionUpdate(w, update)
 	})

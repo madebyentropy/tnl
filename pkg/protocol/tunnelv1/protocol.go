@@ -52,6 +52,7 @@ type ErrorCode string
 
 const (
 	InvalidMessage               ErrorCode = "invalid_message"
+	ServicePeerUnsupported       ErrorCode = "service_peer_unsupported"
 	Unauthenticated              ErrorCode = "unauthenticated"
 	StalePublishRunNumber        ErrorCode = "stale_publish_run_number"
 	StaleConnectionAssignment    ErrorCode = "stale_connection_assignment"
@@ -102,8 +103,10 @@ type Message struct {
 type StreamKind string
 
 const (
-	ServiceForwardingStream StreamKind = "service_forward"
-	ServiceCapacityStream   StreamKind = "service_capacity"
+	ServiceForwardingStream  StreamKind = "service_forward"
+	ServiceCapacityStream    StreamKind = "service_capacity"
+	ServicePeerCarrierStream StreamKind = "service_peer_carrier"
+	ServicePeerFinishStream  StreamKind = "service_peer_finish"
 )
 
 type StreamResponseType string
@@ -302,7 +305,7 @@ func validIdentifier(value string) bool {
 func validErrorCode(code ErrorCode) bool {
 	switch code {
 	case InvalidMessage, Unauthenticated, StalePublishRunNumber, StaleConnectionAssignment, StaleNetworkBinding,
-		DuplicatePublisherConnection, DrainingPublisherConnection, CapacityExceeded, HandoffRevisionExhausted, Unavailable, Internal:
+		DuplicatePublisherConnection, DrainingPublisherConnection, CapacityExceeded, HandoffRevisionExhausted, Unavailable, Internal, ServicePeerUnsupported:
 		return true
 	default:
 		return false

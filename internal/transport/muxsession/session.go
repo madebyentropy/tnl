@@ -79,13 +79,3 @@ type ConnectorFunc func(context.Context, Endpoint) (Session, error)
 func (f ConnectorFunc) Connect(ctx context.Context, endpoint Endpoint) (Session, error) {
 	return f(ctx, endpoint)
 }
-
-func normalizeClosed(err error) error {
-	if err == nil {
-		return nil
-	}
-	if errors.Is(err, net.ErrClosed) {
-		return ErrClosed
-	}
-	return err
-}

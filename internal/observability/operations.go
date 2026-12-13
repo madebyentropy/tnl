@@ -46,6 +46,11 @@ const (
 	OpRelayAdmitPublisherConnection
 	OpRelayOpenVisitorStream
 	OpRelayDisconnectPublisherConnection
+	OpRelayOpenPeerConnection
+	OpRelayPeerCommand
+	OpIngressOpenPeerConnection
+	OpIngressPeerCommand
+	OpRelayReservePeerVisitors
 )
 
 var serverOperations = []operationName{
@@ -61,6 +66,9 @@ var serverOperations = []operationName{
 	"IngressForwardingCleanup", "IngressBackendAttempt", "IngressBackendCleanup", "IngressFallback",
 	"RelayRegister", "RelayRenewLease", "RelayBeginDrain", "RelayDrain",
 	"RelayAdmitPublisherConnection", "RelayOpenVisitorStream", "RelayDisconnectPublisherConnection",
+	"RelayOpenPeerConnection", "RelayPeerCommand",
+	"IngressOpenPeerConnection", "IngressPeerCommand",
+	"RelayReservePeerVisitors",
 }
 
 func (v ServerOperation) operation() operationName {

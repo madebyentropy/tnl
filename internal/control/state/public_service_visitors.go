@@ -18,6 +18,7 @@ const publicVisitorIPKeyPurpose = "public-visitor-binding"
 
 type PublicServiceVisitorAdmission struct {
 	ServiceID, RunID, ConnectionID string
+	PublisherHostname              string
 	RunNumber                      int64
 	ExpiresAt                      time.Time
 	Relays                         []ServiceRelay
@@ -75,6 +76,7 @@ func (d *Database) AdmitPublicServiceVisitor(ctx context.Context, lease IngressL
 		service.Protocol == "http" {
 		return result, errors.Join(ErrServiceAccess, err)
 	}
+	result.PublisherHostname = service.CertificateHostname
 	sourceDigest, err := d.serviceIPDigest(ctx, q, service.ID, publicVisitorIPKeyPurpose, source)
 	if err != nil {
 		return result, err

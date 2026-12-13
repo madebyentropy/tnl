@@ -52,6 +52,8 @@ type Config struct {
 	MaxRTTConnections         int
 	Control                   PublicServiceControl
 	Forwarder                 ServiceForwarder
+	ServiceRouting            *ServiceRouting
+	SharedPeerDelivery        bool
 	CurrentLease              func() ingressv1.IngressLease
 	IngressPoolID             string
 	RecheckInterval           time.Duration
@@ -171,7 +173,10 @@ func New(listener net.Listener, config Config) (*Server, error) {
 		done:           make(chan struct{}),
 		traffic:        traffic,
 		servicePorts:   servicePorts,
-		services:       NewServiceRouting(),
+		services:       config.ServiceRouting,
+	}
+	if server.services == nil {
+		server.services = NewServiceRouting()
 	}
 	return server, nil
 }

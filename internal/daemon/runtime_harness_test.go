@@ -27,6 +27,7 @@ const testOIDCIssuer = "https://identity.fixture.test"
 const testStorageKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 type integrationProcessOptions struct {
+	publisherTLS             *tls.Config
 	context                  context.Context
 	acmeHTTPClient           *http.Client
 	serviceHTTPClient        *http.Client
@@ -192,7 +193,7 @@ func startIntegrationProcessWithOptions(t *testing.T, cfg daemonconfig.Config, o
 	go func() {
 		err := serveRuntime(ctx, cfg, runtimeOptions{
 			acmeHTTPClient: options.acmeHTTPClient, serviceHTTPClient: options.serviceHTTPClient,
-			relayClientTLS: options.relayClientTLS, dns: options.dns, listeners: options.listeners,
+			publisherTLS: options.publisherTLS, relayClientTLS: options.relayClientTLS, dns: options.dns, listeners: options.listeners,
 			observeOperationalReport: options.observeOperationalReport,
 		})
 		process.mu.Lock()

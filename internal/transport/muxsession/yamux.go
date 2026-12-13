@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"sync"
 	"time"
 
@@ -137,6 +138,33 @@ type yamuxNetwork struct {
 	net.Conn
 	closeOnce sync.Once
 	closeErr  error
+	mu        sync.Mutex
+	readErr   error
+	writeErr  error
+}
+
+func (c *yamuxNetwork) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err != nil {
+		c.mu.Lock()
+		if c.readErr == nil {
+			c.readErr = err
+		}
+		c.mu.Unlock()
+	}
+	return n, err
+}
+
+func (c *yamuxNetwork) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		c.mu.Lock()
+		if c.writeErr == nil {
+			c.writeErr = err
+		}
+		c.mu.Unlock()
+	}
+	return n, err
 }
 
 func (c *yamuxNetwork) Close() error {
@@ -272,12 +300,13 @@ func normalizeYamuxError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if errors.Is(err, yamux.ErrSessionShutdown) ||
-		errors.Is(err, yamux.ErrRemoteGoAway) ||
-		errors.Is(err, yamux.ErrStreamClosed) {
+	if yamuxTerminalCloseOnly(err, yamux.ErrSessionShutdown) ||
+		yamuxTerminalCloseOnly(err, yamux.ErrRemoteGoAway) ||
+		yamuxTerminalCloseOnly(err, yamux.ErrStreamClosed) ||
+		NormalSessionCloseOnly(err) {
 		return ErrClosed
 	}
-	return normalizeClosed(err)
+	return err
 }
 
 type yamuxStream struct {
@@ -311,15 +340,88 @@ func JoinedLocalClose(stream Stream, err error) bool {
 }
 
 func (s *yamuxStream) Close() error {
-	return s.closeBounded(s.Stream.Close)
+	err := s.closeBounded(s.Stream.Close)
+	select {
+	case <-s.owner.Done():
+	default:
+		return normalizeYamuxError(err)
+	}
+	// yamux can record a writer failure before a reader or local close wins
+	// forceClose. retain those exact owned causes, then join physical cleanup;
+	// the session's selected operation failure remains available through Err.
+	_, terminal := s.owner.session.OpenStream(context.Background())
+	if err != nil && !s.owner.streamCloseCauseOnly(err, terminal) {
+		return normalizeYamuxError(err)
+	}
+	if cleanup := s.owner.Close(); cleanup != nil {
+		return errors.Join(err, cleanup)
+	}
+	s.owner.mu.Lock()
+	aborted := s.owner.abortErr
+	s.owner.mu.Unlock()
+	if aborted != nil {
+		return errors.Join(err, aborted)
+	}
+	return nil
+}
+
+func (s *yamuxSession) streamCloseCauseOnly(err, terminal error) bool {
+	if yamuxTerminalCloseOnly(err, terminal) || yamuxTerminalCloseOnly(err, yamux.ErrSessionShutdown) {
+		return true
+	}
+	s.owned.mu.Lock()
+	read, write := s.owned.readErr, s.owned.writeErr
+	s.owned.mu.Unlock()
+	// match the whole result to one exact producer, never an arbitrary EOF,
+	// equal-looking error, or a join containing an independent failure.
+	return yamuxTerminalCloseOnly(err, read) || yamuxTerminalCloseOnly(err, write)
+}
+
+func yamuxTerminalCloseOnly(err, terminal error) bool {
+	if err == nil || terminal == nil {
+		return false
+	}
+	if reflect.TypeOf(terminal).Comparable() && err == terminal {
+		return true
+	}
+	switch err.(type) {
+	case *yamux.StreamError, *yamux.GoAwayError:
+		// a separate reset is not propagation of this session's terminal cause.
+		return false
+	}
+	if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		return false
+	}
+	switch cause := err.(type) {
+	case interface{ Unwrap() []error }:
+		children := cause.Unwrap()
+		if len(children) == 2 && children[0] == yamux.ErrStreamReset &&
+			reflect.TypeOf(terminal).Comparable() && children[1] == terminal {
+			// yamux's forceClose adds exactly this reset marker to the cause.
+			return true
+		}
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !yamuxTerminalCloseOnly(child, terminal) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return yamuxTerminalCloseOnly(cause.Unwrap(), terminal)
+	default:
+		return false
+	}
 }
 
 func (s *yamuxStream) CloseWrite() error {
-	return s.closeBounded(s.Stream.CloseWrite)
+	return normalizeYamuxError(s.closeBounded(s.Stream.CloseWrite))
 }
 
 func (s *yamuxStream) Reset(code uint32) error {
-	return s.closeBounded(func() error { return s.Stream.ResetWithError(code) })
+	return normalizeYamuxError(s.closeBounded(func() error { return s.Stream.ResetWithError(code) }))
 }
 
 func (s *yamuxStream) closeBounded(closeStream func() error) error {
@@ -339,5 +441,5 @@ func (s *yamuxStream) closeBounded(closeStream func() error) error {
 	if abortErr == nil && JoinedLocalClose(s, err) {
 		return nil
 	}
-	return errors.Join(normalizeYamuxError(err), abortErr)
+	return errors.Join(err, abortErr)
 }

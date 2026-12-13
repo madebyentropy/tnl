@@ -1,11 +1,8 @@
-import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, request as httpsRequest } from "node:https";
-import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { build } from "esbuild";
@@ -17,7 +14,8 @@ import {
   fixtureSchema,
   type PublisherFixture,
 } from "../../packages/ts/test/portable-publisher-integration/fixture.ts";
-import { buildGoWasm } from "../build/go-wasm.ts";
+import { fixtureWasm } from "./portable-sdk-build.ts";
+import { startPortableWorker } from "./portable-sdk-host.ts";
 import { observeHostTLS } from "../../packages/ts/test/fixtures/post-quantum.ts";
 import {
   publisherChromeArguments,
@@ -29,6 +27,7 @@ const { values } = parseArgs({
   options: {
     fixture: { type: "string" },
     runtime: { type: "string", default: "all" },
+    "build-directory": { type: "string" },
   },
 });
 check(values.fixture !== undefined, "pass --fixture with the private daemon descriptor");
@@ -252,107 +251,34 @@ const workerStatus = z.strictObject({
   identity_imports: z.number().int().nonnegative(),
 });
 async function startWorker(configuration: string) {
-  lifetime.signal.throwIfAborted();
-  const require = createRequire(import.meta.url);
-  const binary = z.object({ default: z.string().min(1) }).parse(require("workerd")).default;
-  const child = spawn(binary, ["serve", configuration, "--control-fd=3"], {
-    cwd: root,
-    stdio: ["ignore", "pipe", "pipe", "pipe"],
-  });
-  let diagnostics = "";
-  child.stderr?.on("data", (bytes: Buffer) => {
-    diagnostics = (diagnostics + bytes.toString()).slice(-16_384);
-  });
-  child.stdout?.resume();
-  const ended = new Promise<void>((resolve, reject) => {
-    child.once("error", reject);
-    child.once("close", (code, signal) => {
-      if (code === 0 || signal === "SIGTERM" || signal === "SIGKILL") resolve();
-      else reject(new Error(`workerd exited with ${code}: ${redact(diagnostics)}`));
-    });
-  });
-  void ended.catch(() => {});
-  const control = child.stdio[3];
-  if (control === null || control === undefined || !("read" in control)) {
-    child.kill("SIGTERM");
-    await ended;
-    throw new Error("workerd control pipe is missing");
-  }
-  const lines = createInterface({ input: control });
-  const listen = z.object({
-    event: z.literal("listen"),
-    socket: z.literal("http"),
-    port: z.number().int().positive(),
-  });
-  const ready = new Promise<number>((resolve, reject) => {
-    lines.on("line", (line) => {
+  const worker = await startPortableWorker(root, configuration, lifetime.signal, redact);
+  const { port, close } = worker;
+  return {
+    close,
+    async request(route: string) {
+      let response: Response;
       try {
-        const event = listen.safeParse(JSON.parse(line));
-        if (event.success) resolve(event.data.port);
-      } catch {
-        reject(new Error("workerd emitted malformed readiness JSON"));
+        response = await fetch(`http://127.0.0.1:${port}${route}`, {
+          method: "POST",
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(120_000)]),
+        });
+      } catch (error) {
+        throw new Error(
+          `actual Go/WASM durable publisher ${route} did not respond: ${worker.diagnostics().slice(-1500)}`,
+          { cause: error },
+        );
       }
-    });
-    child.once("error", reject);
-    child.once("close", () =>
-      reject(new Error(`workerd stopped before readiness: ${redact(diagnostics)}`)),
-    );
-  });
-  const interrupted = () => {
-    child.kill("SIGTERM");
+      if (!response.ok) {
+        throw new Error(
+          `actual Go/WASM durable publisher ${route} failed: HTTP ${response.status} ${redact((await response.text()).slice(0, 4096))}; ${worker.diagnostics().slice(-1500)}`,
+        );
+      }
+      return response;
+    },
+    async call(route: string) {
+      return workerStatus.parse(await (await this.request(route)).json());
+    },
   };
-  lifetime.signal.addEventListener("abort", interrupted, { once: true });
-  const close = async (crash = false) => {
-    lines.close();
-    lifetime.signal.removeEventListener("abort", interrupted);
-    child.kill(crash ? "SIGKILL" : "SIGTERM");
-    const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
-    try {
-      await ended;
-    } finally {
-      clearTimeout(force);
-    }
-  };
-  try {
-    const timeout = AbortSignal.timeout(20_000);
-    const port = await Promise.race([
-      ready,
-      new Promise<never>((_, reject) =>
-        timeout.addEventListener("abort", () => reject(new Error("workerd startup timed out")), {
-          once: true,
-        }),
-      ),
-    ]);
-    return {
-      close,
-      async request(route: string) {
-        let response: Response;
-        try {
-          response = await fetch(`http://127.0.0.1:${port}${route}`, {
-            method: "POST",
-            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(120_000)]),
-          });
-        } catch (error) {
-          throw new Error(
-            `actual Go/WASM durable publisher ${route} did not respond: ${redact(diagnostics.slice(-1500))}`,
-            { cause: error },
-          );
-        }
-        if (!response.ok) {
-          throw new Error(
-            `actual Go/WASM durable publisher ${route} failed: HTTP ${response.status} ${redact((await response.text()).slice(0, 4096))}; ${redact(diagnostics.slice(-1500))}`,
-          );
-        }
-        return response;
-      },
-      async call(route: string) {
-        return workerStatus.parse(await (await this.request(route)).json());
-      },
-    };
-  } catch (error) {
-    await close();
-    throw error;
-  }
 }
 
 async function workerdSmoke(configuration: PublisherFixture) {
@@ -418,6 +344,8 @@ async function workerdSmoke(configuration: PublisherFixture) {
       before.status === 200 && before.publisher_runtime === first.runtime,
       "publication died when initiating request ended",
     );
+    await fixtureCall(configuration, "/exercise", first.url, apiFetch);
+    await fixtureCall(configuration, "/continuity", first.url, apiFetch);
     await worker.close(true);
     await fixtureCall(configuration, "/await-restartable", first.url, apiFetch);
     worker = await startWorker(config);
@@ -572,17 +500,12 @@ try {
   // the fixture variant changes only the connector's trusted service issuer.
   // production artifacts reject that private host field. publication, signing,
   // visitor TLS and both service/connector engines remain the actual Go owners.
-  for (const [output, tag] of [
-    [wasm, "tnlpublisher"],
-    [connectorWasm, "tnlconnector"],
-  ] as const) {
-    await buildGoWasm({
-      cwd: root,
-      tags: `tnlwasmtest,tnlsdk,${tag}`,
-      output,
-      signal: lifetime.signal,
-    });
-  }
+  await fixtureWasm(
+    root,
+    values["build-directory"],
+    { publisher: wasm, connector: connectorWasm },
+    lifetime.signal,
+  );
   if (runtime === "keepalive") {
     console.log(
       JSON.stringify({ runtime: "keepalive-chrome", proof: await chromeSmoke(fixture, true) }),

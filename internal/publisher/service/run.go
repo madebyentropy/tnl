@@ -139,8 +139,9 @@ func (p *Prepared) currentPolicy() bool {
 // Bound accepts only the exact control-approved run and two different assigned
 // relay services. neither the run token nor cached TLS key enters any log.
 type Bound struct {
-	telemetry *clienttelemetry.Scope
-	prepared  *Prepared
+	telemetry  *clienttelemetry.Scope
+	runContext context.Context
+	prepared   *Prepared
 	*boundState
 	streamCapacity      int
 	resources           ResourceLimits
@@ -152,24 +153,28 @@ type Bound struct {
 }
 
 type boundState struct {
-	connections         [2]controlv1.ConnectionAssignment
-	mu                  sync.Mutex
-	active              map[net.Conn]*boundVisitor
-	closed              bool
-	reservedStreams     int
-	connectorPending    int
-	connectorPeers      map[string]*PeerSession
-	packetSlots         [2]*Claimed
-	closePolicy         func()
-	drainStarted        chan struct{}
-	drainUntil          time.Time
-	visitorWorkers      sync.WaitGroup
-	terminalWorkers     sync.WaitGroup
-	terminalEntrySealed bool
-	sourceProofs        sourceProofHistory
-	httpPending         int
-	httpPendingRelays   map[string]int
-	httpPendingSources  map[netip.Prefix]int
+	connections          [2]controlv1.ConnectionAssignment
+	mu                   sync.Mutex
+	active               map[net.Conn]*boundVisitor
+	closed               bool
+	reservedStreams      int
+	publicPeers          map[string]*publicPeer
+	publicPeerCleanupErr error
+	authorityObservedAt  time.Time
+	authorityStartedAt   time.Time
+	connectorPending     int
+	connectorPeers       map[string]*PeerSession
+	packetSlots          [2]*Claimed
+	closePolicy          func()
+	drainStarted         chan struct{}
+	drainUntil           time.Time
+	visitorWorkers       sync.WaitGroup
+	terminalWorkers      sync.WaitGroup
+	terminalEntrySealed  bool
+	sourceProofs         sourceProofHistory
+	httpPending          int
+	httpPendingRelays    map[string]int
+	httpPendingSources   map[netip.Prefix]int
 }
 
 func (Bound) String() string   { return "private publisher run" }
@@ -528,13 +533,13 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 	closed := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() { defer close(closed); _ = c.session.Close() })
 	var workers sync.WaitGroup
-	var httpCleanupMu sync.Mutex
-	var httpCleanupErr error
-	recordHTTPCleanup := func(err error) {
-		if !httpAdmissionRoutineError(err) {
-			httpCleanupMu.Lock()
-			httpCleanupErr = errors.Join(httpCleanupErr, err)
-			httpCleanupMu.Unlock()
+	var workerErrMu sync.Mutex
+	var workerErr error
+	recordWorkerFailure := func(err error) {
+		if !publicVisitorRoutineError(err) {
+			workerErrMu.Lock()
+			workerErr = errors.Join(workerErr, err)
+			workerErrMu.Unlock()
 		}
 	}
 	defer func() {
@@ -557,7 +562,7 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 			!failure.Only(err, context.Cause(ctx)) && !failure.Only(err, ctx.Err()) {
 			result = errors.Join(result, err)
 		}
-		result = errors.Join(result, httpCleanupErr)
+		result = errors.Join(result, workerErr)
 	}()
 	for {
 		incoming, err := c.session.AcceptDispatchedServiceForwardingStream(ctx, c.dispatcher)
@@ -576,46 +581,40 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 			_ = incoming.Reject(tunnelv1.StaleConnectionAssignment)
 			continue
 		}
-		if c.bound.prepared.managedProtocol == config.ProtocolHTTP && incoming.Header.PublicService != nil {
-			diagnostic := publicVisitorDiagnostic{started: time.Now(), step: "reserve", header: incoming.Header, transport: c.transport, summaryBudget: c.bound.diagnosticBudget}
-			admission := context.WithValue(incoming.Context(), publicVisitorDiagnosticKey{}, &diagnostic)
-			visitor, code := c.bound.reserveHTTP(admission, c.ref, incoming.Stream(), incoming.Header)
-			if visitor == nil {
-				err := incoming.Reject(code)
-				diagnostic.finish(admission, errors.Join(&tunnel.ProtocolError{Code: code}, err))
+		if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
+			if incoming.Header.Peer.Mode != tunnelv1.ServicePeerCarrier {
+				_ = incoming.Reject(tunnelv1.InvalidMessage)
 				continue
 			}
-			diagnostic.step = "ack_relay"
-			if err := incoming.Accept(); err != nil {
-				diagnostic.finish(incoming.Context(), err)
-				recordHTTPCleanup(errors.Join(err, visitor.http.retire()))
+			if err := incoming.AcceptPeer(); err != nil {
+				recordWorkerFailure(errors.Join(err, incoming.Stream().Close()))
 				continue
 			}
 			workers.Go(func() {
-				defer func() { recordHTTPCleanup(visitor.http.retire()) }()
-				diagnostic.step = "serve"
-				ctx := context.WithValue(visitor.http.ctx, publicVisitorDiagnosticKey{}, &diagnostic)
-				ctx = context.WithValue(ctx, publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
-				err := c.bound.serveBody(ctx, c.ref, visitor, incoming.Header, incoming.CloseWrite, incoming.RequestCapacity, visitor)
-				diagnostic.finish(ctx, err)
+				setup, finish := context.WithTimeout(ctx, 10*time.Second)
+				defer finish()
+				setup = context.WithValue(setup, publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
+				if err := c.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream(), c); err != nil {
+					recordWorkerFailure(errors.Join(err, incoming.Stream().Close()))
+				}
 			})
 			continue
 		}
-		release, available := c.bound.reserveStream(c.ref)
-		if !available {
-			_ = incoming.Reject(tunnelv1.CapacityExceeded)
+		if incoming.Header.Peer != nil {
+			// visitor streams belong to the shared peer. obsolete offers can
+			// retry ordinary forwarding before bootstrap or visitor bytes.
+			_ = incoming.Reject(tunnelv1.InvalidMessage)
 			continue
 		}
-		if err := incoming.Accept(); err != nil {
-			release()
-			continue
-		}
-		workers.Go(func() {
-			defer release()
-			defer incoming.Stream().Close()
-			ctx := context.WithValue(incoming.Context(), publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
-			_ = c.bound.serveBody(ctx, c.ref, incoming.Stream(), incoming.Header, incoming.CloseWrite, incoming.RequestCapacity, nil)
+		admission := context.WithValue(incoming.Context(), publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
+		serve, cleanup := c.bound.admitPublicVisitor(admission, c.ref, incoming.Header, publicVisitorDelivery{
+			connection: incoming.Stream(), accept: incoming.Accept, reject: incoming.Reject,
+			closeWrite: incoming.CloseWrite, reserveCapacity: incoming.RequestCapacity, transport: c.transport,
 		})
+		recordWorkerFailure(cleanup)
+		if serve != nil {
+			workers.Go(func() { recordWorkerFailure(serve()) })
+		}
 	}
 }
 
@@ -632,14 +631,24 @@ func (b *Bound) Invalidate() {
 		peers = append(peers, p)
 	}
 	streams := make([]net.Conn, 0, len(b.active))
+	publicPeers := make([]*publicPeer, 0, len(b.publicPeers))
+	for _, p := range b.publicPeers {
+		publicPeers = append(publicPeers, p)
+	}
 	for _, visitor := range b.active {
 		streams = append(streams, visitor)
 	}
 	b.mu.Unlock()
+	for _, p := range publicPeers {
+		p.stop()
+	}
 	for _, stream := range streams {
 		_ = stream.Close()
 	}
 	for _, p := range peers {
+		p.Close()
+	}
+	for _, p := range publicPeers {
 		p.Close()
 	}
 	if b.closePolicy != nil {
@@ -650,12 +659,12 @@ func (b *Bound) Invalidate() {
 func (b *Bound) serveBody(ctx context.Context, ref tunnelv1.ServicePublisherConnectionRef, stream net.Conn, header tunnelv1.ServiceForwardingHeader, endStream func(context.Context) error, reserveCapacity func(context.Context) error, owned *boundVisitor) (result error) {
 	ctx = observability.ExtractWireTrace(ctx, header.TraceContext)
 	ctx = observability.WithVisitor(ctx, header.VisitorConnectionID)
-	if b == nil || stream == nil || !b.current(ref) ||
+	if b == nil || stream == nil || !b.currentAdmission(ref, header) ||
 		!headerMatches(ref, header, time.Now()) {
 		return ErrPrivateStream
 	}
 	b.mu.Lock()
-	if !b.currentLocked(ref) {
+	if !b.currentAdmissionLocked(ref, peerHeaderID(header)) {
 		b.mu.Unlock()
 		return ErrPrivateStream
 	}
@@ -958,8 +967,10 @@ func (b *Bound) forwardManaged(ctx context.Context, stream net.Conn, visitor ser
 	if path, ok := observability.NetworkPathFromContext(ctx); ok && managed.ObserveSummary != nil {
 		observe := managed.ObserveSummary
 		managed.ObserveSummary = func(summary inspection.Summary) {
-			snapshot := path
-			summary.NetworkPath = &snapshot
+			if summary.NetworkPath == nil {
+				snapshot := path
+				summary.NetworkPath = &snapshot
+			}
 			observe(summary)
 		}
 	}
@@ -1018,7 +1029,10 @@ func (b *Bound) fenceDrain(until time.Time) func() error {
 	return func() error {
 		var result error
 		for _, admission := range pendingHTTP {
-			result = errors.Join(result, admission.close())
+			err := admission.close()
+			if !publicVisitorRoutineError(err) {
+				result = errors.Join(result, err)
+			}
 		}
 		for _, admission := range pending {
 			// an unused opening has no response to drain. keep its permit
@@ -1052,16 +1066,30 @@ func (b *Bound) joinDrain() error {
 	var result error
 	for _, admission := range httpVisitors {
 		<-admission.completed
-		if !httpAdmissionRoutineError(admission.retireErr) {
+		if !publicVisitorRoutineError(admission.retireErr) {
 			result = errors.Join(result, admission.retireErr)
 		}
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	result = errors.Join(result, b.publicPeerCleanupErr)
+	peers := make([]*publicPeer, 0, len(b.publicPeers))
+	for _, p := range b.publicPeers {
+		peers = append(peers, p)
+	}
 	for _, peer := range b.connectorPeers {
 		result = errors.Join(result, peer.err)
 	}
-	if !time.Now().Before(b.drainUntil) {
+	until := b.drainUntil
+	b.mu.Unlock()
+	// carriers are run-owned, not visitor workers. retire them after all
+	// admitted visitors join and before asking relays to finish their drain.
+	for _, p := range peers {
+		p.stop()
+	}
+	for _, p := range peers {
+		result = errors.Join(result, p.Close())
+	}
+	if !time.Now().Before(until) {
 		return errors.Join(result, context.DeadlineExceeded)
 	}
 	return result

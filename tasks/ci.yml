@@ -5,12 +5,14 @@ tasks:
     desc: Build and package this checkout's SDK for CI consumers
     cmds:
       - task: :js:build
+      - node scripts/test/portable-sdk-build.ts prepare dist/ci/sdk/fixture
       - node scripts/ci/sdk-artifact.ts pack dist/ci/sdk
 
   sdk:restore:
     desc: Verify and restore this run's SDK artifact
     cmds:
       - node scripts/ci/sdk-artifact.ts restore dist/ci/sdk
+      - node scripts/test/portable-sdk-build.ts verify dist/ci/sdk/fixture
 
   tests:build:
     desc: Prepare one native integration build group for CI
@@ -19,15 +21,17 @@ tasks:
     cmds:
       - |
         set -eu
+        flags=-race
         case "{{.GROUP}}" in
           state) package=./internal/control/state ;;
+          state-load) package=./internal/control/state; flags= ;;
           daemon) package=./internal/daemon ;;
           cli) package=./cmd/tnl ;;
           connector) package=./tests/integration/connector ;;
           *) echo "unknown integration build group" >&2; exit 1 ;;
         esac
         mkdir -p dist/ci
-        go -C tools/testharness run . prepare --tnl-test-build-directory="{{.ROOT_DIR}}/dist/ci/go-{{.GROUP}}" -- go test -race "$package"
+        go -C tools/testharness run . prepare --tnl-test-build-directory="{{.ROOT_DIR}}/dist/ci/go-{{.GROUP}}" -- go test $flags "$package"
         tar -cf "dist/ci/go-{{.GROUP}}.tar" -C dist/ci "go-{{.GROUP}}"
 
   tests:restore:
@@ -37,5 +41,5 @@ tasks:
     cmds:
       - |
         set -eu
-        case "{{.GROUP}}" in state|daemon|cli|connector) ;; *) exit 1 ;; esac
+        case "{{.GROUP}}" in state|state-load|daemon|cli|connector) ;; *) exit 1 ;; esac
         tar -xf "dist/ci/go-{{.GROUP}}.tar" -C dist/ci

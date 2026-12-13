@@ -194,6 +194,15 @@
       .path-connector {
         padding-left: 16px;
       }
+      .direction {
+        margin-top: 12px;
+      }
+      .direction-hops {
+        color: var(--muted);
+        font-size: 12px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
       @media (max-width: 480px) {
         .site {
           padding: 24px 16px;
@@ -236,10 +245,6 @@
         </a>
       </header>
       <main>
-        <p class="intro muted">
-          click ping to see how your browser reaches this app and how fast it responds. try it on
-          your computer with <code>tnl publish --demo</code>.
-        </p>
         <figure
           id="network-diagram"
           class="diagram"
@@ -253,12 +258,19 @@ v</pre>
           <a id="public-url" class="url" href="#">tnl.dev</a>
           <pre class="path-connector">| <span id="browser-ingress">https · RTT -- ms</span>
 v</pre>
-          <div>ingress (<span id="ingress-region" class="path-label">--</span>)</div>
-          <pre class="path-connector">| <span id="ingress-relay">-- · RTT -- ms</span>
-v</pre>
-          <div>relay (<span id="relay-region" class="path-label">--</span>)</div>
-          <pre class="path-connector">| <span id="relay-publisher">-- · RTT -- ms · slot --</span>
-v</pre>
+          <div id="ingress-node">
+            ingress (<span id="ingress-region" class="path-label">--</span>)
+          </div>
+          <div>access: <span id="access-path">unknown</span></div>
+          <div>end-to-end RTT: <span id="publisher-rtt">--</span> ms</div>
+          <div class="direction">
+            <div>to publisher: <span id="to-publisher">unknown</span></div>
+            <pre id="to-publisher-hops" class="direction-hops"></pre>
+          </div>
+          <div class="direction">
+            <div>from publisher: <span id="from-publisher">unknown</span></div>
+            <pre id="from-publisher-hops" class="direction-hops"></pre>
+          </div>
           <div class="computer">
             <div class="computer-label">
               publisher (<span id="publisher-label">your computer</span>)
@@ -300,16 +312,8 @@ v</pre>
         url.href = state.public_url;
         document.getElementById("request-count").textContent = state.request_count;
         document.getElementById("sign-in").hidden = !state.guest;
-        const path = state.network_path || {};
-        const rtt = (value) => (Number.isFinite(value) && value > 0 ? value.toFixed(1) : "--");
-        document.getElementById("ingress-region").textContent = path.ingress_region || "--";
-        document.getElementById("relay-region").textContent = path.relay_region || "--";
         document.getElementById("publisher-label").textContent =
           state.publisher_label || "your computer";
-        document.getElementById("ingress-relay").textContent =
-          `${path.ingress_relay_transport || "--"} · RTT ${rtt(path.ingress_relay_rtt_ms)} ms`;
-        document.getElementById("relay-publisher").textContent =
-          `${path.publisher_transport || "--"} · RTT ${rtt(path.publisher_rtt_ms)} ms · slot ${path.connection_slot ?? "--"}`;
         window.dispatchEvent(new CustomEvent("tnl-demo-path", { detail: state }));
       }
       async function request(path, options) {

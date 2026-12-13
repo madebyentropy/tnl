@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -39,8 +40,12 @@ func selectConnectorNATCases(selected, value string) ([]connectorNATCase, error)
 		return nil, err
 	}
 	var cases []connectorNATCase
-	for _, c := range connectorNATCases() {
-		if selected == "" || selected == "all" || selected == c.Name {
+	inventory := connectorNATCases()
+	if selected == "ingress" || strings.HasPrefix(selected, "ingress-") {
+		inventory = ingressNATCases()
+	}
+	for _, c := range inventory {
+		if selected == "" || selected == "all" || selected == "ingress" || selected == c.Name {
 			cases = append(cases, c)
 		}
 	}

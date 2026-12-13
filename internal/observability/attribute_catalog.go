@@ -110,7 +110,7 @@ func errorTypeValues() []string {
 	return slices.Compact(values)
 }
 
-var admissionResources = []string{"client_hello_connections", "public_connections", "service_connections", "denied_connections", "control_connections", "relay_tcp_connections", "ingress_rtt_connections", "ingress_rtt_source_connections", "publisher_connections", "connector_sessions", "connector_run_sessions", "connector_leg_sessions", "relay_streams", "process_connection_rate", "source_connection_rate", "source_connections", "pending_source_capacity", "pending_source_connections", "pending_service_connections", "pending_source_rate", "traffic_keys", "traffic_bandwidth", "invalid_traffic_projection", "other"}
+var admissionResources = []string{"client_hello_connections", "public_connections", "service_connections", "denied_connections", "control_connections", "relay_tcp_connections", "ingress_rtt_connections", "ingress_rtt_source_connections", "ingress_shared_peers", "ingress_relay_connections", "publisher_connections", "connector_sessions", "connector_run_sessions", "connector_leg_sessions", "relay_streams", "process_connection_rate", "source_connection_rate", "source_connections", "pending_source_capacity", "pending_source_connections", "pending_service_connections", "pending_source_rate", "traffic_keys", "traffic_bandwidth", "invalid_traffic_projection", "other"}
 
 var attributeValues = func() map[Key][]string {
 	out := make(map[Key][]string)

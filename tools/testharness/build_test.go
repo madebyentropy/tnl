@@ -3,9 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -221,5 +226,55 @@ func TestSharedBuildRejectsSymlinkExecutables(t *testing.T) {
 	}
 	if _, err := checkedBuildFile(directory, buildFile{Path: "linked", SHA256: strings.Repeat("0", 64)}); err == nil {
 		t.Fatal("followed an artifact symlink")
+	}
+}
+
+func TestDaemonBuildPlanCoversEveryNativeFixtureConsumer(t *testing.T) {
+	paths, err := filepath.Glob("../../internal/daemon/*_test.go")
+	if err != nil || len(paths) == 0 {
+		t.Fatal("daemon fixture sources", err)
+	}
+	used := map[string]bool{}
+	for _, path := range paths {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			name, ok := call.Fun.(*ast.Ident)
+			if !ok || name.Name != "buildIntegrationBinary" {
+				return true
+			}
+			if len(call.Args) != 4 {
+				t.Fatal("native fixture build signature changed", path)
+			}
+			literal, ok := call.Args[3].(*ast.BasicLit)
+			if !ok {
+				t.Fatal("native fixture package is not explicit", path)
+			}
+			source, err := strconv.Unquote(literal.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			used[source] = true
+			return true
+		})
+	}
+	plan := testCommand{packages: []string{"./internal/daemon"}, buildFlags: []string{"-race"}}
+	var planned, actual []string
+	for _, command := range commandBuilds(plan, true) {
+		planned = append(planned, command.source)
+	}
+	for source := range used {
+		actual = append(actual, source)
+	}
+	slices.Sort(planned)
+	slices.Sort(actual)
+	if !slices.Equal(planned, actual) {
+		t.Fatalf("prepared commands %v do not cover native fixture consumers %v", planned, actual)
 	}
 }

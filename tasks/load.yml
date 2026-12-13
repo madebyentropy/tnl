@@ -4,6 +4,45 @@ env:
   TNL_NO_TELEMETRY: "1"
 
 tasks:
+  go:test:load:ingress-peer-resources:
+    desc: Measure native public peers with real relays, visitor TLS and target sockets
+    vars:
+      VISITORS: '{{default "96" .VISITORS}}'
+    cmds:
+      - go -C tools/testharness run . postgres -- go test -v ./internal/daemon -run='^TestLoadIngressPeerResources$' -count=1 -timeout=5m -args -tnl-test-tier=runtime-load -tnl-ingress-resource-visitors={{.VISITORS}}
+
+  go:test:load:transport-resources:
+    desc: Measure real QUIC and WSS outer transport memory
+    vars:
+      SESSIONS: '{{default "8" .SESSIONS}}'
+      STREAMS: '{{default "16" .STREAMS}}'
+    cmds:
+      - go test -v ./internal/transport/muxsession -run='^TestLoadTransportResources$' -count=1 -timeout=5m -args -tnl-test-tier=runtime-load -tnl-transport-resource-sessions={{.SESSIONS}} -tnl-transport-resource-streams={{.STREAMS}}
+
+  go:test:load:peer-resources:
+    desc: Measure shared peer and visitor memory in native Go and JS/WASM
+    vars:
+      PEERS: '{{default "1" .PEERS}}'
+      VISITORS: '{{default "96" .VISITORS}}'
+    cmds:
+      - go test -v ./internal/transport/peer -run='^TestLoadPeerResources$' -count=1 -timeout=5m -args -tnl-test-tier=runtime-load -tnl-peer-resource-peers={{.PEERS}} -tnl-peer-resource-visitors={{.VISITORS}}
+      - task: go:test:load:peer-resources:wasm
+        vars:
+          PEERS: "{{.PEERS}}"
+          VISITORS: "{{.VISITORS}}"
+
+  go:test:load:peer-resources:wasm:
+    desc: Measure shared peer and visitor memory in JS/WASM
+    vars:
+      PEERS: '{{default "1" .PEERS}}'
+      VISITORS: '{{default "96" .VISITORS}}'
+    env:
+      GOOS: js
+      GOARCH: wasm
+      CGO_ENABLED: "0"
+    cmds:
+      - go test -v -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./internal/transport/peer -run='^TestLoadPeerResources$' -count=1 -timeout=5m -args -tnl-test-tier=runtime-load -tnl-peer-resource-peers={{.PEERS}} -tnl-peer-resource-visitors={{.VISITORS}}
+
   go:test:load:database:
     desc: Run database load tests (DELAY=0ms/5ms/20ms, PUBLIC_URLS=1000, WORKFLOWS=32, HISTORY=1 ready event/url plus preparation, RUN=^TestLoad)
     vars:
@@ -24,7 +63,7 @@ tasks:
       RUN: '{{default "^TestLoad" .RUN}}'
       SHARD: '{{default "1/1" .SHARD}}'
     cmds:
-      - go -C tools/testharness run . --tnl-test-shard='{{.SHARD}}' {{.DATABASE_HARNESS}} -- go test -v ./internal/control/state -run='{{.RUN}}' -count=1 -timeout=20m -args -tnl-test-tier=database-load -tnl-load-delay='{{.DELAY}}' -tnl-load-public-urls='{{.PUBLIC_URLS}}' -tnl-load-history='{{.HISTORY}}' -tnl-load-duration='{{.DURATION}}' -tnl-load-retention='{{.RETENTION}}' -tnl-load-workflows='{{.WORKFLOWS}}' -tnl-load-start-parallel='{{.START_PARALLEL}}' -tnl-load-controls='{{.CONTROLS}}' -tnl-load-pool-conns='{{.POOL_CONNS}}' -tnl-load-audit-events='{{.AUDIT_EVENTS}}' -tnl-load-retired-publishers='{{.RETIRED_PUBLISHERS}}' -tnl-load-ordinary='{{.ORDINARY}}' -tnl-workflow-pooler='{{.POOLER}}'
+      - go -C tools/testharness run . {{if .BUILD_DIRECTORY}}--tnl-test-build-directory="{{.BUILD_DIRECTORY}}"{{end}} --tnl-test-shard='{{.SHARD}}' {{.DATABASE_HARNESS}} -- go test -v ./internal/control/state -run='{{.RUN}}' -count=1 -timeout=20m -args -tnl-test-tier=database-load -tnl-load-delay='{{.DELAY}}' -tnl-load-public-urls='{{.PUBLIC_URLS}}' -tnl-load-history='{{.HISTORY}}' -tnl-load-duration='{{.DURATION}}' -tnl-load-retention='{{.RETENTION}}' -tnl-load-workflows='{{.WORKFLOWS}}' -tnl-load-start-parallel='{{.START_PARALLEL}}' -tnl-load-controls='{{.CONTROLS}}' -tnl-load-pool-conns='{{.POOL_CONNS}}' -tnl-load-audit-events='{{.AUDIT_EVENTS}}' -tnl-load-retired-publishers='{{.RETIRED_PUBLISHERS}}' -tnl-load-ordinary='{{.ORDINARY}}' -tnl-workflow-pooler='{{.POOLER}}'
 
   go:test:load:runtime:
     desc: Run per-component constrained real visitor/recovery/shutdown load

@@ -41,6 +41,17 @@ func chooseFresh(e *Endpoint, now time.Time) {
 	e.chooseAtLocked(now)
 }
 
+func TestLastSelectedPathDoesNotRunSelection(t *testing.T) {
+	e := selectionEndpoint(t, pathselection.Auto, time.Now())
+	e.paths[Direct].failed = true
+	if e.LastSelectedPath() != Direct || e.active != Direct {
+		t.Fatal("diagnostic sampling changed outgoing selection")
+	}
+	if e.ActivePath() != RelayA {
+		t.Fatal("outgoing selection did not leave the failed direct path")
+	}
+}
+
 func TestQualitySelectsSustainedBetterDelivery(t *testing.T) {
 	for _, test := range []struct {
 		name string

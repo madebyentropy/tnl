@@ -140,7 +140,7 @@ func (w *ConnectorPermissionWriter) terminal(ctx context.Context, key tunnelv1.C
 			DeliveryGeneration: key.DeliveryGeneration, TerminalNumber: number,
 		})
 	}
-	delivery := ConnectorPermissionGate{failed: func(err error) { w.fail(ConnectorControlWriterFailure, err) }}
+	delivery := ControlDelivery{failed: func(err error) { w.fail(ConnectorControlWriterFailure, err) }}
 	shared, err := delivery.write(call, w.stream, w.gate, write)
 	if shared {
 		w.fail(ConnectorControlWriterFailure, err)
@@ -172,7 +172,7 @@ func (w *ConnectorPermissionWriter) terminal(ctx context.Context, key tunnelv1.C
 	if decision.Outcome == tunnelv1.ConnectorTerminalRejected {
 		return exchange, outcomeErr
 	}
-	observation := ConnectorPermissionGate{failed: func(err error) { w.fail(ConnectorControlWriterFailure, err) }}
+	observation := ControlDelivery{failed: func(err error) { w.fail(ConnectorControlWriterFailure, err) }}
 	shared, err = observation.write(call, w.stream, w.gate, func(out io.Writer) error {
 		return tunnelv1.WriteConnectorVisitorTerminalObserved(out, tunnelv1.ConnectorVisitorTerminalObserved{
 			Kind: tunnelv1.ConnectorVisitorTerminalObservedKind, VisitorConnectionID: key.VisitorConnectionID,

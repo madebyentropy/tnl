@@ -111,7 +111,10 @@ func prepareTests(ctx context.Context, root string, command []string) (_ *prepar
 			retErr = errors.Join(retErr, prepared.close())
 		}
 	}()
-	var needsCLI, cliRace bool
+	arguments, err := commandArguments(plan, directory, false)
+	if err != nil {
+		return nil, err
+	}
 	for index, packagePath := range plan.packages {
 		packageDirectory := filepath.Join(root, packagePath)
 		binary := testBinary{path: filepath.Join(directory, fmt.Sprintf("%d.test", index)), directory: packageDirectory}
@@ -124,26 +127,18 @@ func prepareTests(ctx context.Context, root string, command []string) (_ *prepar
 			return nil, err
 		}
 		prepared.binaries = append(prepared.binaries, binary)
-		if packageDirectory == filepath.Join(root, "cmd/tnl") || packageDirectory == filepath.Join(root, "tests/integration/connector") {
-			needsCLI = true
-			cliRace = cliRace || packageDirectory == filepath.Join(root, "tests/integration/connector")
-		}
 	}
-	if needsCLI {
-		cli := filepath.Join(directory, "tnl")
-		build := []string{"build", "-buildvcs=false", "-o", cli}
-		// cli workflows use an ordinary cli; connection-owner proofs instrument it.
-		if cliRace {
-			build = append(build, plan.buildFlags...)
-		}
-		if err := runBuild(ctx, root, append(build, "./cmd/tnl")); err != nil {
+	for _, selected := range commandBuilds(plan, false) {
+		binary := filepath.Join(directory, selected.name)
+		build := append([]string{"build", "-buildvcs=false", "-o", binary}, selected.flags...)
+		if err := runBuild(ctx, root, append(build, selected.source)); err != nil {
 			return nil, err
 		}
-		if err := os.Chmod(cli, 0o555); err != nil {
+		if err := os.Chmod(binary, 0o555); err != nil {
 			return nil, err
 		}
-		prepared.arguments = append(prepared.arguments, "-tnl-cli-binary="+cli)
 	}
+	prepared.arguments = append(prepared.arguments, arguments...)
 	return prepared, nil
 }
 

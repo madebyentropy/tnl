@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -57,6 +58,7 @@ type socketICEMux struct {
 	writeDone      chan struct{}
 	once           sync.Once
 	err            error
+	queueDrops     atomic.Uint64
 }
 
 type iceTransactionKey struct {
@@ -97,10 +99,14 @@ type iceSession struct {
 	password        string
 	conns           map[iceConnKey]*icePacketConn
 	refs            int
-	queued          int
 	remotes         map[netip.AddrPort]*icePacketConn
 	transactions    []iceTransactionKey
 	nextTransaction int
+
+	// readers drain admitted packets independently of socket authentication.
+	// dispatch and removal take mux.mu before inputMu, never the reverse.
+	inputMu sync.Mutex
+	queued  int
 }
 
 type icePacketConn struct {
@@ -113,7 +119,8 @@ type icePacketConn struct {
 	ready        chan struct{}
 	done         chan struct{}
 	// guarded by mux.mu, including logical references from host/srflx candidates.
-	refs   int
+	refs int
+	// removal holds both mux.mu and session.inputMu; either protects a read.
 	closed bool
 	read   deadline
 	write  deadline
@@ -130,15 +137,24 @@ func newICESession() *iceSession {
 }
 
 func newSocketICEMux(packet net.PacketConn) *socketICEMux {
+	m := prepareSocketICEMux(packet)
+	m.start()
+	return m
+}
+
+func prepareSocketICEMux(packet net.PacketConn) *socketICEMux {
 	m := &socketICEMux{packet: packet, conns: make(map[string]*iceSession), transactions: make(map[iceTransactionKey]iceTransaction), servers: make(map[netip.AddrPort]struct{}), done: make(chan struct{}), writes: make(chan iceSocketWrite, iceSocketQueue), writeDone: make(chan struct{})}
 	m.localAddresses = socketInterfaceAddresses
 	m.discoveryCtx, m.discoveryStop = context.WithCancel(context.Background())
 	m.discoveryConn = newICEPacketConn(m, "", nil)
 	logger := &logging.DefaultLoggerFactory{Writer: io.Discard, DefaultLogLevel: logging.LogLevelDisabled}
 	m.discovery = ice.NewUniversalUDPMuxDefault(ice.UniversalUDPMuxParams{UDPConn: m.discoveryConn, Logger: logger.NewLogger("ice"), XORMappedAddrCacheTTL: time.Second})
+	return m
+}
+
+func (m *socketICEMux) start() {
 	go m.readLoop()
 	go m.writeLoop()
-	return m
 }
 
 type agentICEMux struct {
@@ -304,6 +320,8 @@ func (m *socketICEMux) removeLocked(c *icePacketConn) {
 	if c.closed {
 		return
 	}
+	c.session.inputMu.Lock()
+	defer c.session.inputMu.Unlock()
 	c.closed = true
 	close(c.done)
 	if c.session.conns[c.key] == c {
@@ -471,7 +489,11 @@ func (c *icePacketConn) writePacket(b []byte, remote netip.AddrPort) (int, error
 
 func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	depth := 0
+	defer func() {
+		m.mu.Unlock()
+		yieldPacketBurst(depth, iceSocketQueue)
+	}()
 	if m.closed || len(b) > iceSocketPacketBytes {
 		return
 	}
@@ -520,7 +542,7 @@ func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 			}
 		}
 		if c != nil {
-			c.enqueueLocked(b, remote)
+			depth = c.enqueueLocked(b, remote)
 		}
 		return
 	}
@@ -539,7 +561,7 @@ func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 		recipient = c
 	}
 	if recipient != nil {
-		recipient.enqueueLocked(b, remote)
+		depth = recipient.enqueueLocked(b, remote)
 	}
 }
 
@@ -556,15 +578,24 @@ func (s *iceSession) candidateForFamily(remote netip.AddrPort) *icePacketConn {
 	return selected
 }
 
-func (c *icePacketConn) enqueueLocked(b []byte, remote netip.AddrPort) {
-	if c.closed || c.session.queued >= iceSocketQueue {
-		return
+func (c *icePacketConn) enqueueLocked(b []byte, remote netip.AddrPort) int {
+	c.session.inputMu.Lock()
+	defer c.session.inputMu.Unlock()
+	if c.closed {
+		return 0
+	}
+	if c.session.queued >= iceSocketQueue {
+		c.mux.queueDrops.Add(1)
+		return 0
 	}
 	select {
 	case c.queue <- iceDatagram{append([]byte(nil), b...), remote}:
 		c.session.queued++
 		c.notifyLocked()
+		return c.session.queued
 	default:
+		c.mux.queueDrops.Add(1)
+		return 0
 	}
 }
 
@@ -579,13 +610,13 @@ func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 	for {
 		// dequeue and account under one lock, including close. a blocked reader
 		// cannot leave an unaccounted packet behind while its sibling is closed.
-		c.mux.mu.Lock()
+		c.session.inputMu.Lock()
 		if c.closed {
-			c.mux.mu.Unlock()
+			c.session.inputMu.Unlock()
 			return 0, nil, net.ErrClosed
 		}
 		if c.read.expired() {
-			c.mux.mu.Unlock()
+			c.session.inputMu.Unlock()
 			return 0, nil, os.ErrDeadlineExceeded
 		}
 		select {
@@ -594,7 +625,7 @@ func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 			if len(c.queue) != 0 {
 				c.notifyLocked()
 			}
-			c.mux.mu.Unlock()
+			c.session.inputMu.Unlock()
 			if len(b) < len(packet.data) {
 				return 0, nil, io.ErrShortBuffer
 			}
@@ -602,7 +633,7 @@ func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 		default:
 		}
 		timer, changed := c.read.wait()
-		c.mux.mu.Unlock()
+		c.session.inputMu.Unlock()
 		select {
 		case <-c.done:
 		case <-c.ready:

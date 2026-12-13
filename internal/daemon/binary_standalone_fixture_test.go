@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -157,6 +158,7 @@ func startBinaryPublicProxy(t *testing.T, port int, backend string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
 	if err != nil {
+		logBinaryPortOwners(t, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
 		t.Fatalf("listen for public test port %d: %v", port, err)
 	}
 	var connections sync.WaitGroup

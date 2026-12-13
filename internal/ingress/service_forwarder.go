@@ -16,7 +16,31 @@ import (
 // OpenService uses the exact-process relay pool for public service streams.
 // it sends no PROXY or visitor bytes itself.
 func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result net.Conn, retErr error) {
-	ctx, finish := observability.Start(ctx, "ingress.private_relay_attempt")
+	if header.Peer != nil && f != nil && f.peerTLS != nil && f.peerState != nil {
+		return f.openSharedServicePeer(ctx, relay, header, reserve)
+	}
+	header.Peer = nil
+	connection, err := f.openServiceRelay(ctx, relay, header, reserve)
+	if err != nil {
+		return nil, err
+	}
+	return connection, nil
+}
+
+func (f *Forwarder) openServiceRelay(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (result *serviceForwardingConn, retErr error) {
+	operation := observability.OpIngressForwardingAck
+	var finish func(error)
+	peerOpening := header.Kind == tunnelv1.ServicePeerCarrierStream && header.Peer != nil && header.Peer.Mode == tunnelv1.ServicePeerCarrier
+	command := header.Kind == tunnelv1.ServicePeerCarrierStream && !peerOpening
+	if peerOpening {
+		operation = observability.OpIngressOpenPeerConnection
+		ctx, finish = observability.Start(ctx, "ingress.peer_connection")
+	} else if command {
+		operation = observability.OpIngressPeerCommand
+		ctx, finish = observability.Start(ctx, "ingress.peer_command")
+	} else {
+		ctx, finish = observability.Start(ctx, "ingress.private_relay_attempt")
+	}
 	defer func() { finish(retErr) }()
 	if f == nil || f.connector == nil || header.Validate() != nil || relay.TlsServerName == "" || relay.InternalRelayAddress == "" ||
 		relay.ConnectionSlot < 0 || relay.ConnectionSlot > 1 || relay.ConnectionAssignmentRevision < 1 || relay.RelayLeaseRevision < 1 ||
@@ -33,15 +57,17 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 			return nil, &tunnel.OpeningError{Step: "get_relay_session", Err: err}
 		}
 		started := time.Now()
-		path := tunnelv1.ServiceNetworkPath{}
-		if header.NetworkPath != nil {
-			path = *header.NetworkPath
+		if !command {
+			path := tunnelv1.ServiceNetworkPath{}
+			if header.NetworkPath != nil {
+				path = *header.NetworkPath
+			}
+			path.IngressRelayTransport = string(transport)
+			sample := session.RTT()
+			path.IngressRelayRTTMillis = float64(sample.Duration) / float64(time.Millisecond)
+			path.IngressRelayRTTObservedAt = sample.ObservedAt
+			header.NetworkPath = &path
 		}
-		path.IngressRelayTransport = string(transport)
-		sample := session.RTT()
-		path.IngressRelayRTTMillis = float64(sample.Duration) / float64(time.Millisecond)
-		path.IngressRelayRTTObservedAt = sample.ObservedAt
-		header.NetworkPath = &path
 		unregister := func() {}
 		if reserve != nil {
 			unregister, err = session.RegisterServiceCapacity(f.context, header, reserve)
@@ -49,10 +75,17 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 				return nil, &tunnel.OpeningError{Step: "register_capacity", Err: err}
 			}
 		}
-		stream, err := session.OpenServiceForwardingStream(ctx, header)
-		f.observe(ctx, observability.OpIngressForwardingAck, err, started)
+		stream, acceptedPeer, err := session.OpenServiceForwardingDelivery(ctx, header)
+		if err == nil && peerOpening != acceptedPeer {
+			var cleanup error
+			if closeErr := stream.Close(); closeErr != nil {
+				cleanup = &tunnel.SessionCleanupError{Err: closeErr}
+			}
+			err = errors.Join(&tunnel.ProtocolError{Code: tunnelv1.InvalidMessage}, cleanup)
+		}
+		f.observe(ctx, operation, err, started)
 		if err == nil {
-			return &serviceForwardingConn{Conn: stream, unregister: unregister}, nil
+			return &serviceForwardingConn{Conn: stream, unregister: unregister, session: session, transport: transport, header: header}, nil
 		}
 		unregister()
 		var rejected *tunnel.ProtocolError
@@ -60,7 +93,9 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 			return nil, err
 		}
 		err = errors.Join(err, f.invalidate(ctx, target.key(), session))
-		if !reused || attempt == 1 {
+		// commands address reservations on one authenticated session. replacing
+		// that session cannot restore the command's owner, even before bytes.
+		if command || !reused || attempt == 1 {
 			return nil, err
 		}
 	}
@@ -68,6 +103,9 @@ func (f *Forwarder) OpenService(ctx context.Context, relay ingressv1.ServiceRela
 
 type serviceForwardingConn struct {
 	net.Conn
+	session    *tunnel.Session
+	transport  tunnel.Transport
+	header     tunnelv1.ServiceForwardingHeader
 	unregister func()
 	closeOnce  sync.Once
 	closeErr   error

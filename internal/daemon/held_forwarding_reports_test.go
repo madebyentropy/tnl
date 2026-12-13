@@ -6,6 +6,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 // histories come from exact durable events, never HTTP paths or body matching.
@@ -17,6 +18,9 @@ type heldForwardingHistory struct {
 func validateHeldForwardingReport(report operationalReport, history heldForwardingHistory) error {
 	if report.operation != "forward through relay" && report.operation != "serve ingress connection" {
 		return errors.New("callback did not originate at the forwarding report owners")
+	}
+	if report.peer != "" {
+		return validateHeldPeerReport(report, history)
 	}
 	if !opaqueid.Valid(report.service, opaqueid.ServicePrefix) || !opaqueid.Valid(report.visitor, opaqueid.VisitorConnectionPrefix) ||
 		report.service != history.service || len(report.result.nodes) == 0 {
@@ -49,6 +53,30 @@ func validateHeldForwardingReport(report operationalReport, history heldForwardi
 		return errors.New("completed held visitor lost its admitted capacity fact")
 	}
 	return nil
+}
+
+func validateHeldPeerReport(report operationalReport, history heldForwardingHistory) error {
+	if report.operation != "forward through relay" || report.visitor != "" ||
+		!opaqueid.Valid(report.peer, tunnelv1.IngressPeerPrefix) || report.peerRevision == 0 ||
+		!opaqueid.Valid(report.service, opaqueid.ServicePrefix) || report.service != history.service ||
+		!opaqueid.Valid(report.run, opaqueid.ServiceRunPrefix) || report.run != history.run || report.number != history.number ||
+		!opaqueid.Valid(report.ingressRun, opaqueid.IngressRunPrefix) || !opaqueid.Valid(report.relayRun, opaqueid.RelayRunPrefix) ||
+		!opaqueid.Valid(report.publisher, opaqueid.PublisherConnectionPrefix) || report.slot > 1 || report.assignmentRevision == 0 ||
+		report.candidate != "" || report.candidateNumber != 0 || report.admitted ||
+		(report.phase != "open" && report.phase != "copy") || len(report.result.nodes) == 0 {
+		return errors.New("peer callback lost its exact connection scope or borrowed a visitor history")
+	}
+	switch tunnelv1.ServicePeerMode(report.peerMode) {
+	case tunnelv1.ServicePeerCarrier, tunnelv1.ServicePeerRenew, tunnelv1.ServicePeerReserve, tunnelv1.ServicePeerReserveBatch, tunnelv1.ServicePeerRelease:
+	default:
+		return errors.New("peer callback lost its exact operation")
+	}
+	for _, causes := range []causeSnapshot{report.result, report.operationResult, report.copyResult, report.cleanup} {
+		if causes.truncated {
+			return errors.New("peer callback cause tree is incomplete")
+		}
+	}
+	return validateHeldCopyOperations(report)
 }
 
 // follow only recorded parent positions. a native code (including zero), nearby
@@ -98,6 +126,14 @@ func assertHeldForwardingReports(t *testing.T, recorder *eventRecorder[operation
 	relayReports, ingressReports := 0, 0
 	for index, report := range reports {
 		history := histories[report.visitor]
+		if report.peer != "" {
+			for _, candidate := range histories {
+				if candidate.service == report.service && candidate.run == report.run && candidate.number == report.number {
+					history = candidate
+					break
+				}
+			}
+		}
 		if complete {
 			if err := validateHeldForwardingReport(report, history); err != nil {
 				// only authored validation text, never any recorded raw cause.
@@ -111,10 +147,14 @@ func assertHeldForwardingReports(t *testing.T, recorder *eventRecorder[operation
 		} else {
 			ingressReports++
 		}
-		if history.kind == "source-denied" {
+		if history.kind == "source-denied" && report.peer == "" {
 			denials[report.visitor]++
 		}
-		if !opaqueid.Valid(report.service, opaqueid.ServicePrefix) || !opaqueid.Valid(report.visitor, opaqueid.VisitorConnectionPrefix) ||
+		if report.peer != "" && validateHeldPeerReport(report, history) == nil {
+			t.Logf("current forwarding report index=%d origin=%s service_id=%s service_run_id=%s run_number=%d peer_id=%s peer_revision=%d peer_mode=%s ingress_run_id=%s relay_run_id=%s publisher_connection_id=%s connection_slot=%d connection_assignment_revision=%d phase=%s reason=%s copy_methods_observed=%t",
+				index, origin, report.service, report.run, report.number, report.peer, report.peerRevision, report.peerMode,
+				report.ingressRun, report.relayRun, report.publisher, report.slot, report.assignmentRevision, report.phase, report.reason, report.copyMethodsObserved)
+		} else if !opaqueid.Valid(report.service, opaqueid.ServicePrefix) || !opaqueid.Valid(report.visitor, opaqueid.VisitorConnectionPrefix) ||
 			report.run != "" && !opaqueid.Valid(report.run, opaqueid.ServiceRunPrefix) ||
 			report.candidate != "" && !opaqueid.Valid(report.candidate, opaqueid.ServiceRunPrefix) {
 			t.Logf("current forwarding report index=%d origin=%s scope=unavailable", index, origin)
@@ -145,6 +185,32 @@ func assertHeldForwardingReports(t *testing.T, recorder *eventRecorder[operation
 	t.Logf("current forwarding reports joined=%t relay=%d ingress=%d total=%d", complete, relayReports, ingressReports, len(reports))
 }
 
+func TestHeldForwardingPeerReportDoesNotBorrowVisitorScope(t *testing.T) {
+	history := heldForwardingHistory{kind: "held", service: "svc_aaaaaaaaaaaaaaaaaaaaaa", run: "srun_aaaaaaaaaaaaaaaaaaaaaa", number: 3}
+	report := operationalReport{
+		operation: "forward through relay", service: history.service, run: history.run, number: history.number,
+		peer: tunnelv1.IngressPeerPrefix + "aaaaaaaaaaaaaaaaaaaaaa", peerRevision: 2, peerMode: string(tunnelv1.ServicePeerCarrier),
+		ingressRun: "ir_aaaaaaaaaaaaaaaaaaaaaa", relayRun: "rr_aaaaaaaaaaaaaaaaaaaaaa", publisher: "pc_aaaaaaaaaaaaaaaaaaaaaa", assignmentRevision: 4,
+		phase: "copy", result: snapshotCauses(errors.New("copy failure")),
+	}
+	if err := validateHeldForwardingReport(report, history); err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*operationalReport){
+		func(r *operationalReport) { r.visitor = "vc_aaaaaaaaaaaaaaaaaaaaaa" },
+		func(r *operationalReport) { r.peerRevision = 0 },
+		func(r *operationalReport) { r.ingressRun = "" },
+		func(r *operationalReport) { r.assignmentRevision = 0 },
+		func(r *operationalReport) { r.run = "srun_bbbbbbbbbbbbbbbbbbbbbb" },
+		func(r *operationalReport) { r.copyResult.truncated = true },
+	} {
+		changed := report
+		change(&changed)
+		if validateHeldForwardingReport(changed, history) == nil {
+			t.Fatal("peer correlation accepted borrowed or incomplete scope")
+		}
+	}
+}
 func TestHeldForwardingCopyOperationsUseOnlyExactAncestorOrExplicitUnknown(t *testing.T) {
 	native := &causeNode{kind: "*quic.StreamError", native: "stream", streamID: 5, code: 0, remote: true, parent: 1}
 	causes := causeSnapshot{nodes: []causeNode{

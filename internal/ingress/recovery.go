@@ -16,6 +16,48 @@ type recoveryControl interface {
 	ObserveRecovery(context.Context, ingressv1.ServiceRunReference, string, uint64, time.Time, []byte) (ingressv1.ServiceRecoveryObservation, error)
 }
 
+// a retained visitor can outlive several losses. read the current episode after
+// each successful write, without changing its original admission or source proof.
+// the copy owns this callback, so no worker or mutable visitor snapshot is needed.
+func (s *Server) visitorRecoveryObserver(selected selectedServiceRun, lease ingressv1.IngressLease, proxy []byte) func(int64) {
+	ref := ingressv1.ServiceRunReference{ServiceId: selected.serviceID, ServiceRunId: selected.runID, RunNumber: selected.number}
+	var lastEpisode uint64
+	return func(size int64) {
+		if size <= 0 {
+			return
+		}
+		now := time.Now()
+		current, err := s.lease(now)
+		if err != nil || !samePrivateLease(current, lease) {
+			return
+		}
+		episode, at := s.services.recoveryEpisode(current, ref, now)
+		var evidence []byte
+		if selected.access == httpRequestAccess {
+			evidence = proxy
+		} else if episode == 0 && selected.recoveryEpisodeID != nil && *selected.recoveryEpisodeID > 0 {
+			episode, at = uint64(*selected.recoveryEpisodeID), now
+		}
+		if episode == 0 || episode <= lastEpisode {
+			return
+		}
+		lastEpisode = episode
+		s.config.ObserveRecovery(ref, selected.visitorID, episode, at.UTC(), evidence)
+	}
+}
+
+func (r *ServiceRouting) recoveryEpisode(lease ingressv1.IngressLease, ref ingressv1.ServiceRunReference, now time.Time) (uint64, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	route := r.runs[ref.ServiceRunId]
+	if r.closed || !samePrivateLease(r.lease, lease) || lease.Draining || !lease.ServingUntil.After(now) ||
+		route == nil || route.run.ServiceId != ref.ServiceId || route.run.RunNumber != ref.RunNumber ||
+		!route.until.After(now) || route.run.RecoveryEpisodeId == nil || *route.run.RecoveryEpisodeId <= 0 {
+		return 0, time.Time{}
+	}
+	return uint64(*route.run.RecoveryEpisodeId), route.authorityTime(now)
+}
+
 type RecoveryObserver interface {
 	AddRecoveryPending(int)
 	ObserveRecoveryAttempt(observability.RecoveryAttemptOutcome)

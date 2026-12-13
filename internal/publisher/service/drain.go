@@ -15,6 +15,8 @@ func serviceDrainCloseOnly(err error, allowEOF bool) bool {
 		return true
 	}
 	switch cause := err.(type) {
+	case *muxsession.QUICTransportCloseError:
+		return false
 	case interface{ Unwrap() []error }:
 		causes := cause.Unwrap()
 		if len(causes) == 0 {

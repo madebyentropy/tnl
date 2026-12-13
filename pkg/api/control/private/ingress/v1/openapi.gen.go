@@ -225,7 +225,7 @@ type IngressRenewal struct {
 	ReportedConnections int64 `json:"reported_connections"`
 }
 
-// IngressServiceRun One service run and the relay connections available to ingress.
+// IngressServiceRun One authorized service run with at least one relay available to ingress.
 type IngressServiceRun struct {
 	// AliasDnsUntil Shorter expiry for a run hostname backed by wildcard DNS. Does not apply to the canonical hostname.
 	AliasDnsUntil *time.Time `json:"alias_dns_until,omitempty"`
@@ -233,7 +233,64 @@ type IngressServiceRun struct {
 	// Anonymous Whether visitors may access the service without a credential. IP rules still apply.
 	Anonymous bool `json:"anonymous"`
 
-	// ConnectedRelays Live relay connections available to carry this service run's traffic.
+	// ConnectedRelays Live relay connections available to admit visitors to this service run.
+	ConnectedRelays []ServiceRelay `json:"connected_relays"`
+
+	// EndpointRevision The version of the service's public hostname and port settings.
+	EndpointRevision int64 `json:"endpoint_revision"`
+
+	// Hostname The DNS hostname selected for this service, endpoint, or TLS check.
+	Hostname string `json:"hostname"`
+
+	// Ip Hashed source-address rules and the key used to check them.
+	Ip *externalRef0.VisitorPolicyIP `json:"ip,omitempty"`
+
+	// Port The port number used by this public service endpoint.
+	Port int `json:"port"`
+
+	// Protocol The application protocol served by the service.
+	Protocol externalRef0.ServiceProtocol `json:"protocol"`
+
+	// RecoveryEpisodeId The service outage and recovery episode being observed.
+	RecoveryEpisodeId *int64 `json:"recovery_episode_id,omitempty"`
+
+	// RegionalRouting Prefer ready relays in this ingress region for new HTTP connections. Defaults to true. False uses round-robin across eligible runs.
+	RegionalRouting *bool `json:"regional_routing,omitempty"`
+
+	// RunHostname An approved HTTP hostname selecting only this exact service run. Unavailable runs never fall back to the canonical pool.
+	RunHostname *string `json:"run_hostname,omitempty"`
+
+	// RunNumber The service's increasing publication counter. Each new run receives the next number.
+	RunNumber int64 `json:"run_number"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+
+	// ServiceRunId The unique ID of one active publication of a service.
+	ServiceRunId ServiceRunID `json:"service_run_id"`
+
+	// SourceAuthority The authority used to verify visitor source metadata.
+	SourceAuthority []byte `json:"source_authority"`
+
+	// SourceKey The key used to verify visitor source metadata.
+	SourceKey []byte `json:"source_key"`
+
+	// Traffic Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
+	Traffic IngressTrafficLimits `json:"traffic"`
+
+	// ValidUntil The deadline after which this observation or permission must no longer be used.
+	ValidUntil time.Time `json:"valid_until"`
+}
+
+// IngressServiceRunState Current run authority, endpoint policy, and relay availability. Relay loss alone does not revoke this authority.
+type IngressServiceRunState struct {
+	// AliasDnsUntil Shorter expiry for a run hostname backed by wildcard DNS. Does not apply to the canonical hostname.
+	AliasDnsUntil *time.Time `json:"alias_dns_until,omitempty"`
+
+	// Anonymous Whether visitors may access the service without a credential. IP rules still apply.
+	Anonymous bool `json:"anonymous"`
+
+	// ConnectedRelays Live relay connections available to carry this service run's traffic. An empty list preserves run authority but grants no new visitor admission.
 	ConnectedRelays []ServiceRelay `json:"connected_relays"`
 
 	// EndpointRevision The version of the service's public hostname and port settings.
@@ -287,8 +344,11 @@ type IngressServices struct {
 	// ObservedAt When the server observed this state.
 	ObservedAt time.Time `json:"observed_at"`
 
-	// Runs Service runs included in this request or response.
+	// Runs Service runs with at least one connected relay available for new visitors.
 	Runs []IngressServiceRun `json:"runs"`
+
+	// UnavailableRuns Authorized runs with no available relay. Existing peer visitors may continue or await recovery until valid_until. These runs cannot admit new visitors. Omission means no such authority was supplied.
+	UnavailableRuns *[]IngressServiceRunState `json:"unavailable_runs,omitempty"`
 
 	// ValidUntil The deadline after which this observation or permission must no longer be used.
 	ValidUntil time.Time `json:"valid_until"`
@@ -334,6 +394,9 @@ type PublicServiceVisitorAdmission struct {
 
 	// ExpiresAt The time after which this value or permission is no longer valid.
 	ExpiresAt time.Time `json:"expires_at"`
+
+	// PublisherHostname Certificate hostname for the selected publisher. Omitted by older control processes; ingress then uses ordinary relay forwarding.
+	PublisherHostname string `json:"publisher_hostname,omitempty"`
 
 	// RecoveryEpisodeId Open recovery episode for this exact service run. Report only after successfully writing a publisher byte to this visitor.
 	RecoveryEpisodeId *int64 `json:"recovery_episode_id,omitempty"`
@@ -492,6 +555,9 @@ type ServiceRelay struct {
 
 	// Region Authoritative region of the connected relay process. Omitted on older control processes. local and unknown regions make no locality claim.
 	Region string `json:"region,omitempty"`
+
+	// RelayAddress Public relay hostname and port used for authenticated peer connectivity discovery. Omitted by older control processes.
+	RelayAddress string `json:"relay_address,omitempty"`
 
 	// RelayId An opaque identifier or address in the format required by the field.
 	RelayId Identifier `json:"relay_id"`

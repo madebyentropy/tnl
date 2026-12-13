@@ -604,6 +604,7 @@ func (p *connectorConnection) connectPendingLegs(op *connectorRebindOperation) c
 			return connectorRecoveryResult{err: err}
 		}
 		op.installed[slot] = true
+		leg.observation.Carrier = p.paths[slot].carrier.Generation()
 	}
 	return connectorRecoveryResult{}
 }

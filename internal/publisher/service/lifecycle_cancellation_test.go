@@ -113,3 +113,71 @@ func TestInitialPublisherAccessCancellationRetainsOnlyActualFailures(t *testing.
 		})
 	}
 }
+
+type stoppedPeerWatchControl struct {
+	*lifecycleControl
+	release            <-chan struct{}
+	operation, cleanup error
+}
+
+func (c stoppedPeerWatchControl) WaitPublisherRun(ctx context.Context, _ controlv1.PublisherWatchRun) (controlv1.PublisherWatchChange, error) {
+	select {
+	case <-c.release:
+		return controlv1.PublisherWatchChange{}, c.operation
+	case <-ctx.Done():
+		return controlv1.PublisherWatchChange{}, context.Cause(ctx)
+	}
+}
+
+func (c stoppedPeerWatchControl) CloseServiceRun(ctx context.Context, service, run string, token credentials.ServiceRunToken) error {
+	return errors.Join(c.lifecycleControl.CloseServiceRun(ctx, service, run, token), c.cleanup)
+}
+
+func TestPeerWatchExitRetainsOnlyActualOperationAndCleanupFailures(t *testing.T) {
+	for _, independent := range []bool{false, true} {
+		t.Run(map[bool]string{false: "revoked", true: "independent cleanup failure"}[independent], func(t *testing.T) {
+			config, state := lifecycleFixture(t)
+			operation := errors.New("control denied the current service run")
+			cleanup := errors.New("independent run cleanup failure")
+			release := make(chan struct{})
+			control := stoppedPeerWatchControl{lifecycleControl: state, release: release, operation: operation}
+			if independent {
+				control.cleanup = cleanup
+			}
+			config.Control = control
+			var slots [2]*heldSlot
+			config.Connect = func(_ context.Context, _ *Bound, slot uint8, _ ConnectOptions) (SlotSession, error) {
+				session := &heldSlot{stopped: make(chan struct{})}
+				slots[slot] = session
+				return session, nil
+			}
+			config.Ready = func() error { close(release); return nil }
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			err := Publish(ctx, config)
+			if !errors.Is(err, operation) || errors.Is(err, ErrPrivateStream) {
+				t.Fatal("peer watch exit lost its cause or invented an invalid-stream failure", err)
+			}
+			if independent {
+				if !errors.Is(err, cleanup) || !failure.OnlyAny(err, operation, cleanup) {
+					t.Fatal("peer watch exit lost an independent cleanup failure", err)
+				}
+			} else if !failure.Only(err, operation) {
+				t.Fatal("peer watch exit acquired another failure", err)
+			}
+			for _, slot := range slots {
+				if slot == nil {
+					t.Fatal("peer watch exited before both relay workers started")
+				}
+				select {
+				case <-slot.stopped:
+				default:
+					t.Fatal("peer watch exit did not join a relay worker")
+				}
+			}
+			if state.closes != 1 || state.bad != nil {
+				t.Fatal("peer watch exit did not close its exact service run", state.closes, state.bad)
+			}
+		})
+	}
+}

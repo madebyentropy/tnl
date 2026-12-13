@@ -103,7 +103,14 @@ export type Observation = z.output<typeof observationSchema>;
 
 export async function fixtureCall(
   fixture: PublisherFixture,
-  route: "/observe" | "/exercise" | "/drain" | "/unavailable" | "/state" | "/await-restartable",
+  route:
+    | "/observe"
+    | "/exercise"
+    | "/continuity"
+    | "/drain"
+    | "/unavailable"
+    | "/state"
+    | "/await-restartable",
   url: string,
   fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response> = globalThis.fetch,
 ): Promise<Observation> {
@@ -111,7 +118,10 @@ export async function fixtureCall(
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Tnl-Fixture-Token": fixture.api_token },
     body: JSON.stringify({ url }),
-    signal: AbortSignal.timeout(route === "/await-restartable" ? 160_000 : 45_000),
+    // the four-repair scenario and restart wait share the fixture's 150s budget.
+    signal: AbortSignal.timeout(
+      route === "/await-restartable" || route === "/continuity" ? 160_000 : 45_000,
+    ),
   });
   check(response.ok, `publisher fixture ${route} returned HTTP ${response.status}`);
   return observationSchema.parse(await response.json());

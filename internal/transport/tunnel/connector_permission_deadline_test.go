@@ -49,7 +49,7 @@ func TestConnectorPermissionDeadlineFailureFencesQueuedSibling(t *testing.T) {
 	writer, _ := permissionControlPair(t, client, server)
 	failure := errors.New("cannot set shared stream deadline")
 	stream := &permissionRejectedDeadline{Stream: writer.stream, err: failure}
-	var gate ConnectorPermissionGate
+	var gate ControlDelivery
 	writeGate := make(chan struct{}, 1)
 	wrote := false
 	write := func(io.Writer) error { wrote = true; return nil }

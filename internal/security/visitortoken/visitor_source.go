@@ -70,6 +70,27 @@ func VerifyVisitorSourceAuthority(master [32]byte, authority tunnelv1.VisitorSou
 	return nil
 }
 
+// SignServicePeer authenticates a delegated ingress/run binding inside TLS.
+// neither the packet key nor this proof grants application access.
+func SignServicePeer(child [32]byte, header tunnelv1.ServiceForwardingHeader, key [32]byte) (tunnelv1.ServicePeerBootstrap, error) {
+	input, err := header.ServicePeerSigningBytes(key[:])
+	if err != nil || child == [32]byte{} || key == [32]byte{} {
+		return tunnelv1.ServicePeerBootstrap{}, ErrVisitorSource
+	}
+	return tunnelv1.ServicePeerBootstrap{Key: key[:], Proof: sourceMAC(child, "tnl-service-peer-bootstrap-v1", input)}, nil
+}
+
+func VerifyServicePeer(master [32]byte, header tunnelv1.ServiceForwardingHeader, bootstrap tunnelv1.ServicePeerBootstrap, now time.Time) error {
+	if header.Peer == nil || header.Peer.Authority == nil || VerifyVisitorSourceAuthority(master, *header.Peer.Authority, now) != nil {
+		return ErrVisitorSource
+	}
+	input, err := header.ServicePeerSigningBytes(bootstrap.Key)
+	if err != nil || len(bootstrap.Proof) != 32 || !hmac.Equal(bootstrap.Proof, sourceMAC(visitorSourceChildKey(master, *header.Peer.Authority), "tnl-service-peer-bootstrap-v1", input)) {
+		return ErrVisitorSource
+	}
+	return nil
+}
+
 // VerifyVisitorSource authenticates origin, not visitor access. the caller must
 // consume replay evidence once per run after metadata arrives, then perform the
 // ordinary current visitor-policy check before forwarding any application work.

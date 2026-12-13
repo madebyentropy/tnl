@@ -190,7 +190,7 @@ func newPeerShutdownFixture(t *testing.T, closeErr, resetErr error, holdServerCl
 			joined := connectorfixture.NewJoinedControl(serverLife, scope, func(tunnelv1.ConnectorVisitorTerminalKey) *connectorfixture.JoinedVisitor {
 				return nil
 			})
-			var gate tunnel.ConnectorPermissionGate
+			var gate tunnel.ControlDelivery
 			err = joined.Serve(peerShutdownServerStream{Stream: stream, releaseCleanup: serverCleanup}, &gate)
 		}
 		done <- err

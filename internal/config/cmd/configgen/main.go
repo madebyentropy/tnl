@@ -19,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	ingresspool "github.com/madebyentropy/tnl/internal/naming/ingresspool"
 	"github.com/madebyentropy/tnl/internal/policy/applicationlimits"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/region"
 )
 
@@ -484,6 +485,12 @@ func tnldSchema() *jsonschema.Schema {
 		}
 		if name == "service_port_ranges" {
 			fieldSchema.Items.MinLength = integerPointer(1)
+		}
+		switch name {
+		case "ingress_peer_limit":
+			fieldSchema.Default, fieldSchema.Minimum = trafficlimits.DefaultIngressPeerLimit, "1"
+		case "ingress_relay_connection_limit":
+			fieldSchema.Default, fieldSchema.Minimum = trafficlimits.DefaultIngressRelayConnectionLimit, "1"
 		}
 		if name == "ingress_ipv4_address" || name == "ingress_ipv6_address" {
 			fieldSchema.MaxItems = integerPointer(ingresspool.MaxAddressesPerFamily)

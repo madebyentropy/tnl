@@ -406,6 +406,21 @@ func TestServiceOpeningRestorationExistingLastRelaySlotCanAuthorize(t *testing.T
 	if fixture.server.accepted.Load() != 1 {
 		t.Fatal("full relay rejection changed authenticated session")
 	}
+	// finish both directions before closing the fixture. resetting an accepted
+	// stream without its final frame correctly reports a forwarding failure.
+	if err := current.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, incoming.Stream()); err != nil {
+		t.Fatal(err)
+	}
+	if err := incoming.CloseWrite(ingressContext(t)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(io.Discard, current); err != nil {
+		t.Fatal(err)
+	}
+	ingressAwait(t, fixture.released)
 }
 
 func TestServiceOpeningRestorationClosedStreamCannotAuthorize(t *testing.T) {

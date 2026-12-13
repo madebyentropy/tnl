@@ -76,6 +76,11 @@ func TestGoldenJSONAndFramedWireFixtures(t *testing.T) {
 	assertGoldenFrame(t, "service-capacity", ServiceCapacityRequest{
 		Kind: "service_capacity", Stream: forwarding, Deadline: now.Add(5 * time.Second),
 	}, WriteServiceCapacityRequest, ReadServiceCapacityRequest)
+	assertGoldenFrame(t, "service-peer-installed", ServicePeerInstalled{Direct: true, Streams: 4096}, WriteServicePeerInstalled, ReadServicePeerInstalled)
+	assertGoldenFrame(t, "service-peer-rejected", ServicePeerInstalled{Code: CapacityExceeded}, WriteServicePeerInstalled, ReadServicePeerInstalled)
+	assertGoldenFrame(t, "service-peer-bootstrap", ServicePeerBootstrap{Key: bytes.Repeat([]byte{1}, 32), Proof: bytes.Repeat([]byte{2}, 32)}, WriteServicePeerBootstrap, ReadServicePeerBootstrap)
+	assertGoldenFrame(t, "service-peer-activation", ServicePeerActivation{PeerID: "ipp_1234567890123456789012", Revision: 2}, WriteServicePeerActivation, ReadServicePeerActivation)
+	assertGoldenFrame(t, "peer-control-capacity", PeerControlMessage{Number: 1, Kind: PeerControlCapacity, Deadline: now.Add(5 * time.Second), VisitorConnectionID: "vc_1234567890123456789012"}, WritePeerControl, ReadPeerControl)
 }
 
 func TestInvalidFixtures(t *testing.T) {
@@ -99,6 +104,7 @@ func TestInvalidFixtures(t *testing.T) {
 		{"invalid-connector-peer-unknown-field", readConnectorPeerVisitor},
 		{"invalid-connector-peer-missing-field", readConnectorPeerVisitor},
 		{"invalid-connector-peer-wrong-subject", readConnectorPeerVisitor},
+		{"invalid-service-peer-bootstrap-authority", func(r io.Reader) error { _, err := ReadServicePeerBootstrap(r); return err }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if err := test.read(frame(string(readFixture(t, test.name+".json")))); err == nil {

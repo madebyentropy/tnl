@@ -11,7 +11,10 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -22,46 +25,108 @@ const relaySessionSetupTimeout = 10 * time.Second
 const relayTransportFallbackDelay = 50 * time.Millisecond
 
 type ForwarderConfig struct {
-	Context         context.Context
-	TLSConfig       *tls.Config
-	ClusterSecret   string
-	TransportConfig muxsession.WebSocketConfig
+	PeerState           func(context.Context, string, string) (ServicePeerState, error)
+	PeerVisitorCapacity int
+	PublisherTLS        *tls.Config
+	PathSelection       pathselection.Mode
+	PeerListen          string
+	// PeerLimit bounds distinct ingress-publisher peers. zero selects 128.
+	PeerLimit int
+	// RelayConnectionLimit includes pooled connection setup and joined retirement.
+	// zero selects 256; peers and ordinary forwarding share this process budget.
+	RelayConnectionLimit int
+	PeerSocket           *peer.Socket
+	PeerConnectivity     peer.ConnectivityOptions
+	Context              context.Context
+	TLSConfig            *tls.Config
+	ClusterSecret        string
+	TransportConfig      muxsession.WebSocketConfig
 	// QUIC optionally supplies a borrowed transport; nil uses an owned UDP socket
 	// per pooled connection. DisabledConnector selects WSS without opening UDP.
-	QUIC            muxsession.Connector
-	Observer        OperationObserver
-	OnSessionClosed func(relayServiceID, relayID, origin string, cause error)
+	QUIC                     muxsession.Connector
+	Observer                 OperationObserver
+	ObserveCapacityRejection func(string)
+	OnSessionClosed          func(relayServiceID, relayID, origin string, cause error)
 }
 
 // Forwarder pools authenticated sessions to exact relay processes and waits for
 // each internal-forwarding stream's acceptance before sending visitor bytes.
 type Forwarder struct {
-	connector       relayConnector
-	quic            muxsession.Connector
-	observer        OperationObserver
-	context         context.Context
-	cancel          context.CancelFunc
-	onSessionClosed func(relayServiceID, relayID, origin string, cause error)
+	peerState                func(context.Context, string, string) (ServicePeerState, error)
+	sharedPeers              map[servicePeerKey]*ingressPeer
+	peerVisitorCapacity      int
+	peerTLS                  *tls.Config
+	peerSocket               *peer.Socket
+	ownedPeerSocket          bool
+	peerMode                 pathselection.Mode
+	peerConnectivity         peer.ConnectivityOptions
+	peerLimit                int
+	relayConnectionLimit     int
+	connector                relayConnector
+	quic                     muxsession.Connector
+	observer                 OperationObserver
+	observeCapacityRejection func(string)
+	context                  context.Context
+	cancel                   context.CancelFunc
+	onSessionClosed          func(relayServiceID, relayID, origin string, cause error)
 
-	mu        sync.Mutex
-	sessions  map[relaySessionKey]*relaySession
-	closed    bool
-	closeDone chan struct{}
-	closeErr  error
-	workers   sync.WaitGroup
+	mu            sync.Mutex
+	sessions      map[relaySessionKey]*relaySession
+	sessionOwners map[*relaySession]struct{}
+	closed        bool
+	closeDone     chan struct{}
+	closeErr      error
+	workers       sync.WaitGroup
 }
 
 func NewForwarder(config ForwarderConfig) (*Forwarder, error) {
+	mode, err := pathselection.Resolve(config.PathSelection, "", "")
+	if err != nil || config.PeerLimit < 0 || config.RelayConnectionLimit < 0 {
+		return nil, errors.Join(err, errors.New("invalid ingress peer configuration"))
+	}
 	connector, err := newWebSocketRelayConnector(config.TLSConfig, config.ClusterSecret, config.TransportConfig)
 	if err != nil {
 		return nil, err
 	}
 	f := newForwarderContext(config.Context, connector)
+	f.peerState = config.PeerState
+	f.peerVisitorCapacity = config.PeerVisitorCapacity
+	if f.peerState != nil && f.peerVisitorCapacity <= 0 {
+		f.cancel()
+		return nil, errors.New("ingress peers require the visitor connection capacity")
+	}
+	f.sharedPeers = make(map[servicePeerKey]*ingressPeer)
+	f.peerMode, f.peerConnectivity = mode, config.PeerConnectivity
+	f.peerTLS = &tls.Config{MinVersion: tls.VersionTLS13}
+	if config.PublisherTLS != nil {
+		f.peerTLS = config.PublisherTLS.Clone()
+	}
+	f.peerSocket = config.PeerSocket
+	if f.peerSocket == nil {
+		address := config.PeerListen
+		if address == "" {
+			address = ":0"
+		}
+		f.peerSocket, err = peer.ListenSocket(f.context, "udp", address)
+		if err != nil && config.PeerListen != "" {
+			f.cancel()
+			return nil, err
+		}
+		f.ownedPeerSocket = f.peerSocket != nil
+	}
+	f.peerLimit = config.PeerLimit
+	if f.peerLimit == 0 {
+		f.peerLimit = trafficlimits.DefaultIngressPeerLimit
+	}
+	if config.RelayConnectionLimit != 0 {
+		f.relayConnectionLimit = config.RelayConnectionLimit
+	}
 	f.quic = config.QUIC
 	if f.quic == nil {
 		f.quic = muxsession.OwnedQUICConnector{TLSConfig: config.TLSConfig.Clone()}
 	}
 	f.observer = config.Observer
+	f.observeCapacityRejection = config.ObserveCapacityRejection
 	f.onSessionClosed = config.OnSessionClosed
 	return f, nil
 }
@@ -75,7 +140,7 @@ func newForwarderContext(owner context.Context, connector relayConnector) *Forwa
 		owner = context.Background()
 	}
 	ctx, cancel := context.WithCancel(owner)
-	return &Forwarder{connector: connector, context: ctx, cancel: cancel, sessions: make(map[relaySessionKey]*relaySession)}
+	return &Forwarder{connector: connector, context: ctx, cancel: cancel, sessions: make(map[relaySessionKey]*relaySession), sessionOwners: make(map[*relaySession]struct{}), relayConnectionLimit: trafficlimits.DefaultIngressRelayConnectionLimit}
 }
 
 // Close stops new forwarding work and closes every pooled relay session.
@@ -95,12 +160,26 @@ func (f *Forwarder) Close() error {
 	f.closeDone = make(chan struct{})
 	done := f.closeDone
 	entries := make([]*relaySession, 0, len(f.sessions))
+	sharedPeers := make([]*ingressPeer, 0, len(f.sharedPeers))
+	for _, p := range f.sharedPeers {
+		sharedPeers = append(sharedPeers, p)
+	}
 	for _, entry := range f.sessions {
 		entries = append(entries, entry)
 	}
 	clear(f.sessions)
 	f.mu.Unlock()
-	result := closeRelaySessions(entries)
+	var result error
+	for _, p := range sharedPeers {
+		p.cancel()
+	}
+	for _, p := range sharedPeers {
+		<-p.done
+	}
+	result = errors.Join(result, closeRelaySessions(entries))
+	if f.ownedPeerSocket {
+		result = errors.Join(result, f.peerSocket.Close())
+	}
 	f.workers.Wait()
 	f.mu.Lock()
 	result = errors.Join(result, f.closeErr)
@@ -128,6 +207,7 @@ type relaySessionKey relayTarget
 type relaySession struct {
 	transport tunnel.Transport
 	ready     chan struct{}
+	done      chan struct{}
 	cancel    context.CancelFunc
 	session   *tunnel.Session
 	err       error
@@ -156,17 +236,28 @@ func (f *Forwarder) session(ctx context.Context, target relayTarget) (*tunnel.Se
 				f.mu.Unlock()
 				return nil, "", false, err
 			}
+			if len(obsolete) != 0 {
+				// replacement returns the old connection's allowance only after
+				// physical cleanup joins. unrelated pooled connections keep serving.
+				f.mu.Unlock()
+				if err := closeRelaySessions(obsolete); err != nil {
+					f.mu.Lock()
+					f.closeErr = errors.Join(f.closeErr, err)
+					f.mu.Unlock()
+				}
+				continue
+			}
+			if len(f.sessionOwners) >= f.relayConnectionLimit {
+				f.mu.Unlock()
+				return nil, "", false, f.rejectPeerCapacity("ingress_relay_connections")
+			}
 			connectCtx, cancel := context.WithTimeout(f.context, relaySessionSetupTimeout)
-			entry = &relaySession{ready: make(chan struct{}), cancel: cancel}
+			entry = &relaySession{ready: make(chan struct{}), done: make(chan struct{}), cancel: cancel}
 			f.sessions[key] = entry
+			f.sessionOwners[entry] = struct{}{}
 			f.workers.Add(1)
 			created = true
 			f.mu.Unlock()
-			if err := closeRelaySessions(obsolete); err != nil {
-				f.mu.Lock()
-				f.closeErr = errors.Join(f.closeErr, err)
-				f.mu.Unlock()
-			}
 			go f.connect(connectCtx, key, target, entry)
 		} else {
 			f.mu.Unlock()
@@ -191,6 +282,12 @@ func (f *Forwarder) session(ctx context.Context, target relayTarget) (*tunnel.Se
 
 func (f *Forwarder) connect(ctx context.Context, key relaySessionKey, target relayTarget, entry *relaySession) {
 	defer f.workers.Done()
+	defer func() {
+		f.mu.Lock()
+		delete(f.sessionOwners, entry)
+		close(entry.done)
+		f.mu.Unlock()
+	}()
 	ctx, finish := observability.Start(ctx, "ingress.relay_connect")
 	started := time.Now()
 	quic := f.quic
@@ -336,12 +433,14 @@ func closeRelaySessions(entries []*relaySession) error {
 	var result error
 	for _, entry := range entries {
 		entry.cancel()
-		select {
-		case <-entry.ready:
-			if entry.session != nil {
-				result = errors.Join(result, entry.session.Close())
-			}
-		default:
+	}
+	for _, entry := range entries {
+		<-entry.ready
+		if entry.session != nil {
+			result = errors.Join(result, entry.session.Close())
+		}
+		if entry.done != nil {
+			<-entry.done
 		}
 	}
 	return result

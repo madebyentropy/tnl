@@ -2,6 +2,7 @@ package stream
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
-	"github.com/madebyentropy/tnl/internal/security/tlspolicy"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -72,7 +72,7 @@ type connectorConnection struct {
 	socket          *peer.Socket
 	ownedSocket     bool
 	connectivity    *peer.Connectivity
-	transport       *quic.Transport
+	transport       *peer.SessionTransport
 	udpTransport    *muxsession.QUICTransport
 	connection      *quic.Conn
 	session         muxsession.Session
@@ -503,6 +503,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 		if result = path.carrier.Install(connectorLegCarrier{path.leg}); result != nil {
 			return nil, result
 		}
+		path.leg.observation.Carrier = path.carrier.Generation()
 	}
 	frameKey, result := connectorPairSecret(p.pair.SessionKey)
 	if result != nil {
@@ -521,22 +522,27 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if result = awaitConnectorPaths(setup, p.endpoint); result != nil {
 		return nil, result
 	}
-	p.transport = &quic.Transport{Conn: p.endpoint}
-	trust := tlspolicy.RequirePostQuantum(config.ServiceTLS)
-	trust.ServerName, trust.NextProtos = p.run.Endpoint.Hostname, []string{muxsession.ALPN}
+	p.transport = peer.NewSessionTransport(p.endpoint)
+	trust := config.ServiceTLS
+	if trust == nil {
+		trust = &tls.Config{}
+	} else {
+		trust = trust.Clone()
+	}
+	trust.ServerName = p.run.Endpoint.Hostname
 	innerConfig, err := p.config.Resources.QUICConfig()
 	if err != nil {
 		return nil, err
 	}
-	innerConfig.MaxIncomingStreams = -1
+	// the existing byte budget reserves both stream directions. permit one
+	// publisher-opened diagnostic stream without changing application or
+	// permission windows; the publisher still accepts only Streams+1.
+	p.transport.EnableConnectorObservations()
+	innerConfig.MaxIncomingStreams = 1
 	stage = "inner TLS"
-	p.connection, result = p.transport.Dial(setup, p.endpoint.RemoteAddr(), trust, innerConfig)
+	p.session, p.connection, result = p.transport.Dial(setup, trust, innerConfig)
 	if result != nil {
 		return nil, failure.Wrap("prepare connector peer TLS", failure.ConnectionTLSRejected, result)
-	}
-	p.session, result = muxsession.AdoptQUIC(p.connection)
-	if result != nil {
-		return nil, result
 	}
 	stage = "permission control"
 	scope := tunnelv1.ConnectorControlScope{ServiceID: p.pair.ServiceId, ServiceRunID: p.pair.ServiceRunId, RunNumber: uint64(p.pair.RunNumber), PublisherIdentityID: p.pair.PublisherIdentityId, PairID: p.pair.PairId}
@@ -592,6 +598,9 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 		p.connectivity.SetBinding(connectorConnectivityBinding(p.pair))
 	}
 	p.servingWorkers.Go(p.watch)
+	p.workers.Go(func() {
+		_ = tunnel.SendConnectorObservations(p.ctx, p.session, p.connection.ConnectionState().TLS.NegotiatedProtocol, p.pathObservation)
+	})
 	p.servingWorkers.Go(p.refresh)
 	p.servingWorkers.Go(func() {
 		for {
@@ -733,7 +742,8 @@ func (p *connectorConnection) fillOpenings(ctx context.Context) error {
 
 func (p *connectorConnection) prepareOpenings(ctx context.Context, run Run, pair controlv1.ConnectorPeerPair, permission controlv1.VisitorTokenResponse, source string, count int) ([]preparedOpening, error) {
 	entries := make([]preparedOpening, 0, count)
-	for range count {
+	for i := range count {
+		yieldOpeningBatch(ctx, i)
 		if err := p.openingContextStop(ctx); err != nil {
 			return nil, err
 		}
@@ -1069,6 +1079,7 @@ func (p *connectorConnection) maintainLeg(slot int) {
 func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot int, leg *connectorRelayLeg, changed <-chan struct{}) (reconnectDisposition, error) {
 	p.mu.Lock()
 	inspected, probeAfter := p.paths[slot].inspected, p.paths[slot].probeAfter
+	legUntil := leg.until
 	p.mu.Unlock()
 	if leg.session.Err() != nil || !p.endpoint.PathHealthy(slot) && !probeAfter.After(time.Now()) {
 		if !inspected {
@@ -1080,7 +1091,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 		}
 		return p.reconnectLeg(binding, slot, leg)
 	}
-	delay := min(2*time.Second, max(100*time.Millisecond, time.Until(leg.until)/4))
+	delay := min(2*time.Second, max(100*time.Millisecond, time.Until(legUntil)/4))
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
 	select {
@@ -1095,6 +1106,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 	}
 	p.mu.Lock()
 	pair, until := p.pair, p.until
+	previousReceipt, legUntil := leg.receipt, leg.until
 	p.mu.Unlock()
 	if cause := context.Cause(p.ctx); cause != nil {
 		return retirePath, p.idleLegStop()
@@ -1102,10 +1114,10 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 	// if the receipt covers the rest of the pair's life, a renewal in
 	// its final maintenance interval buys no time. the watch still fences
 	// expiry, and a new pair deadline wakes maintenance through changed.
-	if pair.Relays[slot] == leg.relay && !leg.until.Before(until) && time.Until(until) <= delay {
+	if pair.Relays[slot] == leg.relay && !legUntil.Before(until) && time.Until(until) <= delay {
 		return retryAttempt, nil
 	}
-	call, stop := context.WithDeadline(binding, minConnectorCall(earliestConnectorDeadline(until, leg.until)))
+	call, stop := context.WithDeadline(binding, minConnectorCall(earliestConnectorDeadline(until, legUntil)))
 	defer stop()
 	var proof tunnelv1.ConnectorPairLegProof
 	err := ErrServiceConnection
@@ -1121,7 +1133,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 			if cause := context.Cause(p.ctx); cause != nil {
 				return retirePath, p.idleLegStop()
 			}
-			receipt, err = leg.session.RenewConnectorLeg(call, request, proof, leg.receipt)
+			receipt, err = leg.session.RenewConnectorLeg(call, request, proof, previousReceipt)
 			if leg.session.ConnectorLegRenewalDenied(err) {
 				p.denyTerminalAuthority(err)
 				if leg.session.ConnectorLegRenewalDeniedOnly(err) {
@@ -1141,15 +1153,21 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 		}
 		return retirePath, errors.Join(err, cause)
 	}
+	// observations share the installed receipt deadline. publish both fields
+	// together, after the exchange and its original local fence are checked.
+	p.mu.Lock()
 	if err == nil && call.Err() == nil && leg.until.After(time.Now()) {
 		nextUntil := started.Add(receipt.ExpiresAt.Sub(receipt.ObservedAt))
 		if !receipt.ExpiresAt.After(leg.receipt.ExpiresAt) {
 			nextUntil = earliestConnectorDeadline(nextUntil, leg.until)
 		}
 		leg.receipt, leg.until = receipt, nextUntil
+		p.mu.Unlock()
 		return retryAttempt, nil
 	}
-	if !leg.until.After(time.Now()) || leg.session.Err() != nil {
+	expired := !leg.until.After(time.Now())
+	p.mu.Unlock()
+	if expired || leg.session.Err() != nil {
 		return p.reconnectLeg(binding, slot, leg)
 	}
 	return connectorReconnectError(err), err
@@ -1231,6 +1249,7 @@ func (p *connectorConnection) reconnectLeg(binding context.Context, slot int, pr
 		p.mu.Lock()
 		stateErr = p.reconnectStateErrorLocked(binding, slot, previous, until)
 		if stateErr == nil {
+			next.observation.Carrier = p.paths[slot].carrier.Generation()
 			p.paths[slot].leg = next
 			p.paths[slot].inspected = false
 			p.paths[slot].probeAfter = time.Now().Add(3 * time.Second)

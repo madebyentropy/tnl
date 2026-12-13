@@ -114,18 +114,7 @@ func TestIntegrationVisitorTrafficDuringSiblingPreparation(t *testing.T) {
 					}
 					return observability.WithMetrics(context.Background(), observability.New(role))
 				})
-				stored, found, err := f.identity.state.ControlSession(t.Context())
-				if err != nil || !found {
-					t.Fatal("publisher fixture lacks its control session", err)
-				}
-				// the ordinary fixture's ten-second http.Client cap is shorter
-				// than a normal publisher watch. keep the client's own per-call
-				// deadlines, as the native command does.
-				original, err := clientcontrol.New(f.controlConfig.ControlOrigin(), &http.Client{Transport: f.publicHTTP.Transport},
-					credentials.AccessToken(stored.AccessToken))
-				if err != nil {
-					t.Fatal(err)
-				}
+				original := f.publisherControlClient(t)
 				routes, authority := original, f.identity.authority
 				if controls == 2 {
 					routes, authority = startVisitorStartupControl(t, f)
@@ -556,7 +545,7 @@ func (a *startupTraffic) join(t *testing.T) {
 				} else {
 					failed++
 				}
-				t.Errorf("%s visitor request failed after %s: %v", outcome.kind, outcome.end.Sub(outcome.start), outcome.err)
+				t.Errorf("%s visitor request started at %s failed after %s: %v", outcome.kind, outcome.start.UTC().Format(time.RFC3339Nano), outcome.end.Sub(outcome.start), outcome.err)
 			}
 		}
 		t.Logf("visitor requests offered=%d completed=%d failed=%d canceled=%d intentionally_withheld_shared_during_retirement=%d; requests are not retried",

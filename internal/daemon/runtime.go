@@ -75,6 +75,7 @@ type runtimeListeners struct {
 }
 
 type runtimeOptions struct {
+	publisherTLS             *tls.Config
 	acmeHTTPClient           *http.Client
 	serviceHTTPClient        *http.Client
 	relayClientTLS           *tls.Config
@@ -192,12 +193,14 @@ func serveRuntime(ctx context.Context, cfg daemonconfig.Config, options runtimeO
 		}
 	case daemonconfig.RoleIngress:
 		settings := ingressProcessSettingsFrom(cfg)
+		settings.publisherTLS = options.publisherTLS
 		settings.listener = options.listeners.ingress
 		if err := d.startIngress(ctx, lifetime, settings, metrics); err != nil {
 			return err
 		}
 	case daemonconfig.RoleStandalone:
 		settings := standaloneSettingsFrom(cfg)
+		settings.publisherTLS = options.publisherTLS
 		settings.control.listener = options.listeners.control
 		settings.publicListener = options.listeners.ingress
 		settings.relayUDPPacket = options.listeners.relayUDP

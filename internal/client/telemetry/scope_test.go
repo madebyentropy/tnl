@@ -5,12 +5,19 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	api "github.com/madebyentropy/tnl/pkg/api/integrations/telemetry/v1"
 )
 
 func TestTelemetryScopeKeepsPublicationFactsOnceAndImmutable(t *testing.T) {
+	// this checks fact retention and copies, not how much SQLite work fits into
+	// the optional collector's deadline on a contended runner.
+	synctest.Test(t, testTelemetryScopeKeepsPublicationFactsOnceAndImmutable)
+}
+
+func testTelemetryScopeKeepsPublicationFactsOnceAndImmutable(t *testing.T) {
 	c := collectorForTest(t, Config{})
 	s := c.BeginScope("publisher")
 	defer s.Close()

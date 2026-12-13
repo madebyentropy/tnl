@@ -17,6 +17,12 @@ type RTTSample struct {
 // RTTReporter reads the transport's existing estimator without sending a probe.
 type RTTReporter interface{ RTT() RTTSample }
 
+// MeasuredSession carries an explicit RTT source from transport construction.
+type MeasuredSession interface {
+	Session
+	RTTReporter
+}
+
 // neither transport exposes a sample timestamp. a changed estimate proves an
 // update since the previous read, whose time is a conservative freshness bound.
 // constructors establish the baseline before tunnel authentication. the session

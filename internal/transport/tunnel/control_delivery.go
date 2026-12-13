@@ -10,37 +10,39 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
-const connectorPermissionSuspensionLimit = 30 * time.Second
+const controlDeliverySuspensionLimit = 30 * time.Second
 
-// ConnectorPermissionGate suspends control delivery while a retained session's
+// ControlDelivery suspends control delivery while a retained session's
 // packet binding is staged. it never changes authority or QUIC idle deadlines.
 // repeated suspension can narrow, but cannot extend, the current pause.
-type ConnectorPermissionGate struct {
+// permission, admission, and terminal owners supply their own frames and
+// authority deadlines. this owner only serializes delivery and fences pauses.
+type ControlDelivery struct {
 	mu       sync.Mutex
 	changed  chan struct{}
 	pausedAt time.Time
 	until    time.Time
 	paused   time.Duration
 	err      error
-	writing  *connectorPermissionWrite
+	writing  *controlWrite
 	failed   func(error)
 }
 
-type connectorPermissionWrite struct {
+type controlWrite struct {
 	stream    muxsession.Stream
 	authority time.Time
 	started   time.Time
 	paused    time.Duration
 }
 
-func (g *ConnectorPermissionGate) notifyLocked() {
+func (g *ControlDelivery) notifyLocked() {
 	if g.changed != nil {
 		close(g.changed)
 	}
 	g.changed = make(chan struct{})
 }
 
-func (g *ConnectorPermissionGate) pausedLocked(now time.Time) time.Duration {
+func (g *ControlDelivery) pausedLocked(now time.Time) time.Duration {
 	paused := g.paused
 	if !g.pausedAt.IsZero() {
 		paused += minTime(now, g.until).Sub(g.pausedAt)
@@ -48,14 +50,14 @@ func (g *ConnectorPermissionGate) pausedLocked(now time.Time) time.Duration {
 	return paused
 }
 
-func (g *ConnectorPermissionGate) errorLocked(now time.Time) error {
+func (g *ControlDelivery) errorLocked(now time.Time) error {
 	if g.err == nil && !g.until.IsZero() && !now.Before(g.until) {
 		g.err = context.DeadlineExceeded
 	}
 	return g.err
 }
 
-func (g *ConnectorPermissionGate) writeDeadlineLocked(now time.Time) time.Time {
+func (g *ControlDelivery) writeDeadlineLocked(now time.Time) time.Time {
 	w := g.writing
 	deadline := w.started.Add(2*time.Second + g.pausedLocked(now) - w.paused)
 	if !g.until.IsZero() {
@@ -66,7 +68,7 @@ func (g *ConnectorPermissionGate) writeDeadlineLocked(now time.Time) time.Time {
 
 // Suspend must run before the short write deadline expires. an expired or failed
 // frame is terminal and cannot be made reusable by suspending it afterward.
-func (g *ConnectorPermissionGate) Suspend(until time.Time) error {
+func (g *ControlDelivery) Suspend(until time.Time) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -81,7 +83,7 @@ func (g *ConnectorPermissionGate) Suspend(until time.Time) error {
 	}
 	if g.until.IsZero() {
 		g.pausedAt = now
-		g.until = minTime(until, now.Add(connectorPermissionSuspensionLimit))
+		g.until = minTime(until, now.Add(controlDeliverySuspensionLimit))
 	} else {
 		g.until = minTime(g.until, until)
 	}
@@ -94,7 +96,7 @@ func (g *ConnectorPermissionGate) Suspend(until time.Time) error {
 
 // Resume releases delivery only after the caller has authenticated activation.
 // accepted ACKs observed during suspension remain fenced until this call.
-func (g *ConnectorPermissionGate) Resume() error {
+func (g *ControlDelivery) Resume() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -113,7 +115,7 @@ func (g *ConnectorPermissionGate) Resume() error {
 	return g.err
 }
 
-func (g *ConnectorPermissionGate) wait(ctx context.Context) (sharedFailure bool, err error) {
+func (g *ControlDelivery) wait(ctx context.Context) (sharedFailure bool, err error) {
 	for {
 		g.mu.Lock()
 		if g.changed == nil {
@@ -143,7 +145,7 @@ func (g *ConnectorPermissionGate) wait(ctx context.Context) (sharedFailure bool,
 // shared owner can interrupt it; its write deadline still bounds completion.
 // ending one visitor must not reset framing shared by its siblings.
 // callers own and join the stream's permanent cancellation/reset callback.
-func (g *ConnectorPermissionGate) write(ctx context.Context, stream muxsession.Stream, gate chan struct{}, write func(io.Writer) error) (sharedFailure bool, result error) {
+func (g *ControlDelivery) write(ctx context.Context, stream muxsession.Stream, gate chan struct{}, write func(io.Writer) error) (sharedFailure bool, result error) {
 	if shared, err := g.wait(ctx); err != nil {
 		return shared, err
 	}
@@ -172,7 +174,7 @@ func (g *ConnectorPermissionGate) write(ctx context.Context, stream muxsession.S
 			g.mu.Unlock()
 			return false, context.DeadlineExceeded
 		}
-		g.writing = &connectorPermissionWrite{stream: stream, authority: until, started: now, paused: g.pausedLocked(now)}
+		g.writing = &controlWrite{stream: stream, authority: until, started: now, paused: g.pausedLocked(now)}
 		result = stream.SetWriteDeadline(g.writeDeadlineLocked(now))
 		g.mu.Unlock()
 		break
@@ -205,7 +207,7 @@ func (g *ConnectorPermissionGate) write(ctx context.Context, stream muxsession.S
 	return result != nil, result
 }
 
-func (g *ConnectorPermissionGate) acknowledged(ctx context.Context, result <-chan error) (sharedFailure bool, err error) {
+func (g *ControlDelivery) acknowledged(ctx context.Context, result <-chan error) (sharedFailure bool, err error) {
 	started := time.Now()
 	g.mu.Lock()
 	paused := g.pausedLocked(started)

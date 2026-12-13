@@ -3,9 +3,23 @@ package config
 import (
 	"errors"
 	"net"
+
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 func Resolve(config Config) (Config, error) {
+	if config.IngressPeerLimit == 0 {
+		config.IngressPeerLimit = trafficlimits.DefaultIngressPeerLimit
+	}
+	if config.IngressRelayConnectionLimit == 0 {
+		config.IngressRelayConnectionLimit = trafficlimits.DefaultIngressRelayConnectionLimit
+	}
+	var err error
+	config.PathSelection, err = pathselection.Resolve(config.PathSelection, "", "")
+	if err != nil {
+		return Config{}, err
+	}
 	if config.PublisherConnectionStreamLimit < -1 {
 		return Config{}, errors.New("publisher connection stream limit must be positive or -1")
 	}

@@ -184,10 +184,17 @@ func TestOpenTotalBudgetWaitJoinsFinalLoopbackResponse(t *testing.T) {
 		if err != nil || host != "127.0.0.1" || r.TLS != nil {
 			t.Error("SDK handler was moved out of its owned HTTP loopback listener", address, err)
 		}
-		if r.Header.Get("Tnl-Visitor-Connection-Id") == "" || r.Header.Get("Tnl-Publisher-Connection-Id") == "" ||
-			r.Header.Get("Tnl-Relay-Id") == "" || r.Header.Get("Tnl-Ingress-Id") == "" ||
-			r.Header.Get("Tnl-Publisher-Transport") != "wss" || r.Header.Get("Tnl-Local-Network-Path") != "" {
+		if r.Header.Get("Tnl-Visitor-Connection-Id") == "" || r.Header.Get("Tnl-Access-Path") != "public" ||
+			r.Header.Get("Tnl-Ingress-Id") == "" || r.Header.Get("Tnl-Publisher-Transport") != "" || r.Header.Get("Tnl-Local-Network-Path") != "" {
 			t.Error("SDK lost request path headers across its loopback listener", r.Header)
+		}
+		for _, prefix := range []string{"Tnl-To-Publisher-", "Tnl-From-Publisher-"} {
+			delivery := r.Header.Get(prefix + "Delivery")
+			if delivery != "" && delivery != "relay" && delivery != "direct" ||
+				delivery == "relay" && (r.Header.Get(prefix+"Publisher-Connection-Id") == "" ||
+					r.Header.Get(prefix+"Relay-Id") == "" || r.Header.Get(prefix+"Relay-Publisher-Transport") != "wss") {
+				t.Error("SDK changed an observed direction", r.Header)
+			}
 		}
 		_, _ = io.WriteString(w, "first")
 		if err := http.NewResponseController(w).Flush(); err != nil {

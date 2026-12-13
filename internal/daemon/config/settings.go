@@ -40,7 +40,7 @@ func SettingApplies(name string, role Role) bool {
 		return role.RunsIngress() || role.RunsRelay()
 	case strings.HasPrefix(name, "standalone_"):
 		return role == RoleStandalone
-	case name == "visitor_connection_limit" || name == "client_hello_connection_limit" ||
+	case name == "path_selection" || name == "visitor_connection_limit" || name == "client_hello_connection_limit" ||
 		name == "require_proxy_header" || strings.HasPrefix(name, "pending_") ||
 		strings.HasPrefix(name, "ingress_") || strings.HasPrefix(name, "traffic_source_") ||
 		strings.HasPrefix(name, "traffic_process_"):
@@ -57,6 +57,16 @@ func SettingApplies(name string, role Role) bool {
 // ResolveExplicit rejects ineffective settings, including file and environment
 // values explicitly equal to a default. defaults for unused roles are harmless.
 func ResolveExplicit(c Config, supplied map[string]bool) (Config, error) {
+	_, relayEnvironment := os.LookupEnv("TNLD_INGRESS_RELAY_CONNECTION_LIMIT")
+	if (supplied["ingress_relay_connection_limit"] || relayEnvironment) && c.IngressRelayConnectionLimit <= 0 {
+		return Config{}, failure.Wrap("validate ingress relay connection limit", failure.ServerConfigInvalid,
+			fmt.Errorf("ingress relay connection limit must be positive"))
+	}
+	_, peerEnvironment := os.LookupEnv("TNLD_INGRESS_PEER_LIMIT")
+	if (supplied["ingress_peer_limit"] || peerEnvironment) && c.IngressPeerLimit <= 0 {
+		return Config{}, failure.Wrap("validate ingress peer limit", failure.ServerConfigInvalid,
+			fmt.Errorf("ingress peer limit must be positive"))
+	}
 	if _, present := os.LookupEnv("TNLD_REGIONAL_RELAYS"); present {
 		return Config{}, failure.Wrap("validate relay entrypoints", failure.ServerConfigInvalid,
 			fmt.Errorf("use TNLD_RELAY_ENTRYPOINTS instead of TNLD_REGIONAL_RELAYS"))
@@ -114,7 +124,8 @@ func Inspect(c Config, sources map[string]string) map[string]SettingValue {
 			if field.Tag.Get("default") == "-1" {
 				source = "automatic"
 			}
-			if field.Tag.Get("default") == "" && !value.Field(i).IsZero() {
+			if field.Tag.Get("default") == "" && !value.Field(i).IsZero() &&
+				name != "ingress_peer_limit" && name != "ingress_relay_connection_limit" {
 				source = "derived"
 			}
 		}

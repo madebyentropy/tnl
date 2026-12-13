@@ -14,7 +14,7 @@ import (
 )
 
 func TestConnectorResourcesStalledApplicationsPreserveControl(t *testing.T) {
-	for _, streams := range []int{4, 72} {
+	for _, streams := range []int{1, 4, 72} {
 		t.Run(fmt.Sprint(streams), func(t *testing.T) {
 			config, err := (ConnectorResources{Streams: streams, ReceiveBytes: int64(streams+3) * (32 << 10)}).QUICConfig()
 			if err != nil {
@@ -24,7 +24,7 @@ func TestConnectorResourcesStalledApplicationsPreserveControl(t *testing.T) {
 			defer cancel()
 			client, server := realTunnelTransportPair(t, ctx, "quic", config)
 			writer, control := permissionControlPair(t, client, server, streams)
-			var gate ConnectorPermissionGate
+			var gate ControlDelivery
 			served := tunnelWorker(t, cancel, func() error {
 				return servePermissionTestControl(ctx, control, func(u tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 					if err := responder.Respond(ctx, u, true); err != nil {
@@ -39,15 +39,21 @@ func TestConnectorResourcesStalledApplicationsPreserveControl(t *testing.T) {
 			var raw []muxsession.Stream
 			var writes []<-chan writeResult
 			payload := bytes.Repeat([]byte{0x16}, 128<<10)
-			for range streams {
-				left, err := client.OpenStream(ctx)
+			for index := range streams + 1 {
+				sender, receiver := client, server
+				if index == streams {
+					// the negotiated diagnostic stream opens in the opposite
+					// direction and retains no application or permission slot.
+					sender, receiver = server, client
+				}
+				left, err := sender.OpenStream(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if _, err := left.Write([]byte{0x16}); err != nil {
 					t.Fatal(err)
 				}
-				right, err := server.AcceptStream(ctx)
+				right, err := receiver.AcceptStream(ctx)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -59,8 +65,8 @@ func TestConnectorResourcesStalledApplicationsPreserveControl(t *testing.T) {
 					}))
 				}
 			}
-			// no application reads. each write must actually exhaust flow
-			// control, leaving the unread bytes in place after its deadline.
+			// neither applications nor diagnostics read. each write must
+			// exhaust flow control, leaving unread bytes after its deadline.
 			for _, stream := range raw {
 				_ = stream.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 			}

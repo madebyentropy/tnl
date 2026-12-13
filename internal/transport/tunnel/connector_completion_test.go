@@ -47,7 +47,7 @@ func TestConnectorCompletionUsesExistingControlWithoutRenewingPermission(t *test
 			defer cancel()
 			completed := make(chan tunnelv1.ConnectorVisitorCompletion, 1)
 			updates := make(chan tunnelv1.ConnectorPermissionUpdate, 1)
-			var permissionGate ConnectorPermissionGate
+			var permissionGate ControlDelivery
 			done := tunnelWorker(t, cancel, func() error {
 				return servePermissionTestControl(ctx, control, func(update tunnelv1.ConnectorPermissionUpdate, responder *ConnectorPermissionResponder) {
 					updates <- update

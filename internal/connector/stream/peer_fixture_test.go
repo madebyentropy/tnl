@@ -46,6 +46,7 @@ type fixtureConnectorPeer struct {
 	updates         chan tunnelv1.ConnectorPermissionUpdate
 	control         muxsession.Stream
 	renewalGate     [2]*fixtureTLSGate
+	renewalReceipt  [2]*tunnelv1.ConnectorPairLegAccepted
 	permissionReply func(tunnelv1.ConnectorPermissionUpdate, *tunnel.ConnectorPermissionResponder)
 }
 
@@ -237,9 +238,12 @@ func (f *connectorFixture) serveConnectorPeer(p *fixtureConnectorPeer, ready cha
 	f.mu.Lock()
 	p.packets = packets
 	f.mu.Unlock()
-	transport := &quic.Transport{Conn: packets}
+	transport := peer.NewSessionTransport(packets)
 	defer transport.Close()
-	listener, err := transport.Listen(&tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{muxsession.ALPN}, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	if f.observe != nil {
+		transport.EnableConnectorObservations()
+	}
+	listener, err := transport.Listen(&tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if f.wrongInnerCertificate.Load() {
 			return &f.badCertificate, nil
 		}
@@ -249,11 +253,7 @@ func (f *connectorFixture) serveConnectorPeer(p *fixtureConnectorPeer, ready cha
 		return
 	}
 	defer listener.Close()
-	connection, err := listener.Accept(f.ctx)
-	if err != nil {
-		return
-	}
-	session, err := muxsession.AdoptQUIC(connection)
+	session, connection, err := listener.Accept(f.ctx)
 	if err != nil {
 		return
 	}
@@ -305,10 +305,16 @@ func (f *connectorFixture) serveConnectorPeer(p *fixtureConnectorPeer, ready cha
 		_ = f.retirePeerControl(session, control)
 	}
 	defer control.Retire()
-	var permissionGate tunnel.ConnectorPermissionGate
+	var permissionGate tunnel.ControlDelivery
 	workers.Go(func() {
 		_ = control.Serve(permissions, &permissionGate)
 	})
+	if f.observe != nil {
+		workers.Go(func() {
+			_ = tunnel.ReceiveConnectorObservations(control.Context, session, connection.ConnectionState().TLS.NegotiatedProtocol,
+				func(o tunnelv1.NetworkPathObservation) { f.observe(control.Context, o) })
+		})
+	}
 	for {
 		stream, err := session.AcceptStream(control.Context)
 		if err != nil {

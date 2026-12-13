@@ -211,13 +211,27 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 	if err != nil || !lease.ServingUntil.After(now) || lease.Draining {
 		return ErrServiceAdmission
 	}
-	runs := make(map[string]*serviceRoute, len(snapshot.Runs))
-	endpoints := make(map[serviceEndpoint][]*serviceRoute)
+	observations := slices.Clone(snapshot.Runs)
 	for _, run := range snapshot.Runs {
+		if len(run.ConnectedRelays) == 0 {
+			return ErrServiceAdmission
+		}
+	}
+	if snapshot.UnavailableRuns != nil {
+		for _, run := range *snapshot.UnavailableRuns {
+			if len(run.ConnectedRelays) != 0 {
+				return ErrServiceAdmission
+			}
+			observations = append(observations, ingressv1.IngressServiceRun(run))
+		}
+	}
+	runs := make(map[string]*serviceRoute, len(observations))
+	endpoints := make(map[serviceEndpoint][]*serviceRoute)
+	for _, run := range observations {
 		if !serviceendpoint.Valid(string(run.Protocol), run.Hostname, run.Port, true) ||
 			run.EndpointRevision < 1 || run.RunNumber < 1 || runs[run.ServiceRunId] != nil ||
 			run.ValidUntil.After(snapshot.ValidUntil) || !run.ValidUntil.After(snapshot.ObservedAt) ||
-			len(run.SourceKey) != 32 || len(run.ConnectedRelays) == 0 || len(run.ConnectedRelays) > 2 ||
+			len(run.SourceKey) != 32 || len(run.ConnectedRelays) > 2 ||
 			run.Anonymous && run.Protocol != "http" {
 			return ErrServiceAdmission
 		}
@@ -225,8 +239,10 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 		if err != nil {
 			return err
 		}
-		if err := validateServiceRelays(run.ConnectedRelays, snapshot.ObservedAt); err != nil {
-			return err
+		if len(run.ConnectedRelays) != 0 {
+			if err := validateServiceRelays(run.ConnectedRelays, snapshot.ObservedAt); err != nil {
+				return err
+			}
 		}
 		run.ConnectedRelays = slices.Clone(run.ConnectedRelays)
 		for i := range run.ConnectedRelays {
@@ -278,7 +294,9 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 			return ErrServiceAdmission
 		}
 		runs[run.ServiceRunId] = route
-		endpoints[endpoint] = append(endpoints[endpoint], route)
+		if len(run.ConnectedRelays) != 0 {
+			endpoints[endpoint] = append(endpoints[endpoint], route)
+		}
 	}
 	// install aliases after canonical pools so collisions fail independently of
 	// snapshot order. both addresses borrow the same run, authority, and budgets.
@@ -292,7 +310,9 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 			len(endpoints[endpoint]) != 0 {
 			return ErrServiceAdmission
 		}
-		endpoints[endpoint] = []*serviceRoute{route}
+		if len(route.run.ConnectedRelays) != 0 {
+			endpoints[endpoint] = []*serviceRoute{route}
+		}
 	}
 	r.mu.Lock()
 	now = time.Now()
@@ -432,11 +452,15 @@ func (r *ServiceRouting) retireTerminal(lease ingressv1.IngressLease, refs []ing
 	}
 	runs := make(map[string]*serviceRoute, len(r.runs))
 	endpoints := make(map[serviceEndpoint][]*serviceRoute, len(r.endpoints))
+	for id, route := range r.runs {
+		ref := ingressv1.ServiceRunReference{ServiceId: route.run.ServiceId, ServiceRunId: route.run.ServiceRunId, RunNumber: route.run.RunNumber}
+		if _, closed := r.terminalRuns[ref]; !closed {
+			runs[id] = route
+		}
+	}
 	for endpoint, routes := range r.endpoints {
 		for _, route := range routes {
-			ref := ingressv1.ServiceRunReference{ServiceId: route.run.ServiceId, ServiceRunId: route.run.ServiceRunId, RunNumber: route.run.RunNumber}
-			if _, closed := r.terminalRuns[ref]; !closed {
-				runs[route.run.ServiceRunId] = route
+			if runs[route.run.ServiceRunId] != nil {
 				endpoints[endpoint] = append(endpoints[endpoint], route)
 			}
 		}

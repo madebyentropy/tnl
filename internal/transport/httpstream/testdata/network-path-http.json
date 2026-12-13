@@ -1,0 +1,425 @@
+{
+  "now": "2026-12-10T12:00:00Z",
+  "cases": [
+    {
+      "name": "public asymmetric relay and direct",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Id": "service",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Ingress-Id": "ingress",
+        "Tnl-Ingress-Run-Id": "ir_IIIIIIIIIIIIIIIIIIIIII",
+        "Tnl-Ingress-Region": "aws:us-east-1",
+        "Tnl-Publisher-Rtt-Ms": "42.125",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:58Z",
+        "Tnl-To-Publisher-Relay-Service-Id": "relay-service",
+        "Tnl-To-Publisher-Relay-Id": "relay",
+        "Tnl-To-Publisher-Relay-Run-Id": "relay-run",
+        "Tnl-To-Publisher-Relay-Region": "aws:us-west-1",
+        "Tnl-To-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-To-Publisher-Publisher-Connection-Slot": "1",
+        "Tnl-To-Publisher-Publisher-Connection-Assignment-Revision": "18446744073709551615",
+        "Tnl-To-Publisher-Ingress-Relay-Transport": "quic",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Ms": "10.25",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Observed-At": "2026-12-10T11:59:57Z",
+        "Tnl-To-Publisher-Connector-Relay-Transport": "wss",
+        "Tnl-To-Publisher-Connector-Relay-Rtt-Ms": "999",
+        "Tnl-To-Publisher-Connector-Relay-Rtt-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "wss",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Ms": "20.5",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T11:59:56Z",
+        "Tnl-From-Publisher-Delivery": "direct",
+        "Tnl-From-Publisher-Delivery-Observed-At": "2026-12-10T11:59:55Z",
+        "Tnl-From-Publisher-Relay-Region": "aws:eu-west-1",
+        "Tnl-From-Publisher-Relay-Publisher-Rtt-Ms": "999",
+        "Tnl-From-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T11:59:59Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_id": "service",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "ingress_id": "ingress",
+        "ingress_run_id": "ir_IIIIIIIIIIIIIIIIIIIIII",
+        "ingress_region": "aws:us-east-1",
+        "publisher_rtt_ms": 42.125,
+        "publisher_rtt_observed_at": "2026-12-10T11:59:59Z",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:58Z",
+          "relay_service_id": "relay-service",
+          "relay_id": "relay",
+          "relay_run_id": "relay-run",
+          "relay_region": "aws:us-west-1",
+          "publisher_connection_id": "connection",
+          "connection_slot": 1,
+          "connection_assignment_revision": "18446744073709551615",
+          "ingress_relay_transport": "quic",
+          "ingress_relay_rtt_ms": 10.25,
+          "ingress_relay_rtt_observed_at": "2026-12-10T11:59:57Z",
+          "relay_publisher_transport": "wss",
+          "relay_publisher_rtt_ms": 20.5,
+          "relay_publisher_rtt_observed_at": "2026-12-10T11:59:56Z"
+        },
+        "from_publisher": { "delivery": "direct", "observed_at": "2026-12-10T11:59:55Z" }
+      }
+    },
+    {
+      "name": "connector slot zero and independent hops",
+      "headers": {
+        "Tnl-Access-Path": "connector",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Ingress-Id": "unused",
+        "Tnl-Ingress-Region": "aws:us-east-1",
+        "Tnl-To-Publisher-Delivery": "direct",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-From-Publisher-Delivery": "relay",
+        "Tnl-From-Publisher-Delivery-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-From-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-From-Publisher-Publisher-Connection-Slot": "0",
+        "Tnl-From-Publisher-Publisher-Connection-Assignment-Revision": "17",
+        "Tnl-From-Publisher-Ingress-Relay-Transport": "quic",
+        "Tnl-From-Publisher-Ingress-Relay-Rtt-Ms": "999",
+        "Tnl-From-Publisher-Ingress-Relay-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-From-Publisher-Connector-Relay-Transport": "wss",
+        "Tnl-From-Publisher-Connector-Relay-Rtt-Ms": "3.25",
+        "Tnl-From-Publisher-Connector-Relay-Rtt-Observed-At": "2026-12-10T11:59:58Z",
+        "Tnl-From-Publisher-Relay-Publisher-Transport": "quic",
+        "Tnl-From-Publisher-Relay-Publisher-Rtt-Ms": "4.5",
+        "Tnl-From-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T11:59:57Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "connector",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": { "delivery": "direct", "observed_at": "2026-12-10T12:00:00Z" },
+        "from_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:59Z",
+          "publisher_connection_id": "connection",
+          "connection_slot": 0,
+          "connection_assignment_revision": "17",
+          "connector_relay_transport": "wss",
+          "connector_relay_rtt_ms": 3.25,
+          "connector_relay_rtt_observed_at": "2026-12-10T11:59:58Z",
+          "relay_publisher_transport": "quic",
+          "relay_publisher_rtt_ms": 4.5,
+          "relay_publisher_rtt_observed_at": "2026-12-10T11:59:57Z"
+        }
+      }
+    },
+    {
+      "name": "slot two is not a binding",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-To-Publisher-Publisher-Connection-Slot": "2",
+        "Tnl-To-Publisher-Publisher-Connection-Assignment-Revision": "17",
+        "Tnl-To-Publisher-Relay-Region": "aws:us-west-1"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:59Z",
+          "publisher_connection_id": "connection",
+          "relay_region": "aws:us-west-1"
+        }
+      }
+    },
+    {
+      "name": "slot 255 retains independent RTT",
+      "headers": {
+        "Tnl-Access-Path": "connector",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-To-Publisher-Publisher-Connection-Slot": "255",
+        "Tnl-To-Publisher-Publisher-Connection-Assignment-Revision": "17",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Ms": "7.25",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T11:59:59Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "connector",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:59Z",
+          "publisher_connection_id": "connection",
+          "relay_publisher_rtt_ms": 7.25,
+          "relay_publisher_rtt_observed_at": "2026-12-10T11:59:59Z"
+        }
+      }
+    },
+    {
+      "name": "missing slot cannot imply zero",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-To-Publisher-Publisher-Connection-Assignment-Revision": "17"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:59Z",
+          "publisher_connection_id": "connection"
+        }
+      }
+    },
+    {
+      "name": "overflow revision cannot bind",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:59Z",
+        "Tnl-To-Publisher-Publisher-Connection-Id": "connection",
+        "Tnl-To-Publisher-Publisher-Connection-Slot": "0",
+        "Tnl-To-Publisher-Publisher-Connection-Assignment-Revision": "18446744073709551616"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:59Z",
+          "publisher_connection_id": "connection"
+        }
+      }
+    },
+    {
+      "name": "freshness equality and independent expired hop",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Publisher-Rtt-Ms": "42",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T11:59:00Z",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:59:00Z",
+        "Tnl-To-Publisher-Ingress-Relay-Transport": "quic",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Ms": "10",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Observed-At": "2026-12-10T11:58:59.999Z",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "wss",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Ms": "20",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "publisher_rtt_ms": 42,
+        "publisher_rtt_observed_at": "2026-12-10T11:59:00Z",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T11:59:00Z",
+          "ingress_relay_transport": "quic",
+          "relay_publisher_transport": "wss",
+          "relay_publisher_rtt_ms": 20,
+          "relay_publisher_rtt_observed_at": "2026-12-10T12:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "expired direction and future peer sample",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Publisher-Rtt-Ms": "42",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00.001Z",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T11:58:59.999Z",
+        "Tnl-To-Publisher-Relay-Region": "aws:us-west-1",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "wss",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Ms": "20",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-From-Publisher-Delivery": "direct",
+        "Tnl-From-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "from_publisher": { "delivery": "direct", "observed_at": "2026-12-10T12:00:00Z" }
+      }
+    },
+    {
+      "name": "future direction and invalid hop timestamp",
+      "headers": {
+        "Tnl-Access-Path": "connector",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "direct",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00.001Z",
+        "Tnl-From-Publisher-Delivery": "relay",
+        "Tnl-From-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-From-Publisher-Connector-Relay-Transport": "quic",
+        "Tnl-From-Publisher-Connector-Relay-Rtt-Ms": "10",
+        "Tnl-From-Publisher-Connector-Relay-Rtt-Observed-At": "invalid"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "connector",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "from_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T12:00:00Z",
+          "connector_relay_transport": "quic"
+        }
+      }
+    },
+    {
+      "name": "diagnostic RTT is not capped by the wire contract",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Publisher-Rtt-Ms": "60001.125",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Ms": "60002.25",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "publisher_rtt_ms": 60001.125,
+        "publisher_rtt_observed_at": "2026-12-10T12:00:00Z",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T12:00:00Z",
+          "ingress_relay_rtt_ms": 60002.25,
+          "ingress_relay_rtt_observed_at": "2026-12-10T12:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "nonfinite and negative samples do not erase transport",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Publisher-Rtt-Ms": "NaN",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Ingress-Relay-Transport": "quic",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Ms": "Infinity",
+        "Tnl-To-Publisher-Ingress-Relay-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Relay-Publisher-Transport": "wss",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Ms": "-1",
+        "Tnl-To-Publisher-Relay-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T12:00:00Z",
+          "ingress_relay_transport": "quic",
+          "relay_publisher_transport": "wss"
+        }
+      }
+    },
+    {
+      "name": "unknown transport retains independently valid RTT",
+      "headers": {
+        "Tnl-Access-Path": "connector",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-To-Publisher-Delivery": "relay",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Connector-Relay-Transport": "future",
+        "Tnl-To-Publisher-Connector-Relay-Rtt-Ms": "1.25",
+        "Tnl-To-Publisher-Connector-Relay-Rtt-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "connector",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor",
+        "to_publisher": {
+          "delivery": "relay",
+          "observed_at": "2026-12-10T12:00:00Z",
+          "connector_relay_rtt_ms": 1.25,
+          "connector_relay_rtt_observed_at": "2026-12-10T12:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "unknown access retains only correlation",
+      "headers": {
+        "Tnl-Access-Path": "future",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Ingress-Region": "aws:us-east-1",
+        "Tnl-Publisher-Rtt-Ms": "42",
+        "Tnl-Publisher-Rtt-Observed-At": "2026-12-10T12:00:00Z",
+        "Tnl-To-Publisher-Delivery": "direct",
+        "Tnl-To-Publisher-Delivery-Observed-At": "2026-12-10T12:00:00Z"
+      },
+      "want": { "version": 2, "service_run_id": "run", "visitor_connection_id": "visitor" }
+    },
+    {
+      "name": "retired fields and missing times invent nothing",
+      "headers": {
+        "Tnl-Access-Path": "public",
+        "Tnl-Service-Run-Id": "run",
+        "Tnl-Visitor-Connection-Id": "visitor",
+        "Tnl-Relay-Region": "aws:us-west-1",
+        "Tnl-Publisher-Transport": "quic",
+        "Tnl-Network-Path": "{\"delivery\":\"relay\"}",
+        "Tnl-Publisher-Rtt-Ms": "42",
+        "Tnl-To-Publisher-Delivery": "relay"
+      },
+      "want": {
+        "version": 2,
+        "access_path": "public",
+        "service_run_id": "run",
+        "visitor_connection_id": "visitor"
+      }
+    },
+    {
+      "name": "no visitor observation",
+      "headers": { "Tnl-Access-Path": "public", "Tnl-Service-Run-Id": "run" },
+      "want": null
+    }
+  ]
+}

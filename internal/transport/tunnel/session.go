@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sync"
 	"time"
@@ -390,24 +391,24 @@ func (s *Session) AcceptDispatchedServiceForwardingStream(ctx context.Context, d
 	if s == nil || s.role != tunnelv1.Publisher || s.serviceConnection == nil || d == nil || d.owner != s {
 		return nil, errors.New("tunnel: claimed service publisher connection and matching dispatcher are required")
 	}
-	stream, err := d.AcceptForwardingStream(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := setHandshakeDeadline(ctx, stream); err != nil {
-		_ = stream.Close()
-		return nil, err
-	}
-	return s.readServiceForwardingStream(ctx, stream)
+	return d.AcceptForwardingStream(ctx)
 }
 
 func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxsession.Stream) (*IncomingServiceForwardingStream, error) {
-	header, err := tunnelv1.ReadServiceForwardingHeader(stream)
+	prefix, err := readServicePeerPrefix(stream)
+	var header tunnelv1.ServiceForwardingHeader
+	if err == nil {
+		header, err = tunnelv1.ReadServiceForwardingHeader(io.MultiReader(bytes.NewReader(prefix[:]), stream))
+	}
 	if err != nil {
 		_ = (&replyStream{Stream: stream}).forwardRejection(ctx, tunnelv1.InvalidMessage)
 		_ = stream.Close()
 		return nil, &StreamHeaderError{Kind: "service forwarding", Err: err}
 	}
+	return s.acceptServiceForwardingHeader(ctx, stream, header)
+}
+
+func (s *Session) acceptServiceForwardingHeader(ctx context.Context, stream muxsession.Stream, header tunnelv1.ServiceForwardingHeader) (*IncomingServiceForwardingStream, error) {
 	if s.role == tunnelv1.Publisher && (s.serviceConnection == nil || ServiceForwardingRef(header) != *s.serviceConnection) {
 		_ = (&replyStream{Stream: stream}).forwardRejection(ctx, tunnelv1.StaleConnectionAssignment)
 		_ = stream.Close()
@@ -428,6 +429,10 @@ func (s *Session) readServiceForwardingStream(ctx context.Context, stream muxses
 }
 
 func (r *IncomingServiceForwardingStream) Stream() muxsession.Stream { return r.stream }
+
+// OwnerSession identifies the borrowed authenticated carrier session. it grants
+// no permission to close that session or use another stream's reservations.
+func (r *IncomingServiceForwardingStream) OwnerSession() *Session { return r.session }
 
 // RequestCapacity asks the sender of this exact stream to reserve capacity.
 // visitor access is checked separately by the publisher.
@@ -451,6 +456,15 @@ func incomingContext(owner context.Context, tc tunnelv1.TraceContext) context.Co
 
 func (r *IncomingServiceForwardingStream) Accept() error {
 	return r.response.respond(r.Context(), tunnelv1.StreamResponse{Type: tunnelv1.StreamAccepted})
+}
+
+// AcceptPeer explicitly accepts the requested peer framing before bootstrap TLS.
+// older publishers use ordinary acceptance or reject the unknown offer.
+func (r *IncomingServiceForwardingStream) AcceptPeer() error {
+	if r.Header.Peer == nil {
+		return &ProtocolError{Code: tunnelv1.InvalidMessage}
+	}
+	return r.response.respondWithPeer(r.Context(), tunnelv1.StreamResponse{Type: tunnelv1.StreamAccepted}, true)
 }
 
 func (r *IncomingServiceForwardingStream) Reject(code tunnelv1.ErrorCode) error {

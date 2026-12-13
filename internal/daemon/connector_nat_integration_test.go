@@ -304,24 +304,7 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 			if scenario.Publisher == "udp-blocked" {
 				router = "router-b"
 			}
-			var rules struct {
-				NFTables []struct {
-					Counter *struct {
-						Name    string
-						Packets uint64
-					}
-				}
-			}
-			connectorNATAwait(t, ctx, router+"-counters.json", &rules)
-			counters := make(map[string]uint64)
-			for _, entry := range rules.NFTables {
-				if entry.Counter != nil {
-					counters[entry.Counter.Name] = entry.Counter.Packets
-				}
-			}
-			if counters["udp_blocked"] == 0 || counters["relay_tcp"] == 0 {
-				t.Fatal("WSS proof requires actual blocked UDP and TCP/TLS relay traffic", counters)
-			}
+			requireNATRelayTraffic(t, ctx, router)
 			t.Log("WSS relay proof: UDP drops and TCP/TLS relay packets observed while retained application progressed")
 		}
 		exchange()
@@ -403,36 +386,49 @@ func connectorNATDirectOnly(t *testing.T, ctx context.Context, scenario connecto
 	network.apply(t, ctx, "relay-restore")
 }
 
+func natRouterCounters(t *testing.T, ctx context.Context, router string) map[string]uint64 {
+	t.Helper()
+	var rules struct {
+		NFTables []struct {
+			Counter *struct {
+				Name    string
+				Packets uint64
+			} `json:"counter"`
+		} `json:"nftables"`
+	}
+	connectorNATAwait(t, ctx, router+"-counters.json", &rules)
+	counters := make(map[string]uint64)
+	for _, entry := range rules.NFTables {
+		if c := entry.Counter; c != nil {
+			if _, exists := counters[c.Name]; exists {
+				t.Fatal("duplicate router counter", router, c.Name)
+			}
+			counters[c.Name] = c.Packets
+		}
+	}
+	return counters
+}
+
+func requireNATRelayTraffic(t *testing.T, ctx context.Context, router string) {
+	t.Helper()
+	counters := natRouterCounters(t, ctx, router)
+	if counters["udp_blocked"] == 0 || counters["relay_tcp"] == 0 {
+		t.Fatal("WSS proof requires actual blocked UDP and TCP/TLS relay traffic", router, counters)
+	}
+}
+
 func connectorNATPeerCounters(t *testing.T, ipv6 bool) (counts [4]uint64) {
 	t.Helper()
+	out, in := "peer_out", "peer_in"
+	if ipv6 {
+		out, in = "peer6_out", "peer6_in"
+	}
 	for index, router := range []string{"router-a", "router-b"} {
-		var rules struct {
-			NFTables []struct {
-				Counter *struct {
-					Name    string
-					Packets uint64
-				} `json:"counter"`
-			} `json:"nftables"`
-		}
-		connectorNATAwait(t, t.Context(), router+"-counters.json", &rules)
-		var found int
-		out, in := "peer_out", "peer_in"
-		if ipv6 {
-			out, in = "peer6_out", "peer6_in"
-		}
-		for _, entry := range rules.NFTables {
-			if entry.Counter != nil {
-				switch entry.Counter.Name {
-				case out:
-					counts[index*2] = entry.Counter.Packets
-					found++
-				case in:
-					counts[index*2+1] = entry.Counter.Packets
-					found++
-				}
-			}
-		}
-		if found != 2 {
+		counters := natRouterCounters(t, t.Context(), router)
+		var sent, received bool
+		counts[index*2], sent = counters[out]
+		counts[index*2+1], received = counters[in]
+		if !sent || !received {
 			t.Fatal("missing peer router counters", router)
 		}
 	}

@@ -136,12 +136,6 @@ func newICESession() *iceSession {
 	return &iceSession{conns: make(map[iceConnKey]*icePacketConn), remotes: make(map[netip.AddrPort]*icePacketConn)}
 }
 
-func newSocketICEMux(packet net.PacketConn) *socketICEMux {
-	m := prepareSocketICEMux(packet)
-	m.start()
-	return m
-}
-
 func prepareSocketICEMux(packet net.PacketConn) *socketICEMux {
 	m := &socketICEMux{packet: packet, conns: make(map[string]*iceSession), transactions: make(map[iceTransactionKey]iceTransaction), servers: make(map[netip.AddrPort]struct{}), done: make(chan struct{}), writes: make(chan iceSocketWrite, iceSocketQueue), writeDone: make(chan struct{})}
 	m.localAddresses = socketInterfaceAddresses
@@ -153,7 +147,7 @@ func prepareSocketICEMux(packet net.PacketConn) *socketICEMux {
 }
 
 func (m *socketICEMux) start() {
-	go m.readLoop()
+	go m.watchTransport()
 	go m.writeLoop()
 }
 
@@ -393,25 +387,19 @@ func iceFamily(addr netip.AddrPort) int {
 	return 0
 }
 
-func (m *socketICEMux) readLoop() {
-	defer func() {
-		m.mu.Lock()
-		m.stopLocked()
-		m.mu.Unlock()
-		close(m.done)
-	}()
-	var b [iceSocketPacketBytes + 1]byte
+// the first borrowed read starts quic-go even before a dial or ICE write.
+// socketPacketDispatch already consumes every non-QUIC packet on the physical
+// reader. wait here only for cancellation or transport failure.
+func (m *socketICEMux) watchTransport() {
 	for {
-		n, addr, err := m.packet.ReadFrom(b[:])
-		if err != nil {
-			return
+		if _, _, err := m.packet.ReadFrom(nil); err != nil {
+			break
 		}
-		remote, ok := iceRemote(addr)
-		if !ok || n > iceSocketPacketBytes {
-			continue
-		}
-		m.dispatch(b[:n], remote)
 	}
+	m.mu.Lock()
+	m.stopLocked()
+	m.mu.Unlock()
+	close(m.done)
 }
 
 // one socket-owned writer bounds work even if the physical connection stalls.

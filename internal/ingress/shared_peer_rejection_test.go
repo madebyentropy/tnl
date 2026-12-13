@@ -91,8 +91,8 @@ func TestSharedPeerBootstrapRejectionPreservesCleanupAndNeverDowngrades(t *testi
 				if f.p.carriers[1] != nil || f.batches.Load() != 0 || f.activations.Load() != 0 {
 					t.Fatal("rejection continued into reservation or activation")
 				}
-				if !errors.Is(f.p.cleanupErr, independent) {
-					t.Fatal("repair owner lost rejected-carrier cleanup", f.p.cleanupErr)
+				if cleanup := f.p.cleanup.Err(); !errors.Is(cleanup, independent) {
+					t.Fatal("repair owner lost rejected-carrier cleanup", cleanup)
 				}
 				f.assertSurvivor(t)
 			})

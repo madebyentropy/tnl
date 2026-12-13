@@ -747,12 +747,12 @@ func TestHTTPAdmissionRoutineTerminationCannotHideIndependentCleanup(t *testing.
 		cancel()
 		p := &publicPeer{ctx: ctx}
 		p.recordVisitorCleanup(termination)
-		if p.cleanupErr != nil {
-			t.Fatal("peer retained routine visitor termination", p.cleanupErr)
+		if err := p.cleanup.Err(); err != nil {
+			t.Fatal("peer retained routine visitor termination", err)
 		}
 		p.recordVisitorCleanup(errors.Join(context.Canceled, physical))
-		if !errors.Is(p.cleanupErr, physical) {
-			t.Fatal("peer discarded physical close marker", p.cleanupErr)
+		if err := p.cleanup.Err(); !errors.Is(err, physical) {
+			t.Fatal("peer discarded physical close marker", err)
 		}
 	}
 }

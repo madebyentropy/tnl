@@ -12,7 +12,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
-	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -517,25 +516,10 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 	// ingress alone creates PROXY v2. relay copies it and every following
 	// visitor byte unchanged, once, through this exact publisher stream.
 	_, finishForward := observability.Start(ctx, "relay.forward_connector_visitor")
-	diagnostic.phase = "copy"
-	diagnostic.step = "copy"
-	copyIngress, copyPublisher, observed := copyDiagnosticArguments(incoming.Stream(), publisher)
-	diagnostic.copyMethodsObserved = observed
-	var leftDoneFirst bool
-	copied, err := streamcopy.CopyWithProgress(copyIngress, copyPublisher, nil, nil, func(left bool) { leftDoneFirst = left })
-	diagnostic.copyResult = err
-	diagnostic.sent, diagnostic.returned = copied.LeftToRight, copied.RightToLeft
-	switch {
-	case ctx.Err() != nil:
-		diagnostic.closeTrigger = "ingress_session_stopped"
-	case leftDoneFirst:
-		diagnostic.closeTrigger = "ingress_to_publisher_copy_ended"
-	default:
-		diagnostic.closeTrigger = "publisher_to_ingress_copy_ended"
-	}
+	err = diagnostic.copyStreams(ctx, incoming.Stream(), publisher, "ingress_session_stopped")
 	finishForward(err)
 	if a.observer != nil {
-		a.observer.ObserveRelayTransfer(copied.LeftToRight, copied.RightToLeft, err)
+		a.observer.ObserveRelayTransfer(diagnostic.sent, diagnostic.returned, err)
 	}
 	return err
 }

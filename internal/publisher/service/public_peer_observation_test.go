@@ -35,6 +35,7 @@ func TestPublicPeerObservationHooksUseExactClaimAndAuthenticatedRenewal(t *testi
 		ServiceRunID: f.header.ServiceRunID, PeerID: f.peer.id, BindingGeneration: 1, Delivery: "relay",
 		ObservedAt: time.Now(), ConnectionSlot: &slot, Relays: []tunnelv1.NetworkPathRelay{carrier.relay}}
 	o.Relays[0].Hop = tunnelv1.NetworkPathHop{Transport: "quic", RTTMillis: 11, ObservedAt: time.Now()}
+	o.Relays[0].Region = "unverified"
 	h, offer := f.header, *f.header.Peer
 	offer.Mode = tunnelv1.ServicePeerRenew
 	h.Peer = &offer
@@ -51,6 +52,7 @@ func TestPublicPeerObservationHooksUseExactClaimAndAuthenticatedRenewal(t *testi
 		Carrier: f.peer.paths[0].Generation(), ObservedAt: time.Now()}
 	path := f.peer.observations.snapshot(h, selected, true, nil)
 	if path.ToPublisher.Delivery != "relay" || path.FromPublisher.Delivery != "relay" ||
+		path.ToPublisher.RelayRegion != "local" || path.FromPublisher.RelayRegion != "local" ||
 		path.ToPublisher.RelayPublisherTransport != "wss" || path.ToPublisher.IngressRelayRTTMillis != 11 ||
 		path.PublisherRTTMillis != 0 {
 		t.Fatal("renewal did not reach the public observation source", path)

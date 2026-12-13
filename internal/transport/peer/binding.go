@@ -17,6 +17,21 @@ type BindingRevision struct {
 	Challenge   string
 }
 
+// public peers replace individual carriers without rebinding the session.
+func ServiceBinding(peerID string) BindingRevision {
+	return BindingRevision{PairID: peerID, Generation: 1}
+}
+
+// ServiceConnectivityBinding derives the direct delivery identity from the
+// same fixed binding and session key already installed on the endpoint.
+func (e *Endpoint) ServiceConnectivityBinding(addresses [2]string) ConnectivityBinding {
+	return ConnectivityBinding{
+		Revision:       e.config.Binding,
+		DeliveryID:     base64.RawURLEncoding.EncodeToString(e.config.Key[:16]),
+		RelayAddresses: addresses,
+	}
+}
+
 func (b BindingRevision) valid() bool {
 	_, err := tunnelv1.ConnectorPeerBindingProbe(b.PairID, b.OperationID, b.Generation, b.Challenge, 0, 0, make([]byte, 16))
 	return err == nil

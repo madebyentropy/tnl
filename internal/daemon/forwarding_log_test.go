@@ -24,7 +24,7 @@ import (
 )
 
 func TestPeerPacketLogFieldsKeepPeerAndSocketCountersSeparate(t *testing.T) {
-	packets := ingress.PeerPacketStats{SelectedPath: peer.Direct,
+	packets := ingress.PeerPacketStats{PacketStats: peer.PacketStats{SelectedPath: peer.Direct},
 		Socket: peer.SocketStats{NonQUICQueueDrops: 7, ICEQueueDrops: 11}}
 	packets.Healthy[peer.Direct] = true
 	packets.Paths[peer.Direct] = peer.PathStats{SentFrames: 13, ReceivedFrames: 17,

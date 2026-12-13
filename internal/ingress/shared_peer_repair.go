@@ -120,7 +120,7 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		if current != nil && (relay != nil && !samePeerRelay(current.relay, *relay) ||
 			!current.header.ExpiresAt.After(time.Now()) || !current.header.ServingUntil.After(time.Now()) ||
 			!current.probeUntil.After(time.Now()) && !p.packets.PathHealthy(slot)) {
-			p.recordCleanup(p.paths[slot].Install(nil))
+			p.cleanup.Record(p.ctx, p.paths[slot].Install(nil))
 			p.carriers[slot] = nil
 			current = nil
 		}
@@ -278,7 +278,7 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		return &tunnel.SessionCleanupError{Err: err}
 	}
 	owned = false
-	p.carriers[slot] = &ingressPeerCarrier{relay: relay, header: h, probeUntil: time.Now().Add(servicePeerPathTimeout)}
+	p.carriers[slot] = &ingressPeerCarrier{relay: relay, header: h, probeUntil: time.Now().Add(p.packets.PathTimeout())}
 	p.observations.install(h, p.paths[slot], outer)
 	p.mu.Lock()
 	if p.authority.Peer == nil || h.ExpiresAt.After(p.authority.ExpiresAt) {
@@ -449,7 +449,7 @@ func peerReservationBatch(ctx context.Context, header tunnelv1.ServiceForwarding
 }
 
 func (p *ingressPeer) recordRepairCleanup(err error) {
-	p.recordCleanup(peerCommandCleanup(err))
+	p.cleanup.Record(p.ctx, peerCommandCleanup(err))
 }
 
 func peerCommandCleanup(err error) error {

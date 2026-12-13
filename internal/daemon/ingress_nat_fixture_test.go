@@ -97,24 +97,7 @@ func ingressNATRequireWSS(t *testing.T, ctx context.Context, network *connectorN
 	}
 	network.apply(t, ctx, "evidence")
 	for _, router := range []string{"router-a", "router-b"} {
-		var rules struct {
-			NFTables []struct {
-				Counter *struct {
-					Name    string
-					Packets uint64
-				}
-			}
-		}
-		connectorNATAwait(t, ctx, router+"-counters.json", &rules)
-		counters := make(map[string]uint64)
-		for _, entry := range rules.NFTables {
-			if entry.Counter != nil {
-				counters[entry.Counter.Name] = entry.Counter.Packets
-			}
-		}
-		if counters["udp_blocked"] == 0 || counters["relay_tcp"] == 0 {
-			t.Fatal("WSS requires actual blocked UDP and TCP/TLS relay traffic on both sides", router, counters)
-		}
+		requireNATRelayTraffic(t, ctx, router)
 	}
 	for _, side := range []string{"connector", "publisher"} {
 		var observation connectorNATObservation

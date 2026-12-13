@@ -80,10 +80,28 @@ func TestConnectorObservationReceiverFencesBindingIdentityAndCarrier(t *testing.
 	if p.pathRemote.number != 1 {
 		t.Fatal("replaced physical carrier accepted predecessor diagnostics")
 	}
-	p.deliveryState = peerDeliverySuspended
-	if path := p.connectorNetworkPath("visitor", "trace"); path.ToPublisher.Delivery != "" {
-		t.Fatal("suspended binding kept remote selection", path)
+	checkSuspended := func() {
+		t.Helper()
+		p.deliveryState = peerDeliverySuspended
+		if path := p.connectorNetworkPath("visitor", "trace"); path.ToPublisher.Delivery != "" {
+			t.Fatal("suspended binding kept remote selection", path)
+		}
+		p.deliveryState = peerDeliveryActive
 	}
+	checkSuspended()
+	// the other carrier still has a valid first hop. connector observations
+	// cannot supply a region or turn it into an ingress hop.
+	slot := uint8(1)
+	o.Number, o.Delivery, o.ConnectionSlot = 3, "relay", &slot
+	o.Relays = o.Relays[1:]
+	o.Relays[0].Region = "unverified"
+	p.observeConnectorPath(o)
+	to := p.connectorNetworkPath("visitor", "trace").ToPublisher
+	if to.Delivery != "relay" || to.ConnectionSlot != slot || to.RelayRegion != "" ||
+		to.ConnectorRelayRTTMillis != 3 || to.IngressRelayTransport != "" {
+		t.Fatal("connector lost its surviving hop or accepted public relay facts", to)
+	}
+	checkSuspended()
 }
 
 func TestConnectorObservationRequestSummaryKeepsFrozenSnapshot(t *testing.T) {

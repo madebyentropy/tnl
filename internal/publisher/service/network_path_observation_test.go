@@ -31,7 +31,7 @@ func publicObservationFixture() (*publicPeerObservations, tunnelv1.ServiceForwar
 			RelayID: "relay", RelayRunID: "rr_" + strings.Repeat(string(rune('A'+i)), 22), RelayLeaseRevision: 1, CarrierRevision: 7,
 			Region: []string{"aws:us-west-1", "aws:eu-west-1"}[i],
 			Hop:    tunnelv1.NetworkPathHop{Transport: "quic", RTTMillis: float64(10 + i), ObservedAt: now}}
-		p.carriers[i] = publicPathCarrier{relay: r, current: func() bool { return true },
+		p.carriers[i] = peerPathCarrier{relay: r, current: func() bool { return true },
 			source: publisherPathSource{transport: tunnel.TransportWSS, rtt: func() muxsession.RTTSample {
 				return muxsession.RTTSample{Duration: time.Duration(20+i) * time.Millisecond, ObservedAt: now}
 			}}}

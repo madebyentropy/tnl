@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"net"
 	"time"
@@ -179,6 +180,25 @@ type copyResetter interface{ Reset(uint32) error }
 // only the references passed to Copy are adapted. its abort closes are therefore
 // distinct from the owner's deferred closes of the original objects. unknown
 // method sets, including future ReaderFrom/WriterTo paths, keep both originals.
+func (e *ForwardingError) copyStreams(ctx context.Context, ingress, publisher net.Conn, stopped string) error {
+	e.phase, e.step = "copy", "copy"
+	left, right, observed := copyDiagnosticArguments(ingress, publisher)
+	e.copyMethodsObserved = observed
+	var leftDoneFirst bool
+	copied, err := streamcopy.CopyWithProgress(left, right, nil, nil, func(left bool) { leftDoneFirst = left })
+	e.copyResult = err
+	e.sent, e.returned = copied.LeftToRight, copied.RightToLeft
+	switch {
+	case ctx.Err() != nil:
+		e.closeTrigger = stopped
+	case leftDoneFirst:
+		e.closeTrigger = "ingress_to_publisher_copy_ended"
+	default:
+		e.closeTrigger = "publisher_to_ingress_copy_ended"
+	}
+	return err
+}
+
 func copyDiagnosticArguments(left, right net.Conn) (net.Conn, net.Conn, bool) {
 	observedLeft, leftOK := copyDiagnosticArgument(left, copyIngress)
 	observedRight, rightOK := copyDiagnosticArgument(right, copyPublisher)

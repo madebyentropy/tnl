@@ -15,7 +15,8 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-// pause only the body, after a real framed stream has committed its length.
+// split the submitted frame at the wire boundary. pause only the body, after
+// the real stream has committed its length.
 // both cancellation and the original write deadline still interrupt this writer.
 type pausedFrameConn struct {
 	net.Conn
@@ -30,27 +31,27 @@ func (c *pausedFrameConn) SetWriteDeadline(at time.Time) error {
 }
 
 func (c *pausedFrameConn) Write(b []byte) (int, error) {
-	select {
-	case <-c.header:
-		for {
-			timer, changed := c.deadline.wait()
-			select {
-			case <-c.release:
-				timer.Stop()
-				return c.Conn.Write(b)
-			case <-changed:
-				timer.Stop()
-			case <-timer.C:
-				return 0, os.ErrDeadlineExceeded
-			}
+	if !c.armed.CompareAndSwap(true, false) {
+		return c.Conn.Write(b)
+	}
+	n, err := c.Conn.Write(b[:2])
+	if err != nil || n != 2 {
+		return n, err
+	}
+	close(c.header)
+	for {
+		timer, changed := c.deadline.wait()
+		select {
+		case <-c.release:
+			timer.Stop()
+			body, err := c.Conn.Write(b[n:])
+			return n + body, err
+		case <-changed:
+			timer.Stop()
+		case <-timer.C:
+			return n, os.ErrDeadlineExceeded
 		}
-	default:
 	}
-	n, err := c.Conn.Write(b)
-	if err == nil && len(b) == 2 && c.armed.CompareAndSwap(true, false) {
-		close(c.header)
-	}
-	return n, err
 }
 
 func forwardPublisherPair(t *testing.T, ctx context.Context, tcp bool, connector *CarrierSlot) (*ForwardingRegistration, Carrier, PairBinding) {

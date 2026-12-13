@@ -66,6 +66,9 @@ type bootstrapCarrierConn struct {
 
 func (c *bootstrapCarrierConn) Close() error { return c.outer.Close() }
 
+// reserve room for peer control even when every visitor requests capacity.
+func ServiceControlLimit(visitors int) int { return visitors + 3 }
+
 // ServiceSessionConfig uses the public visitor's existing 64 KiB receive window
 // for each data/completion stream. aggregate credit follows the explicit run
 // allowance, including control, rather than a per-visitor peer ceiling.

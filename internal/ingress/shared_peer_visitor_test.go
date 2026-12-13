@@ -248,13 +248,13 @@ func TestSharedPeerCleanupRetainsPhysicalCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	p := &ingressPeer{ctx: ctx}
-	p.recordCleanup(context.Canceled)
-	if p.cleanupErr != nil {
-		t.Fatal("routine cancellation became physical cleanup", p.cleanupErr)
+	p.cleanup.Record(p.ctx, context.Canceled)
+	if err := p.cleanup.Err(); err != nil {
+		t.Fatal("routine cancellation became physical cleanup", err)
 	}
 	physical := &muxsession.QUICTransportCloseError{Err: context.Canceled}
 	p.recordRepairCleanup(&tunnel.SessionCleanupError{Err: errors.Join(context.Canceled, physical)})
-	if !errors.Is(p.cleanupErr, physical) {
-		t.Fatal("cancellation hid the physical close failure", p.cleanupErr)
+	if err := p.cleanup.Err(); !errors.Is(err, physical) {
+		t.Fatal("cancellation hid the physical close failure", err)
 	}
 }

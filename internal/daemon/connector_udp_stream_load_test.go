@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"runtime"
 	"testing"
 	"time"
 
@@ -53,7 +52,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				measure = func(work func()) { connectorDirectOnly(t, packets, work) }
 			}
 			for _, direction := range []byte{'u', 'd', 'b'} {
-				for _, workers := range []int{1, 16} {
+				for _, workers := range []int{1, connectorUDPWorkers} {
 					t.Run(fmt.Sprintf("direction=%c/workers=%d", direction, workers), func(t *testing.T) {
 						measure(func() { measureConnectorUDPStream(t, dial, direction, workers, *connectorUDPStreamBytes) })
 					})
@@ -74,10 +73,8 @@ func measureConnectorUDPStream(t *testing.T, address string, direction byte, wor
 		connections[index] = connection
 		defer connection.Close()
 	}
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	cpu, started := connectorUDPCPU(t), time.Now()
+	var window connectorUDPWindow
+	window.start(t)
 	results := make(chan error, workers)
 	for _, connection := range connections {
 		go func() {
@@ -90,13 +87,11 @@ func measureConnectorUDPStream(t *testing.T, address string, direction byte, wor
 			t.Error("stream exchange", err)
 		}
 	}
-	elapsed := time.Since(started)
-	cpu = connectorUDPCPU(t) - cpu
-	runtime.ReadMemStats(&after)
+	elapsed, cpu, allocated, allocations := window.finish(t)
 	total := count * int64(workers)
 	if direction == 'b' {
 		total *= 2
 	}
 	t.Logf("connector_udp_stream direction=%c workers=%d bytes=%d elapsed=%s mbits_per_second=%.3f cpu=%s allocated_bytes=%d allocations=%d",
-		direction, workers, total, elapsed, float64(total)*8/elapsed.Seconds()/1e6, cpu, after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs)
+		direction, workers, total, elapsed, float64(total)*8/elapsed.Seconds()/1e6, cpu, allocated, allocations)
 }

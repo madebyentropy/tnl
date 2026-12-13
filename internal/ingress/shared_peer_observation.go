@@ -64,9 +64,9 @@ func (p *ingressPeerObservations) header(h tunnelv1.ServiceForwardingHeader, sta
 		return h
 	}
 	p.number++
+	binding := peer.ServiceBinding(h.Peer.PeerID)
 	o := tunnelv1.NetworkPathObservation{Version: 1, Number: p.number, AccessPath: "public",
-		ServiceID: h.ServiceID, ServiceRunID: h.ServiceRunID, PeerID: h.Peer.PeerID, BindingGeneration: 1, ObservedAt: now}
-	binding := peer.BindingRevision{PairID: o.PeerID, Generation: 1}
+		ServiceID: h.ServiceID, ServiceRunID: h.ServiceRunID, PeerID: binding.PairID, BindingGeneration: binding.Generation, ObservedAt: now}
 	available = available && selected.Binding == binding && tunnelv1.NetworkPathTimeFresh(selected.ObservedAt, now)
 	for _, relay := range state.Relays {
 		slot := relay.ConnectionSlot

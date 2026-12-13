@@ -23,12 +23,7 @@ import (
 
 func unitICEMux(t *testing.T) (*socketICEMux, *agentICEMux) {
 	t.Helper()
-	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := newSocketICEMux(packet)
-	t.Cleanup(func() { _ = m.Close() })
+	m := socketFixture(t, t.Context(), "127.0.0.1:0").mux
 	return m, &agentICEMux{socketICEMux: m, password: "unit ICE password"}
 }
 

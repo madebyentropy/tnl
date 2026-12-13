@@ -37,6 +37,30 @@ func (e *SessionCleanupError) Error() string {
 }
 func (e *SessionCleanupError) Unwrap() error { return e.Err }
 
+// PeerCleanup retains independent cleanup failures for one public peer. the
+// owner joins its workers before reporting the final result. a physical close
+// failure still counts when the underlying error matches cancellation.
+type PeerCleanup struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (c *PeerCleanup) Record(ctx context.Context, err error) {
+	var physical *muxsession.QUICTransportCloseError
+	if err == nil || !errors.As(err, &physical) && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, context.Cause(ctx))) {
+		return
+	}
+	c.mu.Lock()
+	c.err = errors.Join(c.err, &SessionCleanupError{Err: err})
+	c.mu.Unlock()
+}
+
+func (c *PeerCleanup) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
 // StreamHeaderError belongs to one rejected stream, not its authenticated
 // publisher connection. the acceptor may keep serving other streams.
 type StreamHeaderError struct {

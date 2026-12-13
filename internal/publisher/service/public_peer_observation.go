@@ -12,19 +12,12 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-type publicPathCarrier struct {
-	relay       tunnelv1.NetworkPathRelay
-	observation peer.DeliveryObservation
-	current     func() bool
-	source      publisherPathSource
-}
-
 // publicPeerObservations is embedded by the public owner. it borrows installed
 // carriers and sessions, and never starts or closes their work.
 type publicPeerObservations struct {
 	mu                       sync.Mutex
 	peerID, serviceID, runID string
-	carriers                 [2]publicPathCarrier
+	carriers                 peerPathCarriers
 	remote                   remotePathObservation
 }
 
@@ -74,7 +67,7 @@ func (p *publicPeerObservations) install(claimed *Claimed, h tunnelv1.ServiceFor
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.peerID, p.serviceID, p.runID = h.Peer.PeerID, h.ServiceID, h.ServiceRunID
-	p.carriers[h.ConnectionSlot] = publicPathCarrier{relay: r,
+	p.carriers[h.ConnectionSlot] = peerPathCarrier{relay: r,
 		observation: peer.DeliveryObservation{Carrier: revision},
 		source:      claimed.pathSource(),
 		current: func() bool {
@@ -86,21 +79,22 @@ func (p *publicPeerObservations) observe(o tunnelv1.NetworkPathObservation) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if o.Validate() != nil || o.AccessPath != "public" || o.PeerID != p.peerID || o.ServiceID != p.serviceID || o.ServiceRunID != p.runID ||
-		o.BindingGeneration != 1 || o.OperationID != "" || o.BindingChallenge != "" {
+		o.BindingGeneration != peer.ServiceBinding(p.peerID).Generation || o.OperationID != "" || o.BindingChallenge != "" {
 		return
 	}
 	for _, r := range o.Relays {
-		c := p.carriers[r.Connection.ConnectionSlot]
-		if c.current == nil || !c.current() || !samePathRelay(c.relay, r) {
+		if !p.relayMatchesLocked(r) {
 			return
 		}
 	}
 	p.remote.store(o, time.Now())
 }
 
-func samePathRelay(a, b tunnelv1.NetworkPathRelay) bool {
-	return a.Connection == b.Connection && a.RelayID == b.RelayID && a.RelayRunID == b.RelayRunID &&
-		a.RelayLeaseRevision == b.RelayLeaseRevision && a.CarrierRevision == b.CarrierRevision
+func (p *publicPeerObservations) relayMatchesLocked(r tunnelv1.NetworkPathRelay) bool {
+	c := p.carriers[r.Connection.ConnectionSlot]
+	return c.current != nil && c.current() && c.relay.Connection == r.Connection &&
+		c.relay.RelayID == r.RelayID && c.relay.RelayRunID == r.RelayRunID &&
+		c.relay.RelayLeaseRevision == r.RelayLeaseRevision && c.relay.CarrierRevision == r.CarrierRevision
 }
 
 // snapshot is called without publicPeer.mu or Bound.mu. the caller checks its
@@ -116,47 +110,6 @@ func (p *publicPeerObservations) snapshot(h tunnelv1.ServiceForwardingHeader, se
 	if h.NetworkPath != nil {
 		path.IngressRegion = h.NetworkPath.IngressRegion
 	}
-	sample := observability.NetworkPathSample{PublisherRTT: samplePathHop(publisherPathSource{rtt: rtt})}
-	project := func() observability.NetworkPath { return observability.ProjectNetworkPath(path, sample, time.Now()) }
-	remote, fresh := p.remote.value.Fresh(time.Now())
-	var first [2]*tunnelv1.NetworkPathRelay
-	if fresh {
-		for _, r := range remote.Relays {
-			c := p.carriers[r.Connection.ConnectionSlot]
-			if c.current != nil && c.current() && samePathRelay(c.relay, r) {
-				first[r.Connection.ConnectionSlot] = &r
-			}
-		}
-		if remote.Delivery == "direct" {
-			sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: remote.ObservedAt}
-		} else if remote.ConnectionSlot != nil && first[*remote.ConnectionSlot] != nil {
-			c := p.carriers[*remote.ConnectionSlot]
-			r := c.relay
-			r.Hop = first[*remote.ConnectionSlot].Hop
-			hop := samplePathHop(c.source)
-			if c.current() {
-				sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: remote.ObservedAt, Relay: r, PublisherHop: hop}
-			}
-		}
-	}
-	if !available || selected.Binding != (peer.BindingRevision{PairID: p.peerID, Generation: 1}) ||
-		!tunnelv1.NetworkPathTimeFresh(selected.ObservedAt, time.Now()) {
-		return project()
-	}
-	if selected.Path == peer.Direct {
-		sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: selected.ObservedAt}
-	} else if selected.Path >= 0 && selected.Path < 2 {
-		c := p.carriers[selected.Path]
-		if c.current != nil && c.current() && selected.Carrier == c.observation.Carrier {
-			r := c.relay
-			if remote := first[selected.Path]; remote != nil {
-				r.Hop = remote.Hop
-			}
-			hop := samplePathHop(c.source)
-			if c.current() {
-				sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: selected.ObservedAt, Relay: r, PublisherHop: hop}
-			}
-		}
-	}
-	return project()
+	sample := p.carriers.sample(p.remote.value, p.relayMatchesLocked, selected, available, peer.ServiceBinding(p.peerID), rtt)
+	return observability.ProjectNetworkPath(path, sample, time.Now())
 }

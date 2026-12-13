@@ -52,11 +52,11 @@ func TestSharedPeerRejectedCandidateSeparatesResetFromJoinedCleanup(t *testing.T
 				wantCleanup := test.cleanup
 				var cleanup *tunnel.SessionCleanupError
 				if wantCleanup == nil {
-					if f.p.cleanupErr != nil || errors.As(err, &cleanup) {
-						t.Fatal("candidate recorded prior delivery loss as failed physical cleanup", err, f.p.cleanupErr)
+					if recorded := f.p.cleanup.Err(); recorded != nil || errors.As(err, &cleanup) {
+						t.Fatal("candidate recorded prior delivery loss as failed physical cleanup", err, recorded)
 					}
-				} else if !errors.Is(err, wantCleanup) || !errors.Is(f.p.cleanupErr, wantCleanup) || !errors.As(err, &cleanup) {
-					t.Fatal("candidate lost an independent cleanup failure", err, f.p.cleanupErr)
+				} else if recorded := f.p.cleanup.Err(); !errors.Is(err, wantCleanup) || !errors.Is(recorded, wantCleanup) || !errors.As(err, &cleanup) {
+					t.Fatal("candidate lost an independent cleanup failure", err, recorded)
 				}
 				f.assertSurvivor(t)
 			})

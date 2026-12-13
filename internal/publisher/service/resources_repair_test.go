@@ -297,7 +297,7 @@ func newResourceRepairPeer(t *testing.T, ctx context.Context, f *sourceForwardin
 	p.header.Peer = &tunnelv1.ServicePeerOffer{ServerName: f.prepared.managedHostname, PeerID: id, Mode: tunnelv1.ServicePeerCarrier, Revision: 1, Authority: &authority}
 	paths := [2]peer.Carrier{peer.NewCarrierSlot(), peer.NewCarrierSlot()}
 	paths[header.ConnectionSlot] = p.path
-	p.packets, err = peer.New(ctx, peer.Config{Key: p.key, Role: 0, Binding: peer.BindingRevision{PairID: id, Generation: 1}, Paths: paths})
+	p.packets, err = peer.New(ctx, peer.Config{Key: p.key, Role: 0, Binding: peer.ServiceBinding(id), Paths: paths})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,7 +411,7 @@ func (p *resourceRepairPeer) connect(t *testing.T, ctx context.Context) {
 	if handler == nil {
 		handler = func(context.Context, tunnelv1.PeerControlMessage) error { return ErrPrivateStream }
 	}
-	p.control, err = tunnel.NewPeerControl(ctx, ready, p.streams+3, handler)
+	p.control, err = tunnel.NewPeerControl(ctx, ready, peer.ServiceControlLimit(p.streams), handler)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -157,8 +157,8 @@ func TestSharedPeerReleaseRetainsCommandCleanupFailure(t *testing.T) {
 		replacePeerCommandSession(t, f, 0, independent)
 		id := repairVisitorID(0)
 		err := f.p.releaseVisitor(id, f.p.visitors[id])
-		if !errors.Is(err, independent) || !errors.Is(f.p.cleanupErr, independent) {
-			t.Fatal("release discarded an independent command-stream cleanup failure", err, f.p.cleanupErr)
+		if cleanup := f.p.cleanup.Err(); !errors.Is(err, independent) || !errors.Is(cleanup, independent) {
+			t.Fatal("release discarded an independent command-stream cleanup failure", err, cleanup)
 		}
 	})
 }

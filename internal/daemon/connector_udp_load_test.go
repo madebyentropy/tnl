@@ -23,13 +23,20 @@ import (
 
 var connectorUDPMeasure = flag.Duration("tnl-connector-udp-measure", 5*time.Second, "connector UDP measurement window per payload/concurrency")
 
+const connectorUDPWorkers = 16
+
+func requireConnectorUDPWindow(t *testing.T) {
+	t.Helper()
+	if *connectorUDPMeasure < time.Second || *connectorUDPMeasure > 30*time.Second {
+		t.Fatal("connector UDP measurement requires 1s–30s per window")
+	}
+}
+
 // use this identical workload on both comparison commits. the real connector,
 // publisher, target sockets, ICE, authentication and QUIC remain in the path.
 func TestLoadConnectorUDP(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierRuntimeLoad)
-	if *connectorUDPMeasure < time.Second || *connectorUDPMeasure > 30*time.Second {
-		t.Fatal("connector UDP measurement requires 1s–30s per window")
-	}
+	requireConnectorUDPWindow(t)
 	t.Logf("connector_udp_environment go=%s os=%s arch=%s gomaxprocs=%d window=%s", runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), *connectorUDPMeasure)
 	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -40,7 +47,7 @@ func TestLoadConnectorUDP(t *testing.T) {
 			started := time.Now()
 			prepared := startConnectorDirectRuntime(t, f, target.address, sockets, connectorDirectOptions(observations), mode)
 			defer prepared.stop()
-			connections := make([]net.Conn, 16)
+			connections := make([]net.Conn, connectorUDPWorkers)
 			defer func() {
 				for _, conn := range connections {
 					if conn != nil {
@@ -60,20 +67,16 @@ func TestLoadConnectorUDP(t *testing.T) {
 			owner := readRebindingObservation(t, f, prepared.service.Id)
 			waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
 			t.Logf("connector_udp_startup policy=%s relay_application_ready=%s direct_ready=%s", mode, ready, time.Since(started))
-			for _, size := range []int{256, 64 << 10} {
-				for _, workers := range []int{1, len(connections)} {
-					t.Run(fmt.Sprintf("bytes=%d/workers=%d", size, workers), func(t *testing.T) {
-						connectorDirectOnly(t, packets, func() {
-							// finish path selection before measuring steady UDP; auto
-							// may have legitimately retained an equally good relay.
-							for index, conn := range connections[:workers] {
-								connectorDirectExchange(t, conn, fmt.Sprintf("udp-warm-%d-%d-%d\n", size, workers, index))
-							}
-							measureConnectorUDP(t, connections[:workers], size, *connectorUDPMeasure)
-						})
-					})
-				}
-			}
+			connectorUDPEchoMatrix(t, connections, func(t *testing.T, active []net.Conn, size int) {
+				connectorDirectOnly(t, packets, func() {
+					// finish path selection before measuring steady UDP; auto
+					// may have legitimately retained an equally good relay.
+					for index, conn := range active {
+						connectorDirectExchange(t, conn, fmt.Sprintf("udp-warm-%d-%d-%d\n", size, len(active), index))
+					}
+					measureConnectorUDP(t, active, size)
+				})
+			})
 			packets[0].blockDirect.Store(true)
 			lost := time.Now()
 			connectorDirectExchange(t, connections[0], "udp-fallback\n")
@@ -107,11 +110,9 @@ func TestLoadConnectorUDP(t *testing.T) {
 
 func TestLoadConnectorUDPDirectTCP(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierRuntimeLoad)
-	if *connectorUDPMeasure < time.Second || *connectorUDPMeasure > 30*time.Second {
-		t.Fatal("connector UDP measurement requires 1s–30s per window")
-	}
+	requireConnectorUDPWindow(t)
 	target := startPrivateEchoTarget(t, newRuntimeTopology(t))
-	connections := make([]net.Conn, 16)
+	connections := make([]net.Conn, connectorUDPWorkers)
 	for index := range connections {
 		conn, err := net.DialTimeout("tcp", target.address, time.Second)
 		if err != nil {
@@ -120,10 +121,15 @@ func TestLoadConnectorUDPDirectTCP(t *testing.T) {
 		t.Cleanup(func() { _ = conn.Close() })
 		connections[index] = conn
 	}
+	connectorUDPEchoMatrix(t, connections, measureConnectorUDP)
+}
+
+func connectorUDPEchoMatrix(t *testing.T, connections []net.Conn, measure func(*testing.T, []net.Conn, int)) {
+	t.Helper()
 	for _, size := range []int{256, 64 << 10} {
-		for _, workers := range []int{1, len(connections)} {
+		for _, workers := range []int{1, connectorUDPWorkers} {
 			t.Run(fmt.Sprintf("bytes=%d/workers=%d", size, workers), func(t *testing.T) {
-				measureConnectorUDP(t, connections[:workers], size, *connectorUDPMeasure)
+				measure(t, connections[:workers], size)
 			})
 		}
 	}
@@ -145,7 +151,29 @@ func connectorUDPCPU(t *testing.T) time.Duration {
 		time.Duration(usage.Utime.Usec+usage.Stime.Usec)*time.Microsecond
 }
 
-func measureConnectorUDP(t *testing.T, connections []net.Conn, size int, duration time.Duration) {
+type connectorUDPWindow struct {
+	started time.Time
+	cpu     time.Duration
+	before  runtime.MemStats
+}
+
+func (w *connectorUDPWindow) start(t *testing.T) {
+	t.Helper()
+	runtime.GC()
+	runtime.ReadMemStats(&w.before)
+	w.cpu = connectorUDPCPU(t)
+	w.started = time.Now()
+}
+
+func (w *connectorUDPWindow) finish(t *testing.T) (elapsed, cpu time.Duration, allocated, allocations uint64) {
+	elapsed = time.Since(w.started)
+	cpu = connectorUDPCPU(t) - w.cpu
+	var after runtime.MemStats
+	runtime.ReadMemStats(&after)
+	return elapsed, cpu, after.TotalAlloc - w.before.TotalAlloc, after.Mallocs - w.before.Mallocs
+}
+
+func measureConnectorUDP(t *testing.T, connections []net.Conn, size int) {
 	t.Helper()
 	payload := bytes.Repeat([]byte{'x'}, size)
 	payload[len(payload)-1] = '\n'
@@ -187,12 +215,9 @@ func measureConnectorUDP(t *testing.T, connections []net.Conn, size int, duratio
 		}()
 	}
 	ready.Wait()
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	cpu := connectorUDPCPU(t)
-	began := time.Now()
-	until = began.Add(duration)
+	var window connectorUDPWindow
+	window.start(t)
+	until = window.started.Add(*connectorUDPMeasure)
 	close(start)
 	var rounds int64
 	for range connections {
@@ -203,9 +228,7 @@ func measureConnectorUDP(t *testing.T, connections []net.Conn, size int, duratio
 		rounds += result.rounds
 		samples = append(samples, result.samples...)
 	}
-	elapsed := time.Since(began)
-	cpu = connectorUDPCPU(t) - cpu
-	runtime.ReadMemStats(&after)
+	elapsed, cpu, allocated, allocations := window.finish(t)
 	runtime.GC()
 	var live runtime.MemStats
 	runtime.ReadMemStats(&live)
@@ -216,7 +239,7 @@ func measureConnectorUDP(t *testing.T, connections []net.Conn, size int, duratio
 	t.Logf("connector_udp bytes=%d workers=%d rounds=%d samples=%d elapsed=%s duplex_mbits_per_second=%.3f p50=%s p95=%s p99=%s cpu=%s allocated_bytes=%d allocations=%d goroutines=%d live_heap_delta_bytes=%d",
 		size, len(connections), rounds, len(samples), elapsed, float64(2*int64(size)*rounds)*8/elapsed.Seconds()/1e6,
 		samples[(len(samples)-1)/2], samples[(95*len(samples)+99)/100-1], samples[(99*len(samples)+99)/100-1],
-		cpu, after.TotalAlloc-before.TotalAlloc, after.Mallocs-before.Mallocs, runtime.NumGoroutine(), int64(live.HeapAlloc)-int64(before.HeapAlloc))
+		cpu, allocated, allocations, runtime.NumGoroutine(), int64(live.HeapAlloc)-int64(window.before.HeapAlloc))
 	// keep both preallocated sample buffers live across the two heap snapshots.
 	// otherwise sampling's own retirement looks like a transport heap reduction.
 	runtime.KeepAlive(workerSamples)

@@ -318,7 +318,7 @@ mise exec -- task bench:test
 
 `bench` needs Docker. It runs separated, resource-limited Linux processes against
 disposable PostgreSQL and a local CA, without the race detector. Allow roughly
-three hours with no competing builds. Results appear under `bench-results/`;
+four hours with no competing builds. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
 For the dedicated Mac, install the pinned tools and Docker, keep its Docker

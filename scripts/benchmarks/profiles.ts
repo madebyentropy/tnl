@@ -17,6 +17,9 @@ export const referenceProfiles = [
   // available for probes and for the retained-socket fallback measurement.
   { id: "udp-auto", profile: "connector-udp", rate: 64, services: 1, scenario: "latency" },
   { id: "udp-prefer-direct", profile: "connector-udp", rate: 64, services: 1, scenario: "latency" },
+  // compare relay-only and adaptive delivery on the same unshaped bridge.
+  { id: "udp-relay-only", profile: "connector-udp", rate: 64, services: 1 },
+  { id: "udp-adaptive", profile: "connector-udp", rate: 64, services: 1 },
 ] as const;
 
 export type ReferenceProfile = (typeof referenceProfiles)[number];

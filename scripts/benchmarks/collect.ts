@@ -248,7 +248,7 @@ export async function collectProfile(
   directory: string,
 ): Promise<Record<string, number>> {
   const metrics: Record<string, number> = {};
-  if (profile.id === "latency" || profile.id === "loss" || profile.profile === "connector-udp")
+  if ("scenario" in profile && ["latency", "packet-loss"].includes(profile.scenario))
     await requirePublisherImpairment(directory, profile);
   if (profile.profile === "connector-udp") return collectConnectorUDP(profile, directory);
   if (profile.profile === "postgres") {
@@ -464,12 +464,11 @@ export async function collectProfile(
   return metrics;
 }
 
-async function collectConnectorUDP(
-  profile: Extract<ReferenceProfile, { profile: "connector-udp" }>,
+async function collectDirectRecovery(
   directory: string,
+  id: string,
+  metrics: Record<string, number>,
 ) {
-  const metrics: Record<string, number> = {};
-  const { id, rate } = profile;
   z.object({
     policy: z.literal(id.slice(4)),
     direct: z.literal(true),
@@ -488,9 +487,6 @@ async function collectConnectorUDP(
     selections: z.literal(1),
     sessions: z.literal(2),
   }).parse(await json(directory, "udp-continuity"));
-  z.object({ open_runs: z.literal(0), live_native_owners: z.literal(0) }).parse(
-    await json(directory, "connect-cleanup"),
-  );
   const recovery = z
     .object({
       retained: z.literal(16),
@@ -500,11 +496,85 @@ async function collectConnectorUDP(
     .parse(await json(directory, "udp-recovery"));
   metrics[`${id}.fallback`] = recovery.fallback / 1e6;
   metrics[`${id}.recovery`] = recovery.recovery / 1e6;
-  for (const path of ["tcp", "udp"]) {
+}
+
+async function collectLocalSelection(
+  directory: string,
+  id: string,
+  metrics: Record<string, number>,
+) {
+  z.object({
+    profile: z.literal(id),
+    policy: z.literal("auto"),
+    sessions: z.literal(2),
+    selections: z.literal(1),
+    invalid: z.literal(0),
+    relay_probes: count.positive(),
+  }).parse(await json(directory, "udp-path"));
+  for (const role of ["connector", "publisher"]) {
+    const { states, direct_attempts_succeeded } = z
+      .object({
+        states: z.array(z.enum(["relay", "checking", "direct"])),
+        direct_attempts_succeeded: count,
+      })
+      .parse(await json(directory, `udp-${role}`));
+    if (id === "udp-relay-only") {
+      if (states.length || direct_attempts_succeeded)
+        throw new Error(`unexpected direct attempt by ${role}`);
+    } else {
+      const selected = states.filter((state) => state !== "checking");
+      if (!direct_attempts_succeeded || !selected.length)
+        throw new Error(`missing path selection evidence for ${role}`);
+      metrics[`${id}.switches.${role}`] = selected.filter(
+        (state, index) => index > 0 && state !== selected[index - 1],
+      ).length;
+    }
+  }
+}
+
+async function collectConnectorUDP(
+  profile: Extract<ReferenceProfile, { profile: "connector-udp" }>,
+  directory: string,
+) {
+  const metrics: Record<string, number> = {};
+  const { id, rate } = profile;
+  const carrier = id === "udp-adaptive" ? "auto" : id === "udp-relay-only" ? "relay" : "udp";
+  z.object({ open_runs: z.literal(0), live_native_owners: z.literal(0) }).parse(
+    await json(directory, "connect-cleanup"),
+  );
+  if (carrier === "udp") await collectDirectRecovery(directory, id, metrics);
+  else await collectLocalSelection(directory, id, metrics);
+
+  let relaySent = 0,
+    relayReceived = 0,
+    sent = 0,
+    received = 0;
+  async function delivery(phase: string, upload: number, download: number) {
+    const data = z
+      .object({
+        relay_sent: count,
+        relay_received: count,
+        direct_sent: count,
+        direct_received: count,
+      })
+      .parse(await json(directory, `${phase}-delivery`));
+    const tx = data.relay_sent + data.direct_sent;
+    const rx = data.relay_received + data.direct_received;
+    if (carrier === "relay" && (data.direct_sent || data.direct_received))
+      throw new Error(`direct data in relay-only measurement: ${phase}`);
+    if (tx < Math.max(1, upload) || rx < Math.max(1, download))
+      throw new Error(`incomplete connector path evidence: ${phase}`);
+    sent += tx;
+    received += rx;
+    relaySent += data.relay_sent;
+    relayReceived += data.relay_received;
+  }
+  for (const path of ["tcp", carrier]) {
     const transport = path === "tcp" ? "direct" : "quic";
+    const suffix = path === "tcp" ? "tcp" : "udp";
     for (const workers of [1, 16]) {
       for (const size of [256, 65536]) {
-        const phase = `echo-${size}-${workers}-${path}`;
+        const phase = `echo-${size}-${workers}-${suffix}`;
         const data = await traffic(directory, phase, rate, 30);
         const [result] = data.visitors;
         if (
@@ -523,15 +593,18 @@ async function collectConnectorUDP(
         )
           throw new Error(`invalid connector echo measurement: ${phase}`);
         const prefix = `${id}.echo.${size}.${workers}`;
+        if (path !== "tcp" && carrier !== "udp") await delivery(phase, result.bytes, result.bytes);
         metrics[`${prefix}.failures.${path}`] = data.failures;
         metrics[`${prefix}.p95.${path}`] = latencies(data.rows, transport, 95);
         metrics[`${prefix}.request.p95.${path}`] = latencies(data.rows, transport, 95, "request");
         metrics[`${prefix}.queue.p95.${path}`] = latencies(data.rows, transport, 95, "queue");
-        if (path === "udp" && size === 65536 && workers === 16)
+        if (path !== "tcp" && size === 65536 && workers === 16)
           await collectResources(directory, phase, metrics, false, id);
       }
       for (const direction of ["u", "d", "b"]) {
-        const bytes = workers * 8 * 2 ** 20 * (direction === "b" ? 2 : 1);
+        const phase = `stream-${direction}-${workers}-${suffix}`;
+        const oneWay = workers * 8 * 2 ** 20;
+        const bytes = oneWay * (direction === "b" ? 2 : 1);
         const stream = z
           .object({
             direction: z.literal(direction),
@@ -539,11 +612,17 @@ async function collectConnectorUDP(
             bytes: z.literal(bytes),
             elapsed: count.positive(),
           })
-          .parse(await json(directory, `stream-${direction}-${workers}-${path}`));
+          .parse(await json(directory, phase));
+        if (path !== "tcp" && carrier !== "udp")
+          await delivery(phase, direction === "d" ? 0 : oneWay, direction === "u" ? 0 : oneWay);
         metrics[`${id}.stream.${direction}.${workers}.${path}`] =
           bytes / 2 ** 20 / (stream.elapsed / 1e9);
       }
     }
+  }
+  if (carrier === "auto") {
+    metrics[`${id}.relay_share.sent`] = (100 * relaySent) / sent;
+    metrics[`${id}.relay_share.received`] = (100 * relayReceived) / received;
   }
   return metrics;
 }

@@ -188,8 +188,8 @@ func separatedLoadParameters(t *testing.T) (int, int, time.Duration) {
 		t.Fatal(err)
 	}
 	if *runtimeLoadWorkload == "connector-udp" {
-		if *runtimeReference == "" || *runtimeLoadHeldStreams != 0 || *runtimeLoadNetworkPath != "publisher" || *runtimeLoadRTT != 20*time.Millisecond {
-			t.Fatal("connector-udp requires a reference profile, no held streams, and 20 ms added publisher-relay RTT")
+		if *runtimeReference == "" || *runtimeLoadHeldStreams != 0 || *runtimeLoadNetworkPath != "publisher" || runtimeEarlyFault(*runtimeLoadScenario) && *runtimeLoadRTT != 20*time.Millisecond {
+			t.Fatal("connector-udp requires a reference profile, no held streams, and 20 ms publisher-relay RTT for latency scenarios")
 		}
 		separatedConfig(t, "ingress-a")
 		return *runtimeLoadPublicURLs, *runtimeLoadRPS, *runtimeLoadDuration

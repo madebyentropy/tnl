@@ -70,6 +70,9 @@ func runReferenceUDP(t *testing.T, database *sql.DB, service connectLoadService)
 	for _, phase := range referenceUDPPhases(*referenceReverse) {
 		name := phase.name
 		separatedWait(t, name+".prepared", 45*time.Second, nil)
+		if referenceLocalPaths() && !phase.plain {
+			separatedWait(t, name+".observing", 10*time.Second, nil)
+		}
 		before := separatedCapture(t, database, name+"-before")
 		stop := func() {}
 		if phase.duration != 0 {
@@ -78,12 +81,17 @@ func runReferenceUDP(t *testing.T, database *sql.DB, service connectLoadService)
 		separatedWrite(t, name+".start", time.Now().Add(time.Second))
 		separatedWait(t, name+".done", 2*time.Minute+15*time.Second, nil)
 		stop()
+		if referenceLocalPaths() && !phase.plain {
+			separatedWait(t, name+".observed", 10*time.Second, nil)
+		}
 		after := separatedCapture(t, database, name+"-after")
 		assertSeparatedNoMemoryLimitEvents(t, name, before, after)
 		assertSeparatedNoRejections(t, name, before, after)
 		separatedWrite(t, name+".captured", true)
 	}
-	separatedWait(t, "udp.recovered", 90*time.Second, nil)
+	if !referenceLocalPaths() {
+		separatedWait(t, "udp.recovered", 90*time.Second, nil)
+	}
 	if p, r, g := owner(); p != pair || r != run || g != generation {
 		t.Error("UDP workload replaced the connector pair, service run or relay binding")
 	}
@@ -116,8 +124,10 @@ func runReferenceUDPVisitor(t *testing.T, ctx context.Context, component string)
 			return
 		}
 	}
-	probeReferenceUDPRecovery(t, listener)
-	separatedWrite(t, "udp.recovered", true)
+	if !referenceLocalPaths() {
+		probeReferenceUDPRecovery(t, listener)
+		separatedWrite(t, "udp.recovered", true)
+	}
 	separatedWrite(t, component+".connect-stopped", !t.Failed())
 	<-ctx.Done()
 }

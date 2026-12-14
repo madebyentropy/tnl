@@ -352,32 +352,8 @@ test("requires active impairment on each declared link even when all responses s
   );
 });
 
-test("connector measurements require direct delivery, retained sockets and complete byte counts", async () => {
-  const path = await directory();
-  const profile = selectedProfile("udp-auto");
-  await impairment(path, ["publishers"]);
-  const evidence = {
-    policy: "auto",
-    direct: true,
-    relay_sends: 0,
-    relay_receives: 0,
-    relay_probes: 200,
-    sessions: 2,
-  };
-  await json(path, "udp-path", evidence);
-  const continuity = {
-    dropped_in: 12,
-    dropped_out: 10,
-    fallback_sends: 33,
-    fallback_receives: 44,
-    recovery_sends: 0,
-    recovery_receives: 0,
-    selections: 1,
-    sessions: 2,
-  };
-  await json(path, "udp-continuity", continuity);
+async function connectorWorkload(path: string) {
   await json(path, "connect-cleanup", { open_runs: 0, live_native_owners: 0 });
-  await json(path, "udp-recovery", { retained: 16, fallback: 2e9, recovery: 3e9 });
   await resources(path, 30, "echo-65536-16-udp");
   for (const carrier of ["tcp", "udp"]) {
     for (const workers of [1, 16]) {
@@ -423,6 +399,34 @@ test("connector measurements require direct delivery, retained sockets and compl
       }
     }
   }
+}
+
+test("connector measurements require direct delivery, retained sockets and complete byte counts", async () => {
+  const path = await directory();
+  const profile = selectedProfile("udp-auto");
+  await connectorWorkload(path);
+  await impairment(path, ["publishers"]);
+  const evidence = {
+    policy: "auto",
+    direct: true,
+    relay_sends: 0,
+    relay_receives: 0,
+    relay_probes: 200,
+    sessions: 2,
+  };
+  await json(path, "udp-path", evidence);
+  const continuity = {
+    dropped_in: 12,
+    dropped_out: 10,
+    fallback_sends: 33,
+    fallback_receives: 44,
+    recovery_sends: 0,
+    recovery_receives: 0,
+    selections: 1,
+    sessions: 2,
+  };
+  await json(path, "udp-continuity", continuity);
+  await json(path, "udp-recovery", { retained: 16, fallback: 2e9, recovery: 3e9 });
   const metrics = await collectProfile(profile, path);
   expect(Object.keys(metrics).sort()).toEqual(
     benchmarkMetrics
@@ -463,6 +467,73 @@ test("connector measurements require direct delivery, retained sockets and compl
   await expect(collectProfile(profile, path)).rejects.toThrow();
   await json(path, "udp-recovery", { retained: 15, fallback: 2e9, recovery: 3e9 });
   await expect(collectProfile(profile, path)).rejects.toThrow("retained");
+});
+
+test("relay-only requires bidirectional data in each window; adaptive keeps mixed paths and misses", async () => {
+  const path = await directory();
+  await connectorWorkload(path);
+  const relay = selectedProfile("udp-relay-only");
+  const adaptive = selectedProfile("udp-adaptive");
+  const evidence = {
+    profile: relay.id,
+    policy: "auto",
+    selections: 1,
+    sessions: 2,
+    invalid: 0,
+    relay_probes: 100,
+  };
+  await json(path, "udp-path", evidence);
+  const payload = {
+    relay_sent: 150_000_000,
+    relay_received: 150_000_000,
+    direct_sent: 0,
+    direct_received: 0,
+  };
+  for (const role of ["connector", "publisher"]) {
+    await json(path, `udp-${role}`, { states: [], direct_attempts_succeeded: 0 });
+  }
+  const phases = ["echo-256", "echo-65536", "stream-u", "stream-d", "stream-b"].flatMap((prefix) =>
+    [1, 16].map((workers) => `${prefix}-${workers}-udp-delivery`),
+  );
+  for (const phase of phases) await json(path, phase, payload);
+  const metrics = await collectProfile(relay, path);
+  expect(metrics["udp-relay-only.stream.b.16.relay"]).toBe(128);
+  expect(metrics["udp-relay-only.echo.256.1.failures.relay"]).toBe(1);
+  await json(path, "stream-b-16-udp-delivery", { ...payload, relay_received: 1 });
+  await expect(collectProfile(relay, path)).rejects.toThrow("incomplete connector path evidence");
+  await json(path, "stream-b-16-udp-delivery", { ...payload, direct_sent: 1 });
+  await expect(collectProfile(relay, path)).rejects.toThrow("direct data");
+  await json(path, "udp-path", { ...evidence, profile: adaptive.id });
+  await expect(collectProfile(adaptive, path)).rejects.toThrow("missing path selection");
+  await json(path, "udp-connector", {
+    states: ["checking", "direct", "relay", "checking", "relay", "direct"],
+    direct_attempts_succeeded: 2,
+  });
+  await json(path, "udp-publisher", {
+    states: ["checking", "direct"],
+    direct_attempts_succeeded: 1,
+  });
+  for (const phase of phases)
+    await json(path, phase, { ...payload, direct_sent: 450_000_000, direct_received: 150_000_000 });
+  const mixed = await collectProfile(adaptive, path);
+  expect(mixed).toMatchObject({
+    "udp-adaptive.switches.connector": 2,
+    "udp-adaptive.switches.publisher": 0,
+    "udp-adaptive.relay_share.sent": 25,
+    "udp-adaptive.relay_share.received": 50,
+    "udp-adaptive.echo.256.1.failures.auto": 1,
+  });
+  for (const [profile, data] of [
+    [relay, metrics],
+    [adaptive, mixed],
+  ] as const) {
+    expect(Object.keys(data).sort()).toEqual(
+      benchmarkMetrics
+        .map(({ id }) => id)
+        .filter((id) => id.startsWith(`${profile.id}.`))
+        .sort(),
+    );
+  }
 });
 
 test("reports only tnl roles, with fixed quotas, sampled peak memory, and observed CPU", async () => {

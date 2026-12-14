@@ -13,6 +13,7 @@ export type BenchmarkChart = {
     | "requests/s"
     | "SQL commands/s"
     | "files"
+    | "switches"
     | "streams";
   better: "lower" | "higher";
   gate?: boolean;
@@ -53,10 +54,10 @@ function timingCharts(
   }));
 }
 
-function connectorCharts(id: string): BenchmarkChart[] {
+function connectorCharts(id: string, path: string, label: string): BenchmarkChart[] {
   const paths = (prefix: string) => [
     { id: `${prefix}.tcp`, label: "Plain TCP" },
-    { id: `${prefix}.udp`, label: "Connector over direct UDP" },
+    { id: `${prefix}.${path}`, label },
   ];
   const charts: BenchmarkChart[] = [];
   for (const workers of [1, 16]) {
@@ -87,20 +88,6 @@ function connectorCharts(id: string): BenchmarkChart[] {
         series: paths(prefix),
       });
     }
-  }
-  for (const key of ["fallback", "recovery"]) {
-    const label =
-      key === "fallback"
-        ? "UDP loss to first relayed echo"
-        : "UDP restoration to first direct echo";
-    charts.push({
-      id: `${id}.${key}`,
-      label,
-      unit: "ms",
-      better: "lower",
-      aggregate: "max",
-      series: single(`${id}.${key}`),
-    });
   }
   for (const key of ["cpu", "memory"]) {
     charts.push({
@@ -176,13 +163,76 @@ export const benchmarkGroups: readonly {
       },
     ],
   },
-  ...["udp-auto", "udp-prefer-direct"].map((id) => ({
-    id,
-    title: `connector UDP · ${id.slice(4)}`,
+  {
+    id: "udp-prefer-direct",
+    title: "connector · direct UDP",
     description:
-      "64 echoes/s over retained TCP connections, then 8 MiB per stream per direction. Both paths reach the same target. Only the publisher–relay leg has 20 ms added RTT. No relayed data is allowed during the direct measurements. Recovery uses 16 retained connections.",
-    charts: connectorCharts(id),
-  })),
+      "Plain TCP and prefer-direct reach the same target. Offer 64 echoes/s, then transfer 8 MiB per connection per direction. Both peers must select direct UDP. Only probes may cross the relays, which have 20 ms added publisher–relay RTT.",
+    charts: connectorCharts("udp-prefer-direct", "udp", "Direct UDP"),
+  },
+  {
+    id: "udp-relay-only",
+    title: "connector · relay only",
+    description:
+      "Direct delivery is disabled at both ends. Verify data through the relays in each direction for every workload. Same plain TCP control, 64 echoes/s and 8 MiB transfers, with no added delay.",
+    charts: connectorCharts("udp-relay-only", "relay", "Through a relay"),
+  },
+  {
+    id: "udp-adaptive",
+    title: "connector · automatic path selection",
+    description:
+      "Both paths are available without added delay. Each peer chooses independently. Count observed changes between direct and relay delivery and the relayed share of inner QUIC bytes, including retransmissions, across measured echoes and streams.",
+    charts: [
+      {
+        id: "udp-adaptive.switches",
+        label: "Observed path changes",
+        unit: "switches",
+        better: "lower",
+        aggregate: "sum",
+        gate: false,
+        series: ["connector", "publisher"].map((role) => ({
+          id: `udp-adaptive.switches.${role}`,
+          label: role,
+        })),
+      },
+      {
+        id: "udp-adaptive.relay_share",
+        label: "Share of observed data bytes on relays",
+        unit: "%",
+        better: "lower",
+        gate: false,
+        series: [
+          { id: "udp-adaptive.relay_share.sent", label: "Connector to publisher" },
+          { id: "udp-adaptive.relay_share.received", label: "Publisher to connector" },
+        ],
+      },
+      ...connectorCharts("udp-adaptive", "auto", "Auto"),
+    ],
+  },
+  {
+    id: "udp-auto",
+    title: "connector · automatic selection with slower relays",
+    description:
+      "Only the publisher–relay leg has 20 ms added RTT. With the shorter direct path available, auto must keep all application traffic on direct UDP through the same echo and streaming workload.",
+    charts: connectorCharts("udp-auto", "udp", "Auto over direct UDP"),
+  },
+  {
+    id: "udp-interruption",
+    title: "connector · UDP interruption",
+    description:
+      "Drop direct UDP in both directions, then restore it. All 16 connections must survive both changes. Show the worst time to a verified echo across repetitions, including coordination time.",
+    charts: ["fallback", "recovery"].map((key): BenchmarkChart => ({
+      id: `udp-interruption.${key}`,
+      label:
+        key === "fallback"
+          ? "UDP loss to first relayed echo"
+          : "UDP restoration to first direct echo",
+      unit: "ms",
+      better: "lower",
+      aggregate: "max",
+      series: ["auto", "prefer-direct"].map((mode) => ({ id: `udp-${mode}.${key}`, label: mode })),
+    })),
+  },
   {
     id: "continuity",
     title: "failure behavior",

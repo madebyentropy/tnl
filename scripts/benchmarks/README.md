@@ -7,7 +7,7 @@ mise exec -- task bench:test
 
 Suite 3 asks what visitors see under load and through failures. It reuses
 `go:test:load:runtime`, including its publishers, fixed-offer visitors, resource
-observers, fault owner, and joined shutdown. It adds direct UDP connector
+observers, fault owner, and joined shutdown. It adds connector path
 measurements and reports missed or failed direct requests in the competing
 traffic workload. Suite 2's 133 measurements keep the same IDs and workloads.
 
@@ -18,7 +18,7 @@ traffic workload. Suite 2's 133 measurements keep the same IDs and workloads.
 | Application traffic | Eight protected HTTP services, 32 KiB verified responses, 32/128/256 requests/s for 30 seconds per path. Reused HTTP/1.1 connections; the 128 requests/s case also measures new HTTPS connections.                                                                      |
 | Network conditions  | The 128 requests/s workload with 20 ms added publisher–relay RTT or 0.1% packet loss in each direction, active before publication. Ingress can still reach the publisher over direct UDP.                                                                               |
 | Database            | 256 indexed reads/s for 30 seconds against 1,000 rows. Verify each 256-byte result through eight warm TLS/SCRAM sessions, direct and through a native connector. Session PIDs and dial counts must stay unchanged. One QUIC publisher, normal connector path selection. |
-| Connector UDP       | Compare plain TCP with `auto` and `prefer-direct` over verified direct UDP. Offer 64 echoes/s, transfer fixed-size streams, then interrupt and restore UDP on retained connections.                                                                                     |
+| Connector paths     | Compare plain TCP with direct UDP, relay-only delivery and automatic selection. Measure UDP interruption separately on retained sockets.                                                                                                                                |
 | Faults              | Offer 128 requests/s for 100 seconds, with 32 progressing streams. After five seconds, kill one relay process for 31 seconds or restart one of two controls.                                                                                                            |
 | Competing traffic   | 128 interactive requests/s, 32 progressing streams, and 32 Mbit/s in each direction for 30 seconds. Busy and interactive services use different application listeners but share infrastructure.                                                                         |
 | Sustained traffic   | 128 requests/s and 32 progressing streams for ten minutes. Record latency drift, the resource curve, first/last-minute mean memory, and open-file change.                                                                                                               |
@@ -43,26 +43,35 @@ one cohort more than the other. A cohort difference alone cannot identify a
 transport cost. The impairment profiles measure behavior with a worse relay
 path, not a guarantee that every request crossed the impaired link.
 
-### connector UDP
+### connector paths
 
 ```text
-plain TCP    visitor ----------------------------------------------> target
-connector    visitor -> connector ===== direct UDP =====> publisher -> target
-                            |                                 |
-                            +-------- two live relays --------+
+plain TCP    visitor ---------------------------------------------> target
+direct UDP   visitor -> connector ==============> publisher ------> target
+relay only   visitor -> connector ---> relay ---> publisher ------> target
+auto         each peer chooses its outgoing path
 ```
 
 The visitor and connector share loopback, as do the publisher and target.
-All four have separate containers, CPU quotas, and memory limits. Both paths
-reach the same TCP listener. The connector uses the native stream owner with
-service authorization and TLS. Both publisher–relay links have 20 ms added
-RTT. Direct UDP and the plain TCP control use the local bridge.
+All four have separate containers, CPU quotas, and memory limits. Every profile
+includes plain TCP to the same target. The connector uses the native stream
+owner with service authorization and TLS. Both QUIC relay legs stay live.
+A changed owner, leg, publisher connection, service run, or delivery generation
+invalidates the measurement.
 
-Both ends must select direct UDP. Count peer data separately from health
-probes on both QUIC relay legs. Relayed data, a replacement leg, or a changed
-owner, service run, or delivery generation invalidates the direct measurement.
-This tests direct delivery when it has a shorter path. It does not measure how
-often `auto` selects UDP on other networks.
+| Profile             | Network and evidence                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `udp-prefer-direct` | Both ends must select direct UDP. Only probes may cross the relays.                                                               |
+| `udp-auto`          | Same check under automatic selection. Both direct profiles add 20 ms RTT only between publisher and relays.                       |
+| `udp-relay-only`    | No added delay. Disable direct delivery at both ends and require relay data in both directions in every connector window.         |
+| `udp-adaptive`      | No added delay. Prove direct connectivity, let each end choose, and record path changes and relay share separately per direction. |
+
+The two unshaped profiles count inner QUIC data bytes at the connector,
+excluding health probes. Those counts include retransmissions and protocol
+overhead. Each direction must cover its verified application bytes. Path
+changes come from each peer's connectivity observations, which can miss brief
+changes between samples. Count changes from the first observed path through
+the last transfer; exclude startup and teardown traffic from the byte shares.
 
 - Echo 256 B or 64 KiB plus a four-byte frame length for 30 seconds. Verify the
   sequence and every byte. The 64 offers/s are total across one or 16 warm
@@ -71,12 +80,13 @@ often `auto` selects UDP on other networks.
   Report verified MiB/s for upload, download, and both directions combined.
   Timing includes payload generation, SHA-256 checks, half-close, final reply,
   and EOF. This is application goodput, not raw UDP bandwidth.
-- On 16 retained sockets, drop direct UDP in both directions. Verify fallback
+- After each direct profile, drop direct UDP in both directions on 16 retained
+  sockets. Verify fallback
   via the relays and recovery on a new direct path. Each interval starts when
   the fixture changes delivery and ends with the first verified echo, including
   coordination time. Verify all 16 exchanges at the target in each phase.
 - Keep raw timings, counts and resource intervals. Chart connector and publisher
-  CPU and peak sampled memory for the 64 KiB, 16-socket UDP echo.
+  CPU and peak sampled memory for the 64 KiB, 16-socket connector echo.
 
 For local profiling use `mise exec -- task go:test:load:connector-udp DURATION=5s`.
 Those in-process workers issue the next echo immediately after the previous

@@ -160,7 +160,7 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			// let the native owner share its physical UDP socket with ICE.
 			config.TransportTLS = separatedRelayTLS(t)
 			config.PathSelection = referenceUDPPolicy()
-			config.Connectivity.Observe = udpPath.observe
+			config.Connectivity = referencePathOptions(t, &udpPath)
 		}
 		publishers.Go(func() {
 			err := publisherservice.Publish(publishCtx, config)
@@ -188,7 +188,15 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 		}
 	}
 	separatedWrite(t, separatedPublisherShardKey(shard, "connect-ready"), services)
-	if *runtimeLoadWorkload == "connector-udp" {
+	if referenceLocalPaths() {
+		waitReferencePath(t, &udpPath)
+		separatedWrite(t, "udp.publisher-ready", true)
+		if !separatedRead(t, ctx, "udp.stop", nil) {
+			return
+		}
+		recordReferencePath(t, "publisher", &udpPath)
+		separatedWrite(t, "udp.publisher-observed", true)
+	} else if *runtimeLoadWorkload == "connector-udp" {
 		if !separatedRead(t, ctx, "connect.services", nil) {
 			return
 		}

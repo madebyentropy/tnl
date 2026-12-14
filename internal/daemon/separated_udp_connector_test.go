@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,13 +20,22 @@ import (
 )
 
 func referenceUDPPolicy() pathselection.Mode {
-	return pathselection.Mode(strings.TrimPrefix(*runtimeReference, "udp-"))
+	if *runtimeReference == "udp-prefer-direct" {
+		return pathselection.PreferDirect
+	}
+	return pathselection.Auto
+}
+
+func referenceLocalPaths() bool {
+	return *runtimeReference == "udp-relay-only" || *runtimeReference == "udp-adaptive"
 }
 
 // both QUIC relay legs carry peer packets exclusively in datagrams. observe
 // them without interfering with path probes, selection or authority renewal.
 type udpRelayTraffic struct {
 	sessions, sent, received, probes atomic.Uint64
+	payload                          udpPayload
+	invalid                          atomic.Uint64
 }
 
 type observedUDPRelay struct {
@@ -51,17 +59,25 @@ func (f *udpRelayTraffic) wrap(dialer muxsession.Connector) muxsession.Connector
 	})
 }
 
-func (f *udpRelayTraffic) observe(wire []byte, data *atomic.Uint64) {
+func (f *udpRelayTraffic) observe(wire []byte, data, payload *atomic.Uint64) {
 	// only exclude well-formed probes. production still authenticates every
 	// envelope. count unknown framing against the direct-only assertion.
 	const header, tag = tunnelv1.PeerDeliveryHeaderBytes, tunnelv1.PeerDeliveryTagBytes
 	if len(wire) > header+tag {
 		packet, err := tunnelv1.ParsePeerPacket(wire[header : len(wire)-tag])
-		if err == nil && (packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply) {
-			f.probes.Add(1)
-			return
+		if err == nil {
+			switch packet.Kind {
+			case tunnelv1.PeerProbe, tunnelv1.PeerProbeReply:
+				f.probes.Add(1)
+				return
+			case tunnelv1.PeerData:
+				data.Add(1)
+				payload.Add(uint64(len(packet.Payload)))
+				return
+			}
 		}
 	}
+	f.invalid.Add(1)
 	data.Add(1)
 }
 
@@ -81,24 +97,25 @@ func TestReferenceUDPRelayEvidence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		traffic.observe(packet, &traffic.sent)
-		traffic.observe(packet, &traffic.received)
+		traffic.observe(packet, &traffic.sent, &traffic.payload.sent)
+		traffic.observe(packet, &traffic.received, &traffic.payload.received)
 	}
-	traffic.observe(nil, &traffic.received)
-	if traffic.probes.Load() != 4 || traffic.sent.Load() != 1 || traffic.received.Load() != 2 {
+	traffic.observe(nil, &traffic.received, &traffic.payload.received)
+	if traffic.probes.Load() != 4 || traffic.sent.Load() != 1 || traffic.received.Load() != 2 ||
+		traffic.invalid.Load() != 1 || traffic.payload.sent.Load() != 16 || traffic.payload.received.Load() != 16 {
 		t.Fatal("relay traffic must account for both directions and reject unknown framing")
 	}
 }
 
 func (s *observedUDPRelay) SendDatagram(ctx context.Context, packet []byte) error {
-	s.traffic.observe(packet, &s.traffic.sent)
+	s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
 	return s.DatagramSession.SendDatagram(ctx, packet)
 }
 
 func (s *observedUDPRelay) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 	packet, err := s.DatagramSession.ReceiveDatagram(ctx)
 	if err == nil {
-		s.traffic.observe(packet, &s.traffic.received)
+		s.traffic.observe(packet, &s.traffic.received, &s.traffic.payload.received)
 	}
 	return packet, err
 }
@@ -109,6 +126,8 @@ type referenceUDPSocket struct {
 	*net.UDPConn
 	batch      *ipv4.PacketConn
 	publisher  net.IP
+	measure    bool
+	payload    udpPayload
 	blocked    atomic.Bool
 	droppedIn  atomic.Uint64
 	droppedOut atomic.Uint64
@@ -117,15 +136,19 @@ type referenceUDPSocket struct {
 func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int, error) {
 	for {
 		n, err := s.batch.ReadBatch(messages, flags)
-		if !s.blocked.Load() || err != nil {
+		blocked := s.blocked.Load()
+		if !blocked && !s.measure || err != nil {
 			return n, err
 		}
 		kept := 0
 		for i := range n {
 			m := &messages[i]
 			if addr, ok := m.Addr.(*net.UDPAddr); ok && addr.IP.Equal(s.publisher) {
-				s.droppedIn.Add(1)
-				continue
+				if blocked {
+					s.droppedIn.Add(1)
+					continue
+				}
+				observeDirectPayload(m.Buffers[0][:m.N], &s.payload.received)
 			}
 			if i != kept {
 				// leave quic-go's pooled buffers in their original slots.
@@ -143,9 +166,14 @@ func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int,
 }
 
 func (s *referenceUDPSocket) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
-	if s.blocked.Load() && addr.IP.Equal(s.publisher) {
-		s.droppedOut.Add(1)
-		return len(b), len(oob), nil
+	if addr.IP.Equal(s.publisher) {
+		if s.blocked.Load() {
+			s.droppedOut.Add(1)
+			return len(b), len(oob), nil
+		}
+		if s.measure {
+			observeDirectPayload(b, &s.payload.sent)
+		}
 	}
 	return s.UDPConn.WriteMsgUDP(b, oob, addr)
 }
@@ -177,7 +205,7 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire := &referenceUDPSocket{UDPConn: physical, batch: ipv4.NewPacketConn(physical), publisher: publisher.IP}
+	wire := &referenceUDPSocket{UDPConn: physical, batch: ipv4.NewPacketConn(physical), publisher: publisher.IP, measure: referenceLocalPaths()}
 	socket, err := peer.ListenSocketPacket(context.WithoutCancel(ctx), wire)
 	if err != nil {
 		t.Fatal(err)
@@ -197,7 +225,7 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 		Control: selection, IdentityID: person.Identity.Id, PeerSocket: socket,
 		TransportTLS: roots, ServiceTLS: &tls.Config{RootCAs: separatedRoots(t, "route-roots.pem"), MinVersion: tls.VersionTLS13},
 		PathSelection: referenceUDPPolicy(), RelayQUIC: relay.wrap(outer), RelayWebSocket: privateDisabledConnector(),
-		Connectivity: peer.ConnectivityOptions{Observe: path.observe, ObserveAttempt: path.observeAttempt},
+		Connectivity: referencePathOptions(t, &path),
 	})
 	defer stop()
 	var startup benchworkload.Histogram
@@ -205,11 +233,23 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 	waitDirect := func() {
 		privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return path.state() == peer.ConnectivityDirect, nil })
 	}
-	waitDirect()
-	separatedWait(t, "udp.publisher-direct", 25*time.Second, nil)
+	if referenceLocalPaths() {
+		waitReferencePath(t, &path)
+		separatedWait(t, "udp.publisher-ready", 25*time.Second, nil)
+	} else {
+		waitDirect()
+		separatedWait(t, "udp.publisher-direct", 25*time.Second, nil)
+	}
 	sent, received, probes := relay.sent.Load(), relay.received.Load(), relay.probes.Load()
 	separatedWrite(t, "udp.listener", listener.Addr().String())
 	separatedWrite(t, "udp.startup", startup)
+	if referenceLocalPaths() {
+		measureLocalDelivery(t, ctx, &path, &relay, wire, selection)
+		stop()
+		separatedWrite(t, "connector.connect-stopped", !t.Failed())
+		<-ctx.Done()
+		return
+	}
 	if !separatedRead(t, ctx, "udp.prepare-loss", nil) {
 		return
 	}

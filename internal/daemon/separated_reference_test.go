@@ -36,7 +36,7 @@ func prepareReferencePostgres(t *testing.T) {
 	}
 }
 
-var runtimeReference = flag.String("tnl-runtime-load-reference", "", "fixed reference profile: traffic, mixed, fault, stability, fleet, postgres, udp-auto, or udp-prefer-direct")
+var runtimeReference = flag.String("tnl-runtime-load-reference", "", "fixed reference profile: traffic, mixed, fault, stability, fleet, postgres, udp-auto, udp-prefer-direct, udp-relay-only, or udp-adaptive")
 
 type separatedReferenceShape struct {
 	Profile, Workload, Scenario    string
@@ -53,7 +53,9 @@ func (s separatedReferenceShape) validate() error {
 		return fmt.Errorf("reference profiles require HA, capacity-only orchestration, and a 30-second base window")
 	}
 	if s.Workload == "connector-udp" {
-		if (s.Profile == "udp-auto" || s.Profile == "udp-prefer-direct") && s.Services == 1 && s.Rate == 64 && s.Workers == 16 && s.Queue == 16 && s.Scenario == "latency" {
+		direct := (s.Profile == "udp-auto" || s.Profile == "udp-prefer-direct") && s.Scenario == "latency"
+		local := (s.Profile == "udp-relay-only" || s.Profile == "udp-adaptive") && s.Scenario == "relay-restart"
+		if (direct || local) && s.Services == 1 && s.Rate == 64 && s.Workers == 16 && s.Queue == 16 {
 			return nil
 		}
 		return fmt.Errorf("invalid connector UDP reference shape")
@@ -320,6 +322,24 @@ func TestReferenceShapeRejectsUnstatedWorkloads(t *testing.T) {
 		change(&shape)
 		if shape.validate() == nil {
 			t.Fatalf("unstated workload accepted: %+v", shape)
+		}
+	}
+}
+
+func TestConnectorReferencePathConditions(t *testing.T) {
+	for profile, scenario := range map[string]string{
+		"udp-prefer-direct": "latency", "udp-auto": "latency",
+		"udp-adaptive": "relay-restart", "udp-relay-only": "relay-restart",
+	} {
+		shape := separatedReferenceShape{profile, "connector-udp", scenario, 1, 64, 16, 16, 30 * time.Second, true, true}
+		if err := shape.validate(); err != nil {
+			t.Fatal(profile, err)
+		}
+		for _, other := range []string{"latency", "relay-restart", "relay-kill"} {
+			shape.Scenario = other
+			if other != scenario && shape.validate() == nil {
+				t.Fatalf("%s accepted %s", profile, other)
+			}
 		}
 	}
 }

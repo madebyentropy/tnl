@@ -108,7 +108,7 @@ func TestPublicPeerPruningTransfersJoinedCleanupToDrainOnce(t *testing.T) {
 	retired := f.peer
 	retired.until = time.Now().Add(-time.Second)
 	retired.done = make(chan struct{})
-	retired.cleanupErr = cleanup
+	retired.cleanup.Record(retired.ctx, cleanup)
 	retired.cancel()
 	close(retired.done)
 	b.publicPeers[retired.id] = retired

@@ -39,10 +39,8 @@ type VisitorError struct {
 // PeerPacketStats is a detached completion-time observation, not per-visitor
 // accounting. socket drops are shared by every peer using that socket.
 type PeerPacketStats struct {
-	SelectedPath int
-	Paths        [3]peer.PathStats
-	Healthy      [3]bool
-	Socket       peer.SocketStats
+	peer.PacketStats
+	Socket peer.SocketStats
 }
 
 func (e *VisitorError) PeerPackets() (PeerPacketStats, bool) {
@@ -149,10 +147,7 @@ func (d *visitorDiagnostic) samplePeerPackets() *PeerPacketStats {
 	if d.packets == nil {
 		return nil
 	}
-	stats := &PeerPacketStats{SelectedPath: d.packets.LastSelectedPath()}
-	for index := range stats.Paths {
-		stats.Paths[index], stats.Healthy[index] = d.packets.Stats(index), d.packets.PathHealthy(index)
-	}
+	stats := &PeerPacketStats{PacketStats: d.packets.PacketStats()}
 	if d.socket != nil {
 		stats.Socket = d.socket.Stats()
 	}

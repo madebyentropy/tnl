@@ -62,66 +62,26 @@ func (p *PeerSession) connectorNetworkPath(visitor, trace string) observability.
 	if !p.deliveryCurrentLocked() {
 		return path
 	}
-	var sample observability.NetworkPathSample
-	project := func() observability.NetworkPath {
-		// sampling can cross an authority deadline even while Bound.mu is held.
-		if !p.deliveryCurrentLocked() {
-			return path
+	remote := p.pathRemote.value
+	if !p.pathBindingMatchesLocked(remote) {
+		remote = tunnelv1.NetworkPathObservation{}
+	}
+	var carriers peerPathCarriers
+	for slot, c := range p.deliverySlots {
+		if c == nil {
+			continue
 		}
-		return observability.ProjectNetworkPath(path, sample, time.Now())
+		// connector pair contracts do not authenticate a relay region.
+		lease := p.network.relays[slot].RelayLease
+		relay := tunnelv1.NetworkPathRelay{Connection: c.ref, RelayID: lease.RelayId,
+			RelayRunID: lease.RelayRunId, RelayLeaseRevision: uint64(lease.RelayLeaseRevision)}
+		carriers[slot] = peerPathCarrier{relay: relay, observation: p.pathCarriers[slot], source: c.pathSource(),
+			current: func() bool { return p.pathRelayMatchesLocked(relay) }}
 	}
-	if p.peerRTT != nil {
-		rtt := p.peerRTT()
-		sample.PublisherRTT = tunnelv1.NetworkPathHop{RTTMillis: float64(rtt.Duration) / float64(time.Millisecond), ObservedAt: rtt.ObservedAt}
+	sample := carriers.sample(remote, p.pathRelayMatchesLocked, selected, available, p.bindingLocked().revision(), p.peerRTT)
+	// sampling can cross an authority deadline even while Bound.mu is held.
+	if !p.deliveryCurrentLocked() {
+		return path
 	}
-	remote, fresh := p.pathRemote.value.Fresh(time.Now())
-	fresh = fresh && p.pathBindingMatchesLocked(remote)
-	var relays [2]*tunnelv1.NetworkPathRelay
-	if fresh {
-		for _, r := range remote.Relays {
-			if p.pathRelayMatchesLocked(r) {
-				// connector pair contracts do not authenticate a relay region.
-				r.Region = ""
-				relays[r.Connection.ConnectionSlot] = &r
-			}
-		}
-		if remote.Delivery == "direct" {
-			sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: remote.ObservedAt}
-		} else if remote.ConnectionSlot != nil {
-			if r := relays[*remote.ConnectionSlot]; r != nil {
-				c := p.deliverySlots[*remote.ConnectionSlot]
-				hop := samplePathHop(c.pathSource())
-				if p.pathRelayMatchesLocked(*r) {
-					sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: remote.ObservedAt, Relay: *r, PublisherHop: hop}
-				}
-			}
-		}
-	}
-	if !available || selected.Binding != p.bindingLocked().revision() ||
-		!tunnelv1.NetworkPathTimeFresh(selected.ObservedAt, time.Now()) {
-		return project()
-	}
-	if selected.Path == peer.Direct {
-		sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: selected.ObservedAt}
-		return project()
-	}
-	slot := selected.Path
-	if slot < 0 || slot > 1 || selected.Carrier != p.pathCarriers[slot].Carrier {
-		return project()
-	}
-	c := p.deliverySlots[slot]
-	if c == nil || p.bound.packetSlots[slot] != c || p.packetPaths[slot] == nil || !p.packetPaths[slot].Current(selected.Carrier) {
-		return project()
-	}
-	r := p.network.relays[slot]
-	relay := tunnelv1.NetworkPathRelay{Connection: c.ref, RelayID: r.RelayLease.RelayId, RelayRunID: r.RelayLease.RelayRunId,
-		RelayLeaseRevision: uint64(r.RelayLease.RelayLeaseRevision)}
-	if remoteRelay := relays[slot]; remoteRelay != nil {
-		relay.Hop = remoteRelay.Hop
-	}
-	hop := samplePathHop(c.pathSource())
-	if p.pathRelayMatchesLocked(relay) {
-		sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: selected.ObservedAt, Relay: relay, PublisherHop: hop}
-	}
-	return project()
+	return observability.ProjectNetworkPath(path, sample, time.Now())
 }

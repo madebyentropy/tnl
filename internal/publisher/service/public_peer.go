@@ -3,14 +3,12 @@ package service
 import (
 	"context"
 	"crypto/tls"
-	"encoding/base64"
 	"errors"
 	"io"
 	"net"
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -57,8 +55,7 @@ type publicPeer struct {
 	seen         map[string]time.Time
 	workers      sync.WaitGroup
 	done         chan struct{}
-	cleanupMu    sync.Mutex
-	cleanupErr   error
+	cleanup      tunnel.PeerCleanup
 }
 
 func peerHeaderID(h tunnelv1.ServiceForwardingHeader) string {
@@ -147,7 +144,7 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 					if expired {
 						// done publishes the joined result. transfer it before
 						// dropping replay evidence, once for this peer.
-						b.publicPeerCleanupErr = errors.Join(b.publicPeerCleanupErr, current.cleanupErr)
+						b.publicPeerCleanupErr = errors.Join(b.publicPeerCleanupErr, current.cleanup.Err())
 						delete(b.publicPeers, id)
 					}
 				default:
@@ -180,7 +177,10 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 			// reserve before allocating the peer transport. a failed setup
 			// still owns this charge until its physical cleanup has joined.
 			b.publicPeers[p.id] = p
-			p.packets, err = peer.New(life, peer.Config{Key: p.key, Role: 1, Binding: peer.BindingRevision{PairID: p.id, Generation: 1}, Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: b.pathSelection})
+			p.packets, err = peer.New(life, peer.Config{
+				Key: p.key, Role: 1, Binding: peer.ServiceBinding(p.id),
+				Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: b.pathSelection,
+			})
 			if err == nil {
 				p.transport = peer.NewSessionTransport(p.packets)
 				var options *quic.Config
@@ -198,13 +198,13 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 				cancel()
 				b.mu.Unlock()
 				if p.transport != nil {
-					p.recordCleanup(p.transport.Close())
+					p.cleanup.Record(p.ctx, p.transport.Close())
 				}
 				if p.packets != nil {
-					p.recordCleanup(p.packets.Close())
+					p.cleanup.Record(p.ctx, p.packets.Close())
 				}
 				close(p.done)
-				return errors.Join(err, p.cleanupErr)
+				return errors.Join(err, p.cleanup.Err())
 			}
 			go p.serve()
 		}
@@ -316,16 +316,7 @@ func (p *publicPeer) updateAuthorityLocked(authority tunnelv1.VisitorSourceAutho
 	p.until = local.Add(time.Unix(authority.ValidUntil, 0).Sub(now))
 }
 func (p *publicPeer) stop()        { p.cancel() }
-func (p *publicPeer) Close() error { p.stop(); <-p.done; return p.cleanupErr }
-
-func (p *publicPeer) recordCleanup(err error) {
-	var physical *muxsession.QUICTransportCloseError
-	if err != nil && (errors.As(err, &physical) || !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx))) {
-		p.cleanupMu.Lock()
-		p.cleanupErr = errors.Join(p.cleanupErr, &tunnel.SessionCleanupError{Err: err})
-		p.cleanupMu.Unlock()
-	}
-}
+func (p *publicPeer) Close() error { p.stop(); <-p.done; return p.cleanup.Err() }
 
 func (p *publicPeer) serve() {
 	defer close(p.done)
@@ -357,9 +348,9 @@ func (p *publicPeer) serve() {
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(p.ctx, func() {
 		defer close(interrupted)
-		p.recordCleanup(p.listener.Close())
-		p.recordCleanup(p.transport.Close())
-		p.recordCleanup(p.packets.Close())
+		p.cleanup.Record(p.ctx, p.listener.Close())
+		p.cleanup.Record(p.ctx, p.transport.Close())
+		p.cleanup.Record(p.ctx, p.packets.Close())
 	})
 	defer func() {
 		p.stop()
@@ -367,16 +358,16 @@ func (p *publicPeer) serve() {
 			<-interrupted
 		}
 		if session != nil {
-			p.recordCleanup(session.Close())
+			p.cleanup.Record(p.ctx, session.Close())
 		}
 		if control != nil {
-			p.recordCleanup(control.CloseCleanup())
+			p.cleanup.Record(p.ctx, control.CloseCleanup())
 		}
 		p.workers.Wait()
 		<-watched
-		p.recordCleanup(p.listener.Close())
-		p.recordCleanup(p.transport.Close())
-		p.recordCleanup(p.packets.Close())
+		p.cleanup.Record(p.ctx, p.listener.Close())
+		p.cleanup.Record(p.ctx, p.transport.Close())
+		p.cleanup.Record(p.ctx, p.packets.Close())
 	}()
 	setup, finish := context.WithTimeout(p.ctx, 10*time.Second)
 	var connection *quic.Conn
@@ -405,7 +396,7 @@ func (p *publicPeer) serve() {
 		err = stream.SetDeadline(time.Time{})
 	}
 	if err == nil {
-		control, err = tunnel.NewPeerControl(p.ctx, stream, p.streams+3, p.controlRequest)
+		control, err = tunnel.NewPeerControl(p.ctx, stream, peer.ServiceControlLimit(p.streams), p.controlRequest)
 	}
 	finish()
 	if err != nil {
@@ -426,7 +417,7 @@ func (p *publicPeer) serve() {
 		p.bound.mu.Lock()
 		addresses := [2]string{p.bound.connections[0].RelayAddress, p.bound.connections[1].RelayAddress}
 		p.bound.mu.Unlock()
-		connectivity.SetBinding(peer.ConnectivityBinding{Revision: peer.BindingRevision{PairID: p.id, Generation: 1}, DeliveryID: base64.RawURLEncoding.EncodeToString(p.key[:16]), RelayAddresses: addresses})
+		connectivity.SetBinding(p.packets.ServiceConnectivityBinding(addresses))
 		p.workers.Go(func() {
 			if err := connectivity.Serve(p.ctx); err != nil && p.ctx.Err() == nil {
 				p.stop()
@@ -474,7 +465,7 @@ func (p *publicPeer) recordVisitorCleanup(err error) {
 	// retirement also returns ordinary admission and transport termination.
 	// inspect every joined cause before discarding a stream-local result.
 	if !publicVisitorRoutineError(err) {
-		p.recordCleanup(err)
+		p.cleanup.Record(p.ctx, err)
 	}
 }
 

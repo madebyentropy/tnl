@@ -171,27 +171,10 @@ func (d *publicVisitorDiagnostic) finish(ctx context.Context, err error) {
 		fields = append(fields, slog.Int("used", d.used), slog.Int("limit", d.limit))
 	}
 	if d.packets != nil {
-		// these are cumulative peer counters at visitor completion, not counts
-		// attributed to this visitor. never inspect packets or endpoint keys.
-		names := [...]string{"relay_a", "relay_b", "direct"}
-		fields = append(fields, slog.String("peer_selected_path", names[d.packets.LastSelectedPath()]))
-		for index, name := range names {
-			stats := d.packets.Stats(index)
-			prefix := "peer_" + name + "_"
-			fields = append(fields,
-				slog.Bool(prefix+"healthy", d.packets.PathHealthy(index)),
-				slog.Uint64(prefix+"sent_frames", stats.SentFrames),
-				slog.Uint64(prefix+"received_frames", stats.ReceivedFrames),
-				slog.Uint64(prefix+"dropped_frames", stats.DroppedFrames),
-				slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
-				slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
-		}
+		fields = d.packets.PacketStats().AppendLogFields(fields)
 	}
 	if d.socket != nil {
-		stats := d.socket.Stats()
-		fields = append(fields,
-			slog.Uint64("socket_non_quic_queue_drops", stats.NonQUICQueueDrops),
-			slog.Uint64("socket_ice_queue_drops", stats.ICEQueueDrops))
+		fields = d.socket.Stats().AppendLogFields(fields)
 	}
 	operatorlog.ClientLine(ctx, summary, "publisher visitor", fields...)
 }

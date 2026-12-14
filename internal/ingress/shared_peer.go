@@ -3,13 +3,11 @@ package ingress
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"net"
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/security/visitortoken"
@@ -24,11 +22,6 @@ import (
 type servicePeerKey struct{ ingressRun, run string }
 
 var errSharedPeerUnsupported = errors.New("ingress: shared peer unavailable before visitor bytes")
-
-const (
-	servicePeerProbeInterval = time.Second
-	servicePeerPathTimeout   = 3 * time.Second
-)
 
 type ingressPeerCarrier struct {
 	relay      ingressv1.ServiceRelay
@@ -52,8 +45,7 @@ type ingressPeer struct {
 	ready, done      chan struct{}
 	setupErr         error
 	setupUnsupported bool
-	cleanupErr       error
-	cleanupMu        sync.Mutex
+	cleanup          tunnel.PeerCleanup
 	paths            [2]*peer.CarrierSlot
 	packets          *peer.Endpoint
 	transport        *peer.SessionTransport
@@ -183,28 +175,29 @@ func (p *ingressPeer) serve() {
 		p.closed = true
 		p.mu.Unlock()
 		if p.session != nil {
-			p.recordCleanup(p.session.Close())
+			p.cleanup.Record(p.ctx, p.session.Close())
 		}
 		if p.control != nil {
-			p.recordCleanup(p.control.CloseCleanup())
+			p.cleanup.Record(p.ctx, p.control.CloseCleanup())
 		}
 		if p.transport != nil {
-			p.recordCleanup(p.transport.Close())
+			p.cleanup.Record(p.ctx, p.transport.Close())
 		}
 		if p.packets != nil {
-			p.recordCleanup(p.packets.Close())
+			p.cleanup.Record(p.ctx, p.packets.Close())
 		}
 		p.workers.Wait()
 		p.visitorWork.Wait()
+		cleanup := p.cleanup.Err()
 		if !ready {
-			if p.cleanupErr != nil {
+			if cleanup != nil {
 				p.setupUnsupported = false
-				p.setupErr = errors.Join(p.setupErr, p.cleanupErr)
+				p.setupErr = errors.Join(p.setupErr, cleanup)
 			}
 			close(p.ready)
 		}
 		p.owner.mu.Lock()
-		p.owner.closeErr = errors.Join(p.owner.closeErr, p.cleanupErr)
+		p.owner.closeErr = errors.Join(p.owner.closeErr, cleanup)
 		if p.owner.sharedPeers[p.key] == p {
 			delete(p.owner.sharedPeers, p.key)
 		}
@@ -228,8 +221,10 @@ func (p *ingressPeer) serve() {
 	if p.owner.peerSocket != nil && !p.owner.peerConnectivity.DisableDirect {
 		direct = peer.NewCarrierSlot()
 	}
-	p.packets, err = peer.New(p.ctx, peer.Config{Key: p.secret, Role: 0, Binding: peer.BindingRevision{PairID: p.id, Generation: 1}, Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: p.owner.peerMode,
-		ProbeInterval: servicePeerProbeInterval, PathTimeout: servicePeerPathTimeout})
+	p.packets, err = peer.New(p.ctx, peer.Config{
+		Key: p.secret, Role: 0, Binding: peer.ServiceBinding(p.id),
+		Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: p.owner.peerMode,
+	})
 	if err != nil {
 		p.setupErr = err
 		return
@@ -278,7 +273,7 @@ func (p *ingressPeer) serve() {
 		err = stream.SetDeadline(time.Time{})
 	}
 	if err == nil {
-		p.control, err = tunnel.NewPeerControl(p.ctx, stream, p.streams+3, p.controlRequest)
+		p.control, err = tunnel.NewPeerControl(p.ctx, stream, peer.ServiceControlLimit(p.streams), p.controlRequest)
 	}
 	if err != nil {
 		p.setupErr = err
@@ -292,7 +287,7 @@ func (p *ingressPeer) serve() {
 		for _, relay := range state.Relays {
 			addresses[relay.ConnectionSlot] = relay.RelayAddress
 		}
-		connectivity.SetBinding(peer.ConnectivityBinding{Revision: peer.BindingRevision{PairID: p.id, Generation: 1}, DeliveryID: base64.RawURLEncoding.EncodeToString(p.secret[:16]), RelayAddresses: addresses})
+		connectivity.SetBinding(p.packets.ServiceConnectivityBinding(addresses))
 		p.workers.Go(func() {
 			if err := connectivity.Serve(p.ctx); err != nil && p.ctx.Err() == nil {
 				p.cancel()
@@ -305,7 +300,7 @@ func (p *ingressPeer) serve() {
 	if err := p.refreshCarriers(state); err != nil {
 		return
 	}
-	ticker := time.NewTicker(servicePeerProbeInterval)
+	ticker := time.NewTicker(p.packets.ProbeInterval())
 	defer ticker.Stop()
 	for {
 		select {
@@ -357,15 +352,6 @@ func (p *ingressPeer) serve() {
 			}
 			cancel()
 		}
-	}
-}
-
-func (p *ingressPeer) recordCleanup(err error) {
-	var physical *muxsession.QUICTransportCloseError
-	if err != nil && (errors.As(err, &physical) || !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, context.Cause(p.ctx))) {
-		p.cleanupMu.Lock()
-		p.cleanupErr = errors.Join(p.cleanupErr, &tunnel.SessionCleanupError{Err: err})
-		p.cleanupMu.Unlock()
 	}
 }
 
@@ -520,7 +506,7 @@ func (p *ingressPeer) retireCarrier(slot int, carrier *ingressPeerCarrier) error
 		return nil
 	}
 	err := p.paths[slot].Install(nil)
-	p.recordCleanup(err)
+	p.cleanup.Record(p.ctx, err)
 	p.carriers[slot] = nil
 	return err
 }

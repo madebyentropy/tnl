@@ -6,6 +6,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -82,6 +83,63 @@ func samplePathHop(source publisherPathSource) tunnelv1.NetworkPathHop {
 		hop.RTTMillis, hop.ObservedAt = float64(sample.Duration)/float64(time.Millisecond), sample.ObservedAt
 	}
 	return hop
+}
+
+type peerPathCarrier struct {
+	relay       tunnelv1.NetworkPathRelay
+	observation peer.DeliveryObservation
+	current     func() bool
+	source      publisherPathSource
+}
+
+// use only the remote hop. the owner supplies the relay identity and any
+// authenticated region, and checks the exact carrier on both sides of the read.
+func (c *peerPathCarrier) sample(at time.Time, first *tunnelv1.NetworkPathHop) observability.NetworkDirectionSample {
+	if c.current == nil || !c.current() {
+		return observability.NetworkDirectionSample{}
+	}
+	relay := c.relay
+	if first != nil {
+		relay.Hop = *first
+	}
+	hop := samplePathHop(c.source)
+	if !c.current() {
+		return observability.NetworkDirectionSample{}
+	}
+	return observability.NetworkDirectionSample{Delivery: "relay", ObservedAt: at, Relay: relay, PublisherHop: hop}
+}
+
+type peerPathCarriers [2]peerPathCarrier
+
+// the owner holds its state lock and supplies only a current remote binding.
+// either direction may be unknown, direct, or on a different relay.
+func (carriers *peerPathCarriers) sample(remote tunnelv1.NetworkPathObservation, matches func(tunnelv1.NetworkPathRelay) bool,
+	selected peer.DeliveryObservation, available bool, binding peer.BindingRevision, rtt func() muxsession.RTTSample,
+) observability.NetworkPathSample {
+	sample := observability.NetworkPathSample{PublisherRTT: samplePathHop(publisherPathSource{rtt: rtt})}
+	var first [2]*tunnelv1.NetworkPathHop
+	if o, fresh := remote.Fresh(time.Now()); fresh {
+		for i := range o.Relays {
+			r := &o.Relays[i]
+			if matches(*r) {
+				first[r.Connection.ConnectionSlot] = &r.Hop
+			}
+		}
+		if o.Delivery == "direct" {
+			sample.ToPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: o.ObservedAt}
+		} else if slot := o.ConnectionSlot; slot != nil && first[*slot] != nil {
+			sample.ToPublisher = carriers[*slot].sample(o.ObservedAt, first[*slot])
+		}
+	}
+	if !available || selected.Binding != binding || !tunnelv1.NetworkPathTimeFresh(selected.ObservedAt, time.Now()) {
+		return sample
+	}
+	if slot := selected.Path; slot == peer.Direct {
+		sample.FromPublisher = observability.NetworkDirectionSample{Delivery: "direct", ObservedAt: selected.ObservedAt}
+	} else if slot >= 0 && slot < len(carriers) && selected.Carrier == carriers[slot].observation.Carrier {
+		sample.FromPublisher = carriers[slot].sample(selected.ObservedAt, first[slot])
+	}
+	return sample
 }
 
 type remotePathObservation struct {

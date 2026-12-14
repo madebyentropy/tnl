@@ -166,6 +166,10 @@ type logicalAddr struct {
 	role uint8
 }
 
+// carrier repair follows the endpoint's actual probe and failure intervals.
+func (e *Endpoint) ProbeInterval() time.Duration { return e.config.ProbeInterval }
+func (e *Endpoint) PathTimeout() time.Duration   { return e.config.PathTimeout }
+
 // DeliveryDrainTimeout leaves one path-failure interval for detection and another
 // for QUIC retransmission, plus one probe period for recovered-path evidence.
 // completion still ends earlier when the visitor's authority or owner expires.

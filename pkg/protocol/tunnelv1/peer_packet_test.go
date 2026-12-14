@@ -68,25 +68,71 @@ func TestWritePeerFrameSubmitsLengthWithAuthenticatedBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Run("packet", func(t *testing.T) {
+		checkPeerFrameWrite(t, frame, WritePeerFrame)
+	})
+	t.Run("delivery", func(t *testing.T) {
+		key := [32]byte{2}
+		d := PeerDelivery{Pair: [16]byte{1}, Generation: packet.BindingGeneration}
+		wire, err := d.Seal(PeerDeliveryStream, key, frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write := func(w io.Writer, b []byte) error {
+			return WritePeerDeliveryFrame(w, b, PeerDeliveryStream, key)
+		}
+		checkPeerFrameWrite(t, wire, write)
+		wire[len(wire)-1] ^= 1
+		w := &failingWriter{}
+		if err := write(w, wire); !errors.Is(err, ErrPeerPacket) || w.call != 0 {
+			t.Fatal("submitted a delivery with an invalid tag", w.call, err)
+		}
+	})
+}
+
+func checkPeerFrameWrite(t *testing.T, frame []byte, write func(io.Writer, []byte) error) {
+	t.Helper()
 	// each carrier write can cost a separate TLS record. a partial write
 	// must never cause a second submission of the frame or its suffix.
 	w := &failingWriter{}
-	if err := WritePeerFrame(w, frame); err != nil || w.call != 1 || w.consumed != 2+len(frame) {
+	if err := write(w, frame); err != nil || w.call != 1 || w.consumed != 2+len(frame) {
 		t.Fatalf("frame: writes=%d bytes=%d err=%v", w.call, w.consumed, err)
 	}
 	w = &failingWriter{failAt: 1, short: true}
-	if err := WritePeerFrame(w, frame); !errors.Is(err, io.ErrShortWrite) || w.call != 1 || w.consumed != 1+len(frame) {
+	if err := write(w, frame); !errors.Is(err, io.ErrShortWrite) || w.call != 1 || w.consumed != 1+len(frame) {
 		t.Fatalf("short frame: writes=%d bytes=%d err=%v", w.call, w.consumed, err)
 	}
 	failure := errors.New("carrier write failed")
 	w = &failingWriter{failAt: 1, failure: failure}
-	if err := WritePeerFrame(w, frame); !errors.Is(err, failure) || w.call != 1 {
+	if err := write(w, frame); !errors.Is(err, failure) || w.call != 1 {
 		t.Fatalf("failed frame: writes=%d err=%v", w.call, err)
 	}
 	w = &failingWriter{}
-	if err := WritePeerFrame(w, frame[:len(frame)-1]); !errors.Is(err, ErrPeerPacket) || w.call != 0 {
+	if err := write(w, frame[:len(frame)-1]); !errors.Is(err, ErrPeerPacket) || w.call != 0 {
 		t.Fatalf("invalid frame: writes=%d err=%v", w.call, err)
 	}
+}
+
+func BenchmarkWritePeerDeliveryFrame(b *testing.B) {
+	packet := PeerPacket{BindingGeneration: 1, Kind: PeerData, Sequence: 1, Total: MaxPeerPacketBytes, Payload: make([]byte, PeerFragmentBytes)}
+	frame, err := SignPeerPacketFrame(packet, [32]byte{1})
+	if err != nil {
+		b.Fatal(err)
+	}
+	key := [32]byte{2}
+	d := PeerDelivery{Pair: [16]byte{1}, Generation: packet.BindingGeneration}
+	wire, err := d.Seal(PeerDeliveryStream, key, frame)
+	if err != nil {
+		b.Fatal(err)
+	}
+	w := &failingWriter{}
+	b.ReportAllocs()
+	for b.Loop() {
+		if err := WritePeerDeliveryFrame(w, wire, PeerDeliveryStream, key); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportMetric(float64(w.call)/float64(b.N), "writes/op")
 }
 
 func FuzzPeerPackets(f *testing.F) {

@@ -170,21 +170,8 @@ func forwardingLogFields(ctx context.Context, cause error) (context.Context, []s
 }
 
 func appendPeerPacketLogFields(fields []slog.Attr, packets ingress.PeerPacketStats) []slog.Attr {
-	names := [...]string{"relay_a", "relay_b", "direct"}
-	fields = append(fields, slog.String("peer_selected_path", names[packets.SelectedPath]),
-		slog.Uint64("socket_non_quic_queue_drops", packets.Socket.NonQUICQueueDrops),
-		slog.Uint64("socket_ice_queue_drops", packets.Socket.ICEQueueDrops))
-	for index, name := range names {
-		stats, prefix := packets.Paths[index], "peer_"+name+"_"
-		fields = append(fields,
-			slog.Bool(prefix+"healthy", packets.Healthy[index]),
-			slog.Uint64(prefix+"sent_frames", stats.SentFrames),
-			slog.Uint64(prefix+"received_frames", stats.ReceivedFrames),
-			slog.Uint64(prefix+"dropped_frames", stats.DroppedFrames),
-			slog.Uint64(prefix+"queue_drops", stats.QueueDrops),
-			slog.Uint64(prefix+"unanswered_probes", stats.UnansweredProbes))
-	}
-	return fields
+	fields = packets.PacketStats.AppendLogFields(fields)
+	return packets.Socket.AppendLogFields(fields)
 }
 
 type copyCauseMarker struct {

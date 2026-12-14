@@ -22,6 +22,7 @@ const (
 	// introduction and its current delivery generation. it does not authorize a target.
 	PeerDeliveryHeaderBytes = 1 + 16 + 8
 	PeerDeliveryTagBytes    = sha256.Size
+	peerDeliveryOverhead    = PeerDeliveryHeaderBytes + PeerPacketOverhead + PeerDeliveryTagBytes
 	MaxPeerDeliveryBytes    = PeerDeliveryHeaderBytes + MaxPeerFrameBytes + PeerDeliveryTagBytes
 )
 
@@ -120,7 +121,7 @@ func peerDeliveryTag(mode PeerDeliveryMode, key [32]byte, authenticated []byte) 
 
 // OpenPeerDelivery rejects unauthenticated headers before returning the frame.
 func OpenPeerDelivery(b []byte, mode PeerDeliveryMode, key [32]byte) (PeerDelivery, []byte, error) {
-	if len(b) <= PeerDeliveryHeaderBytes+PeerDeliveryTagBytes+PeerPacketOverhead || len(b) > MaxPeerDeliveryBytes ||
+	if len(b) <= peerDeliveryOverhead || len(b) > MaxPeerDeliveryBytes ||
 		!mode.valid() || key == [32]byte{} {
 		return PeerDelivery{}, nil, ErrPeerPacket
 	}
@@ -145,29 +146,12 @@ func WritePeerDeliveryFrame(w io.Writer, b []byte, mode PeerDeliveryMode, key [3
 	if _, _, err := OpenPeerDelivery(b, mode, key); err != nil {
 		return err
 	}
-	var header [2]byte
-	binary.BigEndian.PutUint16(header[:], uint16(len(b)))
-	for _, part := range [][]byte{header[:], b} {
-		if n, err := w.Write(part); err != nil {
-			return err
-		} else if n != len(part) {
-			return io.ErrShortWrite
-		}
-	}
-	return nil
+	return writeReliablePeerFrame(w, b)
 }
 
 func ReadPeerDeliveryFrame(r io.Reader, mode PeerDeliveryMode, key [32]byte) (PeerDelivery, []byte, error) {
-	var header [2]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
-		return PeerDelivery{}, nil, err
-	}
-	n := int(binary.BigEndian.Uint16(header[:]))
-	if n <= PeerDeliveryHeaderBytes+PeerDeliveryTagBytes+PeerPacketOverhead || n > MaxPeerDeliveryBytes {
-		return PeerDelivery{}, nil, ErrPeerPacket
-	}
-	b := make([]byte, n)
-	if _, err := io.ReadFull(r, b); err != nil {
+	b, err := readReliablePeerFrame(r, peerDeliveryOverhead, MaxPeerDeliveryBytes)
+	if err != nil {
 		return PeerDelivery{}, nil, err
 	}
 	return OpenPeerDelivery(b, mode, key)
@@ -307,19 +291,34 @@ func ConnectorPeerBindingProbe(pairID, operationID string, generation int64, cha
 	return probe, nil
 }
 
-// keep the length and signed fragment in one TLS write without allocating
-// another packet per send. the writer borrows this buffer only during Write.
-var peerFrameBuffers = sync.Pool{New: func() any {
-	return new([2 + MaxPeerFrameBytes]byte)
-}}
-
 // WritePeerFrame and ReadPeerFrame preserve packet boundaries on a reliable
 // carrier. readers reject an oversized length before allocating its payload.
 func WritePeerFrame(w io.Writer, b []byte) error {
 	if _, err := ParsePeerPacket(b); err != nil {
 		return err
 	}
-	buf := peerFrameBuffers.Get().(*[2 + MaxPeerFrameBytes]byte)
+	return writeReliablePeerFrame(w, b)
+}
+
+func ReadPeerFrame(r io.Reader) ([]byte, error) {
+	b, err := readReliablePeerFrame(r, PeerPacketOverhead, MaxPeerFrameBytes)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := ParsePeerPacket(b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+type peerFrameBuffer [2 + MaxPeerDeliveryBytes]byte
+
+var peerFrameBuffers = sync.Pool{New: func() any { return new(peerFrameBuffer) }}
+
+// both formats validate their own bytes before submission. the writer borrows
+// the length and payload together for one call, even if it accepts only a prefix.
+func writeReliablePeerFrame(w io.Writer, b []byte) error {
+	buf := peerFrameBuffers.Get().(*peerFrameBuffer)
 	size := 2 + len(b)
 	binary.BigEndian.PutUint16(buf[:2], uint16(len(b)))
 	copy(buf[2:], b)
@@ -331,20 +330,17 @@ func WritePeerFrame(w io.Writer, b []byte) error {
 	return err
 }
 
-func ReadPeerFrame(r io.Reader) ([]byte, error) {
+func readReliablePeerFrame(r io.Reader, overhead, limit int) ([]byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, err
 	}
 	n := int(binary.BigEndian.Uint16(header[:]))
-	if n <= PeerPacketOverhead || n > MaxPeerFrameBytes {
+	if n <= overhead || n > limit {
 		return nil, ErrPeerPacket
 	}
 	b := make([]byte, n)
 	if _, err := io.ReadFull(r, b); err != nil {
-		return nil, err
-	}
-	if _, err := ParsePeerPacket(b); err != nil {
 		return nil, err
 	}
 	return b, nil

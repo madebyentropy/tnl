@@ -310,8 +310,8 @@ func TestSharedPeerRepairOwnerJoinsPhysicalCleanupFailure(t *testing.T) {
 		close(f.closeRelease)
 		<-joined
 		close(f.hold)
-		if !errors.Is(f.p.cleanupErr, f.closeErr) {
-			t.Fatal("owner lost independent physical cleanup failure", f.p.cleanupErr)
+		if err := f.p.cleanup.Err(); !errors.Is(err, f.closeErr) {
+			t.Fatal("owner lost independent physical cleanup failure", err)
 		}
 	})
 }
@@ -528,7 +528,7 @@ func TestSharedPeerRepairKeepsNewCarrierBeforeFirstProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		current := f.p.carriers[0]
-		current.probeUntil = time.Now().Add(servicePeerPathTimeout)
+		current.probeUntil = time.Now().Add(f.p.packets.PathTimeout())
 		if f.p.packets.PathHealthy(0) {
 			t.Fatal("fixture already has a probe reply")
 		}
@@ -925,7 +925,7 @@ func (f *peerRepairFixture) visitorHeader(t *testing.T, slot uint8) tunnelv1.Ser
 func (f *peerRepairFixture) assertInstalled(t *testing.T, count int) {
 	t.Helper()
 	if f.p.carriers[1] == nil || f.activations.Load() != 1 {
-		t.Fatal("replacement did not install", f.p.cleanupErr)
+		t.Fatal("replacement did not install", f.p.cleanup.Err())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

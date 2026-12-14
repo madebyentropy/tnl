@@ -9,7 +9,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
-	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"go.opentelemetry.io/otel/trace"
@@ -202,24 +201,10 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 	}()
 	_, finishForward := observability.Start(ctx, "relay.forward_peer_connection")
-	diagnostic.phase, diagnostic.step = "copy", "copy"
-	left, right, observed := copyDiagnosticArguments(incoming.Stream(), publisher)
-	diagnostic.copyMethodsObserved = observed
-	var leftDoneFirst bool
-	copied, err := streamcopy.CopyWithProgress(left, right, nil, nil, func(left bool) { leftDoneFirst = left })
-	diagnostic.copyResult = err
-	diagnostic.sent, diagnostic.returned = copied.LeftToRight, copied.RightToLeft
-	switch {
-	case life.Err() != nil:
-		diagnostic.closeTrigger = "peer_connection_stopped"
-	case leftDoneFirst:
-		diagnostic.closeTrigger = "ingress_to_publisher_copy_ended"
-	default:
-		diagnostic.closeTrigger = "publisher_to_ingress_copy_ended"
-	}
+	err = diagnostic.copyStreams(life, incoming.Stream(), publisher, "peer_connection_stopped")
 	finishForward(err)
 	if a.observer != nil {
-		a.observer.ObserveRelayPeerTransfer(copied.LeftToRight, copied.RightToLeft, err)
+		a.observer.ObserveRelayPeerTransfer(diagnostic.sent, diagnostic.returned, err)
 	}
 	if cause := context.Cause(life); cause != nil && (muxsession.NormalSessionCloseOnly(err) || failure.Only(err, cause)) {
 		return nil

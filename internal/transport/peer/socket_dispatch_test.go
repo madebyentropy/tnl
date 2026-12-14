@@ -44,6 +44,35 @@ func (*socketDispatchSource) SetDeadline(time.Time) error      { return nil }
 func (*socketDispatchSource) SetReadDeadline(time.Time) error  { return nil }
 func (*socketDispatchSource) SetWriteDeadline(time.Time) error { return nil }
 
+func TestSocketTransportFailureStopsICEBeforeOwnerClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		physical := &socketDispatchSource{done: make(chan struct{})}
+		socket, err := ListenSocketPacket(t.Context(), physical)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer socket.Close()
+		mux := &agentICEMux{socketICEMux: socket.mux}
+		conn := unitICEConn(t, mux, "waiting")
+		synctest.Wait()
+		// no outgoing traffic or owner cancellation starts or stops the reader.
+		_ = physical.Close()
+		synctest.Wait()
+		for name, done := range map[string]<-chan struct{}{
+			"agent": conn.done, "transport": mux.done, "writer": mux.writeDone,
+		} {
+			select {
+			case <-done:
+			default:
+				t.Errorf("%s still running after physical read failure", name)
+			}
+		}
+		if _, err := mux.GetConn("later", physical.LocalAddr()); err == nil {
+			t.Fatal("admitted ICE after transport failure")
+		}
+	})
+}
+
 func TestSocketDispatchPreservesAvailablePeerQueueCapacity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

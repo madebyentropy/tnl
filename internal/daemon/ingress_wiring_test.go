@@ -173,15 +173,45 @@ func (c *wiringControl) currentLease(id, run string, revision int64) bool {
 		c.lease.ServingUntil.After(time.Now()) && !c.lease.Draining
 }
 
+// reproduce a first attempt that ran out of time during capability negotiation.
+// pass the expired deadline to the real forwarder only for the ordinary opening.
+type wiringPrimaryDeadline struct {
+	ingress.ServiceForwarder
+	attempts eventRecorder[tunnelv1.ServiceForwardingHeader]
+}
+
+func (f *wiringPrimaryDeadline) OpenService(ctx context.Context, relay ingressv1.ServiceRelay, header tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (net.Conn, error) {
+	if header.Peer == nil {
+		f.attempts.append(header)
+		if relay.ConnectionSlot == 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, time.Time{})
+			defer cancel()
+		}
+	}
+	return f.ServiceForwarder.OpenService(ctx, relay, header, reserve)
+}
+
 func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(fmt.Sprintf("committed_failure=%t", fail), func(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		expirePrimary bool
+		fail          bool
+	}{
+		{name: "committed_failure=false"},
+		{name: "committed_failure=true", fail: true},
+		{name: "primary_deadline_before_commit", expirePrimary: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			ref := tunnelv1.ServicePublisherConnectionRef{
+			primary := tunnelv1.ServicePublisherConnectionRef{
 				ServiceID: wiringServiceID(t, opaqueid.ServicePrefix), ServiceRunID: wiringServiceID(t, opaqueid.ServiceRunPrefix), RunNumber: 2,
 				PublisherConnectionID: wiringServiceID(t, opaqueid.PublisherConnectionPrefix), ConnectionAssignmentRevision: 1, RelayServiceID: "relay",
 			}
+			alternate := primary
+			alternate.PublisherConnectionID, alternate.ConnectionSlot, alternate.RelayServiceID = wiringServiceID(t, opaqueid.PublisherConnectionPrefix), 1, "alternate-relay"
+			refs := [2]tunnelv1.ServicePublisherConnectionRef{primary, alternate}
 			control := &wiringControl{renewed: make(chan struct{}), promotedReady: make(chan struct{})}
 			ca := newTestCertificateAuthority(t)
 			material := ca.issue(t, "pool.example")
@@ -190,166 +220,143 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			secure := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{certificate}}
-			relay, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
 			var workers sync.WaitGroup
 			var streams atomic.Int32
-			var probes atomic.Int32
-			var relayPublisher atomic.Pointer[tunnel.Session]
-			registered := make(chan *tunnel.Session, 1)
+			var probes [2]atomic.Int32
 			forwarded := make(chan tunnelv1.ServiceForwardingHeader, 4)
 			publisherResult := make(chan error, 4)
-			workers.Go(func() {
-				for {
-					conn, err := relay.Accept()
-					if err != nil {
-						return
-					}
-					workers.Go(func() {
-						defer conn.Close()
-						stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
-						defer stop()
-						mux, err := muxsession.AcceptWebSocket(ctx, conn, secure, muxsession.WebSocketConfig{})
-						if err != nil {
-							return
-						}
-						// select the forwarding decoder after the shared role handshake;
-						// publisher capacity requests retain their own stream reader.
-						roleTransport := &struct{ muxsession.Session }{Session: mux}
-						session, hello, err := tunnel.Accept(ctx, roleTransport, func(_ context.Context, h tunnelv1.Message) error {
-							switch h.Role {
-							case tunnelv1.Ingress:
-								if h.Credential == "0123456789abcdef0123456789abcdef" && h.ServiceConnection == nil {
-									return nil
-								}
-							case tunnelv1.Publisher:
-								if h.Credential == "service-publisher-credential" && h.ServiceConnection != nil && *h.ServiceConnection == ref {
-									return nil
-								}
-							}
-							return fmt.Errorf("unexpected service fixture authentication")
-						})
-						if err != nil {
-							_ = mux.Close()
-							return
-						}
-						defer session.Close()
-						if hello.Role == tunnelv1.Publisher {
-							registered <- session
-							_ = session.ServeServiceCapacity(ctx)
-							return
-						}
-						// this participant uses the released ordinary-only decoder, which
-						// explicitly rejects the probe before any carrier or visitor bytes.
-						released := &releasedforwarding.Session{Session: mux}
-						roleTransport.Session = released
-						defer func() { probes.Add(released.Probes.Load()) }()
-						for {
-							incoming, err := session.AcceptServiceForwardingStream(ctx)
-							if err != nil {
-								return
-							}
-							if incoming.Header.Peer != nil {
-								t.Error("released forwarding decoder admitted a shared carrier")
-								_ = incoming.Stream().Close()
-								return
-							}
-							streams.Add(1)
-							workers.Go(func() {
-								defer incoming.Stream().Close()
-								header := incoming.Header
-								if header.Validate() != nil || tunnel.ServiceForwardingRef(header) != ref || header.PublicService == nil || header.PublicService.DestinationPort != 443 || header.SourceIP != "192.0.2.44" {
-									t.Error("ingress changed the control-selected service run or forwarding identity", header)
-									return
-								}
-								control.mu.Lock()
-								current := control.currentLease(header.PublicService.IngressID, header.PublicService.IngressRunID, int64(header.PublicService.IngressLeaseRevision))
-								control.mu.Unlock()
-								if !current {
-									t.Error("service forwarding lost the current ingress lease")
-									return
-								}
-								forwarded <- header
-								unregister, err := relayPublisher.Load().RegisterServiceCapacity(ctx, header, func(call context.Context) error {
-									control.mu.Lock()
-									control.pendingLoad = control.load()
-									control.mu.Unlock()
-									if err := session.RequestServiceCapacity(call, header); err != nil {
-										return err
-									}
-									control.mu.Lock()
-									control.promoted++
-									control.promotedLoad = control.load()
-									close(control.promotedReady)
-									control.mu.Unlock()
-									return nil
-								})
-								if err != nil {
-									t.Error("register publisher capacity", err)
-									return
-								}
-								defer unregister()
-								upstream, err := relayPublisher.Load().OpenServiceForwardingStream(ctx, header)
-								if err != nil {
-									t.Error("open publisher service stream", err)
-									return
-								}
-								defer upstream.Close()
-								if incoming.Accept() != nil {
-									return
-								}
-								_, _ = streamcopy.Copy(incoming.Stream(), upstream)
-							})
-						}
-					})
-				}
-			})
-			stopFixture := sync.OnceFunc(func() { cancel(); _ = relay.Close(); workers.Wait() })
+			stopFixture := sync.OnceFunc(func() { cancel(); workers.Wait() })
 			t.Cleanup(stopFixture)
 			setup, stopSetup := context.WithTimeout(ctx, 5*time.Second)
 			defer stopSetup()
-			transport, err := (muxsession.WebSocketConnector{TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: ca.roots}}).Connect(setup, muxsession.Endpoint{Address: relay.Addr().String(), ServerName: "pool.example"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			publisher, err := tunnel.Dial(setup, transport, tunnelv1.Message{
-				Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version, Role: tunnelv1.Publisher,
-				Credential: "service-publisher-credential", ServiceConnection: &ref,
-			})
-			if err != nil {
-				_ = transport.Close()
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = publisher.Close() })
-			relayPublisher.Store(wiringServiceAwait(t, registered))
-			workers.Go(func() {
-				for {
-					incoming, err := publisher.AcceptServiceForwardingStream(ctx)
+			var relays []ingressv1.ServiceRelay
+			// either assignment can carry the visitor if the first opening expires
+			// during capability negotiation. each has its own publisher connection.
+			for slot, ref := range refs {
+				relay, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+				context.AfterFunc(ctx, func() { _ = relay.Close() })
+				selected := ingressv1.ServiceRelay{
+					PublisherConnectionId: ref.PublisherConnectionID, ConnectionSlot: slot, ConnectionAssignmentRevision: int64(ref.ConnectionAssignmentRevision),
+					RelayServiceId: ref.RelayServiceID, RelayId: ref.RelayServiceID, RelayRunId: wiringServiceID(t, opaqueid.RelayRunPrefix), RelayLeaseRevision: 1,
+					ServingUntil: time.Now().Add(time.Hour), InternalRelayAddress: relay.Addr().String(), TlsServerName: "pool.example",
+				}
+				relays = append(relays, selected)
+				var relayPublisher atomic.Pointer[tunnel.Session]
+				registered := make(chan *tunnel.Session, 1)
+				forward := func(incoming *tunnel.IncomingServiceForwardingStream) {
+					defer incoming.Stream().Close()
+					header := incoming.Header
+					if header.Validate() != nil || tunnel.ServiceForwardingRef(header) != ref || header.RelayID != selected.RelayId || header.RelayRunID != selected.RelayRunId ||
+						header.PublicService == nil || header.PublicService.DestinationPort != 443 || header.SourceIP != "192.0.2.44" {
+						t.Error("ingress changed the control-selected service run or forwarding identity", header)
+						return
+					}
+					control.mu.Lock()
+					current := control.currentLease(header.PublicService.IngressID, header.PublicService.IngressRunID, int64(header.PublicService.IngressLeaseRevision))
+					control.mu.Unlock()
+					if !current {
+						t.Error("service forwarding lost the current ingress lease")
+						return
+					}
+					streams.Add(1)
+					forwarded <- header
+					forwardWiringServiceVisitor(t, ctx, control, relayPublisher.Load(), incoming)
+				}
+				serve := func(conn net.Conn) {
+					defer conn.Close()
+					stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+					defer stop()
+					mux, err := muxsession.AcceptWebSocket(ctx, conn, secure, muxsession.WebSocketConfig{})
 					if err != nil {
 						return
 					}
-					workers.Go(func() {
-						publisherResult <- serveWiringServiceVisitor(ctx, incoming, secure, ref, fail, func(call context.Context) error {
-							return publisher.RequestServiceCapacity(call, incoming.Header)
-						})
+					// select the forwarding decoder after the shared role handshake;
+					// publisher capacity requests retain their own stream reader.
+					roleTransport := &struct{ muxsession.Session }{Session: mux}
+					session, hello, err := tunnel.Accept(ctx, roleTransport, func(_ context.Context, h tunnelv1.Message) error {
+						switch h.Role {
+						case tunnelv1.Ingress:
+							if h.Credential == "0123456789abcdef0123456789abcdef" && h.ServiceConnection == nil {
+								return nil
+							}
+						case tunnelv1.Publisher:
+							if h.Credential == "service-publisher-credential" && h.ServiceConnection != nil && *h.ServiceConnection == ref {
+								return nil
+							}
+						}
+						return fmt.Errorf("unexpected service fixture authentication")
 					})
+					if err != nil {
+						_ = mux.Close()
+						return
+					}
+					defer session.Close()
+					if hello.Role == tunnelv1.Publisher {
+						registered <- session
+						_ = session.ServeServiceCapacity(ctx)
+						return
+					}
+					// this participant uses the released ordinary-only decoder, which
+					// explicitly rejects the probe before any carrier or visitor bytes.
+					released := &releasedforwarding.Session{Session: mux}
+					roleTransport.Session = released
+					defer func() { probes[slot].Add(released.Probes.Load()) }()
+					for {
+						incoming, err := session.AcceptServiceForwardingStream(ctx)
+						if err != nil {
+							return
+						}
+						if incoming.Header.Peer != nil {
+							t.Error("released forwarding decoder admitted a shared carrier")
+							_ = incoming.Stream().Close()
+							return
+						}
+						workers.Go(func() { forward(incoming) })
+					}
 				}
-			})
-			now := time.Now()
-			primary := ingressv1.ServiceRelay{
-				PublisherConnectionId: ref.PublisherConnectionID, ConnectionSlot: 0, ConnectionAssignmentRevision: 1,
-				RelayServiceId: ref.RelayServiceID, RelayId: "relay", RelayRunId: wiringServiceID(t, opaqueid.RelayRunPrefix), RelayLeaseRevision: 1,
-				ServingUntil: now.Add(time.Hour), InternalRelayAddress: relay.Addr().String(), TlsServerName: "pool.example",
+				workers.Go(func() {
+					for {
+						conn, err := relay.Accept()
+						if err != nil {
+							return
+						}
+						workers.Go(func() { serve(conn) })
+					}
+				})
+				transport, err := (muxsession.WebSocketConnector{TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: ca.roots}}).Connect(setup, muxsession.Endpoint{Address: relay.Addr().String(), ServerName: "pool.example"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				publisher, err := tunnel.Dial(setup, transport, tunnelv1.Message{
+					Type: tunnelv1.Hello, ProtocolVersion: tunnelv1.Version, Role: tunnelv1.Publisher,
+					Credential: "service-publisher-credential", ServiceConnection: &ref,
+				})
+				if err != nil {
+					_ = transport.Close()
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = publisher.Close() })
+				relayPublisher.Store(wiringServiceAwait(t, registered))
+				workers.Go(func() {
+					for {
+						incoming, err := publisher.AcceptServiceForwardingStream(ctx)
+						if err != nil {
+							return
+						}
+						workers.Go(func() {
+							publisherResult <- serveWiringServiceVisitor(ctx, incoming, secure, ref, test.fail)
+						})
+					}
+				})
 			}
-			alternate := primary
-			alternate.PublisherConnectionId, alternate.ConnectionSlot, alternate.RelayServiceId = wiringServiceID(t, opaqueid.PublisherConnectionPrefix), 1, "alternate-relay"
-			alternate.RelayId, alternate.RelayRunId = "alternate-relay", wiringServiceID(t, opaqueid.RelayRunPrefix)
+			now := time.Now()
 			// control supplies the selected run; the daemon only forwards its admission.
 			control.admission = ingressv1.PublicServiceVisitorAdmission{
-				ServiceId: ref.ServiceID, ServiceRunId: ref.ServiceRunID, RunNumber: int64(ref.RunNumber),
-				ExpiresAt: now.Add(time.Minute), ConnectedRelays: []ingressv1.ServiceRelay{primary, alternate},
+				ServiceId: primary.ServiceID, ServiceRunId: primary.ServiceRunID, RunNumber: int64(primary.RunNumber),
+				ExpiresAt: now.Add(time.Minute), ConnectedRelays: relays,
 			}
 			limits := trafficlimits.Default()
 			control.admission.Traffic = ingressv1.IngressTrafficLimits{Connections: limits.Connections, Rate: limits.Rate, RatePerNs: int64(limits.Period()),
@@ -367,7 +374,21 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 				VisitorConnectionLimit: 16, LeaseRenewalInterval: time.Millisecond, ControlRetryInterval: time.Millisecond, IngressPoolID: "ingress-a",
 				RequireProxyHeader: true, IngressTrustedProxies: []string{"127.0.0.1/32"},
 			})
-			if err := d.startIngressRuntime(ctx, settings, metrics, ingressRuntimeConfig{client: control, ingressID: "ingress", listener: listener, clusterSecret: "0123456789abcdef0123456789abcdef"}); err != nil {
+			var deadline wiringPrimaryDeadline
+			if err := d.startIngressRuntime(ctx, settings, metrics, ingressRuntimeConfig{
+				client: control, ingressID: "ingress", listener: listener, clusterSecret: "0123456789abcdef0123456789abcdef",
+				configure: func(config *ingress.Config) {
+					if test.expirePrimary {
+						deadline.ServiceForwarder = config.Forwarder
+						config.Forwarder = &deadline
+					}
+				},
+				configureForwarder: func(config *ingress.ForwarderConfig) {
+					// the fixture only serves WSS. don't spend the first relay's
+					// opening budget waiting for QUIC on both capability probes.
+					config.QUIC = muxsession.DisabledConnector{}
+				},
+			}); err != nil {
 				_ = listener.Close()
 				t.Fatal(err)
 			}
@@ -413,7 +434,7 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 			defer httpTransport.CloseIdleConnections()
 			client := &http.Client{Transport: httpTransport, Timeout: 2 * time.Second}
 			response, err := client.Get("https://pool.example/")
-			if fail {
+			if test.fail {
 				if err == nil {
 					_ = response.Body.Close()
 					t.Fatal("committed failure unexpectedly succeeded")
@@ -432,13 +453,13 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 				t.Fatal("publisher service stream", err)
 			}
 			header := wiringServiceAwait(t, forwarded)
-			if tunnel.ServiceForwardingRef(header) != ref || header.ServiceRunID != ref.ServiceRunID || header.RunNumber != 2 {
+			if tunnel.ServiceForwardingRef(header) != refs[header.ConnectionSlot] || header.ServiceRunID != primary.ServiceRunID || header.RunNumber != 2 {
 				t.Fatal("forwarded another service run", header)
 			}
 			if err := stopDaemon(); err != nil {
 				t.Fatal(err)
 			}
-			if fail {
+			if test.fail {
 				recorded, err := reports.snapshot()
 				if err != nil || len(recorded) != 1 {
 					t.Fatal("actual daemon callback lost or duplicated its committed-failure report", len(recorded), err)
@@ -452,20 +473,30 @@ func TestProductionIngressPoolForwardingAndNoReplay(t *testing.T) {
 				}
 			}
 			stopFixture()
+			if test.expirePrimary {
+				attempts, err := deadline.attempts.snapshot()
+				if err != nil || len(attempts) != 2 || tunnel.ServiceForwardingRef(attempts[0]) != primary || tunnel.ServiceForwardingRef(attempts[1]) != alternate ||
+					attempts[0].VisitorConnectionID != header.VisitorConnectionID || attempts[1].VisitorConnectionID != header.VisitorConnectionID || tunnel.ServiceForwardingRef(header) != alternate {
+					t.Fatalf("expected one visitor to retry from the primary to the alternate: attempts=%v forwarded=%v err=%v", attempts, header, err)
+				}
+			}
 			if count := streams.Load(); count != 1 {
 				t.Fatalf("forwarded streams=%d; want one with no replay", count)
 			}
-			if count := probes.Load(); count != 2 {
-				t.Fatalf("capability probes=%d; want both selected relays conclusively unsupported", count)
+			// fallback can start a second capability check after the first
+			// unsupported peer is retired. each check must probe both relays.
+			first, second := probes[0].Load(), probes[1].Load()
+			if first != second || first < 1 || first > 1+int32(header.ConnectionSlot) {
+				t.Fatalf("capability probes=%d,%d; want both relays probed once per setup", first, second)
 			}
 			control.mu.Lock()
 			admitted, promoted, closed, retained := control.admitted, control.promoted, control.closed, len(control.visitors)
 			pendingLoad, promotedLoad := control.pendingLoad, control.promotedLoad
 			control.mu.Unlock()
-			if admitted != 0 || closed != 0 || retained != 0 || !fail && promoted != 1 || fail && promoted != 0 {
+			if admitted != 0 || closed != 0 || retained != 0 || !test.fail && promoted != 1 || test.fail && promoted != 0 {
 				t.Fatalf("service admission did not finish exactly once: admitted=%d promoted=%d closed=%d retained=%d", admitted, promoted, closed, retained)
 			}
-			if !fail && (pendingLoad != 1 || promotedLoad != 1) || d.ingresses[0].load() != 0 {
+			if !test.fail && (pendingLoad != 1 || promotedLoad != 1) || d.ingresses[0].load() != 0 {
 				t.Fatalf("physical visitor counted more than once: pending=%d promoted=%d closed=%d", pendingLoad, promotedLoad, d.ingresses[0].load())
 			}
 			if len(forwarded) != 0 || len(publisherResult) != 0 {
@@ -496,7 +527,41 @@ func wiringServiceAwait[T any](t *testing.T, values <-chan T) T {
 	}
 }
 
-func serveWiringServiceVisitor(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream, secure *tls.Config, ref tunnelv1.ServicePublisherConnectionRef, fail bool, reserveCapacity func(context.Context) error) error {
+func forwardWiringServiceVisitor(t *testing.T, ctx context.Context, control *wiringControl, publisher *tunnel.Session, incoming *tunnel.IncomingServiceForwardingStream) {
+	unregister, err := publisher.RegisterServiceCapacity(ctx, incoming.Header, func(call context.Context) error {
+		control.mu.Lock()
+		control.pendingLoad = control.load()
+		control.mu.Unlock()
+		if err := incoming.RequestCapacity(call); err != nil {
+			return err
+		}
+		control.mu.Lock()
+		control.promoted++
+		control.promotedLoad = control.load()
+		if control.promoted == 1 {
+			close(control.promotedReady)
+		}
+		control.mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		t.Error("register publisher capacity", err)
+		return
+	}
+	defer unregister()
+	upstream, err := publisher.OpenServiceForwardingStream(ctx, incoming.Header)
+	if err != nil {
+		t.Error("open publisher service stream", err)
+		return
+	}
+	defer upstream.Close()
+	if incoming.Accept() != nil {
+		return
+	}
+	_, _ = streamcopy.Copy(incoming.Stream(), upstream)
+}
+
+func serveWiringServiceVisitor(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream, secure *tls.Config, ref tunnelv1.ServicePublisherConnectionRef, fail bool) error {
 	defer incoming.Stream().Close()
 	if err := incoming.Stream().SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		return err
@@ -547,7 +612,7 @@ func serveWiringServiceVisitor(ctx context.Context, incoming *tunnel.IncomingSer
 	}
 	capacity, cancel := context.WithDeadline(ctx, incoming.Header.ExpiresAt)
 	defer cancel()
-	if err := reserveCapacity(capacity); err != nil {
+	if err := incoming.RequestCapacity(capacity); err != nil {
 		return err
 	}
 	_, err = io.WriteString(visitor, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong")

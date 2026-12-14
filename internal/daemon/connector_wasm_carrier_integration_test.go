@@ -8,21 +8,21 @@ import (
 	"time"
 )
 
-// a transparent connector-only proxy cuts existing outer WSS carriers and
-// rejects their reconnects. publisher connections never pass through it.
+// the proxy forwards encrypted bytes. TLS still terminates at the real relay.
 type wasmCarrierProxy struct {
 	listener    net.Listener
 	target      string
+	returnDelay time.Duration
 	mu          sync.Mutex
 	blocked     bool
 	connections map[net.Conn]net.Conn
 	workers     sync.WaitGroup
 }
 
-func newWASMCarrierProxy(t *testing.T, owner *runtimeTopology, target string) *wasmCarrierProxy {
+func newWASMCarrierProxy(t *testing.T, owner *runtimeTopology, target string, returnDelay time.Duration) *wasmCarrierProxy {
 	t.Helper()
 	listener := serviceRuntimeListener(t, owner)
-	proxy := &wasmCarrierProxy{listener: listener, target: target, connections: make(map[net.Conn]net.Conn)}
+	proxy := &wasmCarrierProxy{listener: listener, target: target, returnDelay: returnDelay, connections: make(map[net.Conn]net.Conn)}
 	t.Cleanup(func() {
 		_ = listener.Close()
 		proxy.setBlocked(true)
@@ -31,7 +31,7 @@ func newWASMCarrierProxy(t *testing.T, owner *runtimeTopology, target string) *w
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			t.Error("connector carrier proxy did not join")
+			t.Error("carrier proxy did not join")
 		}
 	})
 	proxy.workers.Go(func() {
@@ -85,7 +85,11 @@ func (p *wasmCarrierProxy) forward(incoming net.Conn) {
 	defer func() { p.mu.Lock(); delete(p.connections, incoming); p.mu.Unlock() }()
 	done := make(chan struct{})
 	go func() {
-		_, _ = io.Copy(incoming, outgoing)
+		var dst io.Writer = incoming
+		if p.returnDelay > 0 {
+			dst = delayedRelayWriter{incoming, p.returnDelay}
+		}
+		_, _ = io.Copy(dst, outgoing)
 		_ = incoming.Close()
 		_ = outgoing.Close()
 		close(done)
@@ -96,10 +100,20 @@ func (p *wasmCarrierProxy) forward(incoming net.Conn) {
 	<-done
 }
 
+type delayedRelayWriter struct {
+	dst   io.Writer
+	delay time.Duration
+}
+
+func (w delayedRelayWriter) Write(b []byte) (int, error) {
+	time.Sleep(w.delay)
+	return w.dst.Write(b)
+}
+
 func TestWASMCarrierProxyBlocksAndRestores(t *testing.T) {
 	owner := newRuntimeTopology(t)
 	target := startPrivateEchoTarget(t, owner)
-	proxy := newWASMCarrierProxy(t, owner, target.address)
+	proxy := newWASMCarrierProxy(t, owner, target.address, 0)
 	dial := func() net.Conn {
 		t.Helper()
 		connection, err := net.DialTimeout("tcp", proxy.listener.Addr().String(), time.Second)

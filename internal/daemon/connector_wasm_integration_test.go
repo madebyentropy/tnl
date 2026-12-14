@@ -120,7 +120,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 	if host, _, err := net.SplitHostPort(*wasmRedisAddress); err != nil || (host != "localhost" && !net.ParseIP(host).IsLoopback()) {
 		t.Fatal("portable SDK fixture requires a loopback Redis fixture")
 	}
-	f, issuer, proxies, relays, pins := wasmFixtureRelays(t)
+	f, issuer, proxies, relays, pins := wasmFixtureRelays(t, 0)
 	pgConfig, observer := wasmPostgresTarget(t, f)
 	tcpTarget := startPrivateEchoTarget(t, f.owner)
 	httpTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -297,7 +297,7 @@ func TestIntegrationConnectorWASMFixture(t *testing.T) {
 	}
 }
 
-func wasmFixtureRelays(t *testing.T) (*privateSeparatedFixture, *githubtest.Issuer, map[string]*wasmCarrierProxy, []wasmFixtureRelay, []string) {
+func wasmFixtureRelays(t *testing.T, returnDelay time.Duration) (*privateSeparatedFixture, *githubtest.Issuer, map[string]*wasmCarrierProxy, []wasmFixtureRelay, []string) {
 	t.Helper()
 	proxies := make(map[string]*wasmCarrierProxy)
 	var relays []wasmFixtureRelay
@@ -306,7 +306,7 @@ func wasmFixtureRelays(t *testing.T) (*privateSeparatedFixture, *githubtest.Issu
 		var planned []relayProcessSettings
 		for index, host := range []string{"relay-a.127.0.0.1.nip.io", "relay-b.127.0.0.1.nip.io"} {
 			listener, packets := fixtureRelaySockets(t, owner)
-			proxy := newWASMCarrierProxy(t, owner, listener.Addr().String())
+			proxy := newWASMCarrierProxy(t, owner, listener.Addr().String(), returnDelay)
 			_, port, err := net.SplitHostPort(proxy.listener.Addr().String())
 			if err != nil {
 				t.Fatal(err)

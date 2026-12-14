@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,7 +105,9 @@ func TestIntegrationPublisherWASMFixture(t *testing.T) {
 	if err := validateWASMFixturePath(file); err != nil {
 		t.Fatal(err)
 	}
-	f, _, _, relays, pins := wasmFixtureRelays(t)
+	// workerd measures time in whole milliseconds. make the first WSS round
+	// trip span a clock tick: yamux's next sample is outside the 10s window.
+	f, _, _, relays, pins := wasmFixtureRelays(t, 2*time.Millisecond)
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	mode, restricted, protocol := controlv1.Anonymous, controlv1.Restricted, controlv1.ServiceProtocolHTTP
 	const project, deployment = "portable-publisher", "portable"
@@ -638,11 +641,17 @@ func exercisePublisherWASMPublicStream(ctx context.Context, visitor *http.Client
 	}
 }
 
-func exercisePublisherWASMPath(parent context.Context, visitor *http.Client, origin string) error {
+func exercisePublisherWASMPath(parent context.Context, visitor *http.Client, origin string) (err error) {
 	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
+	var missing []string
+	defer func() {
+		if err != nil && ctx.Err() != nil && len(missing) > 0 {
+			err = fmt.Errorf("last portable HTTP observation lacked %s: %w", strings.Join(missing, ", "), err)
+		}
+	}()
 	for {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/network-path", nil)
 		if err != nil {
@@ -663,16 +672,16 @@ func exercisePublisherWASMPath(parent context.Context, visitor *http.Client, ori
 		if err != nil || response.StatusCode != http.StatusOK {
 			return errors.New("portable HTTP handler did not return raw network path headers")
 		}
-		observed, err := publisherPathEvidence(headers, "public", request.Header.Get("Traceparent"), "wss")
+		missing, err = missingPublisherPathEvidence(headers, "public", request.Header.Get("Traceparent"), "wss")
 		if err != nil {
 			return err
 		}
-		if observed {
+		if len(missing) == 0 {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return errors.New("portable HTTP delivery observations did not become available")
+			return ctx.Err()
 		case <-ticker.C:
 		}
 	}

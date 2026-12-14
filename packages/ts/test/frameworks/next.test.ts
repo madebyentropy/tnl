@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as z from "zod";
 import {
@@ -14,10 +15,9 @@ import {
   openTestWebSocket,
   openTestWebSocketWithMessage,
   requestTestServer,
-  findAvailableLoopbackPort,
   waitForWebSocketMessage,
 } from "../helpers/http-websocket.js";
-import { startTestBootstrap } from "../helpers/bootstrap.js";
+import { startTestBootstrap, type BootstrapOptions } from "../helpers/bootstrap.js";
 import { withProcessEnvironment } from "../helpers/environment.js";
 import { startFrameworkFixture } from "../helpers/framework.js";
 import { withTnl, type NextConfigContext } from "@madebyentropy/tnl/next";
@@ -198,15 +198,9 @@ test.each([
   "runs real Next %s without publishing",
   { timeout: 60_000 },
   async (_case, bootstrapOptions) => {
-    const port = await findAvailableLoopbackPort();
-    const fixture = await startFrameworkFixture(
-      "next",
-      ["dev", "--port", String(port)],
-      {},
-      bootstrapOptions,
-    );
+    const { fixture, localPage } = await startNextFixture({}, bootstrapOptions);
     await fixture.diagnose(async () => {
-      const page = await requestTestServer(port, { host: "localhost" });
+      const page = await localPage();
       expect(page.status).toBe(200);
       expect(page.body).toContain("Next.js fixture");
       expect(page.body).toContain("under-dev:true");
@@ -219,13 +213,12 @@ test.each([
 );
 
 test("runs real Next with tnl disabled and no login", { timeout: 60_000 }, async () => {
-  const port = await findAvailableLoopbackPort();
-  const fixture = await startFrameworkFixture("next", ["dev", "--port", String(port)], {
+  const { fixture, localPage } = await startNextFixture({
     TNL_PREVIEW: "off",
     TNL_APP_ENDPOINT: undefined,
   });
   await fixture.diagnose(async () => {
-    const page = await requestTestServer(port, { host: "localhost" });
+    const page = await localPage();
     expect(page.status).toBe(200);
     expect(page.body).toContain("Next.js fixture");
     expect(page.body).toContain("under-dev:true");
@@ -482,8 +475,7 @@ test(
   "runs Next.js with protected development assets, runtime metadata, and HMR",
   { timeout: 60_000 },
   async () => {
-    const port = await findAvailableLoopbackPort();
-    const fixture = await startFrameworkFixture("next", ["dev", "--port", String(port)]);
+    const { fixture, port } = await startNextFixture();
     const pageSource = join(fixture.directory, "app", "page.tsx");
     const originalPageSource = await readFile(pageSource, "utf8");
 
@@ -583,6 +575,35 @@ test("registers the actual fallback port selected by Next.js", { timeout: 60_000
     expect(fixture.output()).toContain("Port 3000 is in use");
   });
 });
+
+async function startNextFixture(
+  environment: Readonly<Record<string, string | undefined>> = {},
+  bootstrapOptions: BootstrapOptions = {},
+) {
+  // let Next bind before discovering its port. a released probe port can be
+  // claimed by the bootstrap server before Next starts.
+  const fixture = await startFrameworkFixture(
+    "next",
+    ["dev", "--port", "0"],
+    environment,
+    bootstrapOptions,
+  );
+  const deadline = Date.now() + 30_000;
+  const port = await fixture.diagnose(() =>
+    vi.waitUntil(
+      () => {
+        const output = stripVTControlCharacters(fixture.output());
+        return Number(/Local:\s+http:\/\/localhost:(\d+)\s/.exec(output)?.[1]);
+      },
+      { timeout: 30_000 },
+    ),
+  );
+  return {
+    fixture,
+    port,
+    localPage: () => requestTestServer(port, { host: "localhost", timeout: deadline - Date.now() }),
+  };
+}
 
 function extractNextAssetPath(html: string): string {
   const match = html.match(/src="([^"]*\/_next\/static\/[^"]+\.js[^"]*)"/);

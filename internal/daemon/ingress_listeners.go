@@ -20,6 +20,10 @@ func listenIngress(address string, ports []tcpport.Range, proxied bool) (net.Lis
 	if proxied || len(ports) == 0 {
 		return primary, nil
 	}
+	return bindIngressPorts(primary, ports, net.Listen)
+}
+
+func bindIngressPorts(primary net.Listener, ports []tcpport.Range, listen func(network, address string) (net.Listener, error)) (net.Listener, error) {
 	host, primaryPort, err := net.SplitHostPort(primary.Addr().String())
 	if err != nil {
 		_ = primary.Close()
@@ -32,7 +36,7 @@ func listenIngress(address string, ports []tcpport.Range, proxied bool) (net.Lis
 				err = errors.New("service port overlaps the infrastructure listener")
 			} else {
 				var listener net.Listener
-				listener, err = net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+				listener, err = listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
 				if err == nil {
 					listeners = append(listeners, listener)
 				}

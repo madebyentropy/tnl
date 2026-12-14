@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -209,7 +210,9 @@ func (c *PeerControl) sendReplies() {
 				continue
 			}
 			call, finish := context.WithDeadline(c.ctx, reply.Deadline)
-			shared, err := c.delivery.write(call, c.stream, c.gate, func(out io.Writer) error { return tunnelv1.WritePeerControl(out, reply) })
+			shared, err := c.delivery.write(call, c.stream, c.gate, func(out io.Writer) error {
+				return writePeerReply(out, reply)
+			})
 			finish()
 			if shared {
 				c.cancel(err)
@@ -217,6 +220,20 @@ func (c *PeerControl) sendReplies() {
 			}
 		}
 	}
+}
+
+func writePeerReply(out io.Writer, reply tunnelv1.PeerControlMessage) error {
+	// submit the length and payload together. only an expired reply with no
+	// accepted bytes can be discarded like an expired entry in the reply queue.
+	var frame bytes.Buffer
+	if err := tunnelv1.WritePeerControl(&frame, reply); err != nil {
+		return err
+	}
+	n, err := frame.WriteTo(out)
+	if n == 0 && !reply.Deadline.After(time.Now()) && controlSocketDeadlineOnly(err) {
+		return nil
+	}
+	return err
 }
 
 func (c *PeerControl) Close() error {

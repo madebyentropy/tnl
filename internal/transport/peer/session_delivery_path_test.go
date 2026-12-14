@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
 func sessionDeliveryPaths(t *testing.T, ctx context.Context, modes [2]pathselection.Mode) (*sessionTestPair, [2]*connectivityGate) {
@@ -126,7 +127,7 @@ func TestPeerSessionDeliverySelectsQualityIndependently(t *testing.T) {
 func TestPeerSessionDeliveryDirectCloseDeliversFinalBytes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	p, _ := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{})
+	p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{})
 	connections := deliveryTestConns(t, ctx, p)
 	awaitPath(t, ctx, p.packets[0], p.packets[1], Direct)
 	payload := bytes.Repeat([]byte("final application bytes\n"), 10000)
@@ -147,6 +148,22 @@ func TestPeerSessionDeliveryDirectCloseDeliversFinalBytes(t *testing.T) {
 	}
 	if _, err := connections[0].Write([]byte("after close")); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal("closed visitor accepted a write", err)
+	}
+	// the signaling reader can wake before this last physical send completes.
+	gates[0].directDelay.Store(int64(5 * time.Millisecond))
+	if err := p.transports[0].CloseIdleSession(p.sessions[0], time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.packets[0].Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.sessions[1].Done():
+		if err := p.sessions[1].Err(); !muxsession.NormalSessionCloseOnly(err) {
+			t.Fatal("unexpected direct session termination", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("publisher waited for idle timeout after normal direct close")
 	}
 }
 

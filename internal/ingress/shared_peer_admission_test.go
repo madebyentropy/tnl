@@ -150,6 +150,147 @@ func TestSharedPeerConcurrentAdmissionsDoNotSerializeRelayLatency(t *testing.T) 
 	})
 }
 
+func TestSharedPeerIdleRetirementFencesQueuedAdmission(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 0)
+		h := f.visitorHeader(t, 0)
+		f.p.lastUsed = time.Now().Add(-10 * time.Second)
+		f.p.gate <- struct{}{}
+		result := make(chan error, 1)
+		go func() {
+			_, err := f.p.openVisitor(f.ctx, h, nil)
+			result <- err
+		}()
+		synctest.Wait()
+		if !f.p.beginIdleClose() {
+			t.Fatal("idle peer did not start retirement")
+		}
+		<-f.p.gate
+		if err := <-result; !errors.Is(err, ErrServiceAdmission) || f.singles.Load() != 0 || len(f.p.visitors) != 0 {
+			t.Fatal("visitor entered a retiring peer", err)
+		}
+	})
+}
+
+func TestSharedPeerSiblingCapacityDenialReleasesSelection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 1)
+		<-f.start(t).done
+		before := f.p.carriers
+		f.reservationFull[1] = true
+		conn, err := f.p.openVisitor(f.ctx, f.visitorHeader(t, 0), nil)
+		var rejection *tunnel.ProtocolError
+		if conn != nil || !errors.As(err, &rejection) || rejection.Code != tunnelv1.CapacityExceeded {
+			t.Fatal("admitted without sibling capacity", err)
+		}
+		if f.p.carriers != before {
+			t.Fatal("capacity rejection retired a healthy carrier")
+		}
+		f.assertInstalled(t, 1)
+		f.assertSurvivor(t)
+	})
+}
+
+func TestSharedPeerRenewalIsolatesSilentRelayBeforeAdmission(t *testing.T) {
+	for _, stalled := range []uint8{0, 1} {
+		t.Run([2]string{"first", "second"}[stalled], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newPeerRepairFixture(t, 1)
+				<-f.start(t).done
+				f.stalledRenewal[stalled] = true
+				f.stalledReservation = &stalled
+				h := f.visitorHeader(t, 1-stalled)
+				started := time.Now()
+				if err := f.p.refreshCarriers(f.state); err != nil {
+					t.Fatal(err)
+				}
+				if elapsed := time.Since(started); elapsed > alternateAttemptTimeout {
+					t.Error("unresponsive renewal delayed the next peer refresh", elapsed)
+				}
+				started = time.Now()
+				conn, err := f.p.openVisitor(f.ctx, h, nil)
+				if err != nil {
+					t.Fatal("survivor could not admit", err)
+				}
+				if elapsed := time.Since(started); elapsed != 0 || f.stalledCommands.Load() != 1 {
+					t.Error("visitor waited for a known silent relay", elapsed, f.stalledCommands.Load())
+				}
+				if f.p.carriers[stalled] != nil || f.p.carriers[1-stalled] == nil {
+					t.Fatal("unreserved path eligible for visitor traffic")
+				}
+				f.mu.Lock()
+				charges := len(f.charged[1-stalled])
+				f.mu.Unlock()
+				if charges != 2 {
+					t.Fatal("survivor lost a visitor reservation", charges)
+				}
+				f.p.visitors[h.VisitorConnectionID].cancel()
+				if err := conn.Close(); err != nil {
+					t.Fatal(err)
+				}
+				f.mu.Lock()
+				defer f.mu.Unlock()
+				if len(f.charged[1-stalled]) != 1 {
+					t.Error("survivor did not release exactly one visitor")
+				}
+			})
+		})
+	}
+}
+
+func TestSharedPeerRenewalWithoutSurvivorKeepsExistingDelivery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 1)
+		<-f.start(t).done
+		f.stalledRenewal = [2]bool{true, true}
+		before := f.p.carriers
+		if err := f.p.refreshCarriers(f.state); err != nil {
+			t.Fatal(err)
+		}
+		if f.p.carriers != before || f.stalledCommands.Load() != 2 {
+			t.Fatal("a missed renewal retired delivery without a confirmed survivor")
+		}
+		f.assertSurvivor(t)
+	})
+}
+
+func TestSharedPeerReservationRetirementWakesConcurrentAdmissions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 1)
+		<-f.start(t).done
+		stalled := uint8(1)
+		f.stalledReservation = &stalled
+		started := time.Now()
+		results := make(chan error, 3)
+		for i := range cap(results) {
+			if i != 0 {
+				// stagger offered visitors within one silent reservation interval.
+				time.Sleep(alternateAttemptTimeout / 4)
+			}
+			h := f.visitorHeader(t, 0)
+			go func() {
+				conn, err := f.p.openVisitor(f.ctx, h, nil)
+				if err == nil {
+					f.p.mu.Lock()
+					f.p.visitors[h.VisitorConnectionID].cancel()
+					f.p.mu.Unlock()
+					err = conn.Close()
+				}
+				results <- err
+			}()
+		}
+		for range cap(results) {
+			if err := <-results; err != nil {
+				t.Fatal("visitor lost its survivor", err)
+			}
+		}
+		if elapsed := time.Since(started); elapsed != alternateAttemptTimeout {
+			t.Fatal("each visitor spent its own timeout on the retired revision", elapsed)
+		}
+		f.assertSurvivor(t)
+	})
+}
+
 func TestSharedPeerReleaseRetainsCommandCleanupFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newPeerRepairFixture(t, 1)

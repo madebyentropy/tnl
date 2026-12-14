@@ -26,6 +26,12 @@ type ingressPeerRepair struct {
 	done   chan struct{}
 }
 
+type carrierRenewal struct {
+	carrier *ingressPeerCarrier
+	relay   ingressv1.ServiceRelay
+	header  tunnelv1.ServiceForwardingHeader
+}
+
 // only the opening's explicit pre-bootstrap capability rejection can produce
 // this result. joining attempts must never turn a later admission failure into
 // permission to fall back to ordinary forwarding.
@@ -96,12 +102,7 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 	for _, relay := range state.Relays {
 		available[relay.ConnectionSlot] = &relay
 	}
-	type renewal struct {
-		carrier *ingressPeerCarrier
-		relay   ingressv1.ServiceRelay
-		header  tunnelv1.ServiceForwardingHeader
-	}
-	var renewals []renewal
+	var renewals []carrierRenewal
 	for slot := range 2 {
 		relay := available[slot]
 		if pending := p.repairs[slot]; pending != nil {
@@ -120,15 +121,14 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		if current != nil && (relay != nil && !samePeerRelay(current.relay, *relay) ||
 			!current.header.ExpiresAt.After(time.Now()) || !current.header.ServingUntil.After(time.Now()) ||
 			!current.probeUntil.After(time.Now()) && !p.packets.PathHealthy(slot)) {
-			p.cleanup.Record(p.ctx, p.paths[slot].Install(nil))
-			p.carriers[slot] = nil
+			p.removeCarrierLocked(slot)
 			current = nil
 		}
 		if relay == nil {
 			continue
 		}
 		if current != nil {
-			renewals = append(renewals, renewal{current, *relay, p.header(state, *relay, tunnelv1.ServicePeerRenew, current.header.Peer.Revision, "")})
+			renewals = append(renewals, carrierRenewal{current, *relay, p.header(state, *relay, tunnelv1.ServicePeerRenew, current.header.Peer.Revision, "")})
 			continue
 		}
 		if p.repairs[slot] != nil || !peerRepairUntil(state, *relay).After(time.Now()) {
@@ -146,24 +146,65 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		})
 	}
 	<-p.gate
-	// renewals also borrow only a snapshot while doing network I/O. a visitor
-	// may retire this carrier while its renewal response is in flight.
+	return p.renewCarriers(renewals)
+}
+
+// renew both installed carriers independently. only a confirmed survivor
+// starts the shorter wait for its sibling. if neither answers, retain the
+// established delivery and its original expiry, even while routing is stale.
+func (p *ingressPeer) renewCarriers(renewals []carrierRenewal) error {
+	if len(renewals) == 0 {
+		return nil
+	}
+	call, cancel := context.WithTimeout(p.ctx, 2*time.Second)
+	defer cancel()
+	type result struct {
+		renewal carrierRenewal
+		err     error
+	}
+	results := make(chan result, len(renewals))
 	for _, renewal := range renewals {
-		call, cancel := context.WithTimeout(p.ctx, 2*time.Second)
-		err := p.command(call, renewal.header, renewal.relay)
-		cancel()
-		p.recordRepairCleanup(err)
-		if err != nil {
-			continue
+		go func() {
+			err := p.command(call, renewal.header, renewal.relay)
+			p.recordRepairCleanup(err)
+			results <- result{renewal, err}
+		}()
+	}
+	first := <-results
+	var second result
+	var stalled bool
+	if len(renewals) == 2 {
+		if first.err == nil {
+			timer := time.NewTimer(alternateAttemptTimeout)
+			select {
+			case second = <-results:
+				timer.Stop()
+			case <-timer.C:
+				cancel()
+				second = <-results
+				stalled = errors.Is(second.err, context.Canceled)
+			}
+		} else {
+			second = <-results
 		}
-		if err := p.peerGate(p.ctx); err != nil {
-			return err
+	}
+	if err := p.peerGate(p.ctx); err != nil {
+		return err
+	}
+	defer func() { <-p.gate }()
+	for _, r := range []result{first, second} {
+		if next := r.renewal; next.carrier != nil && r.err == nil && p.carriers[next.relay.ConnectionSlot] == next.carrier {
+			next.carrier.header = next.header
+			next.carrier.relay = next.relay
 		}
-		if p.carriers[renewal.relay.ConnectionSlot] == renewal.carrier {
-			renewal.carrier.header = renewal.header
-			renewal.carrier.relay = renewal.relay
+	}
+	if stalled {
+		survivor, silent := first.renewal, second.renewal
+		if p.carriers[survivor.relay.ConnectionSlot] == survivor.carrier && survivor.carrier.life.Err() == nil &&
+			privateMinTime(survivor.header.ExpiresAt, survivor.header.ServingUntil).After(time.Now()) &&
+			p.carriers[silent.relay.ConnectionSlot] == silent.carrier {
+			p.removeCarrierLocked(silent.relay.ConnectionSlot)
 		}
-		<-p.gate
 	}
 	return nil
 }
@@ -278,7 +319,11 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		return &tunnel.SessionCleanupError{Err: err}
 	}
 	owned = false
-	p.carriers[slot] = &ingressPeerCarrier{relay: relay, header: h, probeUntil: time.Now().Add(p.packets.PathTimeout())}
+	life, installedPath := p.paths[slot].InstalledContext()
+	if !installedPath {
+		return ErrServiceAdmission
+	}
+	p.carriers[slot] = &ingressPeerCarrier{life: life, relay: relay, header: h, probeUntil: time.Now().Add(p.packets.PathTimeout())}
 	p.observations.install(h, p.paths[slot], outer)
 	p.mu.Lock()
 	if p.authority.Peer == nil || h.ExpiresAt.After(p.authority.ExpiresAt) {

@@ -323,6 +323,7 @@ func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, ser
 			TransportTLS: f.roots, HeartbeatInterval: 100 * time.Millisecond, PeerSocket: socket, Connectivity: connectivity,
 			PathSelection:    mode,
 			WebSocketOnly:    f.publisherTCPOnly,
+			Resources:        publisherservice.ResourceLimits{IngressPeers: f.publisherIngressPeers},
 			ObserveReadiness: f.publisherReadiness,
 			Ready:            func() error { close(ready); return nil }}
 		if service.Protocol == controlv1.ServiceProtocolHTTP {

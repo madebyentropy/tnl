@@ -241,7 +241,7 @@ func TestPeerFlushObservesSenderFailureAfterQueuingItsMarker(t *testing.T) {
 	defer func() { release(); _ = e.Close() }()
 	awaitEndpointSignal(t, ctx, carrier.entered)
 	result := make(chan error, 1)
-	go func() { result <- e.flush(ctx) }()
+	go func() { result <- e.flush(ctx, e.paths[RelayA]) }()
 	// the failed sender is still inside Send. consume only the marker to prove
 	// flush passed its initial failed-path check before the sender retires.
 	for {

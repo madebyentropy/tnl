@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -279,6 +280,71 @@ func TestPeerSessionSetupCancellationDoesNotRetireAcceptedSession(t *testing.T) 
 	var got [11]byte
 	if _, err := io.ReadFull(received, got[:]); err != nil || string(got[:]) != "after setup" {
 		t.Fatal("setup cancellation retired accepted delivery", string(got[:]), err)
+	}
+}
+
+type idleCloseCarrier struct {
+	Carrier
+	closing atomic.Bool
+	delay   time.Duration
+}
+
+func (c *idleCloseCarrier) Send(ctx context.Context, b []byte) error {
+	if c.closing.Load() {
+		select {
+		case <-time.After(c.delay):
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	return c.Carrier.Send(ctx, b)
+}
+
+func TestPeerIdleCloseHandsOffFinalPacketWithinBudget(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "delayed", true: "blocked"}[blocked], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				p := newSessionPacketPair(t, ctx)
+				left, right := memoryPair()
+				sender := &idleCloseCarrier{Carrier: left, delay: time.Millisecond}
+				if blocked {
+					sender.delay = time.Second
+				}
+				for side, carrier := range []Carrier{sender, right} {
+					if err := p.slots[side][RelayB].Install(nil); err != nil {
+						t.Fatal(err)
+					}
+					if err := p.slots[side][RelayA].Install(carrier); err != nil {
+						t.Fatal(err)
+					}
+				}
+				p.connect(t, ctx, 1)
+				synctest.Wait()
+				sender.closing.Store(true)
+				started := time.Now()
+				const budget = 5 * time.Millisecond
+				if err := p.transports[0].CloseIdleSession(p.sessions[0], started.Add(budget)); err != nil {
+					t.Fatal(err)
+				}
+				elapsed := time.Since(started)
+				if err := p.packets[0].Close(); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				if blocked {
+					if elapsed != budget {
+						t.Fatal("blocked close did not respect the drain deadline", elapsed)
+					}
+					return
+				}
+				var remote *quic.ApplicationError
+				if err := p.sessions[1].Err(); !errors.As(err, &remote) || !remote.Remote || remote.ErrorCode != 0 {
+					t.Fatal("peer missed normal QUIC shutdown", err)
+				}
+			})
+		})
 	}
 }
 

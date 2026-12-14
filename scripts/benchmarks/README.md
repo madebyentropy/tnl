@@ -1,17 +1,48 @@
 # reference benchmarks
 
 ```sh
+mise exec -- task bench:quick
 mise exec -- task bench
+mise exec -- task bench:full
+mise exec -- task bench:profile PROFILE=udp-relay-only
 mise exec -- task bench:test
 ```
 
-Suite 3 asks what visitors see under load and through failures. It reuses
+Suite 4 selects from the same 16 fixed workloads as suite 3. All use
 `go:test:load:runtime`, including its publishers, fixed-offer visitors, resource
-observers, fault owner, and joined shutdown. It adds connector path
-measurements and reports missed or failed direct requests in the competing
-traffic workload. Suite 2's 133 measurements keep the same IDs and workloads.
+observers, fault owner, and joined shutdown. Start from a clean checkout.
+
+| Command         | Workloads                                 | Repetitions | Result                          |
+| --------------- | ----------------------------------------- | ----------: | ------------------------------- |
+| `bench:quick`   | `web32`, `udp-auto`                       |           1 | 61 measurements in `quick.json` |
+| `bench`         | `web32`, `web256`, `postgres`, `udp-auto` |           3 | 88 measurements in `run.json`   |
+| `bench:full`    | All 16 below                              |           3 | 334 measurements in `run.json`  |
+| `bench:profile` | One named workload                        |           1 | `profile.json`                  |
+
+The required PR load check runs `bench:quick` on hosted Linux. It verifies HTTP
+delivery, connector echoes and transfers, and interruption and recovery on 16
+retained sockets. A missed ordinary offer fails any tier, including a missed
+direct control. The relay-kill workload records expected interruptions separately.
+One-pass timings are informational. Each run keeps its logs, raw samples and
+summary under `bench-results/`; set `RESULTS` to a fresh directory to name it.
+
+The 17 primary measurements are:
+
+- HTTP request p95 at 32 and 256 requests/s, each over QUIC and WSS.
+- PostgreSQL request p95 through the connector.
+- Automatic UDP echo request p95 for 256 B and 64 KiB on one and 16 sockets.
+- Automatic UDP upload, download and full-duplex MiB/s on one and 16 sockets.
+- Worst automatic UDP fallback and recovery times.
+
+The other measurements help explain a change. For example, if scheduled time
+increases while request time stays flat, check generator delay. The 10% budget
+applies to the primary measurements. Correctness checks apply to every workload.
 
 ## workloads
+
+For `bench:profile`, choose `web32`, `web128`, `web256`, `latency`, `loss`,
+`postgres`, `relay`, `control`, `mixed`, `stability`, `fleet8`, `fleet32`, or
+one of the four `udp-` profiles below.
 
 | Workload            | Offered work                                                                                                                                                                                                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -111,7 +142,7 @@ load (minimum).
 Request-start-to-completion time measures each request after it starts. Report
 wait before request start separately, including late timers and worker queueing.
 Scheduled-to-completion time retains both and remains the load ladder's deadline
-measurement. Keep its metric IDs and regression checks unchanged. Compute each
+measurement. Compute each
 duration from its own sample before taking percentiles; never subtract percentiles.
 Lower generator delay is not faster request handling.
 
@@ -126,9 +157,11 @@ redundancy ends only when current publisher connections and ingress routing have
 recovered without replacing the service run. Retain interrupted streams and every
 failed request; do not hide them in a median.
 
-The load ladder reports the highest tested offered rate with no failures and
+Only `bench:full` tests the entire 32/128/256 ladder. `load.rate` reports the
+highest tested offered rate in each repetition with no failures and
 p99 at or below 250 ms on both publisher transports and the direct control.
-Its ceiling is 256 requests/s, not maximum capacity. CPU is the busiest process
+Keep the lowest of the three results. Its ceiling is 256 requests/s, not
+maximum capacity. CPU is the busiest process
 per role over the observation interval. Memory is the largest sampled cgroup
 usage per role, not Go heap, per-binary RSS, or total fleet cost.
 The native role owners run in test-driver processes; their resource/metrics
@@ -142,8 +175,8 @@ boundaries beyond this reference topology. Preview restart is not measured.
 
 ## regression history
 
-The full suite runs nightly at 09:17 UTC, or manually, on `main` only. PRs and
-main pushes do not start reference measurements. Register one macOS runner with
+`bench` runs nightly at 09:17 UTC on `main`. The manual Benchmarks workflow on
+`main` offers `nightly` (default) and `full`. Register one macOS runner with
 the `tnl-benchmark` label. CI installs tools through the existing pinned mise
 action. Nightly benchmarks and the daily 08:00 UTC fuzz campaign run by default
 once merged to `main`.
@@ -154,11 +187,12 @@ The schedules request fuzz first, but GitHub can delay or reorder queued runs.
 This lock covers Actions workflows, not commands run in a terminal: keep local
 builds and experiments off the reference machine during either campaign.
 
-Measurements and comparisons start report-only.
-Before setting `BENCHMARK_GATE_ENABLED=true`, run at
-least three complete unchanged-commit suites with no competing builds. Review
-every gated measurement's between-run spread against the unchanged 10% budget;
-investigate unstable measurements rather than widening it.
+Before setting `BENCHMARK_V4_GATE_ENABLED=true`, run `bench` at least three
+times on one unchanged commit with no competing builds. Record the runtime
+of each campaign. Compare the best and worst campaign summaries for each
+primary measurement against the 10% budget. Investigate unstable measurements
+rather than widening it. Confirm the pre-fix `udp-auto` workload still fails
+on healthy relay traffic. Only the nightly comparison can fail CI for speed.
 
 Every attempt retains profile logs, partial repetitions, and any complete results
 for 30 days. Scheduled setup, workload, timeout, comparison, or publishing failures
@@ -167,16 +201,14 @@ Disabled runs are quiet, and a later green run does not close an issue. Reportin
 and history publication run on hosted Linux workers; the Mac has no issue-writing
 or history-publishing credentials.
 
-Comparisons require the same repetition count, runner, hardware, OS, Go,
-Docker resources, Docker kernel, and exact fixture image. Until suite 3 has a
-passing baseline, compare the original metrics with a matching suite 2 run.
-New timing and goodput metrics need a suite 3 baseline. Resource, fleet,
-queue-delay and paced mixed-throughput figures are diagnostic. Failures regress
-from zero even on the first ordinary run. A failed
-main comparison is retained but does not become the next passing baseline.
-Environment changes need a new main reference.
+Compare with the last passing different commit in the same suite and tier.
+Match the repetition count, runner, hardware, OS, Go, Docker resources, Docker
+kernel, and exact fixture image. Suite 2 and 3 history stays readable. A new
+suite, tier or environment needs its own baseline. Keep failed measurements
+even in report-only mode; they cannot become the next passing baseline.
 
-The history keeps the latest 200 main runs on `bench`.
+The `bench` branch retains up to 200 main measurements per history:
+`results.json` for nightly runs and `full.json` for full runs.
 Publishing validates the main commit and retries conflicting writes without
 overwriting other runs. The website reads `results.json` at request time with a
 five-minute cache; publishing does not redeploy it.

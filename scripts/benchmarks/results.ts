@@ -45,6 +45,22 @@ export function summarizeSamples(id: string, values: readonly number[]): number 
   return benchmarkSummary(id, values);
 }
 
+export function primaryMeasurements(
+  metrics: Record<string, number>,
+  observations: Record<string, number[]>,
+): string[] {
+  const rows = benchmarkMetrics.flatMap(({ id, unit, aggregate }) => {
+    const value = metrics[id];
+    const samples = observations[id];
+    if (!primaryBenchmarkIds.has(id) || value === undefined || !samples) return [];
+    const values = samples.map((n) => n.toFixed(3)).join(", ");
+    return [`| \`${id}\` | ${value.toFixed(3)} ${unit} | ${aggregate} | ${values} |`];
+  });
+  return rows.length
+    ? ["", "| Measurement | Result | Summary | Samples |", "| --- | ---: | --- | --- |", ...rows]
+    : [];
+}
+
 // the relay fault deliberately interrupts traffic. all ordinary offers, including
 // those to the plain control, must complete even without a performance baseline.
 export function correctnessFailures(metrics: Record<string, number>): string[] {

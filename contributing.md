@@ -319,7 +319,8 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-`bench:quick` runs one HTTP and one automatic connector workload.
+`bench:quick` runs one HTTP and one automatic connector workload. The required
+PR load check runs it on hosted Linux. Delivery must pass; timings are informational.
 `bench:profile` runs one named workload. These checks verify delivery once and
 write `quick.json` or `profile.json` for diagnosis. Only a complete reference
 run produces `run.json`. `bench:full` runs all 16 workloads three times.
@@ -334,7 +335,8 @@ For the dedicated Mac, install the pinned tools and Docker, keep its Docker
 CPU/memory settings fixed, and register one GitHub runner with the
 `tnl-benchmark` label. Isolate the runner from your home network and keep secrets
 off it. Only scheduled and manual `main` runs use it; PR code never runs there.
-The full suite is scheduled for 09:17 UTC each day. It shares a
+The four nightly workloads start at 09:17 UTC each day. Choose `full` in
+the manual Benchmarks workflow for all 16. Both share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 
@@ -345,16 +347,16 @@ the `main` branch, set `BENCHMARK_APP_CLIENT_ID`, and store the app key as
 keep signed-commit, deletion, and force-push protections in a separate ruleset
 with no bypass.
 
-Both trusted workflows run by default after merge. Comparisons start report-only.
-Qualify at least three unchanged-commit full runs
-against the 10% budget before setting `BENCHMARK_GATE_ENABLED=true`.
+Correctness checks always apply. Timing and throughput comparisons start
+report-only. Qualify at least three unchanged-commit nightly runs against
+the 10% budget before setting `BENCHMARK_V4_GATE_ENABLED=true`.
 See [the workloads and qualification rules](scripts/benchmarks/README.md).
 Nightly runs compare with the latest passing main measurement from the same
 environment. Once enforcement is enabled, regressions above 10% fail the nightly
 run, not PR checks. Failed main measurements remain visible but never
 become a passing baseline. A changed machine or toolchain needs a new main run.
 The Mac has read-only GitHub access; a separate hosted main job publishes
-`results.json` on `bench`. Its GitHub ruleset requires signed commits and blocks
+`results.json` (nightly) and `full.json` (on demand) on `bench`. Its GitHub ruleset requires signed commits and blocks
 deletion and force pushes without blocking the publishing job's direct updates.
 Scheduled failures open or update an assigned issue, including setup failures and
 timeouts. Logs and partial measurements are retained for 30 days.

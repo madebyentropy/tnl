@@ -124,6 +124,36 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  benchmark-quick:
+    name: Benchmark delivery
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up tools
+        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
+        with:
+          tools: go node pnpm task go:github.com/letsencrypt/pebble/v2/cmd/pebble
+          go-cache: build
+          pnpm: true
+
+      - name: Verify HTTP and automatic connector delivery
+        run: task bench:quick RESULTS=bench-results/quick
+
+      - name: Retain benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-quick-${{ github.run_attempt }}
+          path: bench-results/quick
+          if-no-files-found: ignore
+          retention-days: 30
+
   runtime-extended:
     name: Extended runtime workloads
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -161,7 +191,7 @@ jobs:
   load:
     name: Load tests
     if: ${{ !cancelled() }}
-    needs: [database, database-pooler, runtime, runtime-extended]
+    needs: [database, database-pooler, runtime, benchmark-quick, runtime-extended]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -169,10 +199,12 @@ jobs:
       - name: Verify workload jobs passed
         env:
           RESULTS: ${{ toJSON(needs) }}
+          QUICK_REQUIRED: ${{ github.event_name == 'pull_request' }}
           EXTENDED_REQUIRED: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"
-          jq --exit-status --argjson extended "$EXTENDED_REQUIRED" '
+          jq --exit-status --argjson quick "$QUICK_REQUIRED" --argjson extended "$EXTENDED_REQUIRED" '
             .database.result == "success" and .["database-pooler"].result == "success" and .runtime.result == "success" and
+            .["benchmark-quick"].result == (if $quick then "success" else "skipped" end) and
             .["runtime-extended"].result == (if $extended then "success" else "skipped" end)
           ' <<< "$RESULTS" > /dev/null

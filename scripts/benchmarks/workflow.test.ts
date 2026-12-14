@@ -9,6 +9,7 @@ const source = readFileSync(
 );
 const stepSchema = z.object({
   name: z.string().optional(),
+  if: z.string().optional(),
   id: z.string().optional(),
   uses: z.string().optional(),
   run: z.string().optional(),
@@ -19,7 +20,15 @@ const workflow = z
   .object({
     on: z.strictObject({
       schedule: z.array(z.object({ cron: z.literal("17 9 * * *") })).length(1),
-      workflow_dispatch: z.null(),
+      workflow_dispatch: z.object({
+        inputs: z.object({
+          tier: z.object({
+            type: z.literal("choice"),
+            options: z.tuple([z.literal("nightly"), z.literal("full")]),
+            default: z.literal("nightly"),
+          }),
+        }),
+      }),
     }),
     concurrency: z.object({
       group: z.literal("tnl-performance-machine"),
@@ -31,7 +40,7 @@ const workflow = z
         if: z.string(),
         environment: z.never().optional(),
         permissions: z.never().optional(),
-        "timeout-minutes": z.literal(270),
+        "timeout-minutes": z.literal("${{ inputs.tier == 'full' && 270 || 75 }}"),
         "runs-on": z.array(z.string()),
         steps: z.array(stepSchema),
       }),
@@ -66,10 +75,46 @@ test("trusted nightly and manual main runs use the Mac by default", () => {
   expect(workflow.jobs.measure.steps.flatMap((step) => Object.keys(step.env ?? {}))).not.toContain(
     "GH_TOKEN",
   );
-  expect(
-    workflow.jobs.measure.steps.find((step) => step.name === "Measure reference workloads")?.run,
-  ).toBe("task bench RESULTS=bench-results/ci");
+  expect(workflow.jobs.measure.steps.find((step) => step.id === "measured")).toMatchObject({
+    env: { BENCH_TASK: "${{ inputs.tier == 'full' && 'bench:full' || 'bench' }}" },
+    run: 'task "$BENCH_TASK" RESULTS=bench-results/ci',
+  });
   expect(JSON.stringify(workflow.jobs.measure)).not.toContain("BENCHMARK_APP");
+});
+
+test("the required PR load check verifies delivery on hosted Linux without publishing timings", () => {
+  const load = z
+    .object({
+      permissions: z.strictObject({ contents: z.literal("read") }),
+      jobs: z.object({
+        "benchmark-quick": z.object({
+          if: z.literal("github.event_name == 'pull_request'"),
+          "runs-on": z.literal("ubuntu-latest"),
+          permissions: z.never().optional(),
+          environment: z.never().optional(),
+          steps: z.array(stepSchema),
+        }),
+        load: z.object({ steps: z.array(stepSchema) }),
+      }),
+    })
+    .parse(
+      parseDocument(
+        readFileSync(new URL("../../.github/workflows/load.yml", import.meta.url), "utf8"),
+      ).toJS(),
+    );
+  const quick = load.jobs["benchmark-quick"];
+  expect(quick.steps.flatMap((step) => step.run ?? [])).toEqual([
+    "task bench:quick RESULTS=bench-results/quick",
+  ]);
+  expect(
+    quick.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@")),
+  ).toMatchObject({
+    if: "always()",
+    with: { name: "benchmark-quick-${{ github.run_attempt }}", "retention-days": 30 },
+  });
+  expect(load.jobs.load.steps[0]?.env?.QUICK_REQUIRED).toBe(
+    "${{ github.event_name == 'pull_request' }}",
+  );
 });
 
 test("nightly and manual workflows share the fuzz machine lock without cancelling live work", () => {
@@ -115,10 +160,13 @@ test("reports nightly measurement and publishing failures only from a hosted job
   );
 });
 
-test("a required regression gate is separate from enabling the runner", () => {
+test("complete failures still get compared and suite 4 requires independent qualification", () => {
   expect(
-    workflow.jobs.measure.steps.find((step) => step.name === "Check for regressions")?.env,
-  ).toEqual({ BENCHMARK_GATE_ENABLED: "${{ vars.BENCHMARK_GATE_ENABLED }}" });
+    workflow.jobs.measure.steps.find((step) => step.name === "Check for regressions"),
+  ).toMatchObject({
+    if: "${{ !cancelled() && steps.measured.outputs.complete == 'true' }}",
+    env: { BENCHMARK_V4_GATE_ENABLED: "${{ vars.BENCHMARK_V4_GATE_ENABLED }}" },
+  });
 });
 
 test("only a separate hosted main job can write benchmark history", () => {

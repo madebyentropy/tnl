@@ -97,12 +97,18 @@ func (q *pathQuality) expire(now time.Time, timeout time.Duration, stats *PathSt
 	}
 }
 
-func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (time.Duration, bool) {
+type qualityScore struct {
+	window time.Duration
+	recent time.Duration
+}
+
+func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (qualityScore, bool) {
 	var count, replies, missed int
-	var total, queue, variation, previous time.Duration
+	var total, queue, variation time.Duration
+	var previous, last *qualitySample
 	// read the ring in insertion order; jitter must not compare arbitrary slots.
 	for offset := range q.samples {
-		sample := q.samples[(q.next+offset)%len(q.samples)]
+		sample := &q.samples[(q.next+offset)%len(q.samples)]
 		if sample.at.IsZero() || now.Sub(sample.at) > qualityWindow*interval+timeout {
 			continue
 		}
@@ -111,27 +117,28 @@ func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (tim
 			missed++
 			continue
 		}
-		if replies > 0 {
-			delta := sample.rtt - previous
-			if delta < 0 {
-				delta = -delta
-			}
-			variation += delta
+		if last != nil {
+			variation += (sample.rtt - last.rtt).Abs()
 		}
-		previous = sample.rtt
+		previous, last = last, sample
 		total += sample.rtt
 		queue += sample.queue
 		replies++
 	}
 	if replies < qualityMinimum {
-		return 0, false
+		return qualityScore{}, false
 	}
 	// probes and overflows sample the same local wait. count it once, and
 	// charge unanswered probes separately only when they actually left.
-	wait := max(queue/time.Duration(replies), q.pressure.cost(now, interval))
-	score := total/time.Duration(replies) + wait + variation/time.Duration(max(1, replies-1))
-	score += timeout * time.Duration(missed) / time.Duration(count)
-	return score, true
+	pressure := q.pressure.cost(now, interval)
+	loss := timeout * time.Duration(missed) / time.Duration(count)
+	// one late reply affects two adjacent jitter samples and can stay in
+	// the window for 16 probes. check the latest pair for a reversal, keeping
+	// the same loss history and ongoing queue pressure in both estimates.
+	return qualityScore{
+		window: total/time.Duration(replies) + max(queue/time.Duration(replies), pressure) + variation/time.Duration(replies-1) + loss,
+		recent: (previous.rtt+last.rtt)/2 + max((previous.queue+last.queue)/2, pressure) + (last.rtt - previous.rtt).Abs() + loss,
+	}, true
 }
 
 func (e *Endpoint) healthyLocked(index int, now time.Time) bool {
@@ -173,14 +180,14 @@ func (e *Endpoint) chooseAtLocked(now time.Time) {
 				continue
 			}
 			value, ready := e.paths[index].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
-			if ready && value < score {
+			if ready && value.window < score.window && value.recent < current.recent {
 				best, score = index, value
 			}
 		}
 		// ignore small differences and require several probe periods of better
 		// evidence. hold-down applies only to quality changes, never failures.
-		margin := max(5*time.Millisecond, current/5)
-		if best == e.active || current-score < margin {
+		margin := max(5*time.Millisecond, current.window/5)
+		if best == e.active || current.window-score.window < margin {
 			e.challenger = -1
 			return
 		}

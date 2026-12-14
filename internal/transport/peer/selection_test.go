@@ -134,6 +134,55 @@ func TestQualityShortBurstsKeepFasterDirectDelivery(t *testing.T) {
 	}
 }
 
+func TestQualityOneDelayedProbeDoesNotSustainAChallenger(t *testing.T) {
+	for _, active := range []int{Direct, RelayA} {
+		now := time.Now()
+		e := selectionEndpoint(t, pathselection.Auto, now)
+		e.active = active
+		e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+		// fill the history, then delay one reply without losing any probes.
+		// the slow reply affects both adjacent jitter measurements.
+		for i := -qualityWindow; i <= 6; i++ {
+			at := now.Add(time.Duration(i) * time.Second)
+			for index, p := range e.paths {
+				rtt := 4 * time.Millisecond
+				if index == active {
+					rtt = time.Millisecond
+					if i == 0 {
+						rtt = 100 * time.Millisecond
+					}
+				}
+				p.quality.record(qualitySample{at: at, rtt: rtt})
+			}
+			if i >= 0 {
+				chooseFresh(e, at)
+				if e.active != active {
+					t.Fatalf("path %d lost to %d after %d fast replies", active, e.active, i)
+				}
+			}
+		}
+	}
+}
+
+func TestQualityRecentFastRepliesDoNotEraseLoss(t *testing.T) {
+	now := time.Now()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	for index, rtt := range []time.Duration{20, 40, 1} {
+		qualityRTT(e.paths[index], now, rtt*time.Millisecond)
+	}
+	p := e.paths[Direct]
+	p.quality.record(qualitySample{at: now, missed: true})
+	chooseFresh(e, now)
+	for i := 1; i <= 3; i++ {
+		at := now.Add(time.Duration(i) * e.config.ProbeInterval)
+		p.quality.record(qualitySample{at: at, rtt: time.Millisecond})
+		chooseFresh(e, at)
+	}
+	if e.active != RelayA {
+		t.Fatal("recent replies erased an unanswered probe from the selection window")
+	}
+}
+
 func TestQualitySustainedQueueDelayCanMoveDelivery(t *testing.T) {
 	now := time.Now()
 	e := selectionEndpoint(t, pathselection.Auto, now)
@@ -209,8 +258,8 @@ func TestQualityOverflowUsesMeasuredWaitOnce(t *testing.T) {
 		at := p.quality.pressure.started.Add(test.elapsed * time.Millisecond)
 		for _, interval := range []time.Duration{100 * time.Millisecond, time.Second} {
 			got, ok := p.quality.score(at, interval, 3*time.Second)
-			if !ok || got != test.want*time.Millisecond {
-				t.Fatalf("after %d ms with probe interval %s, got %s, want %d ms", test.elapsed, interval, got, test.want)
+			if !ok || got.window != test.want*time.Millisecond || got.recent != got.window {
+				t.Fatalf("after %d ms with probe interval %s, got %+v, want %d ms", test.elapsed, interval, got, test.want)
 			}
 		}
 	}
@@ -271,7 +320,7 @@ func TestQualityScoresUnansweredProbesVariationAndLocalQueueSeparately(t *testin
 		if !ready {
 			t.Fatal("bounded samples did not produce a score")
 		}
-		return value
+		return value.window
 	}
 	for _, p := range []*path{&missing, &variable, &queued, &dropped} {
 		if score(p) <= score(&stable) {

@@ -41,6 +41,18 @@ func separatedAppPublisher(component string) string {
 	return separatedNames("app-publisher." + component)[0]
 }
 
+// a target shares its publisher's loopback; a connector shares its visitor's.
+// each still reports its own process and cgroup on a separate port.
+func separatedResourceEndpoint(component string) (host, port string) {
+	if slices.Contains(separatedNames("apps"), component) {
+		return separatedAppPublisher(component), ":9092"
+	}
+	if slices.Contains(separatedNames("connectors"), component) {
+		return separatedNames("connector-visitor." + component)[0], ":9092"
+	}
+	return component, ":9091"
+}
+
 func separatedPublisherShardKey(index int, event string) string {
 	return fmt.Sprintf("publishers-%d.%s", index+1, event)
 }
@@ -217,7 +229,7 @@ func separatedConfig(t *testing.T, component string) daemonconfig.Config {
 	}
 	cfg.ServiceCertificateWorkers = *runtimeLoadCertificateWorkers
 	cfg.QUICIdleTimeout = 45 * time.Second
-	if *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" {
+	if separatedConnectorWorkload() {
 		// the echo target is private; these ports only allocate its managed TLS identity.
 		cfg.ServicePortRanges = []string{"20000-20127"}
 	}
@@ -407,10 +419,7 @@ func readSeparatedResourceFiles(read func(string) (string, error)) (separatedRes
 func serveSeparatedResources(t *testing.T, orders func() int64) {
 	t.Helper()
 	component := *separatedComponent
-	address := ":9091"
-	if slices.Contains(separatedNames("apps"), component) {
-		address = ":9092"
-	}
+	host, address := separatedResourceEndpoint(component)
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		t.Fatal(err)
@@ -435,10 +444,7 @@ func serveSeparatedResources(t *testing.T, orders func() int64) {
 			return
 		}
 		value.CAOrders = orders()
-		value.NetworkNamespace = component
-		if slices.Contains(separatedNames("apps"), component) {
-			value.NetworkNamespace = separatedAppPublisher(component)
-		}
+		value.NetworkNamespace = host
 		_ = json.NewEncoder(w).Encode(value)
 	})}
 	done := make(chan struct{})

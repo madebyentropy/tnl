@@ -72,6 +72,42 @@ test("requires every metric exactly once in a complete run", () => {
   );
 });
 
+test("keeps suite 2 history and its gates while bootstrapping new metrics", () => {
+  const legacy = { ...run(), passed: true, suite_version: 2 };
+  for (const id of Object.keys(legacy.metrics)) {
+    if (id.startsWith("udp-") || id === "mixed.failures.direct") {
+      delete legacy.metrics[id];
+      delete legacy.observations[id];
+    }
+  }
+  expect(Object.keys(legacy.metrics)).toHaveLength(133);
+  const history = benchmarkHistorySchema.parse({ schema_version: 2, runs: [legacy] });
+  expect(() =>
+    benchmarkRunSchema.parse({
+      ...run(),
+      metrics: legacy.metrics,
+      observations: legacy.observations,
+    }),
+  ).toThrow("missing benchmark: udp-auto");
+  const candidate = run("b");
+  setMetric(candidate, "web32.request.p95.wss", 113.5);
+  setMetric(candidate, "udp-auto.echo.256.16.failures.udp", 1);
+  const comparison = compareBenchmarks(candidate, history);
+  expect(comparison.baseline?.commit).toBe(legacy.commit);
+  expect(comparison.regressions).toEqual([
+    expect.stringContaining("requires zero"),
+    expect.stringContaining("web32.request.p95.wss"),
+  ]);
+  const extended = appendBenchmark(history, candidate, false);
+  expect(extended.runs[0]).toEqual(legacy);
+  expect(compareBenchmarks(run("c"), extended).baseline?.commit).toBe(legacy.commit);
+  const next = run("d");
+  setMetric(next, "udp-prefer-direct.stream.b.16.udp", 89);
+  expect(compareBenchmarks(next, appendBenchmark(extended, run("c"), true)).regressions).toEqual([
+    expect.stringContaining("udp-prefer-direct.stream.b.16.udp"),
+  ]);
+});
+
 describe("the ten-percent gate", () => {
   const history = appendBenchmark({ schema_version: 2, runs: [] }, run(), true);
   test("passes unchanged code and improvements", () => {

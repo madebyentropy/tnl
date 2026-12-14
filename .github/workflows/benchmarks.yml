@@ -17,7 +17,8 @@ jobs:
     name: Performance
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, macOS, tnl-benchmark]
-    timeout-minutes: 180
+    # four connector profiles per repetition, including fixed-size transfers.
+    timeout-minutes: 270
     outputs:
       measured: ${{ steps.measured.outputs.complete }}
     steps:

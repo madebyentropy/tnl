@@ -13,6 +13,9 @@ const request = z
     first_body_byte: z.iso.datetime().optional(),
     duration: count,
     queue_delay: count,
+    bytes: count,
+    tls: count,
+    timeout: z.boolean().optional(),
     error: z.string().optional(),
     queue_expired: z.boolean().optional(),
   })
@@ -27,6 +30,12 @@ const visitor = z.object({
   failures: count,
   missed: count,
   queue_expired: count,
+  bytes: count,
+  timeouts: count,
+  workers: count.optional(),
+  queue_slots: count.optional(),
+  rate: count.positive(),
+  offer_duration: count.positive(),
   Requests: z.array(request).nullish(),
   requests_file: z.string().optional(),
   HeldSurviving: count.optional(),
@@ -52,16 +61,24 @@ async function json(directory: string, name: string): Promise<unknown> {
 async function traffic(directory: string, phase: string, rate: number, seconds: number) {
   const visitors = z.array(visitor).parse(await json(directory, `${phase}-visitors`));
   const rows: Request[] = [];
+  const files = new Set<string>();
   let offered = 0,
     failures = 0,
     completed = 0,
     streams = 0,
     progressing = 0;
   for (const result of visitors) {
+    if (result.rate * seconds !== result.scheduled || result.offer_duration !== seconds * 1e9)
+      throw new Error(`reference offer mismatch: ${phase}`);
     let requests = result.Requests ?? [];
     if (result.requests_file) {
-      if (basename(result.requests_file) !== result.requests_file || requests.length !== 0)
+      if (
+        basename(result.requests_file) !== result.requests_file ||
+        requests.length !== 0 ||
+        files.has(result.requests_file)
+      )
         throw new Error("invalid reference request artifact");
+      files.add(result.requests_file);
       requests = (await readFile(join(directory, result.requests_file), "utf8"))
         .trim()
         .split("\n")
@@ -70,11 +87,27 @@ async function traffic(directory: string, phase: string, rate: number, seconds: 
     if (
       result.completed !== result.successes + result.failures ||
       requests.length !== result.completed + result.queue_expired ||
+      requests.length + result.missed !== result.scheduled ||
+      requests.filter((row) => row.timeout).length !== result.timeouts ||
       requests.filter((row) => row.queue_expired).length !== result.queue_expired ||
       requests.filter((row) => !row.error && !row.queue_expired).length !== result.successes
     ) {
       throw new Error("reference request samples do not match their counts");
     }
+    // completions can arrive out of order. the scheduler uses a monotonic
+    // clock; do not reconstruct its intervals from serialized wall times.
+    const slots = new Set<string>();
+    let verified = 0;
+    for (const row of requests) {
+      if (slots.has(row.scheduled)) throw new Error(`duplicate reference offer: ${phase}`);
+      slots.add(row.scheduled);
+      if (!row.error && !row.queue_expired) {
+        if (!row.first_body_byte || row.timeout || row.duration > 5e9)
+          throw new Error(`invalid successful reference request: ${phase}`);
+        verified += row.bytes;
+      }
+    }
+    if (verified !== result.bytes) throw new Error(`invalid verified byte count: ${phase}`);
     rows.push(...requests);
     offered += result.scheduled;
     completed += result.successes;
@@ -84,7 +117,72 @@ async function traffic(directory: string, phase: string, rate: number, seconds: 
   }
   if (offered !== rate * seconds || completed + failures !== offered)
     throw new Error(`reference offer mismatch: ${phase} ${offered}/${rate * seconds}`);
-  return { rows, failures, offered, completed, streams, progressing };
+  return { rows, failures, offered, completed, streams, progressing, visitors };
+}
+
+async function httpTraffic(
+  directory: string,
+  phase: string,
+  profile: ReferenceProfile,
+  seconds: number,
+) {
+  const data = await traffic(directory, phase, profile.rate, seconds);
+  const direct = phase.startsWith("direct");
+  const fresh = phase.endsWith("-new") || profile.profile === "fault";
+  const urls = profile.services / (direct ? 2 : 1) / (profile.profile === "mixed" ? 2 : 1);
+  const services = new Map<string, { transport: string; count: number }>();
+  for (const row of data.rows) {
+    const service = services.get(row.url) ?? { transport: row.publisher_transport, count: 0 };
+    service.count++;
+    if (
+      direct !== (row.publisher_transport === "direct") ||
+      service.transport !== row.publisher_transport ||
+      service.count > data.offered / urls
+    )
+      throw new Error(`invalid reference transport cohort: ${phase}`);
+    services.set(row.url, service);
+    if (!row.error && !row.queue_expired && (row.bytes !== 32768 || (fresh && !row.tls)))
+      throw new Error(`invalid HTTPS response evidence: ${phase}`);
+  }
+  for (const transport of direct ? ["direct"] : ["quic", "wss"]) {
+    const cohort = [...services.values()].filter((service) => service.transport === transport);
+    if (cohort.length !== urls / (direct ? 1 : 2))
+      throw new Error(`incomplete reference transport cohort: ${transport}`);
+  }
+  return data;
+}
+
+async function requirePublisherImpairment(directory: string, profile: ReferenceProfile) {
+  const loss = profile.id === "loss";
+  const expected =
+    profile.profile === "connector-udp"
+      ? ["publishers", "relay-a", "relay-b"]
+      : ["publishers", "publishers-2", "publishers-3", "publishers-4", "relay-a", "relay-b"];
+  const config = z
+    .object({
+      scenario: z.literal(loss ? "packet-loss" : "latency"),
+      path: z.literal("publisher"),
+      options: z.array(z.string()),
+      endpoints: z.array(z.object({ service: z.string() })),
+    })
+    .parse(await json(directory, "network-impairment"));
+  const options = loss ? ["loss", "random", "0.1%"] : ["delay", "10ms"];
+  if (
+    config.options.join(" ") !== [...options, "seed", "20261211"].join(" ") ||
+    config.endpoints
+      .map((endpoint) => endpoint.service)
+      .sort()
+      .join(" ") !== expected.join(" ")
+  )
+    throw new Error("wrong publisher–relay impairment");
+  // active queues prove which links were impaired, not which carried user data.
+  for (const name of expected) {
+    const evidence = z
+      .object({ qdisc: z.array(z.object({ kind: z.string(), packets: count })) })
+      .parse(await json(directory, `${name}-netem`));
+    if (!evidence.qdisc.some((queue) => queue.kind === "netem" && queue.packets > 0))
+      throw new Error(`inactive publisher–relay impairment: ${name}`);
+  }
 }
 
 export function percentile(values: readonly number[], percent: number): number {
@@ -150,6 +248,9 @@ export async function collectProfile(
   directory: string,
 ): Promise<Record<string, number>> {
   const metrics: Record<string, number> = {};
+  if ("scenario" in profile && ["latency", "packet-loss"].includes(profile.scenario))
+    await requirePublisherImpairment(directory, profile);
+  if (profile.profile === "connector-udp") return collectConnectorUDP(profile, directory);
   if (profile.profile === "postgres") {
     z.object({
       target_tls_classical_compatibility: z.literal(true),
@@ -201,16 +302,16 @@ export async function collectProfile(
     return metrics;
   }
   const seconds = profile.profile === "stability" ? 600 : profile.profile === "fault" ? 100 : 30;
-  const tunnel = await traffic(directory, "tunnel", profile.rate, seconds);
+  const tunnel = await httpTraffic(directory, "tunnel", profile, seconds);
   if (profile.profile === "traffic" || profile.profile === "mixed") {
-    const direct = await traffic(directory, "direct", profile.rate, 30);
+    const direct = await httpTraffic(directory, "direct", profile, 30);
     collectTimings(metrics, profile.id, direct.rows, ["direct"]);
     collectTimings(metrics, profile.id, tunnel.rows, ["quic", "wss"]);
     if (profile.id === "web128") {
       collectTimings(metrics, "web128", direct.rows, ["direct"], 99);
       collectTimings(metrics, "web128", tunnel.rows, ["quic", "wss"], 99);
       for (const path of ["direct", "tunnel"]) {
-        const fresh = await traffic(directory, `${path}-new`, 128, 30);
+        const fresh = await httpTraffic(directory, `${path}-new`, profile, 30);
         metrics[`web128.new.failures.${path}`] = fresh.failures;
         collectTimings(
           metrics,
@@ -237,9 +338,15 @@ export async function collectProfile(
       }
     }
     if (profile.profile === "mixed") {
-      if (tunnel.streams !== 32 || tunnel.progressing !== 32)
+      if (
+        tunnel.streams !== 32 ||
+        tunnel.progressing !== 32 ||
+        direct.streams !== 32 ||
+        direct.progressing !== 32
+      )
         throw new Error("mixed workload lost held streams");
       metrics["mixed.failures"] = tunnel.failures;
+      metrics["mixed.failures.direct"] = direct.failures;
       for (const path of ["direct", "tunnel"]) {
         const bandwidth = z
           .object({
@@ -357,11 +464,175 @@ export async function collectProfile(
   return metrics;
 }
 
+async function collectDirectRecovery(
+  directory: string,
+  id: string,
+  metrics: Record<string, number>,
+) {
+  z.object({
+    policy: z.literal(id.slice(4)),
+    direct: z.literal(true),
+    relay_sends: z.literal(0),
+    relay_receives: z.literal(0),
+    relay_probes: count.positive(),
+    sessions: z.literal(2),
+  }).parse(await json(directory, "udp-path"));
+  z.object({
+    dropped_in: count.positive(),
+    dropped_out: count.positive(),
+    fallback_sends: count.positive(),
+    fallback_receives: count.positive(),
+    recovery_sends: z.literal(0),
+    recovery_receives: z.literal(0),
+    selections: z.literal(1),
+    sessions: z.literal(2),
+  }).parse(await json(directory, "udp-continuity"));
+  const recovery = z
+    .object({
+      retained: z.literal(16),
+      fallback: count.positive(),
+      recovery: count.positive(),
+    })
+    .parse(await json(directory, "udp-recovery"));
+  metrics[`${id}.fallback`] = recovery.fallback / 1e6;
+  metrics[`${id}.recovery`] = recovery.recovery / 1e6;
+}
+
+async function collectLocalSelection(
+  directory: string,
+  id: string,
+  metrics: Record<string, number>,
+) {
+  z.object({
+    profile: z.literal(id),
+    policy: z.literal("auto"),
+    sessions: z.literal(2),
+    selections: z.literal(1),
+    invalid: z.literal(0),
+    relay_probes: count.positive(),
+  }).parse(await json(directory, "udp-path"));
+  for (const role of ["connector", "publisher"]) {
+    const { states, direct_attempts_succeeded } = z
+      .object({
+        states: z.array(z.enum(["relay", "checking", "direct"])),
+        direct_attempts_succeeded: count,
+      })
+      .parse(await json(directory, `udp-${role}`));
+    if (id === "udp-relay-only") {
+      if (states.length || direct_attempts_succeeded)
+        throw new Error(`unexpected direct attempt by ${role}`);
+    } else {
+      const selected = states.filter((state) => state !== "checking");
+      if (!direct_attempts_succeeded || !selected.length)
+        throw new Error(`missing path selection evidence for ${role}`);
+      metrics[`${id}.switches.${role}`] = selected.filter(
+        (state, index) => index > 0 && state !== selected[index - 1],
+      ).length;
+    }
+  }
+}
+
+async function collectConnectorUDP(
+  profile: Extract<ReferenceProfile, { profile: "connector-udp" }>,
+  directory: string,
+) {
+  const metrics: Record<string, number> = {};
+  const { id, rate } = profile;
+  const carrier = id === "udp-adaptive" ? "auto" : id === "udp-relay-only" ? "relay" : "udp";
+  z.object({ open_runs: z.literal(0), live_native_owners: z.literal(0) }).parse(
+    await json(directory, "connect-cleanup"),
+  );
+  if (carrier === "udp") await collectDirectRecovery(directory, id, metrics);
+  else await collectLocalSelection(directory, id, metrics);
+
+  let relaySent = 0,
+    relayReceived = 0,
+    sent = 0,
+    received = 0;
+  async function delivery(phase: string, upload: number, download: number) {
+    const data = z
+      .object({
+        relay_sent: count,
+        relay_received: count,
+        direct_sent: count,
+        direct_received: count,
+      })
+      .parse(await json(directory, `${phase}-delivery`));
+    const tx = data.relay_sent + data.direct_sent;
+    const rx = data.relay_received + data.direct_received;
+    if (carrier === "relay" && (data.direct_sent || data.direct_received))
+      throw new Error(`direct data in relay-only measurement: ${phase}`);
+    if (tx < Math.max(1, upload) || rx < Math.max(1, download))
+      throw new Error(`incomplete connector path evidence: ${phase}`);
+    sent += tx;
+    received += rx;
+    relaySent += data.relay_sent;
+    relayReceived += data.relay_received;
+  }
+  for (const path of ["tcp", carrier]) {
+    const transport = path === "tcp" ? "direct" : "quic";
+    const suffix = path === "tcp" ? "tcp" : "udp";
+    for (const workers of [1, 16]) {
+      for (const size of [256, 65536]) {
+        const phase = `echo-${size}-${workers}-${suffix}`;
+        const data = await traffic(directory, phase, rate, 30);
+        const [result] = data.visitors;
+        if (
+          data.visitors.length !== 1 ||
+          !result ||
+          result.rate !== rate ||
+          result.offer_duration !== 30e9 ||
+          result.workers !== workers ||
+          result.queue_slots !== 16 ||
+          result.bytes !== data.completed * (size + 4) ||
+          data.rows.some(
+            (row) =>
+              row.publisher_transport !== transport ||
+              (!row.error && !row.queue_expired && row.bytes !== size + 4),
+          )
+        )
+          throw new Error(`invalid connector echo measurement: ${phase}`);
+        const prefix = `${id}.echo.${size}.${workers}`;
+        if (path !== "tcp" && carrier !== "udp") await delivery(phase, result.bytes, result.bytes);
+        metrics[`${prefix}.failures.${path}`] = data.failures;
+        metrics[`${prefix}.p95.${path}`] = latencies(data.rows, transport, 95);
+        metrics[`${prefix}.request.p95.${path}`] = latencies(data.rows, transport, 95, "request");
+        metrics[`${prefix}.queue.p95.${path}`] = latencies(data.rows, transport, 95, "queue");
+        if (path !== "tcp" && size === 65536 && workers === 16)
+          await collectResources(directory, phase, metrics, false, id);
+      }
+      for (const direction of ["u", "d", "b"]) {
+        const phase = `stream-${direction}-${workers}-${suffix}`;
+        const oneWay = workers * 8 * 2 ** 20;
+        const bytes = oneWay * (direction === "b" ? 2 : 1);
+        const stream = z
+          .object({
+            direction: z.literal(direction),
+            workers: z.literal(workers),
+            bytes: z.literal(bytes),
+            elapsed: count.positive(),
+          })
+          .parse(await json(directory, phase));
+        if (path !== "tcp" && carrier !== "udp")
+          await delivery(phase, direction === "d" ? 0 : oneWay, direction === "u" ? 0 : oneWay);
+        metrics[`${id}.stream.${direction}.${workers}.${path}`] =
+          bytes / 2 ** 20 / (stream.elapsed / 1e9);
+      }
+    }
+  }
+  if (carrier === "auto") {
+    metrics[`${id}.relay_share.sent`] = (100 * relaySent) / sent;
+    metrics[`${id}.relay_share.received`] = (100 * relayReceived) / received;
+  }
+  return metrics;
+}
+
 async function collectResources(
   directory: string,
   phase: string,
   metrics: Record<string, number>,
   growth = false,
+  prefix = "load",
 ) {
   const before = snapshot.parse(await json(directory, `${phase}-before`));
   const after = snapshot.parse(await json(directory, `${phase}-after`));
@@ -378,7 +649,9 @@ async function collectResources(
       }),
     )
     .parse(await json(directory, `${phase}-resource-trend`));
-  for (const role of ["control", "ingress", "relay", "publisher"]) {
+  const roles =
+    prefix === "load" ? ["control", "ingress", "relay", "publisher"] : ["connector", "publisher"];
+  for (const role of roles) {
     const components = Object.keys(after.Resources).filter((name) => name.startsWith(role));
     if (components.length === 0) throw new Error(`missing measured role: ${role}`);
     const cpu: number[] = [],
@@ -420,8 +693,8 @@ async function collectResources(
       metrics[`stability.memory.${role}`] = Math.max(...memory);
       metrics[`stability.files.${role}`] = Math.max(...files);
     } else {
-      metrics[`load.cpu.${role}`] = Math.max(...cpu);
-      metrics[`load.memory.${role}`] = Math.max(...memory);
+      metrics[`${prefix}.cpu.${role}`] = Math.max(...cpu);
+      metrics[`${prefix}.memory.${role}`] = Math.max(...memory);
     }
   }
 }

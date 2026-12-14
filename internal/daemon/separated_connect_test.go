@@ -26,6 +26,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	quic "github.com/quic-go/quic-go"
 )
@@ -33,6 +34,10 @@ import (
 type connectLoadService struct {
 	Service           controlv1.Service
 	Target, Transport string
+}
+
+func separatedConnectorWorkload() bool {
+	return *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" || *runtimeLoadWorkload == "connector-udp"
 }
 
 type connectLoadPhase struct {
@@ -107,6 +112,7 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 	publishCtx, stop := context.WithCancel(ctx)
 	var publishers sync.WaitGroup
 	defer func() { stop(); publishers.Wait() }()
+	var udpPath connectorDirectObservation
 	for _, index := range separatedPublisherIndexes(t, shard) {
 		key, err := opaqueid.New(opaqueid.IdempotencyPrefix)
 		if err != nil {
@@ -130,7 +136,10 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 		if err != nil {
 			t.Fatal(err)
 		}
-		var quicConnector muxsession.Connector = muxsession.QUICConnector{TLSConfig: separatedRelayTLS(t), Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}, Dialer: transporttest.QUICTransport(t)}
+		var quicConnector muxsession.Connector
+		if *runtimeLoadWorkload != "connector-udp" {
+			quicConnector = muxsession.QUICConnector{TLSConfig: separatedRelayTLS(t), Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}, Dialer: transporttest.QUICTransport(t)}
+		}
 		var tcp muxsession.Connector = muxsession.WebSocketConnector{TLSConfig: separatedRelayTLS(t)}
 		transport := "quic"
 		if index%2 == 0 {
@@ -140,14 +149,21 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 			transport = "wss"
 		}
 		ready, done := make(chan struct{}), make(chan error, 1)
+		config := publisherservice.RunConfig{
+			Control: authenticated.Control, State: profile, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
+			ServiceID: service.Id, Target: target, StreamCapacity: 256,
+			Metadata:  controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TargetSecurity: service.TargetSecurity, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
+			Ready:     func() error { close(ready); return nil },
+			RelayQUIC: quicConnector, RelayWebSocket: tcp,
+		}
+		if *runtimeLoadWorkload == "connector-udp" {
+			// let the native owner share its physical UDP socket with ICE.
+			config.TransportTLS = separatedRelayTLS(t)
+			config.PathSelection = referenceUDPPolicy()
+			config.Connectivity = referencePathOptions(t, &udpPath)
+		}
 		publishers.Go(func() {
-			err := publisherservice.Publish(publishCtx, publisherservice.RunConfig{
-				Control: authenticated.Control, State: profile, Access: native.Access, PublisherIdentityID: identity.ClientId, PublisherGrantID: identity.GrantId, PublisherKeyID: identity.KeyId,
-				ServiceID: service.Id, Target: target, StreamCapacity: 256,
-				Metadata:  controlv1.ServiceMetadata{Protocol: service.Protocol, TargetTls: service.TargetTls, TargetSecurity: service.TargetSecurity, TrustRevision: service.TrustRevision, PublisherPool: service.PublisherPool},
-				Ready:     func() error { close(ready); return nil },
-				RelayQUIC: quicConnector, RelayWebSocket: tcp,
-			})
+			err := publisherservice.Publish(publishCtx, config)
 			done <- err
 			if err != nil {
 				t.Errorf("connect publisher: %v", err)
@@ -172,6 +188,36 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 		}
 	}
 	separatedWrite(t, separatedPublisherShardKey(shard, "connect-ready"), services)
+	if referenceLocalPaths() {
+		waitReferencePath(t, &udpPath)
+		separatedWrite(t, "udp.publisher-ready", true)
+		if !separatedRead(t, ctx, "udp.stop", nil) {
+			return
+		}
+		recordReferencePath(t, "publisher", &udpPath)
+		separatedWrite(t, "udp.publisher-observed", true)
+	} else if *runtimeLoadWorkload == "connector-udp" {
+		if !separatedRead(t, ctx, "connect.services", nil) {
+			return
+		}
+		waitDirect := func() {
+			privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return udpPath.state() == peer.ConnectivityDirect, nil })
+		}
+		waitDirect()
+		separatedWrite(t, "udp.publisher-direct", true)
+		if !separatedRead(t, ctx, "udp.prepare-loss", nil) {
+			return
+		}
+		waitDirect()
+		relayed := udpPath.count(peer.ConnectivityRelay)
+		separatedWrite(t, "udp.publisher-armed", true)
+		if !separatedRead(t, ctx, "udp.lost", nil) {
+			return
+		}
+		privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return udpPath.count(peer.ConnectivityRelay) > relayed, nil })
+		waitDirect()
+		separatedWrite(t, "udp.publisher-restored", true)
+	}
 	if diagnostics != nil {
 		var phase connectLoadPhase
 		if !separatedRead(t, ctx, "connect.phase-1", &phase) {
@@ -226,6 +272,16 @@ func runSeparatedConnect(t *testing.T, database *sql.DB, count, rate int, durati
 	if err := database.QueryRowContext(t.Context(), `SELECT count(*), count(DISTINCT relay_service_id) FROM control.service_connection_slots WHERE state='ready' AND session_open`).Scan(&readyPublisherConnections, &relays); err != nil || readyPublisherConnections != count*2 || relays != 2 {
 		t.Fatalf("publisher connections=%d relays=%d: %v", readyPublisherConnections, relays, err)
 	}
+	if *runtimeLoadWorkload == "connector-udp" {
+		runReferenceUDP(t, database, services[0])
+	} else {
+		runConnectPhases(t, database, services, rate, duration)
+	}
+	stopSeparatedConnect(t, database)
+}
+
+func runConnectPhases(t *testing.T, database *sql.DB, services []connectLoadService, rate int, duration time.Duration) {
+	count := len(services)
 	if *runtimeLoadWorkload != "postgres" {
 		separatedResult(t, "connect-configuration", struct {
 			Services, RequestsPerSecond, Workers, Queue, PayloadBytes int
@@ -280,7 +336,10 @@ func runSeparatedConnect(t *testing.T, database *sql.DB, count, rate int, durati
 		reportConnectLoad(t, name, results)
 	}
 	separatedWrite(t, fmt.Sprintf("connect.phase-%d", len(names)), connectLoadPhase{Done: true})
-	for _, component := range separatedNames("visitors") {
+}
+
+func stopSeparatedConnect(t *testing.T, database *sql.DB) {
+	for _, component := range slices.Concat(separatedNames("visitors"), separatedNames("connectors")) {
 		var clean bool
 		separatedWait(t, component+".connect-stopped", 30*time.Second, &clean)
 		if !clean {

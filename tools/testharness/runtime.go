@@ -92,8 +92,8 @@ func readRuntimePlan(results string) (map[string][]string, error) {
 
 func runRuntime(ctx context.Context, root string) (retErr error) {
 	workload := os.Getenv("RUNTIME_WORKLOAD")
-	if workload != "" && workload != "public-url" && workload != "connect" && workload != "postgres" {
-		return errors.New("RUNTIME_WORKLOAD must be public-url, connect, or postgres")
+	if workload != "" && workload != "public-url" && workload != "connect" && workload != "postgres" && workload != "connector-udp" {
+		return errors.New("RUNTIME_WORKLOAD must be public-url, connect, connector-udp, or postgres")
 	}
 	if workload == "postgres" {
 		directory, err := os.MkdirTemp("", "tnl-runtime-postgres-tls-")
@@ -152,8 +152,9 @@ func runRuntime(ctx context.Context, root string) (retErr error) {
 		return err
 	}
 	routes, err := strconv.Atoi(os.Getenv("PUBLIC_URLS"))
-	if err != nil || (workload == "postgres" && routes != 1) || (workload != "postgres" && (routes < 4 || routes > 10000)) {
-		return errors.New("PUBLIC_URLS must be between 4 and 10000 (exactly 1 for postgres)")
+	single := workload == "postgres" || workload == "connector-udp"
+	if err != nil || (single && routes != 1) || (!single && (routes < 4 || routes > 10000)) {
+		return errors.New("PUBLIC_URLS must be between 4 and 10000 (exactly 1 for postgres or connector-udp)")
 	}
 	scenario := os.Getenv("SCENARIO")
 	if scenario == "" {

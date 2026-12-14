@@ -18,10 +18,11 @@ import (
 // processes, including the outer runner, read its saved projections rather
 // than selecting their own topology from workload flags.
 func newSeparatedPlan(workload, scenario, path string, count int, ha bool) (map[string][]string, error) {
-	if workload != "public-url" && workload != "connect" && workload != "postgres" {
+	if workload != "public-url" && workload != "connect" && workload != "postgres" && workload != "connector-udp" {
 		return nil, fmt.Errorf("invalid runtime workload %q", workload)
 	}
-	if workload == "postgres" && count != 1 || workload != "postgres" && (count < 4 || count > 10000) {
+	single := workload == "postgres" || workload == "connector-udp"
+	if single && count != 1 || !single && (count < 4 || count > 10000) {
 		return nil, fmt.Errorf("invalid runtime publication count %d for %s", count, workload)
 	}
 	if !slices.Contains([]string{"relay-restart", "control-restart", "relay-kill", "forwarding-blackhole", "publisher-blackhole", "udp-fallback", "latency", "packet-loss"}, scenario) {
@@ -54,6 +55,9 @@ func newSeparatedPlan(workload, scenario, path string, count int, ha bool) (map[
 	}
 	if workload == "postgres" {
 		p["targets"] = []string{"postgres-target"}
+	} else if workload == "connector-udp" {
+		p["connectors"] = []string{"connector"}
+		p["connector-visitor.connector"] = p["visitors"]
 	} else {
 		// even a four-publication smoke run uses all four visitor sources.
 		p["visitors"] = append(p["visitors"], "visitor-2", "visitor-3", "visitor-4")
@@ -81,11 +85,11 @@ func newSeparatedPlan(workload, scenario, path string, count int, ha bool) (map[
 	join := func(groups ...[]string) []string { return slices.Concat(groups...) }
 	p["servers"] = join(p["controls"], p["ingresses"], p["relays"])
 	p["ready"] = join(p["servers"], p["apps"], []string{"pebble"})
-	p["components"] = join(p["servers"], p["publishers"], p["visitors"], p["apps"], []string{"pebble"})
+	p["components"] = join(p["servers"], p["publishers"], p["visitors"], p["connectors"], p["apps"], []string{"pebble"})
 	p["start"] = join(p["components"], p["targets"], []string{"ingress-address", "dns", "coordinator"})
 	p["resources"] = join(p["components"], p["targets"], []string{"postgres", "coordinator"})
 	p["services"] = join([]string{"postgres"}, p["start"])
-	p["stop-visitors"] = slices.Clone(p["visitors"])
+	p["stop-visitors"] = join(p["connectors"], p["visitors"])
 	p["stop-publishers"] = join(p["apps"], p["publishers"])
 	p["stop-servers"] = join(p["ingresses"], p["relays"])
 	p["stop-controls"] = slices.Clone(p["controls"])
@@ -292,8 +296,8 @@ func TestSeparatedComposeMatchesPlan(t *testing.T) {
 	for _, test := range []struct {
 		workload, scenario string
 		count              int
-	}{{"public-url", "control-restart", 8}, {"postgres", "relay-restart", 1}} {
-		plan, err := newSeparatedPlan(test.workload, test.scenario, "forwarding", test.count, true)
+	}{{"public-url", "control-restart", 8}, {"postgres", "relay-restart", 1}, {"connector-udp", "latency", 1}} {
+		plan, err := newSeparatedPlan(test.workload, test.scenario, "publisher", test.count, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -310,6 +314,15 @@ func TestSeparatedComposeMatchesPlan(t *testing.T) {
 		for _, app := range plan["apps"] {
 			if want := "service:" + plan["app-publisher."+app][0]; fixture.Services[app].NetworkMode != want {
 				t.Fatalf("%s namespace=%s, want %s", app, fixture.Services[app].NetworkMode, want)
+			}
+		}
+		if test.workload == "connector-udp" {
+			if !slices.Equal(plan["fault-sources"], []string{"publishers"}) || !slices.Equal(plan["fault-destinations"], []string{"relay-a", "relay-b"}) {
+				t.Fatal("added RTT must affect only the two publisher–relay legs")
+			}
+			if !slices.Equal(plan["visitors"], []string{"visitor-1"}) || !slices.Equal(plan["stop-visitors"], []string{"connector", "visitor-1"}) ||
+				fixture.Services["connector"].NetworkMode != "service:"+plan["connector-visitor.connector"][0] {
+				t.Fatal("the isolated connector must share its visitor's loopback interface")
 			}
 		}
 		identities := make(map[string]bool)

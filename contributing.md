@@ -242,6 +242,19 @@ separated topology with visitor TLS and target sockets, using disposable
 PostgreSQL. Its process totals include control, ingress, both relays, the
 publisher, and fixture workers; PostgreSQL and kernel buffers are separate.
 
+Compare connector UDP changes with `task go:test:load:connector-udp DURATION=5s`.
+It measures 256-byte and 64-KiB echo exchanges on one and 16 connections under both
+path policies, then checks fallback and recovery on the original target sockets.
+Use `RUN='^TestLoadConnectorUDPDirectTCP$'` for the same target over plain TCP.
+Use `RUN='^TestLoadConnectorUDPStreaming$' STREAM_BYTES=8388608` for upload, download,
+and full-duplex streams through plain TCP and both connector policies.
+Every stream checks exact byte counts, hashes, half-closes, and final bytes.
+Reports include process CPU and allocations for the entire in-process topology.
+The UDP windows block relay packets. Use identical workloads and toolchains,
+alternate comparisons without competing checks, and retain every raw result.
+`CPU_PROFILE`, `HEAP_PROFILE`, and `BLOCK_PROFILE` accept absolute output paths;
+profiled timings are diagnostic, not final performance qualification.
+
 For complete shared-service publisher workflows:
 
 ```sh
@@ -305,7 +318,7 @@ mise exec -- task bench:test
 
 `bench` needs Docker. It runs separated, resource-limited Linux processes against
 disposable PostgreSQL and a local CA, without the race detector. Allow roughly
-two hours with no competing builds. Results appear under `bench-results/`;
+four hours with no competing builds. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
 For the dedicated Mac, install the pinned tools and Docker, keep its Docker

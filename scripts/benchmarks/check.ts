@@ -42,6 +42,7 @@ const summary = [
   baseline
     ? `Compared with \`${baseline.commit.slice(0, 7)}\` on the same reference machine.`
     : "No matching reference measurement yet.",
+  ...(baseline?.suite_version === 2 ? ["Connector UDP has no matching baseline yet."] : []),
   "",
   ...(missing
     ? ["Run the benchmark workflow on main first. Environment changes need a new main reference."]

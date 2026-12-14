@@ -47,20 +47,32 @@ func TestSeparatedRuntimeComponent(t *testing.T) {
 	switch {
 	case component == "pebble":
 		runSeparatedPebble(t, ctx, owner)
+	case slices.Contains(plan["connectors"], component):
+		runReferenceConnector(t, ctx, owner)
 	case slices.Contains(plan["apps"], component):
+		if *runtimeLoadWorkload == "connector-udp" {
+			startConnectorUDPStreamTargetAt(t, owner, ":8080", true)
+			separatedWrite(t, component+".ready", time.Now())
+			<-ctx.Done()
+			return
+		}
 		if *runtimeLoadWorkload == "connect" {
 			runSeparatedConnectTarget(t, ctx, component)
 			return
 		}
 		runSeparatedApp(t, ctx, component)
 	case slices.Contains(plan["publishers"], component):
-		if *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" {
+		if separatedConnectorWorkload() {
 			runSeparatedConnectPublishers(t, ctx, routes, slices.Index(separatedNames("publishers"), component), owner)
 			return
 		}
 		runSeparatedPublishers(t, ctx, routes, rate, slices.Index(separatedNames("publishers"), component), owner)
 	case slices.Contains(plan["visitors"], component):
-		if *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" {
+		if *runtimeLoadWorkload == "connector-udp" {
+			runReferenceUDPVisitor(t, ctx, component)
+			return
+		}
+		if separatedConnectorWorkload() {
 			runSeparatedConnectVisitor(t, ctx, component, rate, owner)
 			return
 		}
@@ -680,11 +692,8 @@ func openSeparatedHeld(t *testing.T, ctx context.Context, visitor benchworkload.
 func separatedResource(t *testing.T, component string) separatedResources {
 	t.Helper()
 	client := &http.Client{Timeout: 2 * time.Second}
-	address := component + ":9091"
-	if slices.Contains(separatedNames("apps"), component) {
-		address = separatedAppPublisher(component) + ":9092"
-	}
-	response, err := integrationGET(integrationOperationContext(t), client, "http://"+address+"/resources")
+	host, port := separatedResourceEndpoint(component)
+	response, err := integrationGET(integrationOperationContext(t), client, "http://"+host+port+"/resources")
 	if err != nil {
 		t.Fatal(err)
 	}

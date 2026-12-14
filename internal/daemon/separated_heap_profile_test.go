@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 )
@@ -21,12 +20,9 @@ func captureSeparatedHeapProfiles(t *testing.T, database *sql.DB, before separat
 	components = append(components, separatedNames("apps")...)
 	components = append(components, "visitor-1")
 	for _, component := range components {
-		address := component + ":9091"
-		if slices.Contains(separatedNames("apps"), component) {
-			address = separatedAppPublisher(component) + ":9092"
-		}
+		host, port := separatedResourceEndpoint(component)
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		response, err := integrationGET(ctx, &http.Client{Timeout: 20 * time.Second}, "http://"+address+"/heap")
+		response, err := integrationGET(ctx, &http.Client{Timeout: 20 * time.Second}, "http://"+host+port+"/heap")
 		if err != nil {
 			cancel()
 			t.Fatal(err)

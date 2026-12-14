@@ -330,10 +330,15 @@ func startRuntimeConnector(t *testing.T, f *privateSeparatedFixture, service con
 
 func startRuntimeConnectorOn(t *testing.T, f *privateSeparatedFixture, service controlv1.Service, listener net.Listener, config connectorstream.Config, expectedStop ...func(error) bool) (net.Listener, func()) {
 	t.Helper()
+	config.ServiceTLS, config.TransportTLS = f.visitorRoots, f.roots
+	return serveRuntimeConnector(t, service, listener, config, expectedStop...)
+}
+
+func serveRuntimeConnector(t *testing.T, service controlv1.Service, listener net.Listener, config connectorstream.Config, expectedStop ...func(error) bool) (net.Listener, func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	ready, done := make(chan struct{}), make(chan error, 1)
 	config.ServiceID, config.Protocol, config.TrustRevision, config.Endpoint = service.Id, string(service.Protocol), service.TrustRevision, service.Endpoint
-	config.ServiceTLS, config.TransportTLS = f.visitorRoots, f.roots
 	config.Ready = func() error { close(ready); return nil }
 	go func() {
 		err := connectorstream.Serve(ctx, listener, config)

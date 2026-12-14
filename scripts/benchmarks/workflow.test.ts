@@ -31,7 +31,7 @@ const workflow = z
         if: z.string(),
         environment: z.never().optional(),
         permissions: z.never().optional(),
-        "timeout-minutes": z.literal(180),
+        "timeout-minutes": z.literal(270),
         "runs-on": z.array(z.string()),
         steps: z.array(stepSchema),
       }),

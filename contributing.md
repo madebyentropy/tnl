@@ -312,9 +312,17 @@ workflow deadlines stay fixed.
 ## reference benchmarks
 
 ```sh
+mise exec -- task bench:quick
+mise exec -- task bench:profile PROFILE=udp-relay-only
+mise exec -- task bench:full
 mise exec -- task bench
 mise exec -- task bench:test
 ```
+
+`bench:quick` runs one HTTP and one automatic connector workload.
+`bench:profile` runs one named workload. These checks verify delivery once and
+write `quick.json` or `profile.json` for diagnosis. Only a complete reference
+run produces `run.json`. `bench:full` runs all 16 workloads three times.
 
 `bench` needs Docker. It runs separated, resource-limited Linux processes against
 disposable PostgreSQL and a local CA, without the race detector. Allow roughly

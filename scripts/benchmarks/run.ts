@@ -5,12 +5,18 @@ import { resolve, join } from "node:path";
 import { z } from "zod";
 
 import { benchmarkRunSchema, benchmarkRuntimeImageSchema } from "./schema.ts";
-import { summarizeSamples } from "./results.ts";
-import { referenceProfiles, profileArguments, referenceEnvironment } from "./profiles.ts";
+import { failedOffers, summarizeSamples } from "./results.ts";
+import {
+  addProfileMetrics,
+  benchmarkPlan,
+  profileArguments,
+  referenceEnvironment,
+} from "./profiles.ts";
 import { collectProfile } from "./collect.ts";
 
 const output = resolve(process.argv[2] ?? "bench-results/reference");
-const samples = 3;
+const plan = benchmarkPlan(process.argv[3] ?? "full", process.argv[4]);
+const { samples } = plan;
 await mkdir(output, { recursive: false });
 function command(program: string, args: string[]): string {
   return execFileSync(program, args, { encoding: "utf8", timeout: 30_000 }).trim();
@@ -46,10 +52,10 @@ for (let sample = 0; sample < samples; sample++) {
   const repetition: Record<string, number> = {};
   // both forced publisher transports run simultaneously. alternate profile and
   // direct/tunnel order instead of consistently giving a warm machine to WSS.
-  const profiles = sample % 2 === 0 ? referenceProfiles : referenceProfiles.toReversed();
+  const profiles = sample % 2 === 0 ? plan.profiles : plan.profiles.toReversed();
   for (const profile of profiles) {
     const directory = join(output, `${sample + 1}-${profile.id}`);
-    console.log(`Reference ${sample + 1}/${samples}: ${profile.id}`);
+    console.log(`${plan.mode} ${sample + 1}/${samples}: ${profile.id}`);
     const logPath = join(output, `${sample + 1}-${profile.id}.log`);
     const log = await open(logPath, "wx", 0o600);
     try {
@@ -71,13 +77,7 @@ for (let sample = 0; sample < samples; sample++) {
     if (runtimeImage !== undefined && image.id !== runtimeImage)
       throw new Error("runtime fixture image changed during measurement");
     runtimeImage = image.id;
-    for (const [id, value] of Object.entries(await collectProfile(profile, directory))) {
-      if (id === "load.rate") repetition[id] = Math.max(repetition[id] ?? 0, value);
-      else {
-        if (id in repetition) throw new Error(`duplicate reference metric: ${id}`);
-        repetition[id] = value;
-      }
-    }
+    addProfileMetrics(repetition, await collectProfile(profile, directory), plan.mode);
     // preserve completed repetitions even when a later profile fails.
     await writeFile(
       join(output, `repetition-${sample + 1}.json`),
@@ -95,14 +95,25 @@ if (
 const metrics = Object.fromEntries(
   Object.entries(observations).map(([id, values]) => [id, summarizeSamples(id, values)]),
 );
-const run = benchmarkRunSchema.parse({
+const measurement = {
   commit,
   measured_at: new Date().toISOString(),
-  suite_version: 3,
   samples,
   runner: { ...runner, runtime_image: runtimeImage },
   metrics,
   observations,
-});
-await writeFile(join(output, "run.json"), `${JSON.stringify(run, null, 2)}\n`);
-console.log(`Benchmark results: ${join(output, "run.json")}`);
+};
+// a one-pass diagnostic must never be published as a complete reference.
+const result =
+  "suite" in plan
+    ? benchmarkRunSchema.parse({ ...measurement, suite_version: plan.suite })
+    : { ...measurement, mode: plan.mode, profiles: plan.profiles.map(({ id }) => id) };
+const file = join(output, "suite" in plan ? "run.json" : `${plan.mode}.json`);
+await writeFile(file, `${JSON.stringify(result, null, 2)}\n`);
+console.log(`Benchmark results: ${file}`);
+if (!("suite" in plan)) {
+  for (const id of failedOffers(metrics)) {
+    console.error(`${id}: ${metrics[id]} failed or missed offers (requires zero)`);
+    process.exitCode = 1;
+  }
+}

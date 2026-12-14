@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 import { z } from "zod";
 import { collectProfile, percentile } from "./collect.ts";
-import { profileArguments, referenceProfiles, referenceEnvironment } from "./profiles.ts";
+import {
+  addProfileMetrics,
+  benchmarkPlan,
+  profileArguments,
+  referenceProfiles,
+  referenceEnvironment,
+} from "./profiles.ts";
+import { failedOffers } from "./results.ts";
 import { benchmarkMetrics } from "./schema.ts";
 
 const directories: string[] = [];
@@ -279,6 +286,28 @@ test("reference profiles always select separated, non-race, bounded workloads", 
   );
 });
 
+test("one-pass plans select existing workloads and cannot claim a full load ladder", () => {
+  const quick = benchmarkPlan("quick");
+  expect(quick.profiles).toEqual([selectedProfile("web32"), selectedProfile("udp-auto")]);
+  expect(quick.samples).toBe(1);
+  expect(quick).not.toHaveProperty("suite");
+  expect(benchmarkPlan("profile", "udp-relay-only").profiles).toEqual([
+    selectedProfile("udp-relay-only"),
+  ]);
+  expect(() => benchmarkPlan("profile")).toThrow();
+  expect(() => benchmarkPlan("profile", "udp-missing")).toThrow("unknown profile");
+  expect(() => benchmarkPlan("full", "web32")).toThrow();
+  const values = { "web32.failures.direct": 1, "load.rate": 0 };
+  const single = {};
+  addProfileMetrics(single, values, quick.mode);
+  expect(single).toEqual({ "web32.failures.direct": 1 });
+  expect(failedOffers(single)).toEqual(["web32.failures.direct"]);
+  expect(() => addProfileMetrics(single, values, quick.mode)).toThrow("duplicate");
+  const full = {};
+  for (const rate of [0, 128, 32]) addProfileMetrics(full, { "load.rate": rate }, "full");
+  expect(full).toEqual({ "load.rate": 128 });
+});
+
 async function resources(path: string, seconds: number, phase = "tunnel") {
   const before: Record<string, unknown> = {},
     after: Record<string, unknown> = {},
@@ -443,6 +472,7 @@ test("connector measurements require direct delivery, retained sockets and compl
     "udp-auto.cpu.connector": 10,
     "udp-auto.recovery": 3000,
   });
+  expect(failedOffers(metrics)).toContain("udp-auto.echo.256.1.failures.udp");
   await expect(collectProfile(selectedProfile("udp-prefer-direct"), path)).rejects.toThrow();
   await json(path, "udp-path", { ...evidence, relay_receives: 1 });
   await expect(collectProfile(profile, path)).rejects.toThrow();

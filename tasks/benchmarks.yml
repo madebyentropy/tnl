@@ -3,14 +3,30 @@ version: "3"
 env:
   TNL_NO_TELEMETRY: "1"
 
+vars:
+  BENCH_OUTPUT: '{{default (printf "bench-results/reference-%s" (now | date "20060102-150405")) .RESULTS}}'
+
 tasks:
   bench:
     desc: Measure production-shaped traffic, failure, isolation, stability, and fleet workloads in disposable Linux containers
-    vars:
-      RESULTS: '{{default (printf "bench-results/reference-%s" (now | date "20060102-150405")) .RESULTS}}'
+    aliases: [bench:full]
     cmds:
       - mkdir -p bench-results
-      - node scripts/benchmarks/run.ts "{{.RESULTS}}"
+      - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} full
+
+  bench:quick:
+    desc: Check HTTP and automatic connector delivery once, including UDP interruption
+    cmds:
+      - mkdir -p bench-results
+      - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} quick
+
+  bench:profile:
+    desc: Measure one reference workload once (e.g. PROFILE=udp-relay-only)
+    requires:
+      vars: [PROFILE]
+    cmds:
+      - mkdir -p bench-results
+      - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} profile {{shellQuote .PROFILE}}
 
   bench:test:
     desc: Check benchmark history, regression rules, and publication safety

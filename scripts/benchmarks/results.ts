@@ -44,6 +44,14 @@ export function summarizeSamples(id: string, values: readonly number[]): number 
   return benchmarkSummary(id, values);
 }
 
+// the relay fault deliberately interrupts traffic. all ordinary offers, including
+// those to the plain control, must complete even without a performance baseline.
+export function failedOffers(metrics: Record<string, number>): string[] {
+  return Object.keys(metrics).filter(
+    (id) => id.includes(".failures") && id !== "relay.failures" && (metrics[id] ?? 0) > 0,
+  );
+}
+
 export function compareBenchmarks(
   candidate: BenchmarkRun,
   history: BenchmarkHistory,
@@ -61,16 +69,7 @@ export function compareBenchmarks(
   const baseline =
     previous.findLast((run) => benchmarkSeries(run) === series) ??
     previous.findLast((run) => benchmarkSeries(run) === legacy);
-  const unhealthy = new Set(
-    benchmarkMetrics
-      .filter(
-        (metric) =>
-          metric.id.includes(".failures") &&
-          metric.id !== "relay.failures" &&
-          (candidate.metrics[metric.id] ?? 0) > 0,
-      )
-      .map((metric) => metric.id),
-  );
+  const unhealthy = new Set(failedOffers(candidate.metrics));
   const failures = [...unhealthy].map(
     (id) => `${id}: ${candidate.metrics[id]} failed or missed offers (requires zero)`,
   );

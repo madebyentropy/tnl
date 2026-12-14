@@ -24,6 +24,46 @@ export const referenceProfiles = [
 
 export type ReferenceProfile = (typeof referenceProfiles)[number];
 
+function namedProfile(id: string): ReferenceProfile {
+  const profile = referenceProfiles.find((entry) => entry.id === id);
+  if (!profile) {
+    throw new Error(
+      `unknown profile: ${id}. Choose ${referenceProfiles.map((p) => p.id).join(", ")}`,
+    );
+  }
+  return profile;
+}
+
+export function benchmarkPlan(mode: string, profile?: string) {
+  if (mode === "profile" && profile) {
+    return { mode, profiles: [namedProfile(profile)], samples: 1 } as const;
+  }
+  if (profile !== undefined) throw new Error("only bench:profile accepts a profile");
+  if (mode === "quick") {
+    return { mode, profiles: ["web32", "udp-auto"].map(namedProfile), samples: 1 } as const;
+  }
+  if (mode === "full") {
+    return { mode, profiles: referenceProfiles, samples: 3, suite: 3 } as const;
+  }
+  throw new Error("expected quick, full or profile with a profile name");
+}
+
+export function addProfileMetrics(
+  repetition: Record<string, number>,
+  metrics: Record<string, number>,
+  mode: ReturnType<typeof benchmarkPlan>["mode"],
+) {
+  for (const [id, value] of Object.entries(metrics)) {
+    // only the full suite tests every rung of the load ladder.
+    if (id === "load.rate") {
+      if (mode === "full") repetition[id] = Math.max(repetition[id] ?? 0, value);
+      continue;
+    }
+    if (id in repetition) throw new Error(`duplicate reference metric: ${id}`);
+    repetition[id] = value;
+  }
+}
+
 export const referenceEnvironment = {
   CONTROL_CPUS: "1",
   CONTROL_MEMORY: "1g",

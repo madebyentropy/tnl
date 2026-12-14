@@ -22,17 +22,55 @@ type pathProbe struct {
 }
 
 type qualitySample struct {
-	at     time.Time
-	rtt    time.Duration
-	queue  time.Duration
-	missed bool
+	at         time.Time // reply or expiry, for aging the window
+	rtt        time.Duration
+	queue      time.Duration
+	missedSend time.Time // nonzero only for an unanswered probe
 }
 
 type pathQuality struct {
-	probes    [qualityWindow]pathProbe
-	samples   [qualityWindow]qualitySample
-	next      int
-	queueDrop time.Time
+	probes   [qualityWindow]pathProbe
+	samples  [qualityWindow]qualitySample
+	next     int
+	pressure queuePressure
+}
+
+// on overflow, time one queue's worth of departures. later drops must not
+// restart the clock, and a busy queue need not become empty to show progress.
+type queuePressure struct {
+	started, drained time.Time
+	remaining        int
+	delay            time.Duration
+}
+
+func (q *queuePressure) drop(now time.Time, capacity int) {
+	if q.remaining == 0 {
+		q.started, q.remaining = now, capacity
+	}
+}
+
+func (q *queuePressure) dequeue() {
+	if q.remaining == 0 {
+		return
+	}
+	q.remaining--
+	if q.remaining == 0 {
+		q.drained = time.Now()
+		q.delay = q.drained.Sub(q.started)
+	}
+}
+
+func (q *queuePressure) cost(now time.Time, interval time.Duration) time.Duration {
+	var delay time.Duration
+	// a completed burst informs one probe period. a switch needs sustained
+	// evidence across several periods. a stalled sender keeps accruing delay.
+	if !q.drained.IsZero() && now.Sub(q.drained) < interval {
+		delay = q.delay
+	}
+	if q.remaining != 0 {
+		delay = max(delay, now.Sub(q.started))
+	}
+	return delay
 }
 
 func (q *pathQuality) record(sample qualitySample) {
@@ -53,48 +91,80 @@ func (q *pathQuality) expire(now time.Time, timeout time.Duration, stats *PathSt
 		// a probe that never left the local queue says nothing about network loss.
 		if !probe.sent.IsZero() {
 			stats.UnansweredProbes++
-			q.record(qualitySample{at: now, missed: true})
+			// newer probes can already have returned by the time this one expires.
+			q.record(qualitySample{at: now, missedSend: probe.sent})
 		}
 		*probe = pathProbe{}
 	}
 }
 
-func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (time.Duration, bool) {
+type qualityScore struct {
+	window time.Duration
+	recent time.Duration
+}
+
+// require a fresh set of replies to probes sent after the lost one. a late
+// reply to an older probe cannot establish recovery, even if it arrived last.
+func (q *pathQuality) recoveredAfter(sent time.Time) bool {
+	replies := 0
+	for i := 1; i <= len(q.samples); i++ {
+		sample := &q.samples[(q.next+len(q.samples)-i)%len(q.samples)]
+		if !sample.missedSend.IsZero() {
+			continue
+		}
+		if sample.at.Sub(sent) <= sample.rtt {
+			return false
+		}
+		replies++
+		if replies == qualityMinimum {
+			return true
+		}
+	}
+	return false
+}
+
+func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (qualityScore, bool) {
 	var count, replies, missed int
-	var total, queue, variation, previous time.Duration
+	var total, queue, variation time.Duration
+	var previous, last, lossSample *qualitySample
 	// read the ring in insertion order; jitter must not compare arbitrary slots.
 	for offset := range q.samples {
-		sample := q.samples[(q.next+offset)%len(q.samples)]
+		sample := &q.samples[(q.next+offset)%len(q.samples)]
 		if sample.at.IsZero() || now.Sub(sample.at) > qualityWindow*interval+timeout {
 			continue
 		}
 		count++
-		if sample.missed {
+		if !sample.missedSend.IsZero() {
 			missed++
+			lossSample = sample
 			continue
 		}
-		if replies > 0 {
-			delta := sample.rtt - previous
-			if delta < 0 {
-				delta = -delta
-			}
-			variation += delta
+		if last != nil {
+			variation += (sample.rtt - last.rtt).Abs()
 		}
-		previous = sample.rtt
+		previous, last = last, sample
 		total += sample.rtt
 		queue += sample.queue
 		replies++
 	}
 	if replies < qualityMinimum {
-		return 0, false
+		return qualityScore{}, false
 	}
-	score := (total+queue)/time.Duration(replies) + variation/time.Duration(max(1, replies-1))
-	score += timeout * time.Duration(missed) / time.Duration(count)
-	if !q.queueDrop.IsZero() && now.Sub(q.queueDrop) <= 3*interval {
-		// local queue exhaustion is congestion evidence, never network loss.
-		score += max(20*time.Millisecond, interval/4)
+	// probes and overflows sample the same local wait. count it once, and
+	// charge unanswered probes separately only when they actually left.
+	pressure := q.pressure.cost(now, interval)
+	loss := timeout * time.Duration(missed) / time.Duration(count)
+	// keep every miss in the full window. one timeout can outlast several
+	// good replies; after recovery it cannot also stand in for current delay.
+	// repeated loss still weighs on both estimates even between fast replies.
+	recentLoss := loss
+	if missed == 1 && q.recoveredAfter(lossSample.missedSend) {
+		recentLoss = 0
 	}
-	return score, true
+	return qualityScore{
+		window: total/time.Duration(replies) + max(queue/time.Duration(replies), pressure) + variation/time.Duration(replies-1) + loss,
+		recent: (previous.rtt+last.rtt)/2 + max((previous.queue+last.queue)/2, pressure) + (last.rtt - previous.rtt).Abs() + recentLoss,
+	}, true
 }
 
 func (e *Endpoint) healthyLocked(index int, now time.Time) bool {
@@ -136,14 +206,14 @@ func (e *Endpoint) chooseAtLocked(now time.Time) {
 				continue
 			}
 			value, ready := e.paths[index].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
-			if ready && value < score {
+			if ready && value.window < score.window && value.recent < current.recent {
 				best, score = index, value
 			}
 		}
 		// ignore small differences and require several probe periods of better
 		// evidence. hold-down applies only to quality changes, never failures.
-		margin := max(5*time.Millisecond, current/5)
-		if best == e.active || current-score < margin {
+		margin := max(5*time.Millisecond, current.window/5)
+		if best == e.active || current.window-score.window < margin {
 			e.challenger = -1
 			return
 		}

@@ -1,7 +1,9 @@
 package peer
 
 import (
+	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -114,6 +116,228 @@ func TestQualityFailureBypassesHoldDownInBothModes(t *testing.T) {
 	}
 }
 
+func TestQualityShortBurstsKeepFasterDirectDelivery(t *testing.T) {
+	now := time.Now()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+	for index, rtt := range []time.Duration{24, 26, 1} {
+		qualityRTT(e.paths[index], now, rtt*time.Millisecond)
+	}
+	p := e.paths[Direct]
+	for i := range 8 {
+		at := now.Add(time.Duration(i) * time.Second)
+		p.quality.pressure = queuePressure{drained: at, delay: 2 * time.Millisecond}
+		chooseFresh(e, at)
+		if e.active != Direct {
+			t.Fatalf("brief queue pressure switched healthy direct delivery to relay %d", e.active)
+		}
+	}
+}
+
+func TestQualityOneDelayedProbeDoesNotSustainAChallenger(t *testing.T) {
+	for _, active := range []int{Direct, RelayA} {
+		now := time.Now()
+		e := selectionEndpoint(t, pathselection.Auto, now)
+		e.active = active
+		e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+		// fill the history, then delay one reply without losing any probes.
+		// the slow reply affects both adjacent jitter measurements.
+		for i := -qualityWindow; i <= 6; i++ {
+			at := now.Add(time.Duration(i) * time.Second)
+			for index, p := range e.paths {
+				rtt := 4 * time.Millisecond
+				if index == active {
+					rtt = time.Millisecond
+					if i == 0 {
+						rtt = 100 * time.Millisecond
+					}
+				}
+				p.quality.record(qualitySample{at: at, rtt: rtt})
+			}
+			if i >= 0 {
+				chooseFresh(e, at)
+				if e.active != active {
+					t.Fatalf("path %d lost to %d after %d fast replies", active, e.active, i)
+				}
+			}
+		}
+	}
+}
+
+func TestQualityRecentFastRepliesDoNotEraseLoss(t *testing.T) {
+	now := time.Now()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	for index, rtt := range []time.Duration{20, 40, 1} {
+		qualityRTT(e.paths[index], now, rtt*time.Millisecond)
+	}
+	p := e.paths[Direct]
+	p.quality.record(qualitySample{at: now, missedSend: now})
+	chooseFresh(e, now)
+	for i := 1; i <= 3; i++ {
+		at := now.Add(time.Duration(i) * e.config.ProbeInterval)
+		p.quality.record(qualitySample{at: at, rtt: time.Millisecond})
+		chooseFresh(e, at)
+	}
+	if e.active != RelayA {
+		t.Fatal("recent replies erased an unanswered probe from the selection window")
+	}
+}
+
+func TestQualityProbeOvertakenBeforeExpiry(t *testing.T) {
+	for _, active := range []int{Direct, RelayB} {
+		for _, repeated := range []bool{false, true} {
+			now := time.Now()
+			e := selectionEndpoint(t, pathselection.Auto, now)
+			e.active = active
+			e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+			if active == RelayB {
+				e.paths[Direct].failed = true
+			}
+			p := e.paths[active]
+			for i := -qualityWindow; i <= 9; i++ {
+				at := now.Add(time.Duration(i) * time.Second)
+				for index, path := range e.paths {
+					path.quality.expire(at, e.config.PathTimeout, &path.stats)
+					if index == active && (i == 0 || repeated && i == 3) {
+						path.quality.probes[0] = pathProbe{sequence: uint64(i + 1), queued: at, sent: at}
+						continue
+					}
+					rtt := 25 * time.Millisecond
+					if index == active {
+						rtt = 5 * time.Millisecond
+					}
+					path.quality.record(qualitySample{at: at, rtt: rtt})
+					path.ack = at
+				}
+				if i >= 0 {
+					e.chooseAtLocked(at)
+				}
+				if i == 5 {
+					score, ok := p.quality.score(at, e.config.ProbeInterval, e.config.PathTimeout)
+					if !ok || score.window != 5*time.Millisecond+e.config.PathTimeout/qualityWindow {
+						t.Fatalf("lost the unanswered probe from the full window: %+v", score)
+					}
+				}
+				if i < 6 && e.active != active {
+					t.Fatalf("early switch from %d at %ds", active, i)
+				}
+			}
+			want, misses := active, uint64(1)
+			if repeated {
+				want, misses = RelayA, 2
+			}
+			if e.active != want || p.stats.UnansweredProbes != misses {
+				t.Fatalf("path %d with %d unanswered probes: selected %d, want %d; stats %+v", active, misses, e.active, want, p.stats)
+			}
+		}
+	}
+}
+
+func TestQualityLateOlderProbeDoesNotProveRecovery(t *testing.T) {
+	now := time.Now()
+	var q pathQuality
+	q.probes[0] = pathProbe{sequence: 2, queued: now, sent: now}
+	// the first reply arrived after probe 2 left, but was sent before it.
+	q.record(qualitySample{at: now.Add(time.Millisecond), rtt: 2 * time.Millisecond})
+	for i := 1; i <= 3; i++ {
+		q.record(qualitySample{at: now.Add(time.Duration(i) * time.Second), rtt: time.Millisecond})
+	}
+	at := now.Add(3 * time.Second)
+	q.expire(at, 3*time.Second, &PathStats{})
+	score, ok := q.score(at, time.Second, 3*time.Second)
+	if !ok || score.recent != time.Millisecond+3*time.Second/5 {
+		t.Fatalf("an older reply discounted the timeout: %+v", score)
+	}
+	at = at.Add(time.Second)
+	q.record(qualitySample{at: at, rtt: time.Millisecond})
+	score, ok = q.score(at, time.Second, 3*time.Second)
+	if !ok || score.recent != time.Millisecond || score.window < 3*time.Second/6 {
+		t.Fatalf("expected current recovery with loss in the full window: %+v", score)
+	}
+}
+
+func TestQualitySustainedQueueDelayCanMoveDelivery(t *testing.T) {
+	now := time.Now()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	for index, rtt := range []time.Duration{24, 26, 1} {
+		qualityRTT(e.paths[index], now, rtt*time.Millisecond)
+	}
+	p := e.paths[Direct]
+	for i := range 4 {
+		at := now.Add(time.Duration(i) * e.config.ProbeInterval)
+		p.quality.pressure = queuePressure{drained: at, delay: 40 * time.Millisecond}
+		chooseFresh(e, at)
+		if i < 3 && e.active != Direct {
+			t.Fatal("transient local delay bypassed the challenger window")
+		}
+	}
+	if e.active != RelayA || !p.alive || p.stats.UnansweredProbes != 0 {
+		t.Fatal("sustained queue delay should favor the faster relay without failing direct")
+	}
+}
+
+func TestQualityQueuePressureTracksProgressAndExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := selectionEndpoint(t, pathselection.Auto, time.Now())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e.ctx = ctx
+		p := e.paths[Direct]
+		for range cap(p.queue) {
+			if _, err := e.WriteTo([]byte("burst"), e.RemoteAddr()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// stall the sender and overflow twice. the second drop must not
+		// restart the first measurement or count as a lost network probe.
+		for range 2 {
+			e.probeLocked(Direct, time.Now())
+			time.Sleep(20 * time.Millisecond)
+		}
+		if p.stats.QueueDrops != 2 || p.stats.UnansweredProbes != 0 {
+			t.Fatalf("unexpected queue accounting: %+v", p.stats)
+		}
+		cost := func() time.Duration { return p.quality.pressure.cost(time.Now(), e.config.ProbeInterval) }
+		if cost() != 40*time.Millisecond {
+			t.Fatalf("wrong ongoing stall cost: %s", cost())
+		}
+		go e.sendLoop(Direct, p)
+		synctest.Wait()
+		if p.stats.SentFrames != packetQueue || cost() != 40*time.Millisecond {
+			t.Fatalf("wrong cost after sending %d frames: %s", p.stats.SentFrames, cost())
+		}
+		time.Sleep(e.config.ProbeInterval)
+		if cost() != 0 {
+			t.Fatalf("old burst still cost %s", cost())
+		}
+	})
+}
+
+func TestQualityOverflowUsesMeasuredWaitOnce(t *testing.T) {
+	now := time.Now()
+	e := selectionEndpoint(t, pathselection.Auto, now)
+	p := e.paths[Direct]
+	for range qualityMinimum {
+		p.quality.record(qualitySample{at: now, rtt: time.Millisecond, queue: 3 * time.Millisecond})
+	}
+	for range cap(p.queue) {
+		p.queue <- queuedFrame{}
+	}
+	e.probeLocked(Direct, now)
+	if p.stats.QueueDrops != 1 || p.stats.DroppedFrames != 1 || p.stats.UnansweredProbes != 0 {
+		t.Fatalf("full queue lost its local accounting: %+v", p.stats)
+	}
+	for _, test := range []struct{ elapsed, want time.Duration }{{2, 4}, {10, 11}} {
+		at := p.quality.pressure.started.Add(test.elapsed * time.Millisecond)
+		for _, interval := range []time.Duration{100 * time.Millisecond, time.Second} {
+			got, ok := p.quality.score(at, interval, 3*time.Second)
+			if !ok || got.window != test.want*time.Millisecond || got.recent != got.window {
+				t.Fatalf("after %d ms with probe interval %s, got %+v, want %d ms", test.elapsed, interval, got, test.want)
+			}
+		}
+	}
+}
+
 func TestQualityTransientSpikeAndHoldDown(t *testing.T) {
 	now := time.Now()
 	e := selectionEndpoint(t, pathselection.Auto, now)
@@ -155,21 +379,21 @@ func TestQualityScoresUnansweredProbesVariationAndLocalQueueSeparately(t *testin
 	for _, p := range []*path{&stable, &missing, &queued, &dropped} {
 		qualityRTT(p, now, 20*time.Millisecond)
 	}
-	missing.quality.record(qualitySample{at: now, missed: true})
+	missing.quality.record(qualitySample{at: now, missedSend: now})
 	for _, rtt := range []time.Duration{1, 39, 1, 39} {
 		variable.quality.record(qualitySample{at: now, rtt: rtt * time.Millisecond})
 	}
 	for i := range qualityMinimum {
 		queued.quality.samples[i].queue = 30 * time.Millisecond
 	}
-	dropped.quality.queueDrop = now
+	dropped.quality.pressure.drop(now.Add(-time.Millisecond), packetQueue)
 	score := func(p *path) time.Duration {
 		t.Helper()
 		value, ready := p.quality.score(now, 100*time.Millisecond, time.Second)
 		if !ready {
 			t.Fatal("bounded samples did not produce a score")
 		}
-		return value
+		return value.window
 	}
 	for _, p := range []*path{&missing, &variable, &queued, &dropped} {
 		if score(p) <= score(&stable) {
@@ -190,7 +414,7 @@ func TestQualityCarrierAndBindingReplacementDiscardHistory(t *testing.T) {
 	p := e.paths[Direct]
 	qualityRTT(p, now, 100*time.Millisecond)
 	p.quality.probes[0] = pathProbe{sequence: 42, sent: now, queued: now}
-	p.quality.queueDrop = now
+	p.quality.pressure.drop(now, packetQueue)
 	p.stats.RTT = 100 * time.Millisecond
 	carrier, remote := memoryPair()
 	defer remote.Close()
@@ -202,6 +426,7 @@ func TestQualityCarrierAndBindingReplacementDiscardHistory(t *testing.T) {
 		t.Fatal("carrier replacement retained quality evidence")
 	}
 	qualityRTT(p, now, 100*time.Millisecond)
+	p.quality.pressure = queuePressure{drained: now, delay: time.Second}
 	e.SuspendBinding()
 	if p.quality != (pathQuality{}) {
 		t.Fatal("suspended direct retained quality evidence")

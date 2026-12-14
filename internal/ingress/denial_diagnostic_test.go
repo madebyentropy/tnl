@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -58,6 +59,7 @@ type diagnosticVisitorFailure interface {
 	ForwardingCandidate() (run string, number uint64)
 	ForwardingAdmitted() bool
 	ForwardingPhase() string
+	ForwardingElapsed() time.Duration
 	ForwardingCopyResult() error
 	ForwardingCleanup() error
 }
@@ -140,6 +142,9 @@ func TestIngressSourceDenialReportsAdmissionAndIndependentCleanupCauses(t *testi
 			var scoped diagnosticVisitorFailure
 			if !errors.As(reported, &scoped) {
 				t.Fatal("actual ingress report lost its scoped denial and final-cleanup provenance")
+			}
+			if scoped.ForwardingElapsed() <= 0 {
+				t.Fatal("listener did not measure inspection and selection")
 			}
 			service, run, visitorID, number := scoped.ForwardingScope()
 			candidate, candidateNumber := scoped.ForwardingCandidate()

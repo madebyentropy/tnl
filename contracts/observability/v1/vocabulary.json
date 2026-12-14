@@ -719,6 +719,7 @@
         "terminal",
         "transport_error",
         "unavailable",
+        "upload_stopped_after_response",
         "expected",
         "unexpected",
         "stale_assignment",
@@ -3181,6 +3182,15 @@
       "dimensions": [
         "otel.metric.overflow",
         "tnl.state"
+      ]
+    },
+    {
+      "name": "tnl_relay_copied_bytes_total",
+      "semantics": "Wire bytes copied by relay, including preserved PROXY metadata; recorded as writes complete.",
+      "kind": "counter",
+      "dimensions": [
+        "otel.metric.overflow",
+        "tnl.direction"
       ]
     },
     {

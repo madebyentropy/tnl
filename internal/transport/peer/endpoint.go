@@ -129,6 +129,7 @@ func (p *path) close() error {
 }
 
 type PathStats struct {
+	// sent frames count accepted carrier calls, not remote delivery.
 	SentFrames, ReceivedFrames, DroppedFrames  uint64
 	PeakQueuedFrames                           int
 	RTT                                        time.Duration
@@ -451,6 +452,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			}
 			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
 			var err error
+			var sent bool
 			e.mu.Lock()
 			p.refreshRevisionLocked()
 			p.quality.pressure.dequeue()
@@ -469,11 +471,12 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 				entered, err = slot.enter(ctx, frame.revision)
 				e.mu.Unlock()
 				if entered != nil {
-					err = slot.sendEntered(ctx, frame.data, frame.revision, entered)
+					sent = slot.sendEntered(ctx, frame.data, frame.revision, entered)
 				}
 			} else {
 				e.mu.Unlock()
 				err = p.carrier.Send(ctx, frame.data)
+				sent = err == nil
 			}
 			cancel()
 			if err != nil {
@@ -481,7 +484,11 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 				return
 			}
 			e.mu.Lock()
-			p.stats.SentFrames++
+			if sent {
+				p.stats.SentFrames++
+			} else {
+				p.stats.DroppedFrames++
+			}
 			e.mu.Unlock()
 		}
 	}

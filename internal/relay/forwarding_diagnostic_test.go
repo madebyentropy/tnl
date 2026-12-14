@@ -91,9 +91,20 @@ type diagnosticCopyOperation interface {
 type forwardingDiagnosticObserver struct {
 	*observability.Metrics
 	transfers chan forwardingDiagnosticTransfer
+	progress  chan struct{}
 }
 
 func (*forwardingDiagnosticObserver) ObserveOperationContext(context.Context, observability.ServerOperation, error, time.Duration) {
+}
+
+func (o *forwardingDiagnosticObserver) RelayByteObservers() (func(int64), func(int64)) {
+	var upload int64
+	return func(n int64) {
+		upload += n
+		if upload == 7 {
+			close(o.progress)
+		}
+	}, nil
 }
 
 func (o *forwardingDiagnosticObserver) ObserveRelayTransfer(upload, download int64, err error) {
@@ -208,10 +219,11 @@ func TestRelayForwardingDiagnosticRetainsQUICHalfCloseOrigin(t *testing.T) {
 				t.Fatal(err)
 			}
 			reports, transfers := make(chan error, 1), make(chan forwardingDiagnosticTransfer, 1)
+			observer := &forwardingDiagnosticObserver{transfers: transfers, progress: make(chan struct{})}
 			lease := privateDiagnosticLease(header, leaseExpiresAt)
 			acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
 				ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets,
-				StreamCapacity: 1, Report: func(err error) { reports <- err }, Observer: &forwardingDiagnosticObserver{transfers: transfers},
+				StreamCapacity: 1, Report: func(err error) { reports <- err }, Observer: observer,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -270,6 +282,7 @@ func TestRelayForwardingDiagnosticRetainsQUICHalfCloseOrigin(t *testing.T) {
 			if _, err := io.ReadFull(incoming.Stream(), request[:]); err != nil || string(request[:]) != "request" {
 				t.Fatal("diagnostic request did not reach publisher unchanged", err)
 			}
+			relayAwait(t, observer.progress)
 			// deliver a complete framed response, then stop only the peer's read
 			// half. hold the ingress half-close until QUIC observes that stop.
 			if _, err := incoming.Stream().Write([]byte("complete")); err != nil {

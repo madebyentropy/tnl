@@ -10,11 +10,35 @@ import (
 	"testing"
 
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
+	quic "github.com/quic-go/quic-go"
 )
 
 type diagnosticTestConn struct {
 	net.Conn
 	read, write, half, close error
+}
+
+func TestIngressUploadStopRequiresCleanResponseAndCleanup(t *testing.T) {
+	stop := &quic.StreamError{Remote: true}
+	write := &copyOperationError{operation: streamcopy.Write, cause: stop}
+	if !uploadStoppedAfterResponse(false, 1, errors.Join(nil, write, nil)) {
+		t.Fatal("lost post-response upload stop")
+	}
+	if uploadStoppedAfterResponse(true, 1, errors.Join(write)) || uploadStoppedAfterResponse(false, 0, errors.Join(write)) {
+		t.Fatal("assumed a response before delivery")
+	}
+	for _, err := range []error{
+		errors.Join(write, net.ErrClosed),
+		errors.Join(&copyOperationError{operation: streamcopy.Write, cause: errors.Join(stop, io.ErrShortWrite)}),
+		errors.Join(&copyOperationError{operation: streamcopy.Write, cause: &quic.StreamError{}}),
+		errors.Join(&copyOperationError{operation: streamcopy.Write, cause: &quic.StreamError{Remote: true, ErrorCode: 1}}),
+		errors.Join(&copyOperationError{operation: streamcopy.Write, visitor: true, cause: stop}),
+		errors.Join(&copyOperationError{operation: streamcopy.HalfClose, cause: stop}),
+	} {
+		if uploadStoppedAfterResponse(false, 1, err) {
+			t.Fatal("misclassified independent copy failure", err)
+		}
+	}
 }
 
 func (c *diagnosticTestConn) Read(p []byte) (int, error)  { return copy(p, "body"), c.read }

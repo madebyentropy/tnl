@@ -201,7 +201,7 @@ func (a *ForwardingAcceptor) forwardPeerCarrier(ctx context.Context, incoming *t
 		}
 	}()
 	_, finishForward := observability.Start(ctx, "relay.forward_peer_connection")
-	err = diagnostic.copyStreams(life, incoming.Stream(), publisher, "peer_connection_stopped")
+	err = diagnostic.copyStreams(life, incoming.Stream(), publisher, "peer_connection_stopped", a.observer)
 	finishForward(err)
 	if a.observer != nil {
 		a.observer.ObserveRelayPeerTransfer(diagnostic.sent, diagnostic.returned, err)

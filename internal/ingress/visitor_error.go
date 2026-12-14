@@ -117,11 +117,16 @@ func (e *VisitorError) ForwardingDeadline() (string, time.Time) {
 // of these values is read by authorization, selection, metering or policy.
 type visitorDiagnostic struct {
 	VisitorError
+	started        time.Time
 	admitted       atomic.Bool
 	routingStopped atomic.Bool
 	peerAdmission  PeerAdmissionTimings
 	packets        *peer.Endpoint
 	socket         *peer.Socket
+}
+
+func newVisitorDiagnostic() *visitorDiagnostic {
+	return &visitorDiagnostic{VisitorError: VisitorError{phase: "inspection"}, started: time.Now()}
 }
 
 type visitorDiagnosticKey struct{}
@@ -136,6 +141,7 @@ func (d *visitorDiagnostic) finish(operation, release error) error {
 		return nil
 	}
 	result := d.VisitorError
+	result.elapsed = time.Since(d.started)
 	result.peerPackets = d.samplePeerPackets()
 	result.operation, result.result = operation, errors.Join(operation, release)
 	result.cleanup = errors.Join(result.cleanup, release)

@@ -4,16 +4,17 @@ package observability
 type VisitorOutcome string
 
 const (
-	VisitorLookupMissing     VisitorOutcome = "lookup_missing"
-	VisitorLookupUnavailable VisitorOutcome = "lookup_unavailable"
-	VisitorInvalidProjection VisitorOutcome = "invalid_projection"
-	VisitorPolicyDenied      VisitorOutcome = "policy_denied"
-	VisitorCapacityDenied    VisitorOutcome = "capacity_denied"
-	VisitorOpenFailed        VisitorOutcome = "open_failed"
-	VisitorCommittedFailed   VisitorOutcome = "committed_failed"
-	VisitorForwarded         VisitorOutcome = "forwarded"
-	VisitorDraining          VisitorOutcome = "draining"
-	VisitorOther             VisitorOutcome = "other"
+	VisitorLookupMissing              VisitorOutcome = "lookup_missing"
+	VisitorLookupUnavailable          VisitorOutcome = "lookup_unavailable"
+	VisitorInvalidProjection          VisitorOutcome = "invalid_projection"
+	VisitorPolicyDenied               VisitorOutcome = "policy_denied"
+	VisitorCapacityDenied             VisitorOutcome = "capacity_denied"
+	VisitorOpenFailed                 VisitorOutcome = "open_failed"
+	VisitorCommittedFailed            VisitorOutcome = "committed_failed"
+	VisitorUploadStoppedAfterResponse VisitorOutcome = "upload_stopped_after_response"
+	VisitorForwarded                  VisitorOutcome = "forwarded"
+	VisitorDraining                   VisitorOutcome = "draining"
+	VisitorOther                      VisitorOutcome = "other"
 )
 
 type RelayAttemptOutcome string

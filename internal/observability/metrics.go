@@ -24,6 +24,7 @@ type Metrics struct {
 	targetDiscoveryCache        *counter
 	targetDiscoverySuccess      *gauge
 	relayBytes                  *counter
+	relayCopiedBytes            *counter
 	relayCompletions            *counter
 	relayPeerCompletions        *counter
 	meter                       metric.Meter
@@ -162,6 +163,7 @@ func (metrics *Metrics) initInstruments(role Role) {
 	metrics.ingressOperations = newHistogram(m, "tnl_ingress_operation_duration_seconds", "Completed ingress operation duration by fixed operation and outcome.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.relayOperations = newHistogram(m, "tnl_relay_operation_duration_seconds", "Completed relay operation duration by fixed operation and outcome.", DurationBucketsSeconds(), Operation, OutcomeKey)
 	metrics.relayBytes = newCounter(m, "tnl_relay_forwarded_bytes_total", "Wire bytes copied by relay, including preserved PROXY metadata; recorded at stream close.", Direction)
+	metrics.relayCopiedBytes = newCounter(m, "tnl_relay_copied_bytes_total", "Wire bytes copied by relay, including preserved PROXY metadata; recorded as writes complete.", Direction)
 	metrics.relayCompletions = newCounter(m, "tnl_relay_visitor_stream_completions_total", "Opened visitor streams whose relay copy ended, not application request outcomes.", OutcomeKey)
 	metrics.relayPeerCompletions = newCounter(m, "tnl_relay_shared_peer_connection_completions_total", "Shared peer connections whose relay copy ended; independent of visitor completions.", OutcomeKey)
 	metrics.databaseQueryDuration = newHistogram(m, "tnl_database_query_duration_seconds", "Completed request-pool SQL duration observed by the driver, excluding pool acquisition.", DurationBucketsSeconds(), Operation, OutcomeKey)

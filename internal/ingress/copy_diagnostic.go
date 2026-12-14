@@ -4,7 +4,29 @@ import (
 	"net"
 
 	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
+	quic "github.com/quic-go/quic-go"
 )
+
+// a completed response copy followed by a remote zero-code stop on upload
+// is distinct from a broken response. encrypted bytes cannot tell us whether
+// the visitor was sending a TLS shutdown alert or another request.
+func uploadStoppedAfterResponse(uploadFirst bool, responseBytes int64, err error) bool {
+	if uploadFirst || responseBytes == 0 {
+		return false
+	}
+	// CopyWithProgress joins the two copies and any abort cleanup. only
+	// a single failed write leaves the opposite direction and cleanup clean.
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok || len(joined.Unwrap()) != 1 {
+		return false
+	}
+	op, ok := joined.Unwrap()[0].(*copyOperationError)
+	if !ok || op.visitor || op.operation != streamcopy.Write {
+		return false
+	}
+	stop, ok := op.cause.(*quic.StreamError)
+	return ok && stop.Remote && stop.ErrorCode == 0
+}
 
 // copyOperationError retains the exact returning interface call. neither its
 // direction nor a native reset code identifies which peer initiated closure.

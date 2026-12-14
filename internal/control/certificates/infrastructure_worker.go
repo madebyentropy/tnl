@@ -63,6 +63,13 @@ type InfrastructureWorker struct {
 	client acmeClientFactory
 }
 
+func NewControlWorker(store *controlstate.PublicControlCertificates, config InfrastructureConfig) (*InfrastructureWorker, error) {
+	if store == nil {
+		return nil, errInfrastructureStoreRequired
+	}
+	return newInfrastructureWorker("control", store, config)
+}
+
 func newInfrastructureWorker(kind string, store infrastructureStore, config InfrastructureConfig) (*InfrastructureWorker, error) {
 	if store == nil || !validText(config.WorkerID) || !validText(config.AccountID) || !validText(config.Profile) ||
 		config.HTTPClient == nil || config.DNSChallenges == nil {
@@ -99,9 +106,12 @@ func (w *InfrastructureWorker) processOne(ctx context.Context) (_ bool, retErr e
 		kind = "relay"
 	}
 	var finish func(error)
-	if kind == "ingress" {
+	switch kind {
+	case "control":
+		ctx, finish = observability.WorkerAttempt(ctx, "certificate.control.attempt")
+	case "ingress":
 		ctx, finish = observability.WorkerAttempt(ctx, "certificate.ingress.attempt")
-	} else {
+	default:
 		ctx, finish = observability.WorkerAttempt(ctx, "certificate.relay.attempt")
 	}
 	var attemptErr error

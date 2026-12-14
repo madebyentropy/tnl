@@ -126,6 +126,12 @@ transaction that changes state. Ingress and relays use control-issued permission
 and leases. `standalone` runs control, ingress, and two logical relay services in
 one `tnld` process, still backed by PostgreSQL.
 
+Public control HTTPS can end in `tnld` directly, through a TCP load balancer,
+or at a deployment's HTTPS proxy. Native HTTPS uses a mounted certificate or
+the shared DNS-01 worker for the exact control hostname. Control replicas share
+the encrypted certificate and renewal in PostgreSQL. The public listener and
+certificate are separate from the private API used by ingress and relay.
+
 Client state uses SQLite and private files for sessions, keys, certificates,
 project records, feedback, and locks. Feedback content stays with the local
 publisher; control checks access and authorship. A cached credential is not

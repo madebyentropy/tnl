@@ -32,13 +32,14 @@ func (d *daemon) shutdown(timeout time.Duration) error {
 	if d.stopPublisherWatch != nil {
 		d.stopPublisherWatch()
 	}
-	controlErrors := make(chan error, 2)
+	controlErrors := make(chan error, 3)
 	controlServers := 0
 	for _, server := range []struct {
 		name   string
 		server *http.Server
 	}{
 		{name: "control API", server: d.controlServer},
+		{name: "control HTTP redirect", server: d.controlRedirectServer},
 		{name: "private control API", server: d.privateControlServer},
 	} {
 		if server.server != nil {
@@ -146,7 +147,7 @@ func (d *daemon) shutdown(timeout time.Duration) error {
 			result = errors.Join(result, fmt.Errorf("shut down observability: %w", err))
 		}
 	}
-	for _, listener := range []net.Listener{d.controlListener, d.privateControlListener} {
+	for _, listener := range []net.Listener{d.controlListener, d.privateControlListener, d.controlRedirectListener} {
 		if listener != nil {
 			if err := closeNetworkListener(listener); err != nil {
 				result = errors.Join(result, fmt.Errorf("close control listener: %w", err))

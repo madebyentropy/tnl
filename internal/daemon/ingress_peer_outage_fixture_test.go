@@ -12,7 +12,6 @@ import (
 	"time"
 
 	controlclient "github.com/madebyentropy/tnl/internal/client/control"
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
@@ -21,13 +20,57 @@ import (
 
 func checkIngressPeerRevokedPublisherExit(t *testing.T, revoked bool, err error) {
 	t.Helper()
-	if err == nil {
-		return
-	}
-	var problem *controlclient.ProblemError
-	if !revoked || !errors.As(err, &problem) || problem.Status != http.StatusNotFound ||
-		problem.Problem.Code != controlv1.NotFound || !failure.OnlyAny(err, controlclient.ErrNotFound, problem) {
+	if err != nil && (!revoked || !ingressPeerRevocationOnly(err)) {
 		t.Errorf("revoked publisher shutdown: %v", err)
+	}
+}
+
+func ingressPeerRevocationOnly(err error) bool {
+	if cause := errors.Unwrap(err); cause != nil {
+		return ingressPeerRevocationOnly(cause)
+	}
+	joined, ok := err.(interface{ Unwrap() []error })
+	if !ok {
+		return false
+	}
+	// control joins ErrNotFound with a distinct problem for each request.
+	// several publisher workers can observe revocation before they stop.
+	causes := joined.Unwrap()
+	if len(causes) == 2 && causes[0] == controlclient.ErrNotFound {
+		problem, ok := causes[1].(*controlclient.ProblemError)
+		return ok && problem.Status == http.StatusNotFound && problem.Problem.Code == controlv1.NotFound
+	}
+	for _, cause := range causes {
+		if !ingressPeerRevocationOnly(cause) {
+			return false
+		}
+	}
+	return len(causes) != 0
+}
+
+func TestIngressPeerRevocationRequiresOnlyNotFoundResponses(t *testing.T) {
+	response := func(status int, code controlv1.ProblemCode) error {
+		return errors.Join(controlclient.ErrNotFound, &controlclient.ProblemError{
+			Status: status, Problem: controlv1.Problem{Code: code},
+		})
+	}
+	first := response(http.StatusNotFound, controlv1.NotFound)
+	second := response(http.StatusNotFound, controlv1.NotFound)
+	both := errors.Join(first, fmt.Errorf("second request: %w", second))
+	if !ingressPeerRevocationOnly(both) {
+		t.Error("rejected two independent not-found responses")
+	}
+	for _, err := range []error{
+		controlclient.ErrNotFound,
+		errors.Join(first, controlclient.ErrNotFound),
+		errors.Join(first, response(http.StatusInternalServerError, controlv1.NotFound)),
+		errors.Join(first, response(http.StatusNotFound, controlv1.Internal)),
+		errors.Join(both, context.Canceled),
+		fmt.Errorf("shutdown: %w", errors.Join(first, io.ErrUnexpectedEOF, second)),
+	} {
+		if ingressPeerRevocationOnly(err) {
+			t.Errorf("accepted incomplete or unrelated shutdown cause: %v", err)
+		}
 	}
 }
 

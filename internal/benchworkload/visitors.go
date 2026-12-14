@@ -224,6 +224,9 @@ type VisitorConfig struct {
 	Duration                  time.Duration
 	// OnResult is serialized and is intended for scenario-specific observations.
 	OnResult func(RequestResult)
+	// report missed offers by destination after drain. a full queue must not
+	// make the scheduler wait for a worker that's recording a response.
+	OnMissed func(destination string, count int)
 }
 
 func (v Visitor) Run(ctx context.Context, config VisitorConfig, urls []string) (VisitorResult, error) {
@@ -267,6 +270,7 @@ func runVisitors(ctx context.Context, config VisitorConfig, urls []string, reque
 		})
 	}
 	ready.Wait()
+	var missed map[string]int
 	// compute each slot from the original epoch, never from a delayed timer.
 	// a slow generator cannot silently lower its offered rate or extend its window.
 	for index := 0; config.Rate > 0; index++ {
@@ -278,10 +282,17 @@ func runVisitors(ctx context.Context, config VisitorConfig, urls []string, reque
 			break
 		}
 		result.Scheduled++
+		url := urls[index%len(urls)]
 		select {
-		case jobs <- job{at, urls[index%len(urls)]}:
+		case jobs <- job{at, url}:
 		default:
 			result.Missed++
+			if config.OnMissed != nil {
+				if missed == nil {
+					missed = make(map[string]int)
+				}
+				missed[url]++
+			}
 		}
 	}
 	_ = WaitUntil(ctx, end)
@@ -293,6 +304,9 @@ func runVisitors(ctx context.Context, config VisitorConfig, urls []string, reque
 	close(jobs)
 	workers.Wait()
 	result.DrainDuration = max(0, time.Since(offerEnded))
+	for destination, count := range missed {
+		config.OnMissed(destination, count)
+	}
 	return result, ctx.Err()
 }
 

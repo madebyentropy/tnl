@@ -612,8 +612,21 @@ func runSeparatedVisitor(t *testing.T, ctx context.Context, component string, ra
 	<-lifecycle.Done()
 }
 
+func recordMissedOffers(cohorts map[string]benchworkload.VisitorResult, name string, count int) {
+	cohort := cohorts[name]
+	cohort.Scheduled += count
+	cohort.Missed += count
+	cohorts[name] = cohort
+}
+
 func runSeparatedVisitorFresh(ctx context.Context, visitor benchworkload.Visitor, phase benchworkload.Phase, component string, rate, localRate, index, sources int, cohortByURL map[string]string, result *separatedVisitorResult) error {
 	result.Cohorts = make(map[string]benchworkload.VisitorResult)
+	transport := func(url string) string {
+		if phase.Direct {
+			return "direct"
+		}
+		return cohortByURL[url]
+	}
 	var requestFile *os.File
 	var requestWriter *bufio.Writer
 	var requestEncoder *json.Encoder
@@ -631,11 +644,11 @@ func runSeparatedVisitorFresh(ctx context.Context, visitor benchworkload.Visitor
 	cfg := benchworkload.VisitorConfig{Rate: localRate,
 		Workers: benchworkload.Assignment(*runtimeLoadWorkers, sources, index-1), QueueSlots: benchworkload.Assignment(*runtimeLoadQueue, sources, index-1),
 		Start: phase.Start.Add(time.Duration(index-1) * time.Second / time.Duration(rate)), Duration: phase.Duration,
+		OnMissed: func(url string, count int) {
+			recordMissedOffers(result.Cohorts, transport(url), count)
+		},
 		OnResult: func(row benchworkload.RequestResult) {
-			row.PublisherTransport = cohortByURL[row.URL]
-			if phase.Direct {
-				row.PublisherTransport = "direct"
-			}
+			row.PublisherTransport = transport(row.URL)
 			if requestEncoder != nil {
 				if requestError == nil {
 					requestError = requestEncoder.Encode(row)
@@ -643,10 +656,7 @@ func runSeparatedVisitorFresh(ctx context.Context, visitor benchworkload.Visitor
 			} else {
 				result.Requests = append(result.Requests, row)
 			}
-			name := cohortByURL[row.URL]
-			if phase.Direct {
-				name = "direct"
-			}
+			name := row.PublisherTransport
 			cohort := result.Cohorts[name]
 			cohort.Scheduled++
 			cohort.Observe(row)

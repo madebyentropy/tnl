@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -39,6 +40,7 @@ func TestForwardingAcceptorRejectsLegacyOpeningWithoutClosingSession(t *testing.
 
 func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	t.Helper()
+	reports := make(chan error, 2)
 	secrets, err := serverhttp.NewBearerSecrets(strings.Repeat("s", 32), "")
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +48,7 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
 		ServiceRegistry: NewServiceRegistry(), CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
 		ClusterSecrets: secrets, StreamCapacity: 2,
+		Report: func(err error) { reports <- err },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -110,9 +113,22 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	if err != nil || response.Kind != tunnelv1.ReturnRejected || response.Code != tunnelv1.StaleConnectionAssignment {
 		t.Fatalf("healthy stream response = %+v, %v", response, err)
 	}
+	// reading the rejection does not join the header reader. let it report the
+	// malformed opening before cancellation starts collecting shutdown errors.
+	if variant != "stalled" {
+		var header *tunnel.StreamHeaderError
+		if err := relayAwait(t, reports); !errors.As(err, &header) || header.Kind != "service forwarding" {
+			t.Fatalf("header report = %v", err)
+		}
+	}
 	cancel()
 	if err := relayAwait(t, result); err != nil {
 		t.Fatal(err)
+	}
+	select {
+	case err := <-reports:
+		t.Fatalf("unexpected forwarding report: %v", err)
+	default:
 	}
 }
 

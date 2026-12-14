@@ -28,7 +28,7 @@ func newIngressPeerCarrierFaults(t *testing.T, f *privateSeparatedFixture) *ingr
 	proxies := make(map[string]*wasmCarrierProxy)
 	for _, relay := range f.relayProcesses {
 		address := relay.settings.internalAddress
-		proxies[address] = newWASMCarrierProxy(t, f.owner, address)
+		proxies[address] = newWASMCarrierProxy(t, f.owner, address, 0)
 	}
 	f.configurePeerForwarder = func(config *ingress.ForwarderConfig) {
 		faults.source = config.PeerState

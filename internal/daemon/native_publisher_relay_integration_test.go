@@ -104,7 +104,7 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		t.Fatal("unexpected native relay test arguments")
 	}
 	testutil.UseClientKeychain(t)
-	f, _, _, _, _ := wasmFixtureRelays(t)
+	f, _, _, _, _ := wasmFixtureRelays(t, 0)
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	visitorTransport := &http.Transport{
 		TLSClientConfig:   f.visitorRoots.Clone(),
@@ -338,11 +338,11 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 				if err := json.Unmarshal([]byte(resp.Header.Get("X-Observed-Headers")), &headers); err != nil {
 					t.Fatal("native application omitted raw header evidence", err)
 				}
-				observed, evidenceErr := publisherPathEvidence(headers, "public", req.Header.Get("Traceparent"), "")
+				missing, evidenceErr := missingPublisherPathEvidence(headers, "public", req.Header.Get("Traceparent"), "")
 				if evidenceErr != nil {
 					t.Fatal(evidenceErr)
 				}
-				return observed, err
+				return len(missing) == 0, err
 			}
 			return resp.StatusCode == http.StatusOK && string(body) == want, err
 		})
@@ -425,12 +425,12 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			if err := json.Unmarshal([]byte(response.Header.Get("X-Observed-Headers")), &headers); err != nil {
 				t.Fatal("native application omitted raw header evidence", err)
 			}
-			observed, err := publisherPathEvidence(headers, "connector", request.Header.Get("Traceparent"), "")
+			missing, err := missingPublisherPathEvidence(headers, "connector", request.Header.Get("Traceparent"), "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			assertCertificate(response, owner.CertificateSHA256)
-			return observed, nil
+			return len(missing) == 0, nil
 		})
 		transport.CloseIdleConnections()
 		stop()

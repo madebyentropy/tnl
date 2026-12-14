@@ -135,7 +135,7 @@ const gates = [
     workflow: "load.yml",
     id: "load",
     name: "Load tests",
-    needs: ["database", "database-pooler", "runtime", "runtime-extended"],
+    needs: ["database", "database-pooler", "runtime", "benchmark-quick", "runtime-extended"],
   },
 ] as const;
 
@@ -148,7 +148,9 @@ for (const gate of gates) {
       .min(1)
       .parse(job?.steps?.find((step) => step.run)?.run);
 
-    function check(replacement?: { dependency: string; result: string }, extendedRequired = false) {
+    function check(replacement?: { dependency: string; result: string }, event = "pull_request") {
+      const quickRequired = event === "pull_request";
+      const extendedRequired = event === "schedule" || event === "workflow_dispatch";
       const results = Object.fromEntries(
         gate.needs.map((dependency) => [
           dependency,
@@ -156,7 +158,8 @@ for (const gate of gates) {
             result:
               dependency === replacement?.dependency
                 ? replacement.result
-                : dependency === "runtime-extended" && !extendedRequired
+                : (dependency === "runtime-extended" && !extendedRequired) ||
+                    (dependency === "benchmark-quick" && !quickRequired)
                   ? "skipped"
                   : "success",
           },
@@ -168,6 +171,7 @@ for (const gate of gates) {
         env: {
           ...process.env,
           RESULTS: JSON.stringify(results),
+          QUICK_REQUIRED: String(quickRequired),
           EXTENDED_REQUIRED: String(extendedRequired),
           GITHUB_STEP_SUMMARY: "/dev/null",
         },
@@ -189,7 +193,10 @@ for (const gate of gates) {
       test.each(["failure", "cancelled", "skipped", "timed_out"])(
         `${dependency} result %s cannot turn the gate green`,
         (result) => {
-          const checked = check({ dependency, result }, gate.id === "load");
+          const checked = check(
+            { dependency, result },
+            dependency === "runtime-extended" ? "schedule" : "pull_request",
+          );
           expect(checked.error).toBeUndefined();
           expect(checked.status, checked.stderr).not.toBe(0);
         },
@@ -197,8 +204,8 @@ for (const gate of gates) {
     }
 
     if (gate.id === "load") {
-      test("requires the extended suite for scheduled and manual runs", () => {
-        const result = check(undefined, true);
+      test.each(["schedule", "workflow_dispatch", "push"])("skips the PR check on %s", (event) => {
+        const result = check(undefined, event);
         expect(result.status, result.stderr).toBe(0);
       });
     }

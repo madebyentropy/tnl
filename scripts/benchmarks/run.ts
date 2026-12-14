@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile, writeFile } from "node:fs/promises";
 import { cpus, release, totalmem } from "node:os";
 import { resolve, join } from "node:path";
 import { z } from "zod";
 
 import { benchmarkRunSchema, benchmarkRuntimeImageSchema, diagnosticSchema } from "./schema.ts";
-import { correctnessFailures, summarizeSamples } from "./results.ts";
+import { correctnessFailures, primaryMeasurements, summarizeSamples } from "./results.ts";
 import {
   addProfileMetrics,
   benchmarkPlan,
@@ -17,6 +17,7 @@ import { collectProfile } from "./collect.ts";
 const output = resolve(process.argv[2] ?? "bench-results/reference");
 const plan = benchmarkPlan(process.argv[3] ?? "nightly", process.argv[4]);
 const { samples } = plan;
+const started = performance.now();
 await mkdir(output, { recursive: false });
 function command(program: string, args: string[]): string {
   return execFileSync(program, args, { encoding: "utf8", timeout: 30_000 }).trim();
@@ -42,10 +43,16 @@ const runner = {
   docker_kernel: docker.KernelVersion,
 };
 const commit = command("git", ["rev-parse", "HEAD"]);
-if (command("git", ["status", "--porcelain"]) !== "")
-  throw new Error(
-    "reference benchmarks require a clean checkout so the recorded commit identifies the measured code",
-  );
+function checkSource() {
+  if (
+    command("git", ["rev-parse", "HEAD"]) !== commit ||
+    command("git", ["status", "--porcelain"]) !== ""
+  )
+    throw new Error(
+      `reference benchmarks require a clean checkout of ${commit} throughout measurement`,
+    );
+}
+checkSource();
 const observations: Record<string, number[]> = {};
 let runtimeImage: string | undefined;
 for (let sample = 0; sample < samples; sample++) {
@@ -86,12 +93,8 @@ for (let sample = 0; sample < samples; sample++) {
   }
   for (const [id, value] of Object.entries(repetition)) (observations[id] ??= []).push(value);
   await writeFile(join(output, "observations.json"), `${JSON.stringify(observations, null, 2)}\n`);
+  checkSource();
 }
-if (
-  command("git", ["rev-parse", "HEAD"]) !== commit ||
-  command("git", ["status", "--porcelain"]) !== ""
-)
-  throw new Error("reference source changed during measurement");
 const metrics = Object.fromEntries(
   Object.entries(observations).map(([id, values]) => [id, summarizeSamples(id, values)]),
 );
@@ -115,7 +118,32 @@ const result = diagnostic
 const file = join(output, diagnostic ? `${plan.mode}.json` : "run.json");
 await writeFile(file, `${JSON.stringify(result, null, 2)}\n`);
 console.log(`Benchmark results: ${file}`);
-for (const failure of correctnessFailures(metrics)) {
+// signal completeness only after saving a validated reference. correctness can
+// still fail below, in which case the publisher retains the failed measurement.
+if (!diagnostic && process.env.GITHUB_OUTPUT) {
+  await appendFile(process.env.GITHUB_OUTPUT, "complete=true\n");
+}
+const failures = correctnessFailures(metrics);
+const minutes = ((performance.now() - started) / 60_000).toFixed(1);
+const summary = [
+  `### ${plan.mode} · ${minutes} min`,
+  "",
+  `${plan.profiles.map(({ id }) => id).join(", ")} · ${samples} ${samples === 1 ? "repetition" : "repetitions"}`,
+  "",
+  ...(diagnostic
+    ? [
+        "Timings are informational. This run cannot set a performance baseline.",
+        "",
+        ...failures.map((failure) => `- ${failure}`),
+      ]
+    : []),
+  ...primaryMeasurements(metrics, observations),
+  "",
+].join("\n");
+await writeFile(join(output, "summary.md"), summary);
+console.log(summary);
+if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
+for (const failure of failures) {
   console.error(failure);
   process.exitCode = 1;
 }

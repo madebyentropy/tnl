@@ -5,6 +5,7 @@ import {
   compareBenchmarks,
   isMainBenchmarkRun,
   median,
+  primaryMeasurements,
   summarizeSamples,
 } from "./results.ts";
 import { run, setMetric } from "./fixture.ts";
@@ -41,6 +42,14 @@ test("retains failures and recovery tails instead of hiding them in a median", (
   expect(summarizeSamples("load.rate", [256, 128, 256])).toBe(128);
   expect(summarizeSamples("web128.new.p95.quic", [100, 10, 11, 12, 1000])).toBe(12);
   expect(() => summarizeSamples("made_up", [1, 2, 3])).toThrow("unknown benchmark");
+});
+
+test("the job summary shows every primary sample and marks the worst recovery", () => {
+  const { metrics, observations } = run();
+  observations["udp-auto.recovery"] = [10, 11, 100];
+  const rows = primaryMeasurements(metrics, observations);
+  expect(rows.filter((row) => row.startsWith("| `"))).toHaveLength(17);
+  expect(rows).toContain("| `udp-auto.recovery` | 100.000 ms | max | 10.000, 11.000, 100.000 |");
 });
 
 test("only the 17 primary timings and transfer rates gate either reference tier", () => {

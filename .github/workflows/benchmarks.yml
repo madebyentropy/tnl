@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "17 9 * * *"
   workflow_dispatch:
+    inputs:
+      tier:
+        description: Reference workloads to measure on main
+        type: choice
+        options: [nightly, full]
+        default: nightly
 
 permissions:
   contents: read
@@ -17,8 +23,7 @@ jobs:
     name: Performance
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, macOS, tnl-benchmark]
-    # four connector profiles per repetition, including fixed-size transfers.
-    timeout-minutes: 270
+    timeout-minutes: ${{ inputs.tier == 'full' && 270 || 75 }}
     outputs:
       measured: ${{ steps.measured.outputs.complete }}
     steps:
@@ -35,15 +40,16 @@ jobs:
           pnpm: true
 
       - name: Measure reference workloads
-        run: task bench RESULTS=bench-results/ci
-
-      - name: Record complete measurement
         id: measured
-        run: echo 'complete=true' >> "$GITHUB_OUTPUT"
+        env:
+          BENCH_TASK: ${{ inputs.tier == 'full' && 'bench:full' || 'bench' }}
+        run: task "$BENCH_TASK" RESULTS=bench-results/ci
 
       - name: Check for regressions
+        # a complete run can fail correctness. keep its comparison and history.
+        if: ${{ !cancelled() && steps.measured.outputs.complete == 'true' }}
         env:
-          BENCHMARK_GATE_ENABLED: ${{ vars.BENCHMARK_GATE_ENABLED }}
+          BENCHMARK_V4_GATE_ENABLED: ${{ vars.BENCHMARK_V4_GATE_ENABLED }}
         run: node scripts/benchmarks/check.ts bench-results/ci/run.json
 
       - name: Retain measurements

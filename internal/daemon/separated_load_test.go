@@ -26,7 +26,7 @@ type separatedSnapshot struct {
 }
 
 var (
-	runtimeLoadWorkload           = flag.String("tnl-runtime-load-workload", "public-url", "public-url, connect, or postgres workload")
+	runtimeLoadWorkload           = flag.String("tnl-runtime-load-workload", "public-url", "public-url, connect, connector-udp, or postgres workload")
 	connectLoadPayloadBytes       = flag.Int("tnl-connect-load-payload-bytes", 256, "opaque connect request payload bytes (8-1048576)")
 	runtimeLoadPublicURLs         = flag.Int("tnl-runtime-load-public-urls", 4, "runtime load public URL count")
 	runtimeLoadStartParallel      = flag.Int("tnl-runtime-load-start-parallel", 4, "maximum concurrently activating publishers (1-1000)")
@@ -103,7 +103,7 @@ func TestLoadSeparatedRuntime(t *testing.T) {
 	for _, component := range separatedNames("components") {
 		separatedWait(t, component+".resources-ready", 30*time.Second, nil)
 	}
-	if *runtimeLoadWorkload == "connect" || *runtimeLoadWorkload == "postgres" {
+	if separatedConnectorWorkload() {
 		runSeparatedConnect(t, database, routes, rate, duration)
 		return
 	}
@@ -186,6 +186,13 @@ func separatedLoadParameters(t *testing.T) (int, int, time.Duration) {
 		*runtimeLoadPublicURLs, *runtimeLoadRPS, *runtimeLoadWorkers, *runtimeLoadQueue,
 		*runtimeLoadDuration, *runtimeLoadHATopology, *runtimeLoadCapacityOnly}).validate(); err != nil {
 		t.Fatal(err)
+	}
+	if *runtimeLoadWorkload == "connector-udp" {
+		if *runtimeReference == "" || *runtimeLoadHeldStreams != 0 || *runtimeLoadNetworkPath != "publisher" || *runtimeLoadRTT != 20*time.Millisecond {
+			t.Fatal("connector-udp requires a reference profile, no held streams, and 20 ms added publisher-relay RTT")
+		}
+		separatedConfig(t, "ingress-a")
+		return *runtimeLoadPublicURLs, *runtimeLoadRPS, *runtimeLoadDuration
 	}
 	if *runtimeLoadWorkload == "postgres" {
 		if !slices.Contains([]string{"off", "metrics", "cpu", "contention", "trace"}, *postgresLoadDiagnostics) || *postgresLoadDiagnostics != "off" && *runtimeLoadDuration <= publisherDiagnosticGuard {

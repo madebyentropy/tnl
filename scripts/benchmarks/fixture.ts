@@ -15,7 +15,7 @@ export function run(commit = "a", value = 100): BenchmarkRun {
   return benchmarkRunSchema.parse({
     commit: commit.repeat(40),
     measured_at: "2026-12-10T12:00:00.000Z",
-    suite_version: 2,
+    suite_version: 3,
     samples: 3,
     runner: {
       name: "reference-mac",

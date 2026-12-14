@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -134,11 +133,8 @@ func sampleSeparatedResources(t *testing.T, phase string) func() {
 		for {
 			sample := separatedResourceSample{At: time.Now(), Components: make(map[string]separatedSampledResource, len(components))}
 			for _, component := range components {
-				address := component + ":9091"
-				if slices.Contains(separatedNames("apps"), component) {
-					address = separatedAppPublisher(component) + ":9092"
-				}
-				response, err := integrationGET(ctx, client, "http://"+address+"/resources")
+				host, port := separatedResourceEndpoint(component)
+				response, err := integrationGET(ctx, client, "http://"+host+port+"/resources")
 				if err != nil {
 					if ctx.Err() == nil {
 						t.Errorf("resource sample %s %s: %v", phase, component, err)

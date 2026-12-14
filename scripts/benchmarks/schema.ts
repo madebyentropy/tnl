@@ -53,6 +53,71 @@ function timingCharts(
   }));
 }
 
+function connectorCharts(id: string): BenchmarkChart[] {
+  const paths = (prefix: string) => [
+    { id: `${prefix}.tcp`, label: "Plain TCP" },
+    { id: `${prefix}.udp`, label: "Connector over direct UDP" },
+  ];
+  const charts: BenchmarkChart[] = [];
+  for (const workers of [1, 16]) {
+    const sockets = workers === 1 ? "1 connection" : "16 connections";
+    for (const size of [256, 65536]) {
+      const prefix = `${id}.echo.${size}.${workers}`;
+      const label = `${size === 256 ? "256 B" : "64 KiB"} echo, ${sockets}`;
+      charts.push(...timingCharts(prefix, label, 95, paths), {
+        id: `${prefix}.failures`,
+        label: `${label} · failed or missed exchanges`,
+        unit: "requests",
+        better: "lower",
+        aggregate: "sum",
+        series: paths(`${prefix}.failures`),
+      });
+    }
+    for (const [direction, label] of [
+      ["u", "Upload"],
+      ["d", "Download"],
+      ["b", "Full duplex, both directions combined"],
+    ]) {
+      const prefix = `${id}.stream.${direction}.${workers}`;
+      charts.push({
+        id: prefix,
+        label: `${label}, ${sockets}`,
+        unit: "MiB/s",
+        better: "higher",
+        series: paths(prefix),
+      });
+    }
+  }
+  for (const key of ["fallback", "recovery"]) {
+    const label =
+      key === "fallback"
+        ? "UDP loss to first relayed echo"
+        : "UDP restoration to first direct echo";
+    charts.push({
+      id: `${id}.${key}`,
+      label,
+      unit: "ms",
+      better: "lower",
+      aggregate: "max",
+      series: single(`${id}.${key}`),
+    });
+  }
+  for (const key of ["cpu", "memory"]) {
+    charts.push({
+      id: `${id}.${key}`,
+      label: `64 KiB echo, 16 connections · ${key === "cpu" ? "CPU" : "peak sampled memory"}`,
+      unit: key === "cpu" ? "%" : "bytes",
+      better: "lower",
+      gate: false,
+      series: ["connector", "publisher"].map((role) => ({
+        id: `${id}.${key}.${role}`,
+        label: role,
+      })),
+    });
+  }
+  return charts;
+}
+
 export const benchmarkGroups: readonly {
   id: string;
   title: string;
@@ -81,8 +146,8 @@ export const benchmarkGroups: readonly {
           { id: "web128.new.failures.tunnel", label: "Through tnl" },
         ],
       },
-      ...timingCharts("latency", "20 ms added publisher RTT"),
-      ...timingCharts("loss", "0.1% publisher packet loss"),
+      ...timingCharts("latency", "20 ms added publisher–relay RTT, direct UDP available"),
+      ...timingCharts("loss", "0.1% publisher–relay packet loss, direct UDP available"),
       ...["web32", "web128", "web256", "latency", "loss"].map((id): BenchmarkChart => ({
         id: `${id}.failures`,
         label: `${id} · failed or missed requests`,
@@ -111,6 +176,13 @@ export const benchmarkGroups: readonly {
       },
     ],
   },
+  ...["udp-auto", "udp-prefer-direct"].map((id) => ({
+    id,
+    title: `connector UDP · ${id.slice(4)}`,
+    description:
+      "64 echoes/s over retained TCP connections, then 8 MiB per stream per direction. Both paths reach the same target. Only the publisher–relay leg has 20 ms added RTT. No relayed data is allowed during the direct measurements. Recovery uses 16 retained connections.",
+    charts: connectorCharts(id),
+  })),
   {
     id: "continuity",
     title: "failure behavior",
@@ -206,7 +278,10 @@ export const benchmarkGroups: readonly {
         unit: "requests",
         better: "lower",
         aggregate: "sum",
-        series: single("mixed.failures"),
+        series: [
+          { id: "mixed.failures.direct", label: "Direct HTTPS" },
+          ...single("mixed.failures"),
+        ],
       },
       {
         id: "mixed.bandwidth",
@@ -317,25 +392,19 @@ export function benchmarkSummary(id: string, values: readonly number[]): number 
   return (lower + upper) / 2;
 }
 
-const valuesSchema = z
-  .record(z.string(), z.number().finite().nonnegative())
-  .superRefine((values, context) => {
-    const expected = new Set(benchmarkMetrics.map((metric) => metric.id));
-    for (const id of Object.keys(values)) {
-      if (!expected.delete(id))
-        context.addIssue({ code: "custom", message: `unknown benchmark: ${id}` });
-    }
-    for (const id of expected)
-      context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
-  });
-
 export const benchmarkRuntimeImageSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
-export const benchmarkRunSchema = z
+export function inSuiteTwo(id: string): boolean {
+  return !id.startsWith("udp-") && id !== "mixed.failures.direct";
+}
+
+// suite 3 adds connector profiles. the original 133 measurements keep their
+// workloads and IDs; historical runs must still contain exactly that set.
+const savedRun = z
   .strictObject({
     commit: z.string().regex(/^[a-f0-9]{40}$/),
     measured_at: z.iso.datetime(),
-    suite_version: z.literal(2),
+    suite_version: z.union([z.literal(2), z.literal(3)]),
     samples: z.number().int().min(3).max(15),
     runner: z.strictObject({
       name: z.string().min(1).max(120),
@@ -351,13 +420,17 @@ export const benchmarkRunSchema = z
       docker_kernel: z.string().min(1).max(200),
       runtime_image: benchmarkRuntimeImageSchema,
     }),
-    metrics: valuesSchema,
+    metrics: z.record(z.string(), z.number().finite().nonnegative()),
     // retain every repetition, including lifecycle outliers. charts show these
     // bounds instead of presenting a median as the complete observation.
     observations: z.record(z.string(), z.array(z.number().finite().nonnegative()).min(3).max(15)),
   })
   .superRefine((run, context) => {
+    const extra = new Set(Object.keys(run.metrics));
     for (const { id } of benchmarkMetrics) {
+      if (run.suite_version === 2 && !inSuiteTwo(id)) continue;
+      if (!extra.delete(id))
+        context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
       const observations = run.observations[id];
       if (!observations || observations.length !== run.samples) {
         context.addIssue({ code: "custom", message: `incomplete repetitions: ${id}` });
@@ -365,20 +438,23 @@ export const benchmarkRunSchema = z
         context.addIssue({ code: "custom", message: `summary does not match repetitions: ${id}` });
       }
     }
+    for (const id of extra)
+      context.addIssue({ code: "custom", message: `unknown benchmark: ${id}` });
     if (Object.keys(run.observations).some((id) => !(id in run.metrics))) {
       context.addIssue({ code: "custom", message: "unknown benchmark observations" });
     }
   });
 
+export const benchmarkRunSchema = savedRun.safeExtend({ suite_version: z.literal(3) });
 export const benchmarkHistorySchema = z.strictObject({
   schema_version: z.literal(2),
-  runs: z.array(benchmarkRunSchema.safeExtend({ passed: z.boolean() })).max(200),
+  runs: z.array(savedRun.safeExtend({ passed: z.boolean() })).max(200),
 });
 export type BenchmarkRun = z.infer<typeof benchmarkRunSchema>;
 export type BenchmarkHistory = z.infer<typeof benchmarkHistorySchema>;
 export const benchmarkHistoryURL =
   "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/bench/results.json";
-export function benchmarkSeries(run: BenchmarkRun): string {
+export function benchmarkSeries(run: z.infer<typeof savedRun>): string {
   return JSON.stringify([
     run.suite_version,
     run.samples,

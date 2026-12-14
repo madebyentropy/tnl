@@ -341,6 +341,15 @@ services:
     environment:
       <<: *environment
       SEPARATED_COMPONENT: visitor-1
+  connector:
+    <<: *runtime
+    network_mode: service:visitor-1
+    cpus: "${CONNECTOR_CPUS:-1}"
+    mem_limit: "${CONNECTOR_MEMORY:-512m}"
+    memswap_limit: "${CONNECTOR_MEMORY:-512m}"
+    environment:
+      <<: *environment
+      SEPARATED_COMPONENT: connector
   visitor-2:
     <<: *visitor
     environment:

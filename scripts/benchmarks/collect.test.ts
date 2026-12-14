@@ -5,6 +5,7 @@ import { afterEach, expect, test } from "vitest";
 import { z } from "zod";
 import { collectProfile, percentile } from "./collect.ts";
 import { profileArguments, referenceProfiles, referenceEnvironment } from "./profiles.ts";
+import { benchmarkMetrics } from "./schema.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -24,17 +25,24 @@ async function directory() {
 async function json(path: string, name: string, value: unknown) {
   await writeFile(join(path, `${name}.json`), JSON.stringify(value));
 }
-async function traffic(path: string, phase: string, rate = 32, seconds = 30) {
+async function traffic(path: string, phase: string, rate = 32, seconds = 30, services = 8) {
+  const direct = phase.startsWith("direct");
   const rows = Array.from({ length: rate * seconds }, (_, index) => ({
-    publisher_transport: phase === "direct" ? "direct" : index % 2 === 0 ? "quic" : "wss",
-    url: `https://${phase === "direct" ? "direct" : `service-${index % 8}`}.fixture.test`,
+    publisher_transport: direct ? "direct" : index % 2 === 0 ? "quic" : "wss",
+    url: `https://service-${index % (direct ? services / 2 : services)}.fixture.test`,
     scheduled: new Date(epoch + (index * 1000) / rate).toISOString(),
     started: new Date(epoch + (index * 1000) / rate).toISOString(),
     first_body_byte: new Date(epoch + (index * 1000) / rate + 1).toISOString(),
     duration: index % 2 === 0 ? 1e6 : 2e6,
     queue_delay: 0,
+    bytes: 32768,
+    tls: seconds === 100 || phase.endsWith("-new") ? 500_000 : 0,
   }));
   const result = {
+    rate,
+    offer_duration: seconds * 1e9,
+    bytes: rows.length * 32768,
+    timeouts: 0,
     scheduled: rows.length,
     completed: rows.length,
     successes: rows.length,
@@ -150,6 +158,20 @@ test("rejects missing or impossible request delay evidence", async () => {
   await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow("delay exceeds total");
   await writeFile(file, source.replaceAll(',"queue_delay":0', ""));
   await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow();
+  const rows = source.trim().split("\n");
+  rows.copyWithin(4, 0, 1);
+  await writeFile(file, rows.join("\n") + "\n");
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow(
+    "duplicate reference offer",
+  );
+  await writeFile(file, source.replace('"duration":1000000', '"duration":5000000001'));
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow(
+    "invalid successful reference request",
+  );
+  await writeFile(file, source.replace('"bytes":32768', '"bytes":32767'));
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow(
+    "invalid verified byte count",
+  );
 });
 test("uses nearest-rank percentiles, including tails, and rejects absent samples", () => {
   expect(
@@ -189,7 +211,12 @@ test("rejects artifact traversal and mislabeled transport cohorts", async () => 
   );
   await json(path, "tunnel-visitors", [result]);
   const file = join(path, result.requests_file);
-  await writeFile(file, (await readFile(file, "utf8")).replaceAll('"wss"', '"quic"'));
+  const original = await readFile(file, "utf8");
+  await writeFile(file, original.replace('"wss"', '"quic"'));
+  await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow(
+    "invalid reference transport cohort",
+  );
+  await writeFile(file, original.replaceAll('"wss"', '"quic"'));
   await expect(collectProfile(referenceProfiles[0], path)).rejects.toThrow(
     "incomplete reference transport cohort",
   );
@@ -206,7 +233,13 @@ test("retains failed requests and held-stream loss across a real fault boundary"
   rows[650] = { ...rows[650], error: "visitor connection ended" };
   await writeFile(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
   await json(path, "tunnel-visitors", [
-    { ...result, successes: result.successes - 1, failures: 1, HeldSurviving: 18 },
+    {
+      ...result,
+      successes: result.successes - 1,
+      failures: 1,
+      bytes: result.bytes - 32768,
+      HeldSurviving: 18,
+    },
   ]);
   const boundary = {
     Start: new Date(epoch).toISOString(),
@@ -246,7 +279,7 @@ test("reference profiles always select separated, non-race, bounded workloads", 
   );
 });
 
-async function resources(path: string, seconds: number) {
+async function resources(path: string, seconds: number, phase = "tunnel") {
   const before: Record<string, unknown> = {},
     after: Record<string, unknown> = {},
     trends: Record<string, unknown> = {};
@@ -255,6 +288,7 @@ async function resources(path: string, seconds: number) {
     "ingress-a",
     "relay-a",
     "publishers",
+    "connector",
     "app",
     "visitor-1",
     "postgres",
@@ -287,10 +321,149 @@ async function resources(path: string, seconds: number) {
       oom_kills: 0,
     };
   }
-  await json(path, "tunnel-before", { Resources: before });
-  await json(path, "tunnel-after", { Resources: after });
-  await json(path, "tunnel-resource-trend", trends);
+  await json(path, `${phase}-before`, { Resources: before });
+  await json(path, `${phase}-after`, { Resources: after });
+  await json(path, `${phase}-resource-trend`, trends);
 }
+
+async function impairment(path: string, publishers: string[]) {
+  const components = [...publishers, "relay-a", "relay-b"];
+  await json(path, "network-impairment", {
+    scenario: "latency",
+    path: "publisher",
+    options: ["delay", "10ms", "seed", "20261211"],
+    endpoints: components.map((service) => ({ service })),
+  });
+  for (const name of components)
+    await json(path, `${name}-netem`, { qdisc: [{ kind: "netem", packets: 100 }] });
+}
+
+test("requires active impairment on each declared link even when all responses succeeded", async () => {
+  const path = await directory();
+  const profile = selectedProfile("latency");
+  await traffic(path, "direct", 128);
+  await traffic(path, "tunnel", 128);
+  await impairment(path, ["publishers", "publishers-2", "publishers-3", "publishers-4"]);
+  expect((await collectProfile(profile, path))["latency.failures.tunnel"]).toBe(0);
+  await expect(collectProfile(selectedProfile("loss"), path)).rejects.toThrow();
+  await json(path, "relay-b-netem", { qdisc: [{ kind: "netem", packets: 0 }] });
+  await expect(collectProfile(profile, path)).rejects.toThrow(
+    "inactive publisher–relay impairment",
+  );
+});
+
+test("connector measurements require direct delivery, retained sockets and complete byte counts", async () => {
+  const path = await directory();
+  const profile = selectedProfile("udp-auto");
+  await impairment(path, ["publishers"]);
+  const evidence = {
+    policy: "auto",
+    direct: true,
+    relay_sends: 0,
+    relay_receives: 0,
+    relay_probes: 200,
+    sessions: 2,
+  };
+  await json(path, "udp-path", evidence);
+  const continuity = {
+    dropped_in: 12,
+    dropped_out: 10,
+    fallback_sends: 33,
+    fallback_receives: 44,
+    recovery_sends: 0,
+    recovery_receives: 0,
+    selections: 1,
+    sessions: 2,
+  };
+  await json(path, "udp-continuity", continuity);
+  await json(path, "connect-cleanup", { open_runs: 0, live_native_owners: 0 });
+  await json(path, "udp-recovery", { retained: 16, fallback: 2e9, recovery: 3e9 });
+  await resources(path, 30, "echo-65536-16-udp");
+  for (const carrier of ["tcp", "udp"]) {
+    for (const workers of [1, 16]) {
+      for (const size of [256, 65536]) {
+        const missed = carrier === "udp" && workers === 1 && size === 256 ? 1 : 0;
+        const completed = 1920 - missed;
+        const rows = Array.from({ length: completed }, (_, i) => ({
+          publisher_transport: carrier === "tcp" ? "direct" : "quic",
+          url: "tcp://127.0.0.1:9999",
+          scheduled: new Date(epoch + (i * 1000) / 64).toISOString(),
+          started: new Date(epoch + (i * 1000) / 64 + 1).toISOString(),
+          first_body_byte: new Date(epoch + (i * 1000) / 64 + 2).toISOString(),
+          tls: 0,
+          queue_delay: 1e6,
+          duration: 3e6,
+          bytes: size + 4,
+        }));
+        await json(path, `echo-${size}-${workers}-${carrier}-visitors`, [
+          {
+            workers,
+            timeouts: 0,
+            rate: 64,
+            offer_duration: 30e9,
+            queue_slots: 16,
+            scheduled: 1920,
+            missed,
+            completed,
+            successes: completed,
+            failures: 0,
+            queue_expired: 0,
+            bytes: completed * (size + 4),
+            Requests: rows,
+          },
+        ]);
+      }
+      for (const direction of ["u", "d", "b"]) {
+        await json(path, `stream-${direction}-${workers}-${carrier}`, {
+          direction,
+          workers,
+          elapsed: 2e9,
+          bytes: (direction === "b" ? 16 : 8) * workers * 2 ** 20,
+        });
+      }
+    }
+  }
+  const metrics = await collectProfile(profile, path);
+  expect(Object.keys(metrics).sort()).toEqual(
+    benchmarkMetrics
+      .map(({ id }) => id)
+      .filter((id) => id.startsWith("udp-auto."))
+      .sort(),
+  );
+  expect(metrics).toMatchObject({
+    "udp-auto.echo.256.1.failures.udp": 1,
+    "udp-auto.echo.256.1.request.p95.udp": 2,
+    "udp-auto.echo.256.1.p95.udp": 3,
+    "udp-auto.stream.b.16.udp": 128,
+    "udp-auto.stream.d.16.tcp": 64,
+    "udp-auto.cpu.connector": 10,
+    "udp-auto.recovery": 3000,
+  });
+  await expect(collectProfile(selectedProfile("udp-prefer-direct"), path)).rejects.toThrow();
+  await json(path, "udp-path", { ...evidence, relay_receives: 1 });
+  await expect(collectProfile(profile, path)).rejects.toThrow();
+  await json(path, "udp-path", evidence);
+  for (const invalid of [
+    { sessions: 3 },
+    { selections: 2 },
+    { dropped_out: 0 },
+    { fallback_receives: 0 },
+    { recovery_sends: 1 },
+  ]) {
+    await json(path, "udp-continuity", { ...continuity, ...invalid });
+    await expect(collectProfile(profile, path)).rejects.toThrow();
+  }
+  await json(path, "udp-continuity", continuity);
+  await json(path, "stream-b-16-udp", {
+    workers: 16,
+    direction: "b",
+    elapsed: 2e9,
+    bytes: 256 * 2 ** 20 - 1,
+  });
+  await expect(collectProfile(profile, path)).rejects.toThrow();
+  await json(path, "udp-recovery", { retained: 15, fallback: 2e9, recovery: 3e9 });
+  await expect(collectProfile(profile, path)).rejects.toThrow("retained");
+});
 
 test("reports only tnl roles, with fixed quotas, sampled peak memory, and observed CPU", async () => {
   const path = await directory();
@@ -353,8 +526,20 @@ test("the pinned runtime image checks support for seeded network impairment", as
 test("competing traffic requires the full verified transfer on both paths", async () => {
   const path = await directory();
   const profile = selectedProfile("mixed");
-  await traffic(path, "direct", 128);
-  await traffic(path, "tunnel", 128);
+  const control = await traffic(path, "direct", 128, 30, 4);
+  await traffic(path, "tunnel", 128, 30, 4);
+  const requests = join(path, control.requests_file);
+  const lines = (await readFile(requests, "utf8")).trim().split("\n");
+  await writeFile(requests, lines.slice(1).join("\n") + "\n");
+  await json(path, "direct-visitors", [
+    {
+      ...control,
+      bytes: control.bytes - 32768,
+      completed: control.completed - 1,
+      successes: control.successes - 1,
+      missed: 1,
+    },
+  ]);
   const bandwidth = {
     target_bytes_per_second_per_direction: 4_000_000,
     target_duration: 30e9,
@@ -369,7 +554,9 @@ test("competing traffic requires the full verified transfer on both paths", asyn
   };
   await json(path, "direct-bandwidth-summary", bandwidth);
   await json(path, "tunnel-bandwidth-summary", bandwidth);
-  expect((await collectProfile(profile, path))["mixed.upload"]).toBe(4_000_000 / 2 ** 20);
+  const metrics = await collectProfile(profile, path);
+  expect(metrics["mixed.upload"]).toBe(4_000_000 / 2 ** 20);
+  expect(metrics["mixed.failures.direct"]).toBe(1);
   await json(path, "direct-bandwidth-summary", { ...bandwidth, upload_bytes: 119_999_999 });
   await expect(collectProfile(profile, path)).rejects.toThrow();
 });

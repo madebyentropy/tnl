@@ -3,16 +3,11 @@
 package daemon
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net"
 	"runtime"
-	"sync"
 	"testing"
 	"time"
 
@@ -35,10 +30,10 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 			var dial string
 			measure := func(work func()) { work() }
 			if path == "direct-tcp" {
-				dial = startConnectorUDPStreamTarget(t, newRuntimeTopology(t))
+				dial = startConnectorUDPStreamTargetAt(t, newRuntimeTopology(t), "127.0.0.1:0", false)
 			} else {
 				f := newConnectorDirectFixture(t)
-				target := startConnectorUDPStreamTarget(t, f.owner)
+				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
 				sockets, packets := connectorDirectSockets(t, f, nil)
 				prepared := startConnectorDirectRuntime(t, f, target, sockets, connectorDirectOptions(observations), pathselection.Mode(path))
@@ -66,151 +61,6 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 			}
 		})
 	}
-}
-
-func startConnectorUDPStreamTarget(t *testing.T, owner *runtimeTopology) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var workers sync.WaitGroup
-	var mu sync.Mutex
-	active := make(map[net.Conn]struct{})
-	accepted := make(chan struct{})
-	go func() {
-		defer close(accepted)
-		for {
-			connection, err := listener.Accept()
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			active[connection] = struct{}{}
-			mu.Unlock()
-			workers.Go(func() {
-				defer connection.Close()
-				defer func() { mu.Lock(); delete(active, connection); mu.Unlock() }()
-				_ = connection.SetDeadline(time.Now().Add(2 * time.Minute))
-				var header [9]byte
-				n, err := io.ReadFull(connection, header[:])
-				if n == 0 && err == io.EOF {
-					// publisher target-health checks open and close TCP without
-					// application bytes. measured connections require a full reply.
-					return
-				}
-				if err != nil {
-					t.Error("stream target header", err)
-					return
-				}
-				direction, count := header[0], int64(binary.BigEndian.Uint64(header[1:]))
-				if count < 1 || count > 1<<30 || direction != 'u' && direction != 'd' && direction != 'b' {
-					t.Error("invalid stream target request")
-					return
-				}
-				sent := make(chan error, 1)
-				go func() {
-					var err error
-					if direction != 'u' {
-						_, err = io.CopyN(connection, &connectorUDPStreamSource{}, count)
-					}
-					sent <- err
-				}()
-				digest := sha256.New()
-				var readErr error
-				if direction != 'd' {
-					_, readErr = io.CopyN(digest, connection, count)
-				}
-				var tail [1]byte
-				n, endErr := connection.Read(tail[:])
-				writeErr := <-sent
-				if readErr != nil || writeErr != nil || n != 0 || endErr != io.EOF {
-					t.Errorf("stream target bytes: read=%v write=%v end=%d/%v", readErr, writeErr, n, endErr)
-					return
-				}
-				if _, err := connection.Write(digest.Sum(nil)); err != nil {
-					t.Error("stream target final digest", err)
-				}
-			})
-		}
-	}()
-	owner.cleanupResource(t, func() {
-		_ = listener.Close()
-		<-accepted
-		mu.Lock()
-		for connection := range active {
-			_ = connection.Close()
-		}
-		mu.Unlock()
-		workers.Wait()
-	})
-	return listener.Addr().String()
-}
-
-// avoid io.Copy's TCP splice fast path so direct TCP includes the same userspace
-// copy and digest work as the connector path.
-type connectorUDPStreamSource struct{ next byte }
-
-func (s *connectorUDPStreamSource) Read(buffer []byte) (int, error) {
-	for index := range buffer {
-		buffer[index] = s.next
-		s.next++
-	}
-	return len(buffer), nil
-}
-
-func connectorUDPStreamExchange(connection net.Conn, direction byte, count int64) (int64, error) {
-	_ = connection.SetDeadline(time.Now().Add(2 * time.Minute))
-	var header [9]byte
-	header[0] = direction
-	binary.BigEndian.PutUint64(header[1:], uint64(count))
-	if _, err := connection.Write(header[:]); err != nil {
-		return 0, err
-	}
-	written := make(chan error, 1)
-	sentDigest := sha256.New()
-	go func() {
-		var err error
-		if direction != 'd' {
-			_, err = io.CopyN(io.MultiWriter(connection, sentDigest), &connectorUDPStreamSource{}, count)
-		}
-		written <- errors.Join(err, connection.(*net.TCPConn).CloseWrite())
-	}()
-	receivedDigest := sha256.New()
-	if direction != 'u' {
-		if _, err := io.CopyN(receivedDigest, connection, count); err != nil {
-			_ = connection.Close()
-			<-written
-			return 0, err
-		}
-		// hash the same deterministic source without retaining the payload
-		// or replacing real socket traffic.
-		expected := sha256.New()
-		_, _ = io.CopyN(expected, &connectorUDPStreamSource{}, count)
-		if !bytes.Equal(receivedDigest.Sum(nil), expected.Sum(nil)) {
-			_ = connection.Close()
-			<-written
-			return 0, fmt.Errorf("stream download changed application bytes")
-		}
-	}
-	if err := <-written; err != nil {
-		return 0, err
-	}
-	var reply [sha256.Size]byte
-	if _, err := io.ReadFull(connection, reply[:]); err != nil {
-		return 0, err
-	}
-	if !bytes.Equal(reply[:], sentDigest.Sum(nil)) {
-		return 0, fmt.Errorf("stream upload changed application bytes")
-	}
-	var tail [1]byte
-	if n, err := connection.Read(tail[:]); n != 0 || err != io.EOF {
-		return 0, fmt.Errorf("stream final bytes: %d/%v", n, err)
-	}
-	if direction == 'b' {
-		count *= 2
-	}
-	return count, nil
 }
 
 func measureConnectorUDPStream(t *testing.T, address string, direction byte, workers int, count int64) {

@@ -171,24 +171,29 @@ func ServeTCPEcho(ctx context.Context, listener net.Listener) error {
 			defer connection.Close()
 			stop := context.AfterFunc(ctx, func() { _ = connection.Close() })
 			defer stop()
-			var header [4]byte
-			for {
-				if _, err := io.ReadFull(connection, header[:]); err != nil {
-					return
-				}
-				size := binary.BigEndian.Uint32(header[:])
-				if size < 8 || size > 1<<20 {
-					return
-				}
-				frame := make([]byte, 4+int(size))
-				copy(frame, header[:])
-				if _, err := io.ReadFull(connection, frame[4:]); err != nil {
-					return
-				}
-				if _, err := io.Copy(connection, bytes.NewReader(frame)); err != nil {
-					return
-				}
-			}
+			EchoTCPFrames(connection, connection)
 		})
+	}
+}
+
+// EchoTCPFrames also serves the echo side of the combined echo/stream target.
+func EchoTCPFrames(input io.Reader, output io.Writer) {
+	var header [4]byte
+	for {
+		if _, err := io.ReadFull(input, header[:]); err != nil {
+			return
+		}
+		size := binary.BigEndian.Uint32(header[:])
+		if size < 8 || size > 1<<20 {
+			return
+		}
+		frame := make([]byte, 4+int(size))
+		copy(frame, header[:])
+		if _, err := io.ReadFull(input, frame[4:]); err != nil {
+			return
+		}
+		if _, err := io.Copy(output, bytes.NewReader(frame)); err != nil {
+			return
+		}
 	}
 }

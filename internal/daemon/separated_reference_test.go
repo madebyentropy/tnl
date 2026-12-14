@@ -36,7 +36,7 @@ func prepareReferencePostgres(t *testing.T) {
 	}
 }
 
-var runtimeReference = flag.String("tnl-runtime-load-reference", "", "fixed reference profile: traffic, mixed, fault, stability, fleet, or postgres")
+var runtimeReference = flag.String("tnl-runtime-load-reference", "", "fixed reference profile: traffic, mixed, fault, stability, fleet, postgres, udp-auto, or udp-prefer-direct")
 
 type separatedReferenceShape struct {
 	Profile, Workload, Scenario    string
@@ -51,6 +51,12 @@ func (s separatedReferenceShape) validate() error {
 	}
 	if !s.HA || !s.CapacityOnly || s.Duration != 30*time.Second {
 		return fmt.Errorf("reference profiles require HA, capacity-only orchestration, and a 30-second base window")
+	}
+	if s.Workload == "connector-udp" {
+		if (s.Profile == "udp-auto" || s.Profile == "udp-prefer-direct") && s.Services == 1 && s.Rate == 64 && s.Workers == 16 && s.Queue == 16 && s.Scenario == "latency" {
+			return nil
+		}
+		return fmt.Errorf("invalid connector UDP reference shape")
 	}
 	if s.Profile == "postgres" {
 		if s.Workload == "postgres" && s.Services == 1 && s.Rate == 256 && s.Workers == 8 && s.Queue == 8 && s.Scenario == "relay-restart" {

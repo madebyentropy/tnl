@@ -1,0 +1,278 @@
+package daemon
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/madebyentropy/tnl/internal/benchworkload"
+	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
+)
+
+func referenceUDPPolicy() pathselection.Mode {
+	return pathselection.Mode(strings.TrimPrefix(*runtimeReference, "udp-"))
+}
+
+// both QUIC relay legs carry peer packets exclusively in datagrams. observe
+// them without interfering with path probes, selection or authority renewal.
+type udpRelayTraffic struct {
+	sessions, sent, received, probes atomic.Uint64
+}
+
+type observedUDPRelay struct {
+	muxsession.Session
+	muxsession.DatagramSession
+	traffic *udpRelayTraffic
+}
+
+func (f *udpRelayTraffic) wrap(dialer muxsession.Connector) muxsession.Connector {
+	return muxsession.ConnectorFunc(func(ctx context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+		session, err := dialer.Connect(ctx, endpoint)
+		if err != nil {
+			return session, err
+		}
+		packets, ok := session.(muxsession.DatagramSession)
+		if !ok || !packets.SupportsDatagrams() {
+			return nil, errors.Join(peer.ErrConfiguration, session.Close())
+		}
+		f.sessions.Add(1)
+		return &observedUDPRelay{session, packets, f}, nil
+	})
+}
+
+func (f *udpRelayTraffic) observe(wire []byte, data *atomic.Uint64) {
+	// only exclude well-formed probes. production still authenticates every
+	// envelope. count unknown framing against the direct-only assertion.
+	const header, tag = tunnelv1.PeerDeliveryHeaderBytes, tunnelv1.PeerDeliveryTagBytes
+	if len(wire) > header+tag {
+		packet, err := tunnelv1.ParsePeerPacket(wire[header : len(wire)-tag])
+		if err == nil && (packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply) {
+			f.probes.Add(1)
+			return
+		}
+	}
+	data.Add(1)
+}
+
+func TestReferenceUDPRelayEvidence(t *testing.T) {
+	// data can be exactly the same size as a probe. length alone would let
+	// short relayed messages pass the direct-only check.
+	var traffic udpRelayTraffic
+	delivery := tunnelv1.PeerDelivery{Pair: [16]byte{1}, Generation: 1}
+	for _, kind := range []tunnelv1.PeerPacketKind{tunnelv1.PeerProbe, tunnelv1.PeerProbeReply, tunnelv1.PeerData} {
+		frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{
+			BindingGeneration: 1, Kind: kind, Sequence: 1, Total: 16, Payload: make([]byte, 16),
+		}, [32]byte{1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet, err := delivery.Seal(tunnelv1.PeerDeliveryDatagram, [32]byte{2}, frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		traffic.observe(packet, &traffic.sent)
+		traffic.observe(packet, &traffic.received)
+	}
+	traffic.observe(nil, &traffic.received)
+	if traffic.probes.Load() != 4 || traffic.sent.Load() != 1 || traffic.received.Load() != 2 {
+		t.Fatal("relay traffic must account for both directions and reject unknown framing")
+	}
+}
+
+func (s *observedUDPRelay) SendDatagram(ctx context.Context, packet []byte) error {
+	s.traffic.observe(packet, &s.traffic.sent)
+	return s.DatagramSession.SendDatagram(ctx, packet)
+}
+
+func (s *observedUDPRelay) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+	packet, err := s.DatagramSession.ReceiveDatagram(ctx)
+	if err == nil {
+		s.traffic.observe(packet, &s.traffic.received)
+	}
+	return packet, err
+}
+
+// lose direct UDP in both directions only during the retained-connection probe.
+// the Linux socket still exposes batched reads, packet info, ECN and GSO.
+type referenceUDPSocket struct {
+	*net.UDPConn
+	batch      *ipv4.PacketConn
+	publisher  net.IP
+	blocked    atomic.Bool
+	droppedIn  atomic.Uint64
+	droppedOut atomic.Uint64
+}
+
+func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int, error) {
+	for {
+		n, err := s.batch.ReadBatch(messages, flags)
+		if !s.blocked.Load() || err != nil {
+			return n, err
+		}
+		kept := 0
+		for i := range n {
+			m := &messages[i]
+			if addr, ok := m.Addr.(*net.UDPAddr); ok && addr.IP.Equal(s.publisher) {
+				s.droppedIn.Add(1)
+				continue
+			}
+			if i != kept {
+				// leave quic-go's pooled buffers in their original slots.
+				out := &messages[kept]
+				out.N = copy(out.Buffers[0], m.Buffers[0][:m.N])
+				out.NN = copy(out.OOB, m.OOB[:m.NN])
+				out.Flags, out.Addr = m.Flags, m.Addr
+			}
+			kept++
+		}
+		if kept > 0 {
+			return kept, nil
+		}
+	}
+}
+
+func (s *referenceUDPSocket) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
+	if s.blocked.Load() && addr.IP.Equal(s.publisher) {
+		s.droppedOut.Add(1)
+		return len(b), len(oob), nil
+	}
+	return s.UDPConn.WriteMsgUDP(b, oob, addr)
+}
+
+func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopology) {
+	var services []connectLoadService
+	if !separatedRead(t, ctx, "connect.services", &services) {
+		return
+	}
+	service := services[0]
+	state, client := connectLoadClient(t, ctx, owner)
+	profile, err := state.Server(ctx, client.ServerEndpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, err := client.Authority.IdentityContext(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control, err := connectorstream.NewControl(client.Control, profile, person.Identity.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := net.ResolveTCPAddr("tcp4", service.Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical, err := net.ListenUDP("udp4", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire := &referenceUDPSocket{UDPConn: physical, batch: ipv4.NewPacketConn(physical), publisher: publisher.IP}
+	socket, err := peer.ListenSocketPacket(context.WithoutCancel(ctx), wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := socket.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var relay udpRelayTraffic
+	var path connectorDirectObservation
+	selection := &rebindingControl{Control: control, t: t}
+	roots := separatedRelayTLS(t)
+	outer := muxsession.QUICConnector{TLSConfig: roots, Dialer: socket, Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}}
+	started := time.Now()
+	listener, stop := serveRuntimeConnector(t, service.Service, serviceRuntimeListener(t, owner), connectorstream.Config{
+		Control: selection, IdentityID: person.Identity.Id, PeerSocket: socket,
+		TransportTLS: roots, ServiceTLS: &tls.Config{RootCAs: separatedRoots(t, "route-roots.pem"), MinVersion: tls.VersionTLS13},
+		PathSelection: referenceUDPPolicy(), RelayQUIC: relay.wrap(outer), RelayWebSocket: privateDisabledConnector(),
+		Connectivity: peer.ConnectivityOptions{Observe: path.observe, ObserveAttempt: path.observeAttempt},
+	})
+	defer stop()
+	var startup benchworkload.Histogram
+	startup.Observe(time.Since(started))
+	waitDirect := func() {
+		privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return path.state() == peer.ConnectivityDirect, nil })
+	}
+	waitDirect()
+	separatedWait(t, "udp.publisher-direct", 25*time.Second, nil)
+	sent, received, probes := relay.sent.Load(), relay.received.Load(), relay.probes.Load()
+	separatedWrite(t, "udp.listener", listener.Addr().String())
+	separatedWrite(t, "udp.startup", startup)
+	if !separatedRead(t, ctx, "udp.prepare-loss", nil) {
+		return
+	}
+	waitDirect()
+	separatedWait(t, "udp.publisher-armed", 25*time.Second, nil)
+	separatedWrite(t, "udp.armed", true)
+	if !separatedRead(t, ctx, "udp.lose-direct", nil) {
+		return
+	}
+	// only the dedicated recovery phase permits relayed application bytes.
+	// retain its evidence and join the owners even if the direct window failed.
+	tx, rx := relay.sent.Load()-sent, relay.received.Load()-received
+	direct := path.state() == peer.ConnectivityDirect
+	probeCount := relay.probes.Load() - probes
+	separatedResult(t, "udp-path", map[string]any{
+		"policy": referenceUDPPolicy(), "relay_sends": tx, "relay_receives": rx,
+		"relay_probes": probeCount, "sessions": relay.sessions.Load(), "direct": direct,
+	})
+	if !direct || tx != 0 || rx != 0 || relay.sessions.Load() != 2 || probeCount == 0 {
+		t.Errorf("expected direct delivery with two live relay legs; sent=%d received=%d sessions=%d", tx, rx, relay.sessions.Load())
+	}
+	checks := path.count(peer.ConnectivityChecking)
+	sent, received = relay.sent.Load(), relay.received.Load()
+	wire.blocked.Store(true)
+	separatedWrite(t, "udp.lost", time.Now())
+	if !separatedRead(t, ctx, "udp.restore", nil) {
+		return
+	}
+	privateWait(t, 25*time.Second, func(context.Context) (bool, error) {
+		return path.relaying() && path.count(peer.ConnectivityChecking) > checks, nil
+	})
+	path.mu.Lock()
+	attempts := path.succeeded
+	path.mu.Unlock()
+	fallbackSent, fallbackReceived := relay.sent.Load()-sent, relay.received.Load()-received
+	if fallbackSent == 0 || fallbackReceived == 0 || wire.droppedIn.Load() == 0 || wire.droppedOut.Load() == 0 {
+		t.Error("expected direct loss and relayed exchanges in both directions")
+	}
+	wire.blocked.Store(false)
+	restored := time.Now()
+	privateWait(t, 25*time.Second, func(context.Context) (bool, error) {
+		path.mu.Lock()
+		defer path.mu.Unlock()
+		return path.succeeded > attempts, nil
+	})
+	waitDirect()
+	separatedWait(t, "udp.publisher-restored", 25*time.Second, nil)
+	sent, received = relay.sent.Load(), relay.received.Load()
+	separatedWrite(t, "udp.restored", restored)
+	if !separatedRead(t, ctx, "udp.stop", nil) {
+		return
+	}
+	recoverySent, recoveryReceived := relay.sent.Load()-sent, relay.received.Load()-received
+	if recoverySent != 0 || recoveryReceived != 0 || selection.selections.Load() != 1 || relay.sessions.Load() != 2 {
+		t.Error("recovery used relay data or replaced the connector owner or relay legs")
+	}
+	separatedResult(t, "udp-continuity", map[string]any{
+		"dropped_in": wire.droppedIn.Load(), "dropped_out": wire.droppedOut.Load(),
+		"fallback_sends": fallbackSent, "fallback_receives": fallbackReceived,
+		"recovery_sends": recoverySent, "recovery_receives": recoveryReceived,
+		"selections": selection.selections.Load(), "sessions": relay.sessions.Load(),
+	})
+	stop()
+	separatedWrite(t, "connector.connect-stopped", !t.Failed())
+	<-ctx.Done()
+}

@@ -98,7 +98,7 @@ const metrics = Object.fromEntries(
 const run = benchmarkRunSchema.parse({
   commit,
   measured_at: new Date().toISOString(),
-  suite_version: 2,
+  suite_version: 3,
   samples,
   runner: { ...runner, runtime_image: runtimeImage },
   metrics,

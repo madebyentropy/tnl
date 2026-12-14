@@ -5,6 +5,7 @@ import {
   benchmarkRunSchema,
   benchmarkSeries,
   benchmarkSummary,
+  inSuiteTwo,
   type BenchmarkHistory,
   type BenchmarkRun,
 } from "./schema.ts";
@@ -47,16 +48,19 @@ export function compareBenchmarks(
   candidate: BenchmarkRun,
   history: BenchmarkHistory,
   threshold = 10,
-): { baseline: BenchmarkRun | undefined; regressions: string[] } {
+): { baseline: BenchmarkHistory["runs"][number] | undefined; regressions: string[] } {
   benchmarkRunSchema.parse(candidate);
   benchmarkHistorySchema.parse(history);
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
     throw new Error("benchmark regression threshold must be between 0 and 100");
   }
   const series = benchmarkSeries(candidate);
-  const baseline = history.runs.findLast(
-    (run) => run.passed && run.commit !== candidate.commit && benchmarkSeries(run) === series,
-  );
+  const previous = history.runs.filter((run) => run.passed && run.commit !== candidate.commit);
+  // keep the original gates active until the first passing extended run.
+  const legacy = benchmarkSeries({ ...candidate, suite_version: 2 });
+  const baseline =
+    previous.findLast((run) => benchmarkSeries(run) === series) ??
+    previous.findLast((run) => benchmarkSeries(run) === legacy);
   const unhealthy = new Set(
     benchmarkMetrics
       .filter(
@@ -75,6 +79,7 @@ export function compareBenchmarks(
   if (!baseline) return { baseline, regressions: failures };
   const regressions = benchmarkMetrics.flatMap((metric) => {
     if (!metric.gate || unhealthy.has(metric.id)) return [];
+    if (baseline.suite_version === 2 && !inSuiteTwo(metric.id)) return [];
     const before = baseline.metrics[metric.id];
     const after = candidate.metrics[metric.id];
     if (before === undefined || after === undefined) {

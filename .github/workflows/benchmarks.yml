@@ -17,7 +17,8 @@ jobs:
     name: Performance
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, macOS, tnl-benchmark]
-    timeout-minutes: 180
+    # six extra connector profiles add about 36 minutes to the campaign.
+    timeout-minutes: 220
     outputs:
       measured: ${{ steps.measured.outputs.complete }}
     steps:

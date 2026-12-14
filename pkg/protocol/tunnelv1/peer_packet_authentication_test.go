@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 )
 
@@ -47,6 +48,55 @@ func TestPeerPacketAuthenticationPreservesCanonicalBytes(t *testing.T) {
 	}
 }
 
+func TestPeerAuthenticationConcurrentReuse(t *testing.T) {
+	packetKey, directKey, deliveryKey := [32]byte{1}, [32]byte{2}, [32]byte{3}
+	packets := NewPeerPacketAuth(packetKey)
+	direct := NewConnectorPeerDirectAuth(directKey)
+	delivery := NewPeerDeliveryAuth(PeerDeliveryDatagram, deliveryKey)
+	var workers sync.WaitGroup
+	for i := range 32 {
+		workers.Go(func() {
+			size := 1 + (i*47)%PeerFragmentBytes
+			p := PeerPacket{BindingGeneration: 1, Kind: PeerData, Path: 2, Sequence: uint64(i + 1), Total: uint16(size), Payload: bytes.Repeat([]byte{byte(i)}, size)}
+			frame, err := packets.Sign(p)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			want, err := SignPeerPacketFrame(p, packetKey)
+			if err != nil || !bytes.Equal(frame, want) {
+				t.Error("reused signer changed the packet")
+			}
+			if got, err := packets.Verify(frame); err != nil || !bytes.Equal(got.Payload, p.Payload) {
+				t.Error("reused verifier rejected the packet")
+			}
+			attempt := ConnectorPeerDirect{Generation: 1, Attempt: uint64(i + 1)}
+			wire, err := direct.Seal(attempt, frame)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if got, inner, err := direct.Open(wire); err != nil || got != attempt || !bytes.Equal(inner, frame) {
+				t.Error("reused attempt authentication changed the frame")
+			}
+			d := PeerDelivery{Pair: [16]byte{1}, Generation: 1}
+			wire, err = delivery.Seal(d, frame)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if got, inner, err := delivery.Open(wire); err != nil || got != d || !bytes.Equal(inner, frame) {
+				t.Error("reused delivery authentication changed the frame")
+			}
+			wire[len(wire)-1] ^= 1
+			if _, _, err := delivery.Open(wire); !errors.Is(err, ErrPeerPacket) {
+				t.Error("reused delivery verifier accepted a forged tag")
+			}
+		})
+	}
+	workers.Wait()
+}
+
 func BenchmarkPeerPacketAuthentication(b *testing.B) {
 	key := [32]byte{1}
 	for _, size := range []int{16, 256, PeerFragmentBytes} {
@@ -69,6 +119,25 @@ func BenchmarkPeerPacketAuthentication(b *testing.B) {
 			b.SetBytes(int64(size))
 			for b.Loop() {
 				if _, err := VerifyPeerPacketFrame(frame, key); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		auth := NewPeerPacketAuth(key)
+		b.Run(fmt.Sprintf("reuse/sign/%d", size), func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(size))
+			for b.Loop() {
+				if _, err := auth.Sign(packet); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("reuse/verify/%d", size), func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(size))
+			for b.Loop() {
+				if _, err := auth.Verify(frame); err != nil {
 					b.Fatal(err)
 				}
 			}

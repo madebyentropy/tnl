@@ -25,17 +25,17 @@ func connectivityPacketKey(sessionKey [32]byte, binding ConnectivityBinding, off
 }
 
 type connectivityPacketBinding struct {
-	key                 [32]byte
+	auth                tunnelv1.ConnectorPeerDirectAuth
 	generation, attempt uint64
 	role                uint8
 }
 
 func (b connectivityPacketBinding) seal(frame []byte) ([]byte, error) {
-	return (tunnelv1.ConnectorPeerDirect{Generation: b.generation, Attempt: b.attempt}).Seal(frame, b.key)
+	return b.auth.Seal(tunnelv1.ConnectorPeerDirect{Generation: b.generation, Attempt: b.attempt}, frame)
 }
 
 func (b connectivityPacketBinding) open(packet []byte) ([]byte, bool) {
-	bound, frame, err := tunnelv1.OpenConnectorPeerDirect(packet, b.key)
+	bound, frame, err := b.auth.Open(packet)
 	if err != nil || bound.Generation != b.generation || bound.Attempt != b.attempt {
 		return nil, false
 	}

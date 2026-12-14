@@ -141,6 +141,7 @@ type PathStats struct {
 // key-bound round trips validate delivery, not target access.
 type Endpoint struct {
 	config          Config
+	signer          *tunnelv1.PeerPacketAuth
 	ctx             context.Context
 	cancel          context.CancelFunc
 	mu              sync.Mutex
@@ -408,7 +409,11 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	if packet.BindingGeneration != uint64(e.binding.Generation) || packet.Kind == tunnelv1.PeerData && !e.bindingActive {
 		return false
 	}
-	frame, err := tunnelv1.SignPeerPacketFrame(packet, e.config.Key)
+	if e.signer == nil {
+		signer := tunnelv1.NewPeerPacketAuth(e.config.Key)
+		e.signer = &signer
+	}
+	frame, err := e.signer.Sign(packet)
 	if err != nil {
 		return false
 	}
@@ -584,6 +589,7 @@ func (e *Endpoint) probeLoop() {
 }
 
 func (e *Endpoint) receiveLoop(index int, p *path) {
+	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
 	for {
 		var frame []byte
 		var revision carrierRevision
@@ -597,7 +603,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 			e.fail(index)
 			return
 		}
-		packet, ok := authenticatePacket(frame, e.config.Key, e.config.Role, index)
+		packet, ok := authenticatePacket(frame, verify, e.config.Role, index)
 		if !ok {
 			continue
 		}
@@ -623,8 +629,8 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 	}
 }
 
-func authenticatePacket(frame []byte, key [32]byte, role uint8, index int) (tunnelv1.PeerPacket, bool) {
-	packet, err := tunnelv1.VerifyPeerPacketFrame(frame, key)
+func authenticatePacket(frame []byte, verify tunnelv1.PeerPacketAuth, role uint8, index int) (tunnelv1.PeerPacket, bool) {
+	packet, err := verify.Verify(frame)
 	if err != nil || packet.Sender == role || int(packet.Path) != index {
 		return packet, false
 	}
@@ -712,12 +718,30 @@ func (d *deadline) expired() bool {
 	return !d.at.IsZero() && !time.Now().Before(d.at)
 }
 
-func (d *deadline) wait() (*time.Timer, <-chan struct{}) {
+func (d *deadline) snapshot() (time.Time, <-chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	wait := time.Duration(1<<63 - 1)
-	if !d.at.IsZero() {
-		wait = time.Until(d.at)
+	return d.at, d.changed
+}
+
+// a nil channel disables the timer case while an unset deadline can still
+// wake the caller through changed.
+type deadlineTimer struct {
+	C     <-chan time.Time
+	timer *time.Timer
+}
+
+func (t deadlineTimer) Stop() {
+	if t.timer != nil {
+		t.timer.Stop()
 	}
-	return time.NewTimer(wait), d.changed
+}
+
+func (d *deadline) wait() (deadlineTimer, <-chan struct{}) {
+	at, changed := d.snapshot()
+	if at.IsZero() {
+		return deadlineTimer{}, changed
+	}
+	timer := time.NewTimer(time.Until(at))
+	return deadlineTimer{timer.C, timer}, changed
 }

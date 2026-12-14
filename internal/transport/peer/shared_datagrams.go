@@ -48,6 +48,7 @@ func (b PairBinding) packet(frame []byte, sender uint8) (tunnelv1.PeerPacket, bo
 
 type sharedPeer struct {
 	binding     PairBinding
+	auth        tunnelv1.PeerDeliveryAuth
 	ctx         context.Context
 	cancel      context.CancelFunc
 	in          chan queuedFrame
@@ -165,6 +166,7 @@ func (s *SharedDatagrams) register(b PairBinding, destination *CarrierSlot) (for
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	p := &sharedPeer{binding: b, ctx: ctx, cancel: cancel, in: make(chan queuedFrame, sharedQueuePerPeer), done: make(chan struct{}), destination: destination}
+	p.auth = tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryDatagram, b.Key)
 	s.peers[id] = p
 	s.lastGeneration[id] = b.Delivery.Generation
 	s.order = append(s.order, p)
@@ -211,7 +213,7 @@ func (s *SharedDatagrams) readLoop() {
 		s.mu.Lock()
 		p := s.peers[d.Pair]
 		if p != nil && p.binding.Delivery == d {
-			_, frame, err := tunnelv1.OpenPeerDelivery(data, tunnelv1.PeerDeliveryDatagram, p.binding.Key)
+			_, frame, err := p.auth.Open(data)
 			if err == nil && p.binding.authentic(frame, 1-p.binding.Role) && p.replay.accept(frame) {
 				var revision carrierRevision
 				if p.destination != nil {
@@ -317,7 +319,7 @@ func (c *SharedDatagramCarrier) Send(ctx context.Context, frame []byte) error {
 	if admit := c.peer.binding.AdmitPacket; admit != nil && !admit(packet) {
 		return ErrFrameDropped
 	}
-	b, err := c.peer.binding.Delivery.Seal(tunnelv1.PeerDeliveryDatagram, c.peer.binding.Key, frame)
+	b, err := c.peer.auth.Seal(c.peer.binding.Delivery, frame)
 	if err != nil {
 		return err
 	}

@@ -161,17 +161,18 @@ func TestPeerConnectorFrameMACGolden(t *testing.T) {
 		t.Fatal("connector frame was not queued")
 	}
 	binding := PairBinding{Delivery: tunnelv1.PeerDelivery{Pair: [16]byte{1}, Generation: 1}, Key: key, Role: 1, Path: RelayB}
-	if _, ok := authenticatePacket(connector, key, 1, RelayB); !ok || !binding.valid() || !binding.authentic(connector, 0) {
+	verify := tunnelv1.NewPeerPacketAuth(key)
+	if _, ok := authenticatePacket(connector, verify, 1, RelayB); !ok || !binding.valid() || !binding.authentic(connector, 0) {
 		t.Fatal("connector endpoint or binding rejected the connector MAC domain")
 	}
-	if _, ok := authenticatePacket(retired, key, 1, RelayB); ok {
+	if _, ok := authenticatePacket(retired, verify, 1, RelayB); ok {
 		t.Fatal("endpoint or binding accepted a retired-domain frame")
 	}
 	legacy, err := hex.DecodeString("0101000100000000000000002a0003000361626359c3e91ef5a75ff587ec6eebecaba1bdde4fcd6adeb517f4e835be5f0574c62b")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := authenticatePacket(legacy, key, 1, RelayB); ok || binding.authentic(legacy, 0) {
+	if _, ok := authenticatePacket(legacy, verify, 1, RelayB); ok || binding.authentic(legacy, 0) {
 		t.Fatal("endpoint or binding accepted the retired native MAC domain")
 	}
 }

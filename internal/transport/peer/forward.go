@@ -47,7 +47,7 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 		err = r.publisher.Send(call, frame)
 		cancel()
 		complete()
-		if err != nil {
+		if err != nil && err != ErrFrameDropped {
 			return err
 		}
 	}

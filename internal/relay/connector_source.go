@@ -138,6 +138,9 @@ func (c *connectorBindingCarrier) Send(ctx context.Context, frame []byte) error 
 		return context.Cause(ctx)
 	}
 	err := c.Carrier.Send(ctx, frame)
+	if err == peer.ErrFrameDropped {
+		return err
+	}
 	if c.observer != nil {
 		c.observer.ObserveRelayConnectorPacket(true, len(frame), err)
 	}
@@ -183,7 +186,10 @@ func (c *connectorSourceCarrier) Send(ctx context.Context, frame []byte) error {
 		return err
 	}
 	err := c.Carrier.Send(ctx, frame)
-	return errors.Join(err, c.source.check())
+	if changed := c.source.check(); changed != nil {
+		return errors.Join(err, changed)
+	}
+	return err
 }
 
 func (c *connectorSourceCarrier) Receive(ctx context.Context) ([]byte, error) {

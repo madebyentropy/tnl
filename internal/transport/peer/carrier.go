@@ -5,6 +5,7 @@ package peer
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"time"
@@ -12,6 +13,10 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
+
+// ErrFrameDropped means the carrier declined this frame without failing.
+// only this exact result is nonterminal; a joined failure still retires it.
+var ErrFrameDropped = errors.New("peer frame dropped locally")
 
 // Carrier moves bounded frames. Close must interrupt Send and Receive. a carrier
 // belongs exclusively to its endpoint; it must not close a shared relay session.

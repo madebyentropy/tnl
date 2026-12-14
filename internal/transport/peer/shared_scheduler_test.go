@@ -157,10 +157,13 @@ func TestPeerSharedDatagramsRoundRobinAndQueueBounds(t *testing.T) {
 		}
 		defer carrier.Close()
 		frame := signedFrame(t, binding)
-		for range sharedQueuePerPeer + 1 {
+		for range sharedQueuePerPeer {
 			if err := carrier.Send(ctx, frame); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if err := carrier.Send(ctx, frame); err != ErrFrameDropped {
+			t.Fatal("per-peer overflow was not reported", err)
 		}
 		if len(owner.order[index].out) != sharedQueuePerPeer || owner.order[index].drops != 1 {
 			t.Fatal("per-peer queue did not bound and drop overflow")
@@ -172,7 +175,7 @@ func TestPeerSharedDatagramsRoundRobinAndQueueBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer extraCarrier.Close()
-	if err := extraCarrier.Send(ctx, signedFrame(t, extra)); err != nil {
+	if err := extraCarrier.Send(ctx, signedFrame(t, extra)); err != ErrFrameDropped {
 		t.Fatal(err)
 	}
 	queued, peak, drops := owner.QueueStats()

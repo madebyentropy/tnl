@@ -249,7 +249,7 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	if consent.valid() || endpoint.ActivePath() == Direct || endpoint.PathHealthy(Direct) {
 		t.Fatal("expired consent remained eligible until a watcher ran")
 	}
-	if err := carrier.Send(t.Context(), []byte("expired consent")); err != nil || len(remote.in) != 0 {
+	if err := carrier.Send(t.Context(), []byte("expired consent")); err != ErrFrameDropped || len(remote.in) != 0 {
 		t.Fatalf("expired consent reached the physical carrier: %v", err)
 	}
 	frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData, Sender: 0, Path: Direct, Sequence: 1, Total: 3, Payload: []byte("old")}, [32]byte{9})

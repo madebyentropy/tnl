@@ -457,11 +457,13 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			p.refreshRevisionLocked()
 			p.quality.pressure.dequeue()
 			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
+				p.stats.DroppedFrames++
 				e.mu.Unlock()
 				cancel()
 				continue
 			}
 			if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
+				p.stats.DroppedFrames++
 				e.mu.Unlock()
 				cancel()
 				continue
@@ -479,17 +481,26 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 				sent = err == nil
 			}
 			cancel()
-			if err != nil {
-				e.fail(index)
-				return
-			}
 			e.mu.Lock()
 			if sent {
 				p.stats.SentFrames++
 			} else {
 				p.stats.DroppedFrames++
+				if frame.probe != 0 {
+					// a locally declined probe cannot measure network loss.
+					for i := range p.quality.probes {
+						if p.quality.probes[i].sequence == frame.probe {
+							p.quality.probes[i] = pathProbe{}
+							break
+						}
+					}
+				}
 			}
 			e.mu.Unlock()
+			if err != nil && err != ErrFrameDropped {
+				e.fail(index)
+				return
+			}
 		}
 	}
 }

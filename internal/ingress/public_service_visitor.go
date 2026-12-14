@@ -498,6 +498,7 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		if result != nil {
 			outcome = observability.VisitorCommittedFailed
 			if selected.access == httpRequestAccess && guardErr == nil && ctx.Err() == nil &&
+				(diagnostic == nil || !diagnostic.routingStopped.Load()) &&
 				uploadStoppedAfterResponse(leftDoneFirst, copied.RightToLeft, err) {
 				outcome = observability.VisitorUploadStoppedAfterResponse
 			}

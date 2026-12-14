@@ -266,7 +266,7 @@ func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrie
 	stop()
 	cancel()
 	c.work.Done()
-	if err != nil {
+	if err != nil && err != ErrFrameDropped {
 		s.retire(revision)
 	}
 	return err == nil

@@ -22,10 +22,10 @@ type pathProbe struct {
 }
 
 type qualitySample struct {
-	at     time.Time
-	rtt    time.Duration
-	queue  time.Duration
-	missed bool
+	at         time.Time // reply or expiry, for aging the window
+	rtt        time.Duration
+	queue      time.Duration
+	missedSend time.Time // nonzero only for an unanswered probe
 }
 
 type pathQuality struct {
@@ -91,7 +91,8 @@ func (q *pathQuality) expire(now time.Time, timeout time.Duration, stats *PathSt
 		// a probe that never left the local queue says nothing about network loss.
 		if !probe.sent.IsZero() {
 			stats.UnansweredProbes++
-			q.record(qualitySample{at: now, missed: true})
+			// newer probes can already have returned by the time this one expires.
+			q.record(qualitySample{at: now, missedSend: probe.sent})
 		}
 		*probe = pathProbe{}
 	}
@@ -102,10 +103,30 @@ type qualityScore struct {
 	recent time.Duration
 }
 
+// require a fresh set of replies to probes sent after the lost one. a late
+// reply to an older probe cannot establish recovery, even if it arrived last.
+func (q *pathQuality) recoveredAfter(sent time.Time) bool {
+	replies := 0
+	for i := 1; i <= len(q.samples); i++ {
+		sample := &q.samples[(q.next+len(q.samples)-i)%len(q.samples)]
+		if !sample.missedSend.IsZero() {
+			continue
+		}
+		if sample.at.Sub(sent) <= sample.rtt {
+			return false
+		}
+		replies++
+		if replies == qualityMinimum {
+			return true
+		}
+	}
+	return false
+}
+
 func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (qualityScore, bool) {
 	var count, replies, missed int
 	var total, queue, variation time.Duration
-	var previous, last *qualitySample
+	var previous, last, lossSample *qualitySample
 	// read the ring in insertion order; jitter must not compare arbitrary slots.
 	for offset := range q.samples {
 		sample := &q.samples[(q.next+offset)%len(q.samples)]
@@ -113,8 +134,9 @@ func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (qua
 			continue
 		}
 		count++
-		if sample.missed {
+		if !sample.missedSend.IsZero() {
 			missed++
+			lossSample = sample
 			continue
 		}
 		if last != nil {
@@ -132,12 +154,16 @@ func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (qua
 	// charge unanswered probes separately only when they actually left.
 	pressure := q.pressure.cost(now, interval)
 	loss := timeout * time.Duration(missed) / time.Duration(count)
-	// one late reply affects two adjacent jitter samples and can stay in
-	// the window for 16 probes. check the latest pair for a reversal, keeping
-	// the same loss history and ongoing queue pressure in both estimates.
+	// keep every miss in the full window. one timeout can outlast several
+	// good replies; after recovery it cannot also stand in for current delay.
+	// repeated loss still weighs on both estimates even between fast replies.
+	recentLoss := loss
+	if missed == 1 && q.recoveredAfter(lossSample.missedSend) {
+		recentLoss = 0
+	}
 	return qualityScore{
 		window: total/time.Duration(replies) + max(queue/time.Duration(replies), pressure) + variation/time.Duration(replies-1) + loss,
-		recent: (previous.rtt+last.rtt)/2 + max((previous.queue+last.queue)/2, pressure) + (last.rtt - previous.rtt).Abs() + loss,
+		recent: (previous.rtt+last.rtt)/2 + max((previous.queue+last.queue)/2, pressure) + (last.rtt - previous.rtt).Abs() + recentLoss,
 	}, true
 }
 

@@ -171,7 +171,7 @@ func TestQualityRecentFastRepliesDoNotEraseLoss(t *testing.T) {
 		qualityRTT(e.paths[index], now, rtt*time.Millisecond)
 	}
 	p := e.paths[Direct]
-	p.quality.record(qualitySample{at: now, missed: true})
+	p.quality.record(qualitySample{at: now, missedSend: now})
 	chooseFresh(e, now)
 	for i := 1; i <= 3; i++ {
 		at := now.Add(time.Duration(i) * e.config.ProbeInterval)
@@ -180,6 +180,79 @@ func TestQualityRecentFastRepliesDoNotEraseLoss(t *testing.T) {
 	}
 	if e.active != RelayA {
 		t.Fatal("recent replies erased an unanswered probe from the selection window")
+	}
+}
+
+func TestQualityProbeOvertakenBeforeExpiry(t *testing.T) {
+	for _, active := range []int{Direct, RelayB} {
+		for _, repeated := range []bool{false, true} {
+			now := time.Now()
+			e := selectionEndpoint(t, pathselection.Auto, now)
+			e.active = active
+			e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+			if active == RelayB {
+				e.paths[Direct].failed = true
+			}
+			p := e.paths[active]
+			for i := -qualityWindow; i <= 9; i++ {
+				at := now.Add(time.Duration(i) * time.Second)
+				for index, path := range e.paths {
+					path.quality.expire(at, e.config.PathTimeout, &path.stats)
+					if index == active && (i == 0 || repeated && i == 3) {
+						path.quality.probes[0] = pathProbe{sequence: uint64(i + 1), queued: at, sent: at}
+						continue
+					}
+					rtt := 25 * time.Millisecond
+					if index == active {
+						rtt = 5 * time.Millisecond
+					}
+					path.quality.record(qualitySample{at: at, rtt: rtt})
+					path.ack = at
+				}
+				if i >= 0 {
+					e.chooseAtLocked(at)
+				}
+				if i == 5 {
+					score, ok := p.quality.score(at, e.config.ProbeInterval, e.config.PathTimeout)
+					if !ok || score.window != 5*time.Millisecond+e.config.PathTimeout/qualityWindow {
+						t.Fatalf("lost the unanswered probe from the full window: %+v", score)
+					}
+				}
+				if i < 6 && e.active != active {
+					t.Fatalf("early switch from %d at %ds", active, i)
+				}
+			}
+			want, misses := active, uint64(1)
+			if repeated {
+				want, misses = RelayA, 2
+			}
+			if e.active != want || p.stats.UnansweredProbes != misses {
+				t.Fatalf("path %d with %d unanswered probes: selected %d, want %d; stats %+v", active, misses, e.active, want, p.stats)
+			}
+		}
+	}
+}
+
+func TestQualityLateOlderProbeDoesNotProveRecovery(t *testing.T) {
+	now := time.Now()
+	var q pathQuality
+	q.probes[0] = pathProbe{sequence: 2, queued: now, sent: now}
+	// the first reply arrived after probe 2 left, but was sent before it.
+	q.record(qualitySample{at: now.Add(time.Millisecond), rtt: 2 * time.Millisecond})
+	for i := 1; i <= 3; i++ {
+		q.record(qualitySample{at: now.Add(time.Duration(i) * time.Second), rtt: time.Millisecond})
+	}
+	at := now.Add(3 * time.Second)
+	q.expire(at, 3*time.Second, &PathStats{})
+	score, ok := q.score(at, time.Second, 3*time.Second)
+	if !ok || score.recent != time.Millisecond+3*time.Second/5 {
+		t.Fatalf("an older reply discounted the timeout: %+v", score)
+	}
+	at = at.Add(time.Second)
+	q.record(qualitySample{at: at, rtt: time.Millisecond})
+	score, ok = q.score(at, time.Second, 3*time.Second)
+	if !ok || score.recent != time.Millisecond || score.window < 3*time.Second/6 {
+		t.Fatalf("expected current recovery with loss in the full window: %+v", score)
 	}
 }
 
@@ -306,7 +379,7 @@ func TestQualityScoresUnansweredProbesVariationAndLocalQueueSeparately(t *testin
 	for _, p := range []*path{&stable, &missing, &queued, &dropped} {
 		qualityRTT(p, now, 20*time.Millisecond)
 	}
-	missing.quality.record(qualitySample{at: now, missed: true})
+	missing.quality.record(qualitySample{at: now, missedSend: now})
 	for _, rtt := range []time.Duration{1, 39, 1, 39} {
 		variable.quality.record(qualitySample{at: now, rtt: rtt * time.Millisecond})
 	}

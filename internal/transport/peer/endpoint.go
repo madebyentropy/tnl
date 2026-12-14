@@ -415,7 +415,7 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	default:
 		p.stats.DroppedFrames++
 		p.stats.QueueDrops++
-		p.quality.queueDrop = time.Now()
+		p.quality.pressure.drop(time.Now(), cap(p.queue))
 		return false
 	}
 }
@@ -427,6 +427,9 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			return
 		case frame := <-p.queue:
 			if frame.flushed != nil {
+				e.mu.Lock()
+				p.quality.pressure.dequeue()
+				e.mu.Unlock()
 				close(frame.flushed)
 				continue
 			}
@@ -434,6 +437,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			var err error
 			e.mu.Lock()
 			p.refreshRevisionLocked()
+			p.quality.pressure.dequeue()
 			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
 				e.mu.Unlock()
 				cancel()

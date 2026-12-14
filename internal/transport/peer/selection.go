@@ -29,10 +29,48 @@ type qualitySample struct {
 }
 
 type pathQuality struct {
-	probes    [qualityWindow]pathProbe
-	samples   [qualityWindow]qualitySample
-	next      int
-	queueDrop time.Time
+	probes   [qualityWindow]pathProbe
+	samples  [qualityWindow]qualitySample
+	next     int
+	pressure queuePressure
+}
+
+// on overflow, time one queue's worth of departures. later drops must not
+// restart the clock, and a busy queue need not become empty to show progress.
+type queuePressure struct {
+	started, drained time.Time
+	remaining        int
+	delay            time.Duration
+}
+
+func (q *queuePressure) drop(now time.Time, capacity int) {
+	if q.remaining == 0 {
+		q.started, q.remaining = now, capacity
+	}
+}
+
+func (q *queuePressure) dequeue() {
+	if q.remaining == 0 {
+		return
+	}
+	q.remaining--
+	if q.remaining == 0 {
+		q.drained = time.Now()
+		q.delay = q.drained.Sub(q.started)
+	}
+}
+
+func (q *queuePressure) cost(now time.Time, interval time.Duration) time.Duration {
+	var delay time.Duration
+	// a completed burst informs one probe period. a switch needs sustained
+	// evidence across several periods. a stalled sender keeps accruing delay.
+	if !q.drained.IsZero() && now.Sub(q.drained) < interval {
+		delay = q.delay
+	}
+	if q.remaining != 0 {
+		delay = max(delay, now.Sub(q.started))
+	}
+	return delay
 }
 
 func (q *pathQuality) record(sample qualitySample) {
@@ -88,12 +126,11 @@ func (q *pathQuality) score(now time.Time, interval, timeout time.Duration) (tim
 	if replies < qualityMinimum {
 		return 0, false
 	}
-	score := (total+queue)/time.Duration(replies) + variation/time.Duration(max(1, replies-1))
+	// probes and overflows sample the same local wait. count it once, and
+	// charge unanswered probes separately only when they actually left.
+	wait := max(queue/time.Duration(replies), q.pressure.cost(now, interval))
+	score := total/time.Duration(replies) + wait + variation/time.Duration(max(1, replies-1))
 	score += timeout * time.Duration(missed) / time.Duration(count)
-	if !q.queueDrop.IsZero() && now.Sub(q.queueDrop) <= 3*interval {
-		// local queue exhaustion is congestion evidence, never network loss.
-		score += max(20*time.Millisecond, interval/4)
-	}
 	return score, true
 }
 

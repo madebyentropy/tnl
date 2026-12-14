@@ -7,30 +7,32 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
+	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 )
 
 // Diagnostic is an observation-only projection. it contains no error handles,
 // requests, addresses, certificates, credentials, or provider-authored text.
 type Diagnostic struct {
-	Kind                  string `json:"kind"`
-	Phase                 string `json:"phase"`
-	Result                string `json:"result"`
-	NativeCode            string `json:"nativeCode,omitempty"`
-	RunID                 string `json:"runID,omitempty"`
-	VisitorConnectionID   string `json:"visitorConnectionID,omitempty"`
-	PublisherConnectionID string `json:"publisherConnectionID,omitempty"`
-	RelayRunID            string `json:"relayRunID,omitempty"`
-	IngressRunID          string `json:"ingressRunID,omitempty"`
-	Sequence              uint64 `json:"sequence"`
-	AtUnixMS              int64  `json:"atUnixMS"`
-	ElapsedMS             int64  `json:"elapsedMS"`
-	ShutdownDeadlineMS    int64  `json:"shutdownDeadlineMS,omitempty"`
-	Suppressed            int64  `json:"suppressed"`
-	Sampled               bool   `json:"sampled,omitempty"`
-	TLSCompleted          bool   `json:"tlsCompleted"`
-	HTTPRequestReceived   bool   `json:"httpRequestReceived"`
-	CapacityRequested     bool   `json:"capacityRequested"`
-	CapacityAcknowledged  bool   `json:"capacityAcknowledged"`
+	Kind                  string                           `json:"kind"`
+	Phase                 string                           `json:"phase"`
+	Result                string                           `json:"result"`
+	NativeCode            string                           `json:"nativeCode,omitempty"`
+	RunID                 string                           `json:"runID,omitempty"`
+	VisitorConnectionID   string                           `json:"visitorConnectionID,omitempty"`
+	PublisherConnectionID string                           `json:"publisherConnectionID,omitempty"`
+	RelayRunID            string                           `json:"relayRunID,omitempty"`
+	IngressRunID          string                           `json:"ingressRunID,omitempty"`
+	Sequence              uint64                           `json:"sequence"`
+	AtUnixMS              int64                            `json:"atUnixMS"`
+	ElapsedMS             int64                            `json:"elapsedMS"`
+	ShutdownDeadlineMS    int64                            `json:"shutdownDeadlineMS,omitempty"`
+	Suppressed            int64                            `json:"suppressed"`
+	Sampled               bool                             `json:"sampled,omitempty"`
+	TLSCompleted          bool                             `json:"tlsCompleted"`
+	HTTPRequestReceived   bool                             `json:"httpRequestReceived"`
+	CapacityRequested     bool                             `json:"capacityRequested"`
+	CapacityAcknowledged  bool                             `json:"capacityAcknowledged"`
+	Audit                 *serviceaudit.DeliveryDiagnostic `json:"audit,omitempty"`
 }
 
 type diagnosticKey struct{}

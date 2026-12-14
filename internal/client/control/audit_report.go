@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -25,16 +26,32 @@ func (c *Client) ReportServiceRunObservations(ctx context.Context, serviceID, ru
 	}
 	status := 0
 	result, err := request[controlv1.ServiceObservationResult](ctx, c, token.String(), func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
+		editors = append(editors, func(ctx context.Context, request *http.Request) error {
+			serviceaudit.RecordReportRequest(ctx, request.ContentLength)
+			return nil
+		})
 		response, err := c.api.ReportServiceRunObservations(ctx, serviceID, runID, controlv1.ServiceRunObservations{RunNumber: number, Events: events}, editors...)
 		if response != nil {
 			status = response.StatusCode
+			serviceaudit.RecordReportStatus(ctx, status)
 		}
+		serviceaudit.RecordReportResult(ctx, operatorlog.CauseClass(err))
 		return response, err
 	})
 	if err != nil {
-		return serviceAuditReportError(ctx, status, err)
+		safe := serviceAuditReportError(ctx, status, err)
+		if errors.Is(safe, serviceaudit.ErrRejected) {
+			serviceaudit.RecordReportResult(ctx, "rejected")
+		} else {
+			serviceaudit.RecordReportResult(ctx, operatorlog.CauseClass(err))
+		}
+		return safe
 	}
-	return serviceaudit.ValidateAcknowledgement(result.Accepted, result.Duplicates, len(events))
+	err = serviceaudit.ValidateAcknowledgement(result.Accepted, result.Duplicates, len(events))
+	if err != nil {
+		serviceaudit.RecordReportResult(ctx, "invalid_ack")
+	}
+	return err
 }
 
 func serviceAuditReportError(ctx context.Context, status int, err error) error {

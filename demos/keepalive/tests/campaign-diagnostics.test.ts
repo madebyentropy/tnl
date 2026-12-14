@@ -62,6 +62,24 @@ test("confirmation retains its original cause and approved stage/status", () => 
   ]);
 });
 
+test("campaign admission evidence accepts only bounded decision counts", () => {
+  const value = {
+    type: "admission_diagnostic",
+    runID: `srun_${"A".repeat(22)}`,
+    diagnostic: {
+      at: 1000,
+      sequence: 1,
+      polls: 32,
+      last: { reason: "young", target: 200, window: 1 },
+      counts: [{ reason: "young", count: 32 }],
+    },
+  };
+  expect(campaignDiagnostic(value)).toEqual(value);
+  expect(
+    campaignDiagnostic({ ...value, diagnostic: { ...value.diagnostic, credential: "secret" } }),
+  ).toBeUndefined();
+});
+
 test("retirement stops only new selection of its exact run and survives an early notice", () => {
   const host: Host = {
     origin: "https://fixture.test",

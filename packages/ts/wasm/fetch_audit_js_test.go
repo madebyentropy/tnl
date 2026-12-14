@@ -25,6 +25,41 @@ type fetchRequestBody struct {
 	closes int
 }
 
+func TestFetchTransportDiagnosticDistinguishesLocalRejection(t *testing.T) {
+	calls := 0
+	fetch := js.FuncOf(func(_ js.Value, _ []js.Value) any { calls++; return js.Undefined() })
+	defer fetch.Release()
+	q, err := serviceaudit.NewQueue(t.Context(), serviceaudit.QueueConfig{
+		MaxAttempts: 1,
+		Report: func(ctx context.Context, _ serviceaudit.Batch) error {
+			size := serviceaudit.MaxPayloadBytes + 1
+			request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://control.example.test/audit", bytes.NewReader(bytes.Repeat([]byte("x"), size)))
+			if err != nil {
+				return err
+			}
+			serviceaudit.RecordReportRequest(ctx, request.ContentLength)
+			_, err = (&fetchTransport{fetch: fetch.Value}).RoundTrip(request)
+			return err
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Observe(serviceaudit.Observation{
+		EventID: serviceaudit.NewID(), EventType: "http.decision", OccurredAt: time.Now(), ServiceKind: "service",
+		ServiceID: "svc_0123456789ABCDEFGHIJKL", RunID: "srun_0123456789ABCDEFGHIJKL", RunNumber: 1,
+		VisitorConnectionID: "vc_0123456789ABCDEFGHIJKL", Outcome: "allowed", SourceIP: "192.0.2.1",
+	})
+	if err := q.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	value := q.Diagnostic()
+	if calls != 0 || value.Last == nil || value.Last.Stage != "body_limit" || value.Last.BodyBytes != serviceaudit.MaxPayloadBytes+1 ||
+		value.Last.HostFetchInvoked == nil || *value.Last.HostFetchInvoked || value.Dropped != 1 {
+		t.Fatal("local rejection was confused with host Fetch", value)
+	}
+}
+
 func (body *fetchRequestBody) Close() error { body.closes++; return nil }
 
 func TestFetchTransportRequestBodyBound(t *testing.T) {
@@ -142,6 +177,11 @@ func TestFetchTransportDeliversFullPublisherAuditBatch(t *testing.T) {
 	}
 	if calls.Load() != 2 || dropped.Load() != 0 {
 		t.Fatal("audit delivery retried or dropped a valid batch", calls.Load(), dropped.Load())
+	}
+	summary := queue.Diagnostic()
+	if summary.Last == nil || summary.Last.BodyBytes != int64(len(payload)) || summary.Last.HTTPStatus != 200 ||
+		summary.Last.HostFetchInvoked == nil || !*summary.Last.HostFetchInvoked || summary.Delivered != serviceaudit.MaxBatch {
+		t.Fatal("portable delivery diagnostic did not match actual Fetch", summary)
 	}
 	for _, body := range bodies {
 		buffer, err := await(body)

@@ -347,6 +347,7 @@ function runWorker(
       if (
         message.data.type === "publisher_diagnostic" ||
         message.data.type === "peer_diagnostic" ||
+        message.data.type === "admission_diagnostic" ||
         message.data.type === "retiring"
       )
         recordObservation(message.data);

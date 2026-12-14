@@ -24,7 +24,11 @@ export function campaignDiagnostic(value: unknown) {
     const diagnostic = publicationDiagnosticSchema.safeParse(value);
     return diagnostic.success ? { ...message, diagnostic: diagnostic.data } : undefined;
   }
-  return message.type === "peer_diagnostic" || message.type === "retiring" ? message : undefined;
+  return message.type === "peer_diagnostic" ||
+    message.type === "admission_diagnostic" ||
+    message.type === "retiring"
+    ? message
+    : undefined;
 }
 
 export function campaignTurnEvidence(value: {

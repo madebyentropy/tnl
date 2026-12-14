@@ -90,6 +90,8 @@ test("retains failed address attempts and unknown TLS without closing the measur
   expect(rows[0]).toMatchObject({
     tlsMs: null,
     clientHelloID: null,
+    clientHelloIDSource: "unavailable",
+    preTLSCorrelationAvailable: false,
     hadError: null,
     termination: "observer_closed",
     events: [

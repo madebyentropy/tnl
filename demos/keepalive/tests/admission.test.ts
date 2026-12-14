@@ -1,5 +1,7 @@
 import { expect, test } from "vitest";
 import { Gossip, type Change } from "../src/peers/gossip.ts";
+import type { AdmissionDecision } from "../src/peers/admission.ts";
+import { admissionObserver } from "../src/peers/admission-observer.ts";
 import { HOST_PARENT } from "../src/peers/host.ts";
 import {
   ADMISSION_DEMAND_MS,
@@ -57,6 +59,76 @@ test("a fresh publisher serves for one minute before it can invite a successor",
   expect(view.maybeStart(now, 3, () => true)).toBe(false);
   expect(view.maybeStart(now + ADMISSION_WINDOW_MS - 1, 3, () => true)).toBe(false);
   expect(view.maybeStart(now + ADMISSION_WINDOW_MS, 3, () => true)).toBe(true);
+});
+
+test("admission observations identify gates without changing permits or failed offers", () => {
+  const record = host(1);
+  const view = new Gossip(release, record, now - ADMISSION_WINDOW_MS, record);
+  const decisions: AdmissionDecision[] = [];
+  const observe = (value: AdmissionDecision) => {
+    decisions.push(value);
+    throw new Error("private observer");
+  };
+  expect(
+    view.maybeStart(
+      now,
+      3,
+      () => false,
+      () => 0,
+      observe,
+    ),
+  ).toBe(false);
+  expect(
+    view.maybeStart(
+      now,
+      3,
+      () => true,
+      () => 0,
+      observe,
+    ),
+  ).toBe(true);
+  expect(
+    view.maybeStart(
+      now + 1,
+      3,
+      () => true,
+      () => 0,
+      observe,
+    ),
+  ).toBe(false);
+  expect(decisions.map(({ reason }) => reason)).toEqual([
+    "offer_unavailable",
+    "offered",
+    "cooldown",
+  ]);
+  expect(decisions[1]).toMatchObject({
+    hosts: 1,
+    ready: 1,
+    starting: 0,
+    startsBudget: 1,
+    startingBudget: 2,
+    rank: 0,
+  });
+});
+
+test("admission polling produces bounded aggregate observations and a final flush", () => {
+  const rows: object[] = [];
+  const observer = admissionObserver((value) => {
+    rows.push(value);
+  });
+  const decision = { reason: "not_selected", target: 200, window: 1 } as const;
+  for (let i = 0; i < 10_000; i++) observer.record(now + i, decision);
+  expect(rows).toHaveLength(1);
+  observer.flush(now + 10_000);
+  expect(rows).toHaveLength(2);
+  expect(rows[1]).toMatchObject({
+    sequence: 2,
+    polls: 10_000,
+    counts: [{ reason: "not_selected", count: 9_999 }],
+    last: decision,
+  });
+  observer.flush(now + 10_001);
+  expect(rows).toHaveLength(2);
 });
 
 test("a short audience spike does not survive a filled target and a new deficit", () => {

@@ -33,6 +33,9 @@ type QueueConfig struct {
 	Metrics     Metrics
 	// dropped is an aggregate process-local notification, never a per-visitor log.
 	Dropped func(uint64)
+	// at most one immediate failure observation per queue; the final summary
+	// remains available through Diagnostic after Close joins the worker.
+	ObserveFailure func(DeliveryDiagnostic)
 }
 
 type queued struct {
@@ -56,6 +59,7 @@ type Queue struct {
 	shutdownTimer *time.Timer
 	shutdownErr   error
 	finished      bool
+	diagnostic    DeliveryDiagnostic
 }
 
 // NewQueue starts one joined reporter. report must honor context cancellation.
@@ -116,6 +120,7 @@ func (q *Queue) Observe(o Observation) bool {
 	q.mu.Lock()
 	if err != nil || len(data) > 2048 || q.closing || len(q.items) >= q.config.Capacity || q.bytes+len(data) > q.config.MaxBytes {
 		q.dropped++
+		q.diagnostic.Dropped++
 		q.mu.Unlock()
 		q.count("dropped", 1)
 		return false
@@ -186,6 +191,7 @@ func (q *Queue) run(ctx context.Context) {
 		q.bytes = 0
 		q.closing = true
 		q.dropped += n
+		q.diagnostic.Dropped += n
 		dropped := q.dropped
 		q.dropped = 0
 		q.mu.Unlock()
@@ -260,7 +266,7 @@ func (q *Queue) deliver(ctx context.Context, batch Batch) bool {
 			return false
 		}
 		attempt, cancel := context.WithTimeout(ctx, q.config.AttemptTimeout)
-		err := q.config.Report(attempt, batch)
+		err := q.report(attempt, batch, tries)
 		cancel()
 		if err == nil {
 			q.finishBatch(len(batch.Events), false)
@@ -283,6 +289,9 @@ func (q *Queue) deliver(ctx context.Context, batch Batch) bool {
 			return true
 		}
 		q.count("retry", 1)
+		q.mu.Lock()
+		q.diagnostic.Retries++
+		q.mu.Unlock()
 		timer := time.NewTimer(backoff)
 		select {
 		case <-ctx.Done():
@@ -298,6 +307,9 @@ func (q *Queue) finishBatch(n int, dropped bool) {
 	q.mu.Lock()
 	if dropped {
 		q.dropped += uint64(n)
+		q.diagnostic.Dropped += uint64(n)
+	} else {
+		q.diagnostic.Delivered += uint64(n)
 	}
 	for _, item := range q.items[:n] {
 		q.bytes -= item.bytes

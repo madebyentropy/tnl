@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import * as z from "zod/mini";
+import type { AdmissionSnapshot, AdmissionDecision } from "./admission.ts";
+import { admissionObserver } from "./admission-observer.ts";
 import {
   Gossip,
   PROBE_MS,
@@ -40,6 +42,7 @@ import {
   STARTUP_MS,
   UPLOAD_BYTES,
   UPLOAD_MS,
+  ADMISSION_WINDOW_MS,
 } from "../policy.ts";
 import type { ExportedCertificate } from "@madebyentropy/tnl";
 import { PATH_CHECK, validPathChallenge, observePath } from "../path.ts";
@@ -182,6 +185,7 @@ export function peerServer(
   signal: AbortSignal,
   exportCertificate?: (signal: AbortSignal) => Promise<ExportedCertificate | undefined>,
   observeConfirmation?: (runID: string, cause: unknown) => void,
+  observeAdmission?: (runID: string, value: AdmissionSnapshot) => void,
 ) {
   const app = new Hono();
   const allowed = (origin: string) => (allowedOrigins.includes(origin) ? origin : undefined);
@@ -209,6 +213,12 @@ export function peerServer(
   let checkingCertificate = false;
   let isReplacing = () => false;
   let endsAt = Infinity;
+  const admission =
+    observeAdmission === undefined
+      ? undefined
+      : admissionObserver((value) => {
+          if (gossip !== undefined) observeAdmission?.(gossip.self.runID, value);
+        });
 
   function cancelPromotion() {
     promotion = undefined;
@@ -615,6 +625,11 @@ export function peerServer(
     if (!allowed(c.req.header("Origin") ?? "")) return c.body(null, 403);
     if (gossip === undefined || signal.aborted) return c.body(null, 503);
     const now = Date.now();
+    const target = hostTarget(gossip.tabs(now));
+    const observe =
+      admission === undefined
+        ? undefined
+        : (value: AdmissionDecision) => admission.record(now, value);
     let selected: string | null = null;
     expirePromotion(now);
     expireConfirmations(now);
@@ -625,20 +640,36 @@ export function peerServer(
     ) {
       const until = Math.min(now + INVITATION_ACK_MS, endsAt);
       if (
-        gossip.maybeStart(now, hostTarget(gossip.tabs(now)), () => {
-          selected = crypto.randomUUID();
-          promotion = {
-            invitation: selected,
-            endsAt: until,
-            replacing: isReplacing(),
-            uploadPassed: false,
-            uploads: 0,
-            reading: false,
-          };
-          return true;
-        })
+        gossip.maybeStart(
+          now,
+          target,
+          () => {
+            selected = crypto.randomUUID();
+            promotion = {
+              invitation: selected,
+              endsAt: until,
+              replacing: isReplacing(),
+              uploadPassed: false,
+              uploads: 0,
+              reading: false,
+            };
+            return true;
+          },
+          Math.random,
+          observe,
+        )
       )
         gossip.confirmStart(until);
+    } else {
+      observe?.({
+        reason: !canInvite(now, endsAt)
+          ? "startup_margin"
+          : promotion !== undefined
+            ? "promotion_pending"
+            : "confirmation_limit",
+        target,
+        window: Math.floor(now / ADMISSION_WINDOW_MS),
+      });
     }
     return c.json(selected);
   });
@@ -764,6 +795,7 @@ export function peerServer(
       tick();
     },
     async stop() {
+      admission?.flush(Date.now());
       clearTimeout(timer);
       probing.abort();
       await probe;

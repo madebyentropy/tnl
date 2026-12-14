@@ -117,6 +117,7 @@ async function host(command: HostStart) {
           runID,
           diagnostic: hostingFailure("confirmation", cause).diagnostic,
         }),
+      (runID, diagnostic) => emit({ type: "admission_diagnostic", runID, diagnostic }),
     );
     const supplied = chooseCertificate(command.inherited, command.bootstrap, Date.now());
     stage = "publisher_start";

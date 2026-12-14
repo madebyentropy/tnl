@@ -16,9 +16,7 @@ export type BenchmarkChart = {
     | "switches"
     | "streams";
   better: "lower" | "higher";
-  gate?: boolean;
   aggregate?: "median" | "min" | "max" | "sum";
-  floor?: number;
   series: readonly BenchmarkMetric[];
 };
 
@@ -41,15 +39,14 @@ function timingCharts(
   series: (prefix: string) => BenchmarkMetric[] = paths,
 ): BenchmarkChart[] {
   return [
-    { part: ".request", label: "request start to completion", gate: true },
-    { part: "", label: "scheduled start to completion", gate: true },
-    { part: ".queue", label: "wait before request start", gate: false },
+    { part: ".request", label: "request start to completion" },
+    { part: "", label: "scheduled start to completion" },
+    { part: ".queue", label: "wait before request start" },
   ].map((timing) => ({
     id: `${prefix}${timing.part}.p${percent}`,
     label: `${label} · ${timing.label} · p${percent}`,
     unit: "ms",
     better: "lower",
-    gate: timing.gate,
     series: series(`${prefix}${timing.part}.p${percent}`),
   }));
 }
@@ -95,7 +92,6 @@ function connectorCharts(id: string, path: string, label: string): BenchmarkChar
       label: `64 KiB echo, 16 connections · ${key === "cpu" ? "CPU" : "peak sampled memory"}`,
       unit: key === "cpu" ? "%" : "bytes",
       better: "lower",
-      gate: false,
       series: ["connector", "publisher"].map((role) => ({
         id: `${id}.${key}.${role}`,
         label: role,
@@ -189,7 +185,6 @@ export const benchmarkGroups: readonly {
         unit: "switches",
         better: "lower",
         aggregate: "sum",
-        gate: false,
         series: ["connector", "publisher"].map((role) => ({
           id: `udp-adaptive.switches.${role}`,
           label: role,
@@ -200,7 +195,6 @@ export const benchmarkGroups: readonly {
         label: "Share of observed data bytes on relays",
         unit: "%",
         better: "lower",
-        gate: false,
         series: [
           { id: "udp-adaptive.relay_share.sent", label: "Connector to publisher" },
           { id: "udp-adaptive.relay_share.received", label: "Publisher to connector" },
@@ -276,7 +270,6 @@ export const benchmarkGroups: readonly {
         label: `${fault} fault · interrupted held streams`,
         unit: "streams",
         better: "lower",
-        gate: false,
         aggregate: "sum",
         series: single(`${fault}.streams`),
       },
@@ -301,8 +294,6 @@ export const benchmarkGroups: readonly {
         label: "CPU at 256 requests/s · busiest process per role",
         unit: "%",
         better: "lower",
-        gate: false,
-        floor: 1,
         series: roles("load.cpu"),
       },
       {
@@ -310,7 +301,6 @@ export const benchmarkGroups: readonly {
         label: "peak sampled container memory at 256 requests/s · largest process per role",
         unit: "bytes",
         better: "lower",
-        gate: false,
         series: roles("load.memory"),
       },
     ],
@@ -338,7 +328,6 @@ export const benchmarkGroups: readonly {
         label: "verified application throughput",
         unit: "MiB/s",
         better: "higher",
-        gate: false,
         series: [
           { id: "mixed.upload", label: "Upload" },
           { id: "mixed.download", label: "Download" },
@@ -366,7 +355,6 @@ export const benchmarkGroups: readonly {
         label: "first-to-last-minute scheduled-to-completion p95 increase",
         unit: "ms",
         better: "lower",
-        gate: false,
         aggregate: "max",
         series: paths("stability.drift").slice(1),
       },
@@ -375,7 +363,6 @@ export const benchmarkGroups: readonly {
         label: "first-to-last-minute mean memory growth · worst process per role",
         unit: "bytes",
         better: "lower",
-        gate: false,
         aggregate: "max",
         series: roles("stability.memory"),
       },
@@ -384,7 +371,6 @@ export const benchmarkGroups: readonly {
         label: "open-file growth · worst process per role",
         unit: "files",
         better: "lower",
-        gate: false,
         aggregate: "max",
         series: roles("stability.files"),
       },
@@ -401,7 +387,6 @@ export const benchmarkGroups: readonly {
         label: "quiet fleet · database work",
         unit: "SQL commands/s",
         better: "lower",
-        gate: false,
         series: [
           { id: "fleet8.sql", label: "8 services" },
           { id: "fleet32.sql", label: "32 services" },
@@ -417,12 +402,42 @@ export const benchmarkMetrics = benchmarkGroups.flatMap((group) =>
       ...series,
       unit: chart.unit,
       better: chart.better,
-      gate: chart.gate ?? true,
       aggregate: chart.aggregate ?? "median",
-      floor: chart.floor ?? 0,
     })),
   ),
 );
+
+// the runner and the history reader must agree on exactly which workloads ran.
+export const benchmarkProfiles = {
+  quick: ["web32", "udp-auto"],
+  nightly: ["web32", "web256", "postgres", "udp-auto"],
+} as const;
+
+export const primaryBenchmarkIds: ReadonlySet<string> = new Set([
+  "web32.request.p95.quic",
+  "web32.request.p95.wss",
+  "web256.request.p95.quic",
+  "web256.request.p95.wss",
+  "postgres.request.p95.tunnel",
+  ...[1, 16].flatMap((workers) => [
+    `udp-auto.echo.256.${workers}.request.p95.udp`,
+    `udp-auto.echo.65536.${workers}.request.p95.udp`,
+    `udp-auto.stream.u.${workers}.udp`,
+    `udp-auto.stream.d.${workers}.udp`,
+    `udp-auto.stream.b.${workers}.udp`,
+  ]),
+  "udp-auto.fallback",
+  "udp-auto.recovery",
+]);
+
+export function profileMetrics(profiles: readonly string[]) {
+  return benchmarkMetrics.filter(({ id }) =>
+    // web256 collects per-role costs. load.rate requires the entire ladder.
+    id.startsWith("load.")
+      ? id !== "load.rate" && profiles.includes("web256")
+      : profiles.some((profile) => id.startsWith(`${profile}.`)),
+  );
+}
 
 export function benchmarkSummary(id: string, values: readonly number[]): number {
   const metric = benchmarkMetrics.find((metric) => metric.id === id);
@@ -444,41 +459,34 @@ export function benchmarkSummary(id: string, values: readonly number[]): number 
 
 export const benchmarkRuntimeImageSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
-export function inSuiteTwo(id: string): boolean {
-  return !id.startsWith("udp-") && id !== "mixed.failures.direct";
-}
+const measurement = z.strictObject({
+  commit: z.string().regex(/^[a-f0-9]{40}$/),
+  measured_at: z.iso.datetime(),
+  samples: z.number().int().min(1).max(15),
+  runner: z.strictObject({
+    name: z.string().min(1).max(120),
+    os: z.enum(["darwin", "linux"]),
+    arch: z.enum(["arm64", "amd64"]),
+    cpu: z.string().min(1).max(200),
+    memory_bytes: z.number().int().positive(),
+    os_version: z.string().min(1).max(200),
+    go_version: z.string().min(1).max(100),
+    docker_version: z.string().min(1).max(100),
+    docker_cpus: z.number().int().positive(),
+    docker_memory_bytes: z.number().int().positive(),
+    docker_kernel: z.string().min(1).max(200),
+    runtime_image: benchmarkRuntimeImageSchema,
+  }),
+  metrics: z.record(z.string(), z.number().finite().nonnegative()),
+  // retain every repetition, including lifecycle outliers. charts show these
+  // bounds instead of presenting a median as the complete observation.
+  observations: z.record(z.string(), z.array(z.number().finite().nonnegative()).min(1).max(15)),
+});
 
-// suite 3 adds connector profiles. the original 133 measurements keep their
-// workloads and IDs; historical runs must still contain exactly that set.
-const savedRun = z
-  .strictObject({
-    commit: z.string().regex(/^[a-f0-9]{40}$/),
-    measured_at: z.iso.datetime(),
-    suite_version: z.union([z.literal(2), z.literal(3)]),
-    samples: z.number().int().min(3).max(15),
-    runner: z.strictObject({
-      name: z.string().min(1).max(120),
-      os: z.enum(["darwin", "linux"]),
-      arch: z.enum(["arm64", "amd64"]),
-      cpu: z.string().min(1).max(200),
-      memory_bytes: z.number().int().positive(),
-      os_version: z.string().min(1).max(200),
-      go_version: z.string().min(1).max(100),
-      docker_version: z.string().min(1).max(100),
-      docker_cpus: z.number().int().positive(),
-      docker_memory_bytes: z.number().int().positive(),
-      docker_kernel: z.string().min(1).max(200),
-      runtime_image: benchmarkRuntimeImageSchema,
-    }),
-    metrics: z.record(z.string(), z.number().finite().nonnegative()),
-    // retain every repetition, including lifecycle outliers. charts show these
-    // bounds instead of presenting a median as the complete observation.
-    observations: z.record(z.string(), z.array(z.number().finite().nonnegative()).min(3).max(15)),
-  })
-  .superRefine((run, context) => {
+function complete(metrics: readonly BenchmarkMetric[]) {
+  return (run: z.infer<typeof measurement>, context: z.RefinementCtx) => {
     const extra = new Set(Object.keys(run.metrics));
-    for (const { id } of benchmarkMetrics) {
-      if (run.suite_version === 2 && !inSuiteTwo(id)) continue;
+    for (const { id } of metrics) {
       if (!extra.delete(id))
         context.addIssue({ code: "custom", message: `missing benchmark: ${id}` });
       const observations = run.observations[id];
@@ -490,23 +498,76 @@ const savedRun = z
     }
     for (const id of extra)
       context.addIssue({ code: "custom", message: `unknown benchmark: ${id}` });
-    if (Object.keys(run.observations).some((id) => !(id in run.metrics))) {
+    if (Object.keys(run.observations).some((id) => !Object.hasOwn(run.metrics, id))) {
       context.addIssue({ code: "custom", message: "unknown benchmark observations" });
     }
-  });
+  };
+}
 
-export const benchmarkRunSchema = savedRun.safeExtend({ suite_version: z.literal(3) });
+// one-pass results have their own shape and are never eligible for publication.
+export function diagnosticSchema(profile?: string) {
+  const profiles = profile === undefined ? benchmarkProfiles.quick : [profile];
+  const metrics = profileMetrics(profiles);
+  if (!metrics.length) throw new Error("unknown diagnostic profile");
+  return measurement
+    .extend({
+      suite_version: z.literal(4),
+      tier: z.literal(profile === undefined ? "quick" : "profile"),
+      profiles: z
+        .array(z.string())
+        .refine(
+          (ids) =>
+            ids.length === profiles.length && profiles.every((id, index) => id === ids[index]),
+        ),
+      samples: z.literal(1),
+    })
+    .superRefine(complete(metrics));
+}
+
+const nightly = complete(profileMetrics(benchmarkProfiles.nightly));
+const full = complete(benchmarkMetrics);
+export const benchmarkRunSchema = measurement
+  .extend({
+    suite_version: z.literal(4),
+    tier: z.enum(["nightly", "full"]),
+    samples: z.literal(3),
+  })
+  .superRefine((run, context) => (run.tier === "nightly" ? nightly : full)(run, context));
+
+// suite 3 added the connector profiles and the mixed direct failure count.
+// both older suites remain readable, with their original exact metric sets.
+export function inSuiteTwo(id: string): boolean {
+  return !id.startsWith("udp-") && id !== "mixed.failures.direct";
+}
+const suiteTwo = complete(benchmarkMetrics.filter(({ id }) => inSuiteTwo(id)));
+const legacyRun = measurement
+  .extend({
+    suite_version: z.union([z.literal(2), z.literal(3)]),
+    samples: z.number().int().min(3).max(15),
+    passed: z.boolean(),
+  })
+  .superRefine((run, context) => (run.suite_version === 2 ? suiteTwo : full)(run, context));
 export const benchmarkHistorySchema = z.strictObject({
   schema_version: z.literal(2),
-  runs: z.array(savedRun.safeExtend({ passed: z.boolean() })).max(200),
+  runs: z
+    .array(
+      z.discriminatedUnion("suite_version", [
+        legacyRun,
+        benchmarkRunSchema.safeExtend({ passed: z.boolean() }),
+      ]),
+    )
+    .max(200),
 });
 export type BenchmarkRun = z.infer<typeof benchmarkRunSchema>;
 export type BenchmarkHistory = z.infer<typeof benchmarkHistorySchema>;
-export const benchmarkHistoryURL =
-  "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/bench/results.json";
-export function benchmarkSeries(run: z.infer<typeof savedRun>): string {
+export const benchmarkHistoryFiles = { nightly: "results.json", full: "full.json" } as const;
+const historyRoot = "https://raw.githubusercontent.com/madebyentropy/tnl/refs/heads/bench/";
+export const benchmarkHistoryURL = historyRoot + benchmarkHistoryFiles.nightly;
+export const fullBenchmarkHistoryURL = historyRoot + benchmarkHistoryFiles.full;
+export function benchmarkSeries(run: BenchmarkRun | BenchmarkHistory["runs"][number]): string {
   return JSON.stringify([
     run.suite_version,
+    ...(run.suite_version === 4 ? [run.tier] : []),
     run.samples,
     Object.entries(run.runner).toSorted(([a], [b]) => a.localeCompare(b)),
   ]);

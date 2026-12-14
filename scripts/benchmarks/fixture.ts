@@ -1,13 +1,20 @@
 import {
   benchmarkMetrics,
+  benchmarkProfiles,
   benchmarkRunSchema,
   benchmarkSummary,
+  profileMetrics,
   type BenchmarkRun,
 } from "./schema.ts";
 
-export function run(commit = "a", value = 100): BenchmarkRun {
+export function run(
+  commit = "a",
+  value = 100,
+  tier: BenchmarkRun["tier"] = "nightly",
+): BenchmarkRun {
+  const metrics = tier === "nightly" ? profileMetrics(benchmarkProfiles.nightly) : benchmarkMetrics;
   const observations = Object.fromEntries(
-    benchmarkMetrics.map((metric) => {
+    metrics.map((metric) => {
       const observation = metric.id.includes(".failures") ? 0 : value;
       return [metric.id, [observation, observation, observation]];
     }),
@@ -15,7 +22,8 @@ export function run(commit = "a", value = 100): BenchmarkRun {
   return benchmarkRunSchema.parse({
     commit: commit.repeat(40),
     measured_at: "2026-12-10T12:00:00.000Z",
-    suite_version: 3,
+    suite_version: 4,
+    tier,
     samples: 3,
     runner: {
       name: "reference-mac",
@@ -32,7 +40,7 @@ export function run(commit = "a", value = 100): BenchmarkRun {
       runtime_image: `sha256:${"a".repeat(64)}`,
     },
     metrics: Object.fromEntries(
-      benchmarkMetrics.map((metric) => [
+      metrics.map((metric) => [
         metric.id,
         benchmarkSummary(metric.id, observations[metric.id] ?? []),
       ]),

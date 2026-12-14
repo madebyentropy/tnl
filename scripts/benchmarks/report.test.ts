@@ -44,13 +44,18 @@ test("reports enforced and report-only regressions without changing their budget
       JSON.stringify({
         commit: run().commit,
         enforced,
-        regressions: ["web128.p95.quic: 12% worse"],
+        failures: ["postgres.failures.tunnel: 1 failed or missed offers (requires zero)"],
+        regressions: ["web32.request.p95.quic: 12% worse"],
       }),
     );
     expect(readBenchmarkFailures(path)).toEqual([
       {
+        target: "Benchmark correctness failure",
+        detail: "postgres.failures.tunnel: 1 failed or missed offers (requires zero)",
+      },
+      {
         target: enforced ? "Benchmark regression" : "Report-only benchmark comparison",
-        detail: "web128.p95.quic: 12% worse",
+        detail: "web32.request.p95.quic: 12% worse",
       },
     ]);
   }
@@ -65,6 +70,7 @@ test("retains complete measurements when comparison or publication failed", () =
     JSON.stringify({
       commit: run().commit,
       enforced: false,
+      failures: [],
       regressions: [],
     }),
   );
@@ -74,6 +80,7 @@ test("retains complete measurements when comparison or publication failed", () =
     JSON.stringify({
       commit: "b".repeat(40),
       enforced: false,
+      failures: [],
       regressions: [],
     }),
   );

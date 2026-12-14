@@ -11,7 +11,7 @@ import {
   referenceProfiles,
   referenceEnvironment,
 } from "./profiles.ts";
-import { failedOffers } from "./results.ts";
+import { correctnessFailures } from "./results.ts";
 import { benchmarkMetrics } from "./schema.ts";
 
 const directories: string[] = [];
@@ -290,7 +290,10 @@ test("one-pass plans select existing workloads and cannot claim a full load ladd
   const quick = benchmarkPlan("quick");
   expect(quick.profiles).toEqual([selectedProfile("web32"), selectedProfile("udp-auto")]);
   expect(quick.samples).toBe(1);
-  expect(quick).not.toHaveProperty("suite");
+  const nightly = benchmarkPlan("nightly");
+  expect(nightly.samples).toBe(3);
+  expect(nightly.profiles.map(({ id }) => id)).toEqual(["web32", "web256", "postgres", "udp-auto"]);
+  expect(benchmarkPlan("full").profiles).toHaveLength(16);
   expect(benchmarkPlan("profile", "udp-relay-only").profiles).toEqual([
     selectedProfile("udp-relay-only"),
   ]);
@@ -301,7 +304,7 @@ test("one-pass plans select existing workloads and cannot claim a full load ladd
   const single = {};
   addProfileMetrics(single, values, quick.mode);
   expect(single).toEqual({ "web32.failures.direct": 1 });
-  expect(failedOffers(single)).toEqual(["web32.failures.direct"]);
+  expect(correctnessFailures(single)).toEqual([expect.stringContaining("web32.failures.direct")]);
   expect(() => addProfileMetrics(single, values, quick.mode)).toThrow("duplicate");
   const full = {};
   for (const rate of [0, 128, 32]) addProfileMetrics(full, { "load.rate": rate }, "full");
@@ -472,7 +475,9 @@ test("connector measurements require direct delivery, retained sockets and compl
     "udp-auto.cpu.connector": 10,
     "udp-auto.recovery": 3000,
   });
-  expect(failedOffers(metrics)).toContain("udp-auto.echo.256.1.failures.udp");
+  expect(correctnessFailures(metrics)).toContainEqual(
+    expect.stringContaining("udp-auto.echo.256.1.failures.udp"),
+  );
   await expect(collectProfile(selectedProfile("udp-prefer-direct"), path)).rejects.toThrow();
   await json(path, "udp-path", { ...evidence, relay_receives: 1 });
   await expect(collectProfile(profile, path)).rejects.toThrow();

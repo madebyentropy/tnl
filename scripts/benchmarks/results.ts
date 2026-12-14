@@ -5,7 +5,7 @@ import {
   benchmarkRunSchema,
   benchmarkSeries,
   benchmarkSummary,
-  inSuiteTwo,
+  primaryBenchmarkIds,
   type BenchmarkHistory,
   type BenchmarkRun,
 } from "./schema.ts";
@@ -22,7 +22,8 @@ export const benchmarkComparisonSchema = z.strictObject({
     .string()
     .regex(/^[a-f0-9]{40}$/)
     .optional(),
-  regressions: z.array(z.string().max(2000)).max(benchmarkMetrics.length),
+  failures: z.array(z.string().max(2000)).max(benchmarkMetrics.length),
+  regressions: z.array(z.string().max(2000)).max(primaryBenchmarkIds.size),
   enforced: z.boolean(),
 });
 
@@ -46,52 +47,41 @@ export function summarizeSamples(id: string, values: readonly number[]): number 
 
 // the relay fault deliberately interrupts traffic. all ordinary offers, including
 // those to the plain control, must complete even without a performance baseline.
-export function failedOffers(metrics: Record<string, number>): string[] {
-  return Object.keys(metrics).filter(
-    (id) => id.includes(".failures") && id !== "relay.failures" && (metrics[id] ?? 0) > 0,
+export function correctnessFailures(metrics: Record<string, number>): string[] {
+  const failures = Object.entries(metrics).flatMap(([id, value]) =>
+    id.includes(".failures") && id !== "relay.failures" && value > 0
+      ? [`${id}: ${value} failed or missed offers (requires zero)`]
+      : [],
   );
+  if (metrics["load.rate"] === 0)
+    failures.push("load.rate: no tested rate met the zero-error, 250 ms p99 limit");
+  return failures;
 }
 
-export function compareBenchmarks(
-  candidate: BenchmarkRun,
-  history: BenchmarkHistory,
-  threshold = 10,
-): { baseline: BenchmarkHistory["runs"][number] | undefined; regressions: string[] } {
+export function compareBenchmarks(candidate: BenchmarkRun, history: BenchmarkHistory) {
   benchmarkRunSchema.parse(candidate);
   benchmarkHistorySchema.parse(history);
-  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 100) {
-    throw new Error("benchmark regression threshold must be between 0 and 100");
-  }
   const series = benchmarkSeries(candidate);
-  const previous = history.runs.filter((run) => run.passed && run.commit !== candidate.commit);
-  // keep the original gates active until the first passing extended run.
-  const legacy = benchmarkSeries({ ...candidate, suite_version: 2 });
-  const baseline =
-    previous.findLast((run) => benchmarkSeries(run) === series) ??
-    previous.findLast((run) => benchmarkSeries(run) === legacy);
-  const unhealthy = new Set(failedOffers(candidate.metrics));
-  const failures = [...unhealthy].map(
-    (id) => `${id}: ${candidate.metrics[id]} failed or missed offers (requires zero)`,
+  const baseline = history.runs.findLast(
+    (run) => run.passed && run.commit !== candidate.commit && benchmarkSeries(run) === series,
   );
-  if (candidate.metrics["load.rate"] === 0)
-    failures.push("load.rate: no tested rate met the zero-error, 250 ms p99 limit");
-  if (!baseline) return { baseline, regressions: failures };
+  const failures = correctnessFailures(candidate.metrics);
+  if (!baseline) return { baseline, failures, regressions: [] };
   const regressions = benchmarkMetrics.flatMap((metric) => {
-    if (!metric.gate || unhealthy.has(metric.id)) return [];
-    if (baseline.suite_version === 2 && !inSuiteTwo(metric.id)) return [];
+    if (!primaryBenchmarkIds.has(metric.id)) return [];
     const before = baseline.metrics[metric.id];
     const after = candidate.metrics[metric.id];
     if (before === undefined || after === undefined) {
       throw new Error(`missing benchmark: ${metric.id}`);
     }
     const difference = metric.better === "lower" ? after - before : before - after;
-    if (difference <= metric.floor || difference <= (before * threshold) / 100) return [];
+    if (difference <= before / 10) return [];
     const change = before === 0 ? "from zero" : `${((difference / before) * 100).toFixed(1)}%`;
     return [
       `${metric.id}: ${before.toFixed(3)} → ${after.toFixed(3)} ${metric.unit} (${change} worse)`,
     ];
   });
-  return { baseline, regressions: [...failures, ...regressions] };
+  return { baseline, failures, regressions };
 }
 
 export function appendBenchmark(
@@ -99,13 +89,17 @@ export function appendBenchmark(
   run: BenchmarkRun,
   passed: boolean,
 ): BenchmarkHistory {
-  // rerunning a commit replaces only that commit's entry in the same environment.
+  // publishing the same artifact is idempotent. keep distinct attempts, even
+  // for the same commit, so an unsuccessful measurement cannot disappear.
   const series = benchmarkSeries(run);
   return benchmarkHistorySchema.parse({
     schema_version: 2,
     runs: [
       ...history.runs.filter(
-        (previous) => previous.commit !== run.commit || benchmarkSeries(previous) !== series,
+        (previous) =>
+          previous.commit !== run.commit ||
+          previous.measured_at !== run.measured_at ||
+          benchmarkSeries(previous) !== series,
       ),
       { ...run, passed },
     ]

@@ -8,8 +8,13 @@ vars:
 
 tasks:
   bench:
+    desc: Measure HTTP, PostgreSQL, and automatic UDP delivery three times
+    cmds:
+      - mkdir -p bench-results
+      - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} nightly
+
+  bench:full:
     desc: Measure production-shaped traffic, failure, isolation, stability, and fleet workloads in disposable Linux containers
-    aliases: [bench:full]
     cmds:
       - mkdir -p bench-results
       - node scripts/benchmarks/run.ts {{shellQuote .BENCH_OUTPUT}} full

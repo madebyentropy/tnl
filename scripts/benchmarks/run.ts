@@ -4,8 +4,8 @@ import { cpus, release, totalmem } from "node:os";
 import { resolve, join } from "node:path";
 import { z } from "zod";
 
-import { benchmarkRunSchema, benchmarkRuntimeImageSchema } from "./schema.ts";
-import { failedOffers, summarizeSamples } from "./results.ts";
+import { benchmarkRunSchema, benchmarkRuntimeImageSchema, diagnosticSchema } from "./schema.ts";
+import { correctnessFailures, summarizeSamples } from "./results.ts";
 import {
   addProfileMetrics,
   benchmarkPlan,
@@ -15,7 +15,7 @@ import {
 import { collectProfile } from "./collect.ts";
 
 const output = resolve(process.argv[2] ?? "bench-results/reference");
-const plan = benchmarkPlan(process.argv[3] ?? "full", process.argv[4]);
+const plan = benchmarkPlan(process.argv[3] ?? "nightly", process.argv[4]);
 const { samples } = plan;
 await mkdir(output, { recursive: false });
 function command(program: string, args: string[]): string {
@@ -98,22 +98,24 @@ const metrics = Object.fromEntries(
 const measurement = {
   commit,
   measured_at: new Date().toISOString(),
+  suite_version: 4,
+  tier: plan.mode,
   samples,
   runner: { ...runner, runtime_image: runtimeImage },
   metrics,
   observations,
 };
-// a one-pass diagnostic must never be published as a complete reference.
-const result =
-  "suite" in plan
-    ? benchmarkRunSchema.parse({ ...measurement, suite_version: plan.suite })
-    : { ...measurement, mode: plan.mode, profiles: plan.profiles.map(({ id }) => id) };
-const file = join(output, "suite" in plan ? "run.json" : `${plan.mode}.json`);
+const diagnostic = plan.mode === "quick" || plan.mode === "profile";
+const result = diagnostic
+  ? diagnosticSchema(process.argv[4]).parse({
+      ...measurement,
+      profiles: plan.profiles.map(({ id }) => id),
+    })
+  : benchmarkRunSchema.parse(measurement);
+const file = join(output, diagnostic ? `${plan.mode}.json` : "run.json");
 await writeFile(file, `${JSON.stringify(result, null, 2)}\n`);
 console.log(`Benchmark results: ${file}`);
-if (!("suite" in plan)) {
-  for (const id of failedOffers(metrics)) {
-    console.error(`${id}: ${metrics[id]} failed or missed offers (requires zero)`);
-    process.exitCode = 1;
-  }
+for (const failure of correctnessFailures(metrics)) {
+  console.error(failure);
+  process.exitCode = 1;
 }

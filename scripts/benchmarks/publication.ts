@@ -2,7 +2,12 @@ import { Buffer } from "node:buffer";
 import { z } from "zod";
 
 import { appendBenchmark, compareBenchmarks, isMainBenchmarkRun } from "./results.ts";
-import { benchmarkHistorySchema, benchmarkRunSchema, type BenchmarkHistory } from "./schema.ts";
+import {
+  benchmarkHistoryFiles,
+  benchmarkHistorySchema,
+  benchmarkRunSchema,
+  type BenchmarkHistory,
+} from "./schema.ts";
 
 export async function publishBenchmarkHistory(
   input: unknown,
@@ -30,6 +35,9 @@ export async function publishBenchmarkHistory(
   }
   const run = benchmarkRunSchema.parse(input);
   if (run.commit !== sha) throw new Error("benchmark result does not match this main commit");
+  if (run.tier === "full" && context.event !== "workflow_dispatch")
+    throw new Error("only manual main runs may publish full benchmarks");
+  const path = `contents/${benchmarkHistoryFiles[run.tier]}`;
 
   async function request(path: string, method = "GET", body?: unknown): Promise<Response> {
     return fetcher(`https://api.github.com/repos/${repository}/${path}`, {
@@ -59,7 +67,7 @@ export async function publishBenchmarkHistory(
   for (let attempt = 0; attempt < 3; attempt++) {
     let previousSHA: string | undefined;
     let history: BenchmarkHistory = { schema_version: 2, runs: [] };
-    const previous = await request(`contents/results.json?ref=${encodeURIComponent(branch)}`);
+    const previous = await request(`${path}?ref=${encodeURIComponent(branch)}`);
     if (previous.status !== 404) {
       if (!previous.ok) throw new Error(`read benchmark history: HTTP ${previous.status}`);
       const file = z
@@ -84,11 +92,11 @@ export async function publishBenchmarkHistory(
         JSON.parse(Buffer.from(content, "base64").toString("utf8")),
       );
     }
-    const comparison = compareBenchmarks(run, history);
-    const updated = appendBenchmark(history, run, comparison.regressions.length === 0);
-    const result = await request("contents/results.json", "PUT", {
+    const { failures, regressions } = compareBenchmarks(run, history);
+    const updated = appendBenchmark(history, run, !failures.length && !regressions.length);
+    const result = await request(path, "PUT", {
       branch,
-      message: `chore: record benchmarks for ${sha.slice(0, 7)}`,
+      message: `chore: record ${run.tier} benchmarks for ${sha.slice(0, 7)}`,
       content: Buffer.from(`${JSON.stringify(updated)}\n`).toString("base64"),
       ...(previousSHA ? { sha: previousSHA } : {}),
     });

@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 
-import { run } from "./fixture.ts";
+import { run, setMetric } from "./fixture.ts";
 import { publishBenchmarkHistory } from "./publication.ts";
 import { appendBenchmark } from "./results.ts";
 import { benchmarkHistorySchema } from "./schema.ts";
@@ -70,6 +70,35 @@ test("keeps failed main measurements without promoting their baseline", async ()
   await publishBenchmarkHistory(run("b", 120), context, fetcher);
   expect(writtenHistory(fetcher).history.runs.map(({ passed }) => passed)).toEqual([true, false]);
   expect(writtenHistory(fetcher).sha).toBe("old-content");
+});
+
+test("a failed control is retained even when there is no baseline", async () => {
+  const candidate = run("b");
+  setMetric(candidate, "udp-auto.echo.65536.1.failures.tcp", 1);
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({}));
+  await publishBenchmarkHistory(candidate, context, fetcher);
+  expect(writtenHistory(fetcher).history.runs).toEqual([{ ...candidate, passed: false }]);
+});
+
+test("only manual full measurements write the separate full history", async () => {
+  const candidate = run("b", 100, "full");
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({}))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({}));
+  await expect(
+    publishBenchmarkHistory(candidate, { ...context, event: "schedule" }, fetcher),
+  ).rejects.toThrow("only manual");
+  expect(fetcher).not.toHaveBeenCalled();
+  await publishBenchmarkHistory(candidate, { ...context, event: "workflow_dispatch" }, fetcher);
+  expect(fetcher.mock.calls[1]?.[0]).toMatch(/\/contents\/full\.json\?ref=bench$/);
+  expect(fetcher.mock.calls[2]?.[0]).toMatch(/\/contents\/full\.json$/);
+  expect(writtenHistory(fetcher).history.runs).toEqual([{ ...candidate, passed: true }]);
 });
 
 test("publishes scheduled main measurements through the same protected history writer", async () => {

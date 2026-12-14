@@ -11,8 +11,12 @@ import { run, setMetric } from "./fixture.ts";
 import {
   benchmarkHistorySchema,
   benchmarkMetrics,
+  benchmarkProfiles,
   benchmarkRunSchema,
   benchmarkSeries,
+  diagnosticSchema,
+  primaryBenchmarkIds,
+  profileMetrics,
 } from "./schema.ts";
 
 test("scheduled and manual main runs can initialize a reference, never PRs or other branches", () => {
@@ -39,20 +43,30 @@ test("retains failures and recovery tails instead of hiding them in a median", (
   expect(() => summarizeSamples("made_up", [1, 2, 3])).toThrow("unknown benchmark");
 });
 
-test("keeps scheduled latency gated while separating request handling from generator delay", () => {
-  expect(benchmarkMetrics.find((metric) => metric.id === "web128.p95.quic")?.gate).toBe(true);
-  expect(benchmarkMetrics.find((metric) => metric.id === "web128.request.p95.quic")?.gate).toBe(
-    true,
-  );
-  expect(benchmarkMetrics.find((metric) => metric.id === "web128.queue.p95.quic")?.gate).toBe(
-    false,
-  );
+test("only the 17 primary timings and transfer rates gate either reference tier", () => {
+  expect(primaryBenchmarkIds.size).toBe(17);
+  for (const tier of ["nightly", "full"] as const) {
+    const baseline = run("a", 100, tier);
+    const history = appendBenchmark({ schema_version: 2, runs: [] }, baseline, true);
+    const candidate = run("b", 100, tier);
+    for (const { id, better } of benchmarkMetrics) {
+      if (!(id in candidate.metrics) || id.includes(".failures")) continue;
+      setMetric(candidate, id, better === "lower" ? 111 : 89);
+    }
+    const { regressions, failures } = compareBenchmarks(candidate, history);
+    expect(failures).toEqual([]);
+    expect(new Set(regressions.map((message) => message.split(":")[0]))).toEqual(
+      primaryBenchmarkIds,
+    );
+  }
 });
 
 test("requires every metric exactly once in a complete run", () => {
-  expect(new Set(benchmarkMetrics.map((metric) => metric.id)).size).toBe(benchmarkMetrics.length);
+  expect(new Set(benchmarkMetrics.map((metric) => metric.id)).size).toBe(334);
   const candidate = run();
-  delete candidate.metrics["web128.p95.quic"];
+  expect(Object.keys(candidate.metrics)).toHaveLength(88);
+  expect(candidate.metrics).not.toHaveProperty(["load.rate"]);
+  delete candidate.metrics["web32.p95.quic"];
   expect(() => benchmarkRunSchema.parse(candidate)).toThrow("missing benchmark");
   expect(() =>
     benchmarkRunSchema.parse({ ...run(), metrics: { ...run().metrics, made_up: 1 } }),
@@ -62,18 +76,49 @@ test("requires every metric exactly once in a complete run", () => {
   expect(() => benchmarkRunSchema.parse({ ...run(), observations: {} })).toThrow(
     "incomplete repetitions",
   );
-  expect(() => benchmarkRunSchema.parse({ ...run(), samples: 5 })).toThrow(
-    "incomplete repetitions",
+  expect(() => benchmarkRunSchema.parse({ ...run(), samples: 5 })).toThrow();
+  expect(() => benchmarkRunSchema.parse({ ...run(), tier: "full" })).toThrow("missing benchmark");
+  expect(() => benchmarkRunSchema.parse({ ...run("b", 100, "full"), tier: "nightly" })).toThrow(
+    "unknown benchmark",
   );
   const inconsistent = run();
-  inconsistent.metrics["web128.p95.quic"] = 99;
+  inconsistent.metrics["web32.p95.quic"] = 99;
   expect(() => benchmarkRunSchema.parse(inconsistent)).toThrow(
     "summary does not match repetitions",
   );
 });
 
-test("keeps suite 2 history and its gates while bootstrapping new metrics", () => {
-  const legacy = { ...run(), passed: true, suite_version: 2 };
+test("quick and single workloads require complete evidence but cannot seed history", () => {
+  const full = run("a", 100, "full");
+  for (const profile of [undefined, "udp-relay-only", "web256"]) {
+    const profiles = profile ? [profile] : benchmarkProfiles.quick;
+    const metrics = profileMetrics(profiles);
+    const result = diagnosticSchema(profile).parse({
+      ...full,
+      tier: profile ? "profile" : "quick",
+      profiles,
+      samples: 1,
+      metrics: Object.fromEntries(metrics.map(({ id }) => [id, full.observations[id]?.[0]])),
+      observations: Object.fromEntries(
+        metrics.map(({ id }) => [id, full.observations[id]?.slice(0, 1)]),
+      ),
+    });
+    if (!profile) expect(Object.keys(result.metrics)).toHaveLength(61);
+    expect(benchmarkRunSchema.safeParse(result).success).toBe(false);
+    expect(
+      benchmarkHistorySchema.safeParse({ schema_version: 2, runs: [{ ...result, passed: true }] })
+        .success,
+    ).toBe(false);
+    expect(() => diagnosticSchema(profile).parse({ ...result, observations: {} })).toThrow(
+      "incomplete repetitions",
+    );
+  }
+});
+
+test("keeps exact suites 2 and 3 without using either for a suite 4 comparison", () => {
+  const { tier, ...previous } = run("a", 100, "full");
+  const extended = { ...previous, suite_version: 3, passed: true };
+  const legacy = { ...structuredClone(extended), suite_version: 2 };
   for (const id of Object.keys(legacy.metrics)) {
     if (id.startsWith("udp-") || id === "mixed.failures.direct") {
       delete legacy.metrics[id];
@@ -81,30 +126,27 @@ test("keeps suite 2 history and its gates while bootstrapping new metrics", () =
     }
   }
   expect(Object.keys(legacy.metrics)).toHaveLength(133);
-  const history = benchmarkHistorySchema.parse({ schema_version: 2, runs: [legacy] });
+  const history = benchmarkHistorySchema.parse({ schema_version: 2, runs: [legacy, extended] });
   expect(() =>
-    benchmarkRunSchema.parse({
-      ...run(),
-      metrics: legacy.metrics,
-      observations: legacy.observations,
+    benchmarkHistorySchema.parse({
+      schema_version: 2,
+      runs: [{ ...legacy, suite_version: 3 }],
     }),
   ).toThrow("missing benchmark: udp-auto");
   const candidate = run("b");
   setMetric(candidate, "web32.request.p95.wss", 113.5);
   setMetric(candidate, "udp-auto.echo.256.16.failures.udp", 1);
   const comparison = compareBenchmarks(candidate, history);
-  expect(comparison.baseline?.commit).toBe(legacy.commit);
-  expect(comparison.regressions).toEqual([
-    expect.stringContaining("requires zero"),
+  expect(comparison.baseline).toBeUndefined();
+  expect(comparison.failures).toEqual([expect.stringContaining("requires zero")]);
+  expect(compareBenchmarks(run("b", 100, tier), history).baseline).toBeUndefined();
+  const withNightly = appendBenchmark(history, run("c"), true);
+  expect(withNightly.runs.slice(0, 2)).toEqual([legacy, extended]);
+  expect(compareBenchmarks(run("d", 100, tier), withNightly).baseline).toBeUndefined();
+  const both = appendBenchmark(withNightly, run("c", 200, tier), true);
+  expect(both.runs).toHaveLength(4);
+  expect(compareBenchmarks(candidate, both).regressions).toEqual([
     expect.stringContaining("web32.request.p95.wss"),
-  ]);
-  const extended = appendBenchmark(history, candidate, false);
-  expect(extended.runs[0]).toEqual(legacy);
-  expect(compareBenchmarks(run("c"), extended).baseline?.commit).toBe(legacy.commit);
-  const next = run("d");
-  setMetric(next, "udp-prefer-direct.stream.b.16.udp", 89);
-  expect(compareBenchmarks(next, appendBenchmark(extended, run("c"), true)).regressions).toEqual([
-    expect.stringContaining("udp-prefer-direct.stream.b.16.udp"),
   ]);
 });
 
@@ -112,25 +154,25 @@ describe("the ten-percent gate", () => {
   const history = appendBenchmark({ schema_version: 2, runs: [] }, run(), true);
   test("passes unchanged code and improvements", () => {
     const candidate = run("b");
-    setMetric(candidate, "web128.p95.quic", 90);
-    setMetric(candidate, "load.rate", 120);
+    setMetric(candidate, "web32.request.p95.quic", 90);
+    setMetric(candidate, "udp-auto.stream.b.16.udp", 120);
     expect(compareBenchmarks(candidate, history).regressions).toEqual([]);
   });
   test("fails slower latency and lower throughput, but allows exactly ten percent", () => {
     const candidate = run("b");
-    setMetric(candidate, "web128.p95.quic", 110);
-    setMetric(candidate, "load.rate", 90);
+    setMetric(candidate, "web32.request.p95.quic", 110);
+    setMetric(candidate, "udp-auto.stream.b.16.udp", 90);
     expect(compareBenchmarks(candidate, history).regressions).toEqual([]);
-    setMetric(candidate, "web128.p95.quic", 111);
-    setMetric(candidate, "load.rate", 89);
+    setMetric(candidate, "web32.request.p95.quic", 111);
+    setMetric(candidate, "udp-auto.stream.b.16.udp", 89);
     expect(compareBenchmarks(candidate, history).regressions).toHaveLength(2);
   });
   test("detects regressions from zero without dividing by zero", () => {
     const previous = run();
-    setMetric(previous, "relay.failures", 0);
+    setMetric(previous, "udp-auto.recovery", 0);
     const baseline = appendBenchmark({ schema_version: 2, runs: [] }, previous, true);
     const candidate = run("b");
-    setMetric(candidate, "relay.failures", 1);
+    setMetric(candidate, "udp-auto.recovery", 1);
     expect(compareBenchmarks(candidate, baseline).regressions).toContainEqual(
       expect.stringContaining("from zero"),
     );
@@ -142,15 +184,15 @@ describe("the ten-percent gate", () => {
   });
   test("a first main reference cannot pass with ordinary application failures", () => {
     const candidate = run();
-    setMetric(candidate, "web128.failures.tunnel", 1);
-    expect(compareBenchmarks(candidate, { schema_version: 2, runs: [] }).regressions).toEqual([
+    setMetric(candidate, "web32.failures.tunnel", 1);
+    expect(compareBenchmarks(candidate, { schema_version: 2, runs: [] }).failures).toEqual([
       expect.stringContaining("requires zero"),
     ]);
   });
   test("an empty passing load ladder cannot become the first baseline", () => {
-    const candidate = run();
+    const candidate = run("a", 100, "full");
     setMetric(candidate, "load.rate", 0);
-    expect(compareBenchmarks(candidate, { schema_version: 2, runs: [] }).regressions).toEqual([
+    expect(compareBenchmarks(candidate, { schema_version: 2, runs: [] }).failures).toEqual([
       expect.stringContaining("no tested rate met"),
     ]);
   });
@@ -183,19 +225,28 @@ describe("the ten-percent gate", () => {
     candidate.runner.runtime_image = `sha256:${"b".repeat(64)}`;
     expect(compareBenchmarks(candidate, history).baseline).toBeUndefined();
   });
-  test("keeps noisy diagnostic measurements out of the gate", () => {
+  test("keeps control and scheduled latency separate from request handling", () => {
     const candidate = run("b");
+    setMetric(candidate, "web32.request.p95.direct", 200);
+    setMetric(candidate, "web32.p95.quic", 200);
+    setMetric(candidate, "web32.queue.p95.quic", 200);
     setMetric(candidate, "load.cpu.relay", 200);
-    setMetric(candidate, "stability.memory.control", 1000);
+    setMetric(candidate, "udp-auto.stream.u.16.tcp", 10);
     expect(compareBenchmarks(candidate, history).regressions).toEqual([]);
   });
 });
 
-test("appending preserves unrelated history and makes reruns idempotent", () => {
+test("publishing is idempotent and later attempts preserve failed measurements", () => {
   const first = appendBenchmark({ schema_version: 2, runs: [] }, run(), true);
-  const second = appendBenchmark(first, run("b"), true);
-  const rerun = appendBenchmark(second, run("b", 101), false);
+  const second = appendBenchmark(first, run("b"), false);
+  const rerun = appendBenchmark(second, run("b"), false);
   expect(rerun.runs).toHaveLength(2);
   expect(rerun.runs[0]?.commit).toBe("a".repeat(40));
   expect(rerun.runs[1]?.passed).toBe(false);
+  const next = appendBenchmark(
+    rerun,
+    { ...run("b"), measured_at: "2026-12-11T00:00:00.000Z" },
+    true,
+  );
+  expect(next.runs.map(({ passed }) => passed)).toEqual([true, false, true]);
 });

@@ -1,5 +1,6 @@
-// these fixed workloads define reference suite 3. changing their meaning requires
-// a new suite version, not silently accepting a different regression baseline.
+import { benchmarkProfiles } from "./schema.ts";
+
+// every tier uses the same fixed workloads, including the measurement windows.
 export const referenceProfiles = [
   { id: "web32", profile: "traffic", rate: 32, services: 8 },
   { id: "web128", profile: "traffic", rate: 128, services: 8 },
@@ -39,13 +40,14 @@ export function benchmarkPlan(mode: string, profile?: string) {
     return { mode, profiles: [namedProfile(profile)], samples: 1 } as const;
   }
   if (profile !== undefined) throw new Error("only bench:profile accepts a profile");
-  if (mode === "quick") {
-    return { mode, profiles: ["web32", "udp-auto"].map(namedProfile), samples: 1 } as const;
+  if (mode === "quick" || mode === "nightly") {
+    const profiles = benchmarkProfiles[mode].map(namedProfile);
+    return { mode, profiles, samples: mode === "quick" ? 1 : 3 } as const;
   }
   if (mode === "full") {
-    return { mode, profiles: referenceProfiles, samples: 3, suite: 3 } as const;
+    return { mode, profiles: referenceProfiles, samples: 3 } as const;
   }
-  throw new Error("expected quick, full or profile with a profile name");
+  throw new Error("expected quick, nightly, full or profile with a profile name");
 }
 
 export function addProfileMetrics(

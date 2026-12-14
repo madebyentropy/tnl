@@ -324,9 +324,10 @@ mise exec -- task bench:test
 write `quick.json` or `profile.json` for diagnosis. Only a complete reference
 run produces `run.json`. `bench:full` runs all 16 workloads three times.
 
-`bench` needs Docker. It runs separated, resource-limited Linux processes against
-disposable PostgreSQL and a local CA, without the race detector. Allow roughly
-four hours with no competing builds. Results appear under `bench-results/`;
+`bench` runs `web32`, `web256`, `postgres`, and `udp-auto` three times. Allow
+about 40 minutes for `bench` and 3½ hours for `bench:full`, with no competing
+builds. Both use Docker to run separated, resource-limited Linux processes against
+disposable PostgreSQL and a local CA, without the race detector. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
 For the dedicated Mac, install the pinned tools and Docker, keep its Docker

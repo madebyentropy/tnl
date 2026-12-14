@@ -35,11 +35,17 @@ export function readBenchmarkFailures(directory: string): DailyFailure[] {
     const comparison = benchmarkComparisonSchema.parse(json(comparisonPath));
     if (comparison.commit !== run.commit)
       throw new Error("benchmark comparison has a different commit");
-    if (comparison.regressions.length)
-      return comparison.regressions.map((detail) => ({
-        target: comparison.enforced ? "Benchmark regression" : "Report-only benchmark comparison",
-        detail,
-      }));
+    if (comparison.failures.length || comparison.regressions.length)
+      return [
+        ...comparison.failures.map((detail) => ({
+          target: "Benchmark correctness failure",
+          detail,
+        })),
+        ...comparison.regressions.map((detail) => ({
+          target: comparison.enforced ? "Benchmark regression" : "Report-only benchmark comparison",
+          detail,
+        })),
+      ];
   }
   return [
     {
@@ -57,7 +63,7 @@ export const benchmarkFailureReport: DailyFailureReport = {
   jobPrefixes: ["Performance", "Publish benchmark history"],
   reproduction: [
     "Profile logs, partial repetitions, and any complete results are in the `benchmark-results-<attempt>` artifact.",
-    "On a clean checkout with the pinned tools and Docker, reproduce the full suite with:",
+    "On a clean checkout with the pinned tools and Docker, reproduce the nightly suite with:",
     "",
     "```sh",
     "mise exec -- task bench RESULTS=bench-results/reproduce",

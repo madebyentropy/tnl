@@ -6,6 +6,7 @@ import {
   benchmarkHistorySchema,
   benchmarkHistoryURL,
   benchmarkRunSchema,
+  fullBenchmarkHistoryURL,
   type BenchmarkHistory,
 } from "./schema.ts";
 import { benchmarkComparisonSchema, compareBenchmarks, isMainBenchmarkRun } from "./results.ts";
@@ -13,21 +14,23 @@ import { benchmarkComparisonSchema, compareBenchmarks, isMainBenchmarkRun } from
 const path = z.string().min(1).parse(process.argv[2]);
 const run = benchmarkRunSchema.parse(JSON.parse(await readFile(path, "utf8")));
 let history: BenchmarkHistory = { schema_version: 2, runs: [] };
-const response = await fetch(benchmarkHistoryURL, { signal: AbortSignal.timeout(15_000) });
+const url = run.tier === "nightly" ? benchmarkHistoryURL : fullBenchmarkHistoryURL;
+const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
 if (response.status !== 404) {
   if (!response.ok) throw new Error(`benchmark history returned HTTP ${response.status}`);
   history = benchmarkHistorySchema.parse(await response.json());
 }
-const { baseline, regressions } = compareBenchmarks(run, history);
+const { baseline, failures, regressions } = compareBenchmarks(run, history);
 const bootstrap = isMainBenchmarkRun(process.env.GITHUB_REF, process.env.GITHUB_EVENT_NAME);
 const missing = !baseline && !bootstrap;
-const enforce = process.env.BENCHMARK_GATE_ENABLED === "true";
+const enforce = run.tier === "nightly" && process.env.BENCHMARK_V4_GATE_ENABLED === "true";
 await writeFile(
   join(dirname(path), "comparison.json"),
   `${JSON.stringify(
     benchmarkComparisonSchema.parse({
       commit: run.commit,
       baseline: baseline?.commit,
+      failures,
       regressions,
       enforced: enforce,
     }),
@@ -36,13 +39,13 @@ await writeFile(
   )}\n`,
 );
 const summary = [
-  "### Benchmarks",
+  `### ${run.tier} benchmarks · suite ${run.suite_version}`,
   "",
-  ...(!enforce ? ["Report only: the 10% gate is not qualified for this runner yet.", ""] : []),
+  ...failures.map((failure) => `- ${failure}`),
+  ...(!enforce ? ["Performance is report-only. Correctness checks are required.", ""] : []),
   baseline
     ? `Compared with \`${baseline.commit.slice(0, 7)}\` on the same reference machine.`
     : "No matching reference measurement yet.",
-  ...(baseline?.suite_version === 2 ? ["Connector UDP has no matching baseline yet."] : []),
   "",
   ...(missing
     ? ["Run the benchmark workflow on main first. Environment changes need a new main reference."]
@@ -51,7 +54,9 @@ const summary = [
       : [
           baseline
             ? "No regressions above 10%."
-            : "Recorded the first reference for this environment.",
+            : failures.length
+              ? "This measurement cannot become a reference."
+              : "First reference for this environment.",
         ]),
   "",
 ].join("\n");
@@ -59,4 +64,4 @@ console.log(summary);
 if (process.env.GITHUB_STEP_SUMMARY) {
   await appendFile(process.env.GITHUB_STEP_SUMMARY, summary);
 }
-if (enforce && (missing || regressions.length !== 0)) process.exitCode = 1;
+if (failures.length || (enforce && (missing || regressions.length !== 0))) process.exitCode = 1;

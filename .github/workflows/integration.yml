@@ -326,7 +326,10 @@ jobs:
           TEST_SUITE: ${{ matrix.suite }}
         run: |
           if [ "$TEST_SUITE" = binary ]; then
-            task go:test:integration:binary:run BUILD_DIRECTORY="$PWD/dist/ci/go-daemon"
+            # give the publisher and the test listeners the same Docker host address.
+            bridge=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+            [[ "$bridge" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            task go:test:integration:binary:run BUILD_DIRECTORY="$PWD/dist/ci/go-daemon" COMPOSE_HOST_ADDRESS="$bridge"
           else
             task "go:test:integration:$TEST_SUITE"
           fi

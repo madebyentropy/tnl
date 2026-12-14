@@ -1,13 +1,11 @@
 package daemon
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -30,10 +28,10 @@ type integrationBinaryStandalone struct {
 }
 
 func startIntegrationBinaryStandalone(t *testing.T, modes ...string) *integrationBinaryStandalone {
-	return startIntegrationBinaryStandaloneWithBind(t, false, modes...)
+	return startIntegrationBinaryStandaloneWithBind(t, nil, modes...)
 }
 
-func startIntegrationBinaryStandaloneWithBind(t *testing.T, containerReachable bool, modes ...string) *integrationBinaryStandalone {
+func startIntegrationBinaryStandaloneWithBind(t *testing.T, composeHosts []string, modes ...string) *integrationBinaryStandalone {
 	t.Helper()
 	testutil.RequireTestTier(t, testutil.TestTierBinary)
 	if runtime.GOOS == "darwin" {
@@ -62,7 +60,7 @@ func startIntegrationBinaryStandaloneWithBind(t *testing.T, containerReachable b
 		t.Fatal(err)
 	}
 	runIntegrationBinaryCommand(t, repositoryRoot, integrationBinaryEnvironment(map[string]string{"TNLD_DATABASE_DIRECT_URL": databaseURL}), tnldPath, "migrate")
-	if containerReachable {
+	if len(composeHosts) != 0 {
 		// the disposable test has no Route 53 zone. seed only the verified front
 		// destination for this fresh database, as the split database test does.
 		inspect := inspectStandaloneTestDatabase(t, databaseURL)
@@ -76,24 +74,28 @@ func startIntegrationBinaryStandaloneWithBind(t *testing.T, containerReachable b
 	if err != nil {
 		t.Fatal(err)
 	}
-	controlBind := "127.0.0.1:8445"
-	if containerReachable {
-		controlBind = "0.0.0.0:8445"
+	controlHosts := composeHosts
+	if len(controlHosts) == 0 {
+		controlHosts = []string{"127.0.0.1"}
 	}
-	controlProxy, err := net.Listen("tcp", controlBind)
-	if err != nil {
-		t.Fatal(err)
+	for _, host := range controlHosts {
+		controlProxy, err := net.Listen("tcp4", net.JoinHostPort(host, "8445"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		serveIntegrationControlProxy(t, dependencies, controlProxy, controlBackend, controlTLS.Clone())
 	}
-	serveIntegrationControlProxy(t, dependencies, controlProxy, controlBackend, controlTLS)
 	// standalone creates its own internal listeners. the unused split-role
 	// addresses below only need to satisfy configuration validation.
 	publicListen := "127.0.0.1:443"
 	relayUDPListen := publicListen
-	if containerReachable {
+	if len(composeHosts) != 0 {
 		// the front accepts container connections at :443, then preserves their
 		// original destination for public and private ingress.
 		publicListen = unusedTCPAddress(t)
-		startBinaryPublicProxy(t, 443, publicListen)
+		for _, host := range composeHosts {
+			startBinaryPublicProxy(t, net.JoinHostPort(host, "443"), publicListen)
+		}
 		relayUDPListen = unusedTCPAddress(t)
 	}
 	serveSettings := map[string]string{
@@ -133,7 +135,7 @@ func startIntegrationBinaryStandaloneWithBind(t *testing.T, containerReachable b
 		"TNLD_SERVER_DOMAIN":              "127.0.0.1.nip.io",
 		"TNLD_STORAGE_KEY":                testStorageKey,
 	}
-	if containerReachable {
+	if len(composeHosts) != 0 {
 		serveSettings["TNLD_REQUIRE_PROXY_HEADER"] = "true"
 		serveSettings["TNLD_INGRESS_TRUSTED_PROXIES"] = "127.0.0.1/32"
 	}
@@ -154,12 +156,12 @@ func startIntegrationBinaryStandaloneWithBind(t *testing.T, containerReachable b
 		stateDirectory: stateDirectory, environment: clientEnvironment, server: server, pebble: pebble}
 }
 
-func startBinaryPublicProxy(t *testing.T, port int, backend string) {
+func startBinaryPublicProxy(t *testing.T, address, backend string) {
 	t.Helper()
-	listener, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
+	listener, err := net.Listen("tcp4", address)
 	if err != nil {
-		logBinaryPortOwners(t, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
-		t.Fatalf("listen for public test port %d: %v", port, err)
+		logBinaryPortOwners(t, "tcp", address)
+		t.Fatalf("listen for public test address %s: %v", address, err)
 	}
 	var connections sync.WaitGroup
 	accepted := make(chan struct{})

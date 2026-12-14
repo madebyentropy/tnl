@@ -27,11 +27,28 @@ import (
 
 var composeHostAddress = flag.String("tnl-test-compose-host-address", "host-gateway", "address of the disposable binary test's ingress on the Docker host")
 
+func binaryComposeHosts(t *testing.T, host string) []string {
+	t.Helper()
+	// Docker resolves host-gateway inside the container. with an explicit
+	// address the two fronts only need loopback and the Docker bridge.
+	if host == "host-gateway" {
+		return []string{"0.0.0.0"}
+	}
+	address := net.ParseIP(host)
+	if address == nil || address.To4() == nil {
+		t.Fatal("-tnl-test-compose-host-address must be an IPv4 address or host-gateway")
+	}
+	if address.IsUnspecified() || address.String() == "127.0.0.1" {
+		return []string{address.String()}
+	}
+	return []string{"127.0.0.1", address.String()}
+}
+
 // an ordinary Compose service publishes a public HTTP target and a private
 // database. visitors use public HTTPS or the production tnl connect client.
 func TestBinaryIntegrationManualComposePublisherPublicHTTPAndPostgres(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierBinary)
-	fixture := startIntegrationBinaryStandaloneWithBind(t, true, "simple")
+	fixture := startIntegrationBinaryStandaloneWithBind(t, binaryComposeHosts(t, *composeHostAddress), "simple")
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -39,11 +56,6 @@ func TestBinaryIntegrationManualComposePublisherPublicHTTPAndPostgres(t *testing
 	initializeIntegrationBinaryProject(t, root, "compose")
 	appBinary := filepath.Join(root, "compose-app-linux")
 	buildIntegrationBinary(t, fixture.repositoryRoot, appBinary, "./tests/integration/fixtures/compose-publisher")
-	if *composeHostAddress != "host-gateway" {
-		if address := net.ParseIP(*composeHostAddress); address == nil || address.To4() == nil {
-			t.Fatal("-tnl-test-compose-host-address must be an IPv4 address or host-gateway")
-		}
-	}
 	image := "docker.io/library/golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f"
 	postgresImage := "docker.io/library/postgres:17.10-alpine@sha256:742f40ea20b9ff2ff31db5458d127452988a2164df9e17441e191f3b72252193"
 	base := filepath.Join(root, "compose.yaml")

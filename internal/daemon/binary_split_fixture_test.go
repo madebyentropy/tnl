@@ -20,6 +20,10 @@ type integrationBinarySplit struct {
 	pebble                                              integrationPebble
 }
 
+// keep ingress on 127.0.0.1 and the split roles off 127.0.0.2:443, which
+// can already have a listener on hosted runners. both still serve HTTPS on 443.
+const splitServerIP = "127.0.0.3"
+
 func startIntegrationBinarySplit(t *testing.T) *integrationBinarySplit {
 	t.Helper()
 	testutil.RequireTestTier(t, testutil.TestTierBinary)
@@ -28,8 +32,13 @@ func startIntegrationBinarySplit(t *testing.T) *integrationBinarySplit {
 	}
 	testutil.PostgresURL(t)
 	assertIntegrationTCPAddressAvailable(t, "127.0.0.1:443")
-	assertIntegrationTCPAddressAvailable(t, "127.0.0.2:443")
-	assertIntegrationTCPAddressAvailable(t, "127.0.0.2:9443")
+	assertIntegrationTCPAddressAvailable(t, splitServerIP+":9443")
+	controlProxy, err := net.Listen("tcp", splitServerIP+":443")
+	if err != nil {
+		logBinaryPortOwners(t, "tcp", splitServerIP+":443")
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = controlProxy.Close() })
 
 	repositoryRoot := integrationRepositoryRoot(t)
 	binaryDirectory := t.TempDir()
@@ -44,7 +53,7 @@ func startIntegrationBinarySplit(t *testing.T) *integrationBinarySplit {
 	}), tnldPath, "migrate")
 
 	const (
-		serverDomain  = "127.0.0.2.nip.io"
+		serverDomain  = splitServerIP + ".nip.io"
 		controlHost   = "control." + serverDomain
 		publicURLHost = "split-binary.developer.routes.127.0.0.1.nip.io"
 	)
@@ -70,14 +79,10 @@ func startIntegrationBinarySplit(t *testing.T) *integrationBinarySplit {
 	if err != nil {
 		t.Fatal(err)
 	}
-	controlProxy, err := net.Listen("tcp", "127.0.0.2:443")
-	if err != nil {
-		t.Fatal(err)
-	}
 	serveIntegrationControlProxy(t, dependencies, controlProxy, controlBackend, controlTLS)
-	relayAPort := unusedTCPAndUDPPortOn(t, "127.0.0.2")
-	relayBPort := unusedTCPAndUDPPortOn(t, "127.0.0.2")
-	internalA, internalB := unusedTCPAddressOn(t, "127.0.0.2"), unusedTCPAddressOn(t, "127.0.0.2")
+	relayAPort := unusedTCPAndUDPPortOn(t, splitServerIP)
+	relayBPort := unusedTCPAndUDPPortOn(t, splitServerIP)
+	internalA, internalB := unusedTCPAddressOn(t, splitServerIP), unusedTCPAddressOn(t, splitServerIP)
 	services := relayservices.File(t, relayservices.New("relay-a", "local", relayAHost, net.JoinHostPort(relayAHost, relayAPort)), relayservices.New("relay-b", "local", relayBHost, net.JoinHostPort(relayBHost, relayBPort)))
 	controlEnvironment := integrationBinaryEnvironment(map[string]string{
 		"SSL_CERT_FILE":                             trustFile,
@@ -105,7 +110,7 @@ func startIntegrationBinarySplit(t *testing.T) *integrationBinarySplit {
 		"TNLD_MANAGED_URL_MODE":       "simple",
 		"TNLD_METRICS_LISTEN":         controlMetrics,
 		"TNLD_ROLE":                   "control",
-		"TNLD_PRIVATE_CONTROL_LISTEN": "127.0.0.2:9443",
+		"TNLD_PRIVATE_CONTROL_LISTEN": splitServerIP + ":9443",
 		"TNLD_REFRESH_TOKEN_LIFETIME": "1h",
 		"TNLD_RELAY_LEASE_DURATION":   "5s",
 		"TNLD_SERVER_DOMAIN":          serverDomain,
@@ -176,10 +181,10 @@ func startIntegrationBinaryRelay(
 		"TNLD_RELAY_ADDRESS":              net.JoinHostPort(relayHost, relayPort),
 		"TNLD_RELAY_ID":                   relayID,
 		"TNLD_RELAY_SERVICE_ID":           serviceID,
-		"TNLD_RELAY_TCP_LISTEN":           net.JoinHostPort("127.0.0.2", relayPort),
+		"TNLD_RELAY_TCP_LISTEN":           net.JoinHostPort(splitServerIP, relayPort),
 		"TNLD_RELAY_TLS_CERTIFICATE_FILE": certificate.certificateFile,
 		"TNLD_RELAY_TLS_PRIVATE_KEY_FILE": certificate.privateKeyFile,
-		"TNLD_RELAY_UDP_LISTEN":           net.JoinHostPort("127.0.0.2", relayPort),
+		"TNLD_RELAY_UDP_LISTEN":           net.JoinHostPort(splitServerIP, relayPort),
 	})
 	process := owner.start(t, daemonconfig.RoleRelay, repositoryRoot, environment, tnldPath, "serve")
 	return process, metricsAddress

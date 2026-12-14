@@ -37,6 +37,7 @@ type SharedStreams struct {
 type StreamPair struct {
 	owner       *SharedStreams
 	binding     PairBinding
+	auth        tunnelv1.PeerDeliveryAuth
 	pending     chan *SharedStreamCarrier
 	active      *SharedStreamCarrier
 	done        chan struct{}
@@ -122,6 +123,7 @@ func (s *SharedStreams) register(b PairBinding, destination *CarrierSlot) (*Stre
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	p := &StreamPair{owner: s, binding: b, pending: make(chan *SharedStreamCarrier, 1), done: make(chan struct{}), ctx: ctx, cancel: cancel, destination: destination}
+	p.auth = tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, b.Key)
 	s.pairs[id] = p
 	s.lastGeneration[id] = b.Delivery.Generation
 	s.mu.Unlock()
@@ -202,7 +204,7 @@ func (s *SharedStreams) acceptIntroduction(ctx context.Context, stream muxsessio
 		return
 	}
 	revision := known.forwardRevision()
-	sealed, frame, err := tunnelv1.ReadPeerDeliveryFrame(stream, tunnelv1.PeerDeliveryStream, known.binding.Key)
+	sealed, frame, err := known.auth.ReadFrame(stream)
 	if err != nil || sealed != d {
 		return
 	}
@@ -345,12 +347,12 @@ func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
 	if !valid {
 		return net.ErrClosed
 	}
-	wire, err := c.pair.binding.Delivery.Seal(tunnelv1.PeerDeliveryStream, c.pair.binding.Key, b)
+	wire, err := c.pair.auth.Seal(c.pair.binding.Delivery, b)
 	if err != nil {
 		return err
 	}
 	return c.StreamCarrier.sendFramed(ctx, func() error {
-		return tunnelv1.WritePeerDeliveryFrame(c.StreamCarrier.Conn, wire, tunnelv1.PeerDeliveryStream, c.pair.binding.Key)
+		return c.pair.auth.WriteFrame(c.StreamCarrier.Conn, wire)
 	})
 }
 
@@ -385,7 +387,7 @@ func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) 
 	defer stop()
 	for {
 		revision := c.pair.forwardRevision()
-		d, b, err := tunnelv1.ReadPeerDeliveryFrame(c.StreamCarrier.Conn, tunnelv1.PeerDeliveryStream, c.pair.binding.Key)
+		d, b, err := c.pair.auth.ReadFrame(c.StreamCarrier.Conn)
 		if err != nil {
 			return queuedFrame{}, err
 		}

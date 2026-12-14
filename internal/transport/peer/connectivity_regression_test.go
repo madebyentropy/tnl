@@ -221,7 +221,7 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	local, remote := memoryPair()
 	defer remote.Close()
 	consent := new(connectivityConsent)
-	binding := connectivityPacketBinding{key: [32]byte{3}, generation: 1, attempt: 1, role: 1}
+	binding := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{3}), generation: 1, attempt: 1, role: 1}
 	carrier := connectivityCarrier{Carrier: local, binding: binding, consent: consent}
 	slot := NewCarrierSlot()
 	defer slot.Close()

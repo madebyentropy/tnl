@@ -164,7 +164,7 @@ func TestSocketICEWriteQueueIsBoundedAndSocketCloseJoinsPhysicalWriter(t *testin
 	go func() { _, err := c.WriteTo([]byte{1}, net.UDPAddrFromAddrPort(remote)); result <- err }()
 	awaitSocketBlockedWrite(t, blocked)
 	for range iceSocketQueue {
-		socket.mux.writes <- iceSocketWrite{conn: c.icePacketConn, data: []byte{1}, remote: remote, expires: time.Now().Add(time.Second), result: make(chan iceSocketWriteResult, 1)}
+		socket.mux.writes <- &iceSocketWrite{conn: c.icePacketConn, data: [iceSocketPacketBytes]byte{1}, size: 1, remote: remote, expires: time.Now().Add(time.Second), result: make(chan iceSocketWriteResult, 1)}
 	}
 	if _, err := c.WriteTo([]byte{1}, net.UDPAddrFromAddrPort(remote)); !errors.Is(err, ErrConfiguration) {
 		t.Fatal("blocked physical writer admitted an unbounded queue", err)

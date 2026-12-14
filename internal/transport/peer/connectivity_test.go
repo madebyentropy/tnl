@@ -328,7 +328,7 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 	offer := tunnelv1.ConnectorPeerConnectivity{Attempt: 7, UsernameFragment: "offer", Password: "old-password", Candidates: []string{"candidate one"}}
 	answer := tunnelv1.ConnectorPeerConnectivity{Attempt: 7, UsernameFragment: "answer", Password: "answer-password"}
 	key := connectivityPacketKey([32]byte{1}, binding, offer, answer)
-	old := connectivityPacketBinding{key: key, generation: 3, attempt: 7, role: 1}
+	old := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(key), generation: 3, attempt: 7, role: 1}
 	frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{BindingGeneration: 3, Kind: tunnelv1.PeerData, Sender: 0, Path: Direct, Sequence: 1, Total: 3, Payload: []byte("abc")}, [32]byte{1})
 	if err != nil {
 		t.Fatal(err)
@@ -354,8 +354,9 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 		b, a, r := binding, offer, answer
 		mutate(&b, &a, &r)
 		next := old
-		next.key = connectivityPacketKey([32]byte{1}, b, a, r)
-		if next.key == key {
+		nextKey := connectivityPacketKey([32]byte{1}, b, a, r)
+		next.auth = tunnelv1.NewConnectorPeerDirectAuth(nextKey)
+		if nextKey == key {
 			t.Fatal("attempt key did not bind the complete authorized exchange")
 		}
 		if _, ok := next.open(packet); ok {

@@ -104,6 +104,7 @@ type iceConnKey struct {
 type iceSession struct {
 	password        string
 	conns           map[iceConnKey]*icePacketConn
+	direct          *nominatedSocket
 	refs            int
 	remotes         map[netip.AddrPort]*icePacketConn
 	transactions    []iceTransactionKey
@@ -320,6 +321,9 @@ func (m *socketICEMux) removeLocked(c *icePacketConn) {
 	if c.closed {
 		return
 	}
+	if d := c.session.direct; d != nil && c.session.remotes[d.remote] == c {
+		m.removeLocked(d.conn)
+	}
 	c.session.inputMu.Lock()
 	defer c.session.inputMu.Unlock()
 	c.closed = true
@@ -447,6 +451,10 @@ func (m *socketICEMux) writeLoop() {
 }
 
 func (c *icePacketConn) writePacket(b []byte, remote netip.AddrPort) (int, error) {
+	return c.writeUntil(b, remote, time.Time{})
+}
+
+func (c *icePacketConn) writeUntil(b []byte, remote netip.AddrPort, until time.Time) (int, error) {
 	c.mux.mu.Lock()
 	if c.closed || c.mux.closed {
 		c.mux.mu.Unlock()
@@ -466,6 +474,9 @@ func (c *icePacketConn) writePacket(b []byte, remote netip.AddrPort) (int, error
 	request.conn, request.remote = c, remote
 	request.size = copy(request.data[:], b)
 	request.expires = time.Now().Add(iceSocketWriteWait)
+	if !until.IsZero() && until.Before(request.expires) {
+		request.expires = until
+	}
 	c.mux.writes <- request
 	c.mux.mu.Unlock()
 	for {
@@ -559,12 +570,17 @@ func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 		}
 		return
 	}
-	// ICE application packets have no session identifier. the signaling owner
-	// supplies an attempt-specific authentication filter; pion still checks the
-	// selected remote. raw delivery is safe only when it has one recipient.
+	// require a unique recipient even for two agents using the same remote.
+	// nominated delivery also requires the exact source selected by pion.
 	var recipient *icePacketConn
 	for _, session := range m.conns {
 		c := session.remotes[remote]
+		if d := session.direct; d != nil {
+			if d.remote != remote {
+				continue
+			}
+			c = d.conn
+		}
 		if c == nil || c.closed || c.acceptPacket != nil && !c.acceptPacket(b) {
 			continue
 		}

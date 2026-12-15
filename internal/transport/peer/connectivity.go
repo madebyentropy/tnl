@@ -331,8 +331,13 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	physical := ICECarrier{Conn: direct}
-	carrier := &directICE{ice: physical, close: sync.OnceValue(physical.Close)}
+	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr())
+	if err != nil {
+		return err
+	}
+	carrier := &directICE{socket: physical, close: sync.OnceValue(func() error {
+		return errors.Join(physical.Close(), direct.Close())
+	})}
 	carrier.connectivityCarrier = connectivityCarrier{
 		Carrier: physical, binding: key, consent: consent,
 		admit: c.directAdmission(1 - key.role), sendAdmit: c.directAdmission(key.role),

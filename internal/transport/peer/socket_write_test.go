@@ -5,16 +5,39 @@ package peer
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net"
 	"net/netip"
 	"os"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
 )
+
+func TestDirectWriteOnlyDeclinesAnOversizedDatagram(t *testing.T) {
+	large := tunnelv1.MaxWholeDirectBytes
+	sizeErr := &net.OpError{Op: "write", Net: "udp", Err: os.NewSyscallError("sendto", syscall.EMSGSIZE)}
+	if err := directWriteResult(large, 0, sizeErr); err != ErrFrameDropped {
+		t.Fatal("size failure retired the path", err)
+	}
+	joined := errors.Join(sizeErr, net.ErrClosed)
+	for _, failure := range []error{joined, net.ErrClosed, os.ErrDeadlineExceeded} {
+		if err := directWriteResult(large, 0, failure); err != failure {
+			t.Fatal("large write hid socket failure", err)
+		}
+	}
+	if err := directWriteResult(tunnelv1.MaxConnectorPeerDirectBytes, 0, sizeErr); err != sizeErr {
+		t.Fatal("ordinary packet hid socket failure", err)
+	}
+	if err := directWriteResult(large, 0, nil); err != io.ErrShortWrite {
+		t.Fatal("zero-byte write was mistaken for a size failure", err)
+	}
+}
 
 type socketBlockedPacket struct {
 	net.PacketConn

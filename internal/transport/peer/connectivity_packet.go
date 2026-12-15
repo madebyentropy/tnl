@@ -92,18 +92,16 @@ func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
 // copy even if a deadline interrupts a physical write.
 type directICE struct {
 	connectivityCarrier
-	ice     ICECarrier
+	socket  *nominatedSocket
 	close   func() error
 	in, out [iceSocketPacketBytes]byte
-	timer   *time.Timer
-	expired chan struct{}
 }
 
 func (c *directICE) Close() error { return c.close() }
 
 func (c *directICE) receivePacket() ([]byte, error) {
 	for {
-		n, err := c.ice.Conn.Read(c.in[:])
+		n, _, err := c.socket.conn.ReadFromAddrPort(c.in[:])
 		if err != nil {
 			return nil, err
 		}
@@ -118,25 +116,8 @@ func (c *directICE) sendPacket(frame []byte, until time.Time) error {
 	if err != nil {
 		return err
 	}
-	remaining := time.Until(until)
-	if remaining <= 0 {
+	if !time.Now().Before(until) {
 		return context.DeadlineExceeded
 	}
-	// a fired timer retires this attempt. join it before returning the write
-	// result and only reuse a timer that was stopped before its callback ran.
-	if c.timer == nil {
-		c.expired = make(chan struct{})
-		c.timer = time.AfterFunc(remaining, func() {
-			_ = c.Close()
-			close(c.expired)
-		})
-	} else {
-		c.timer.Reset(remaining)
-	}
-	err = c.ice.write(packet)
-	if !c.timer.Stop() {
-		<-c.expired
-		return context.DeadlineExceeded
-	}
-	return err
+	return c.socket.write(packet, until)
 }

@@ -353,6 +353,48 @@ func TestSocketICEAuthenticatedPacketsKeepSiblingQueuesSeparate(t *testing.T) {
 	}
 }
 
+func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t *testing.T) {
+	m, mux := unitICEMux(t)
+	mux.acceptPacket = func(b []byte) bool { return bytes.Equal(b, []byte{1, 2}) }
+	c := unitICEConn(t, mux, "selected")
+	remote := netip.MustParseAddrPort("127.0.0.1:9001")
+	other := netip.MustParseAddrPort("127.0.0.1:9002")
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote)); err == nil {
+		t.Fatal("selected an unknown remote")
+	}
+	c.session.remotes[remote], c.session.remotes[other] = c.icePacketConn, c.icePacketConn
+	d, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(other)); err == nil {
+		t.Fatal("changed the nominated remote within an attempt")
+	}
+	m.dispatch([]byte{1, 2}, other)
+	m.dispatch([]byte{1, 3}, remote)
+	overlap := unitICEConn(t, mux, "overlap")
+	overlap.session.remotes[remote] = overlap.icePacketConn
+	m.dispatch([]byte{1, 2}, remote)
+	if c.session.queued != 0 || overlap.session.queued != 0 {
+		t.Fatal("wrong source, forged or ambiguous packet reached a reader")
+	}
+	_ = overlap.Close()
+	m.dispatch(stunRequest(t, "selected:remote").Raw, remote)
+	for range iceSocketQueue {
+		m.dispatch([]byte{1, 2}, remote)
+	}
+	if len(c.queue) != 1 || len(d.conn.queue) != iceSocketQueue-1 || m.queueDrops.Load() != 1 {
+		t.Fatal("application traffic bypassed the shared bound or took a STUN check")
+	}
+	if b, err := d.Receive(t.Context()); err != nil || !bytes.Equal(b, []byte{1, 2}) {
+		t.Fatal("missing application packet", err)
+	}
+	_ = c.Close()
+	if _, err := d.Receive(t.Context()); !errors.Is(err, net.ErrClosed) || c.session.queued != 0 {
+		t.Fatal("retiring the selected candidate left application delivery installed", err)
+	}
+}
+
 func TestSocketICEApplicationDispatchRequiresOneMatchingAgent(t *testing.T) {
 	accept := func([]byte) bool { return true }
 	reject := func([]byte) bool { return false }

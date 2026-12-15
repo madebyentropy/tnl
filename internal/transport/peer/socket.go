@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
-	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
 	"github.com/pion/stun/v4"
@@ -209,27 +208,17 @@ func (c ICECarrier) Send(ctx context.Context, b []byte) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	stop := interruptOnCancel(ctx, c.Close)
-	defer stop()
-	err := c.write(b)
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	return err
-}
-
-func (c ICECarrier) write(b []byte) error {
 	if len(b) > iceSocketPacketBytes {
 		return io.ErrShortBuffer
 	}
 	if len(b) == 0 || b[0]&0xc0 != 0 {
 		return ErrConfiguration
 	}
+	stop := interruptOnCancel(ctx, c.Close)
+	defer stop()
 	n, err := c.Conn.Write(b)
-	if err == nil && n == 0 && len(b) > tunnelv1.MaxConnectorPeerDirectBytes {
-		// pion reports a rejected UDP write (including EMSGSIZE) as 0, nil.
-		// lose size proof, not the working smaller path. QUIC recovers data.
-		return ErrFrameDropped
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite

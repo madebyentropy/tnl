@@ -240,14 +240,18 @@ func (p PeerPacket) validate(wholeDirect bool) error {
 
 // AuthenticatedBytes is the canonical MAC input, excluding the MAC itself.
 func (p PeerPacket) AuthenticatedBytes() ([]byte, error) {
-	return p.authenticatedBytes(false)
+	return p.authenticatedBytes(nil, false)
 }
 
-func (p PeerPacket) authenticatedBytes(wholeDirect bool) ([]byte, error) {
+func (p PeerPacket) authenticatedBytes(dst []byte, wholeDirect bool) ([]byte, error) {
 	if err := p.validate(wholeDirect); err != nil {
 		return nil, err
 	}
-	b := make([]byte, 25+len(p.Payload), PeerPacketOverhead+len(p.Payload))
+	size := PeerPacketOverhead + len(p.Payload)
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	}
+	b := dst[: 25+len(p.Payload) : size]
 	b[0], b[1], b[2], b[3], b[4] = Version, byte(p.Kind), p.Sender, p.Path, p.Fragment
 	binary.BigEndian.PutUint64(b[5:13], p.Sequence)
 	binary.BigEndian.PutUint16(b[13:15], p.Total)
@@ -314,10 +318,16 @@ func (a PeerPacketAuth) WithWholeDirect() PeerPacketAuth {
 }
 
 func (a PeerPacketAuth) Sign(packet PeerPacket) ([]byte, error) {
+	return a.SignTo(nil, packet)
+}
+
+// SignTo borrows dst's capacity for the complete signed frame. dst and the
+// payload must not overlap. the caller owns the returned bytes.
+func (a PeerPacketAuth) SignTo(dst []byte, packet PeerPacket) ([]byte, error) {
 	if a.mac == nil {
 		return nil, ErrPeerPacket
 	}
-	unsigned, err := packet.authenticatedBytes(a.wholeDirect)
+	unsigned, err := packet.authenticatedBytes(dst, a.wholeDirect)
 	if err != nil {
 		return nil, err
 	}

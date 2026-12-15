@@ -77,6 +77,7 @@ type path struct {
 type queuedFrame struct {
 	revision carrierRevision
 	data     []byte
+	buffer   *packetBuffer
 	epoch    uint64
 	kind     tunnelv1.PeerPacketKind
 	probe    uint64
@@ -85,10 +86,23 @@ type queuedFrame struct {
 
 type queuedPacket struct {
 	data     []byte
+	buffer   *packetBuffer
 	revision carrierRevision
 	endpoint *Endpoint
 	epoch    uint64
 	direct   bool
+}
+
+// one queue entry owns each buffer. senders return it after the carrier has
+// finished borrowing the frame; readers return it after the caller-buffer copy.
+type packetBuffer [tunnelv1.MaxPeerPacketBytes + tunnelv1.PeerPacketOverhead]byte
+
+var packetBuffers = sync.Pool{New: func() any { return new(packetBuffer) }}
+
+func (b *packetBuffer) release() {
+	if b != nil {
+		packetBuffers.Put(b)
+	}
 }
 
 // caller-buffer copy is the input commit. replacement either follows this
@@ -332,12 +346,16 @@ func (e *Endpoint) ReadFrom(b []byte) (int, net.Addr, error) {
 		case packet := <-e.input:
 			timer.Stop()
 			if e.ctx.Err() != nil {
+				packet.buffer.release()
 				return 0, nil, net.ErrClosed
 			}
 			if e.read.expired() {
+				packet.buffer.release()
 				return 0, nil, os.ErrDeadlineExceeded
 			}
-			if n, current := packet.copyTo(b); current {
+			n, current := packet.copyTo(b)
+			packet.buffer.release()
+			if current {
 				return n, e.RemoteAddr(), nil
 			}
 		}
@@ -422,10 +440,6 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 		signer := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeDirect()
 		e.signer = &signer
 	}
-	frame, err := e.signer.Sign(packet)
-	if err != nil {
-		return false
-	}
 	p := e.paths[index]
 	if p == nil || p.failed {
 		return false
@@ -439,11 +453,18 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	if packet.Kind == tunnelv1.PeerProbe && len(packet.Payload) == 16 {
 		probe = packet.Sequence
 	}
+	buf := packetBuffers.Get().(*packetBuffer)
+	frame, err := e.signer.SignTo(buf[:], packet)
+	if err != nil {
+		buf.release()
+		return false
+	}
 	select {
-	case p.queue <- queuedFrame{revision: revision, data: frame, epoch: e.bindingEpoch, kind: packet.Kind, probe: probe}:
+	case p.queue <- queuedFrame{revision: revision, data: frame, buffer: buf, epoch: e.bindingEpoch, kind: packet.Kind, probe: probe}:
 		p.stats.PeakQueuedFrames = max(p.stats.PeakQueuedFrames, len(p.queue))
 		return true
 	default:
+		buf.release()
 		p.stats.DroppedFrames++
 		p.stats.QueueDrops++
 		p.quality.pressure.drop(time.Now(), cap(p.queue))
@@ -464,7 +485,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 				close(frame.flushed)
 				continue
 			}
-			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
+			until := time.Now().Add(e.config.PathTimeout)
 			var err error
 			var sent bool
 			e.mu.Lock()
@@ -474,28 +495,35 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
 				p.stats.DroppedFrames++
 				e.mu.Unlock()
-				cancel()
+				frame.buffer.release()
 				continue
 			}
 			if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
 				p.stats.DroppedFrames++
 				e.mu.Unlock()
-				cancel()
+				frame.buffer.release()
 				continue
 			}
 			if slot, ok := p.carrier.(*CarrierSlot); ok {
 				var entered *installedCarrier
-				entered, err = slot.enter(ctx, frame.revision)
+				entered, err = slot.enter(e.ctx, frame.revision)
 				e.mu.Unlock()
-				if entered != nil {
+				if entered != nil && entered.direct != nil {
+					writeErr := entered.direct.sendPacket(frame.data, until)
+					sent = slot.finishSend(frame.revision, entered, writeErr)
+				} else if entered != nil {
+					ctx, cancel := context.WithDeadline(e.ctx, until)
 					sent = slot.sendEntered(ctx, frame.data, frame.revision, entered)
+					cancel()
 				}
 			} else {
 				e.mu.Unlock()
+				ctx, cancel := context.WithDeadline(e.ctx, until)
 				err = p.carrier.Send(ctx, frame.data)
+				cancel()
 				sent = err == nil
 			}
-			cancel()
+			frame.buffer.release()
 			e.mu.Lock()
 			if sent {
 				p.stats.SentFrames++
@@ -614,7 +642,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		var revision carrierRevision
 		var err error
 		if slot, ok := p.carrier.(*CarrierSlot); ok {
-			frame, revision, err = slot.receiveRevision(e.ctx)
+			frame, revision, err = slot.receive(e.ctx, true)
 		} else {
 			frame, err = p.carrier.Receive(e.ctx)
 		}
@@ -693,10 +721,13 @@ func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrie
 		payload = f.data[:f.total]
 	}
 	p.complete[slot] = packet.Sequence
-	b := append([]byte(nil), payload...)
+	buf := packetBuffers.Get().(*packetBuffer)
+	b := buf[:len(payload):len(payload)]
+	copy(b, payload)
 	select {
-	case e.input <- queuedPacket{data: b, revision: revision, endpoint: e, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}:
+	case e.input <- queuedPacket{data: b, buffer: buf, revision: revision, endpoint: e, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}:
 	default:
+		buf.release()
 		p.stats.DroppedFrames++
 	}
 }

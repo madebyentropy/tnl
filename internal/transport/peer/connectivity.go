@@ -331,11 +331,15 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	carrier := connectivityCarrier{
-		Carrier: ICECarrier{Conn: direct}, binding: key, consent: consent,
+	physical := ICECarrier{Conn: direct}
+	carrier := &directICE{ice: physical, close: sync.OnceValue(physical.Close)}
+	carrier.connectivityCarrier = connectivityCarrier{
+		Carrier: physical, binding: key, consent: consent,
 		admit: c.directAdmission(1 - key.role), sendAdmit: c.directAdmission(key.role),
 	}
-	if err := c.packets.installDirect(binding.Revision, carrier, consent.valid, true); err != nil {
+	stopIO := interruptOnCancel(c.packets.ctx, carrier.Close)
+	defer stopIO()
+	if err := c.packets.installDirect(binding.Revision, carrier, consent.valid, carrier); err != nil {
 		return err
 	}
 	defer func() { _ = c.packets.InstallDirect(binding.Revision, nil, nil) }()

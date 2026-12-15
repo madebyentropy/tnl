@@ -21,10 +21,10 @@ func (e *Endpoint) CurrentBinding() (BindingRevision, bool) {
 // nonnil delivery requires an explicit, nonblocking consent check. wrappers may
 // narrow the carrier interface without hiding or bypassing that check.
 func (e *Endpoint) InstallDirect(binding BindingRevision, carrier Carrier, consent func() bool) error {
-	return e.installDirect(binding, carrier, consent, false)
+	return e.installDirect(binding, carrier, consent, nil)
 }
 
-func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, consent func() bool, probeSize bool) error {
+func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, consent func() bool, direct directPacketIO) error {
 	e.bindingMu.Lock()
 	defer e.bindingMu.Unlock()
 	e.mu.Lock()
@@ -40,14 +40,14 @@ func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, conse
 	e.chooseLocked()
 	e.mu.Unlock()
 	// carrier cleanup may join physical calls; it must not hold endpoint state.
-	err := e.config.Direct.install(carrier, consent)
+	err := e.config.Direct.installCarrier(carrier, consent, direct)
 	e.mu.Lock()
 	e.paths[Direct].refreshRevisionLocked()
 	e.chooseLocked()
 	// suspension must not wait for physical cleanup or this serialization lock.
 	// if it won during installation, retire the attempt before returning.
 	rejected := carrier != nil && (e.ctx.Err() != nil || !e.bindingActive || e.bindingEpoch != epoch)
-	if probeSize && !rejected && err == nil && carrier != nil {
+	if direct != nil && !rejected && err == nil && carrier != nil {
 		e.paths[Direct].size = &directPacketSize{needed: true}
 	}
 	e.mu.Unlock()

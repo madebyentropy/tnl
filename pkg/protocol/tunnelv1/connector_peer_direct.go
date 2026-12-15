@@ -44,11 +44,21 @@ func (a ConnectorPeerDirectAuth) WithWholeDirect() ConnectorPeerDirectAuth {
 }
 
 func (a ConnectorPeerDirectAuth) Seal(d ConnectorPeerDirect, frame []byte) ([]byte, error) {
+	return a.SealTo(nil, d, frame)
+}
+
+// SealTo borrows dst's capacity for one envelope. dst and frame must not
+// overlap. the caller owns the returned bytes.
+func (a ConnectorPeerDirectAuth) SealTo(dst []byte, d ConnectorPeerDirect, frame []byte) ([]byte, error) {
 	inner, err := parsePeerPacket(frame, a.wholeDirect)
 	if err != nil || a.mac == nil || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
 		return nil, ErrPeerPacket
 	}
-	packet := make([]byte, ConnectorPeerDirectHeaderBytes, ConnectorPeerDirectHeaderBytes+len(frame)+ConnectorPeerDirectTagBytes)
+	size := ConnectorPeerDirectHeaderBytes + len(frame) + ConnectorPeerDirectTagBytes
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	}
+	packet := dst[:ConnectorPeerDirectHeaderBytes:size]
 	packet[0] = Version
 	binary.BigEndian.PutUint64(packet[1:9], d.Generation)
 	binary.BigEndian.PutUint64(packet[9:17], d.Attempt)

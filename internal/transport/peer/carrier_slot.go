@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"time"
 
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -28,10 +29,19 @@ type CarrierSlot struct {
 
 type installedCarrier struct {
 	carrier Carrier
+	direct  directPacketIO
 	consent func() bool
 	ctx     context.Context
 	cancel  context.CancelFunc
 	work    sync.WaitGroup
+}
+
+// only the endpoint's single sender and receiver may borrow these buffers.
+// the physical connection is interrupted by endpoint cancellation and by
+// carrier close. independent slot callers still supply their own contexts.
+type directPacketIO interface {
+	sendPacket(frame []byte, until time.Time) error
+	receivePacket() ([]byte, error)
 }
 
 // carrierRevision is a local admission token, not a wire delivery generation.
@@ -136,6 +146,10 @@ func (s *CarrierSlot) Install(next Carrier) error {
 }
 
 func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
+	return s.installCarrier(next, consent, nil)
+}
+
+func (s *CarrierSlot) installCarrier(next Carrier, consent func() bool, direct directPacketIO) error {
 	s.replace.Lock()
 	defer s.replace.Unlock()
 	s.mu.Lock()
@@ -165,7 +179,7 @@ func (s *CarrierSlot) install(next Carrier, consent func() bool) error {
 	}
 	if next != nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		s.current = &installedCarrier{carrier: next, consent: consent, ctx: ctx, cancel: cancel}
+		s.current = &installedCarrier{carrier: next, direct: direct, consent: consent, ctx: ctx, cancel: cancel}
 		s.notifyLocked()
 	}
 	s.mu.Unlock()
@@ -265,6 +279,10 @@ func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrie
 	err := c.carrier.Send(call, b)
 	stop()
 	cancel()
+	return s.finishSend(revision, c, err)
+}
+
+func (s *CarrierSlot) finishSend(revision carrierRevision, c *installedCarrier, err error) bool {
 	c.work.Done()
 	if err != nil && err != ErrFrameDropped {
 		s.retire(revision)
@@ -278,6 +296,10 @@ func (s *CarrierSlot) Receive(ctx context.Context) ([]byte, error) {
 }
 
 func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevision, error) {
+	return s.receive(ctx, false)
+}
+
+func (s *CarrierSlot) receive(ctx context.Context, endpoint bool) ([]byte, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
@@ -294,11 +316,16 @@ func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevis
 				continue
 			}
 		}
-		call, cancel := context.WithCancel(ctx)
-		stop := context.AfterFunc(c.ctx, cancel)
-		b, err := c.carrier.Receive(call)
-		stop()
-		cancel()
+		var b []byte
+		if endpoint && c.direct != nil {
+			b, err = c.direct.receivePacket()
+		} else {
+			call, cancel := context.WithCancel(ctx)
+			stop := context.AfterFunc(c.ctx, cancel)
+			b, err = c.carrier.Receive(call)
+			stop()
+			cancel()
+		}
 		c.work.Done()
 		if err != nil {
 			s.retire(revision)

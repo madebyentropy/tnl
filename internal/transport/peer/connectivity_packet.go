@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -55,14 +56,23 @@ type connectivityCarrier struct {
 }
 
 func (c connectivityCarrier) Send(ctx context.Context, frame []byte) error {
-	if !c.consent.valid() || c.sendAdmit != nil && !c.sendAdmit(frame) {
-		return ErrFrameDropped
-	}
-	packet, err := c.binding.seal(frame)
+	packet, err := c.sealTo(nil, frame)
 	if err != nil {
 		return err
 	}
 	return c.Carrier.Send(ctx, packet)
+}
+
+func (c connectivityCarrier) sealTo(dst, frame []byte) ([]byte, error) {
+	if !c.consent.valid() || c.sendAdmit != nil && !c.sendAdmit(frame) {
+		return nil, ErrFrameDropped
+	}
+	return c.binding.auth.SealTo(dst, tunnelv1.ConnectorPeerDirect{Generation: c.binding.generation, Attempt: c.binding.attempt}, frame)
+}
+
+func (c connectivityCarrier) open(packet []byte) ([]byte, bool) {
+	frame, ok := c.binding.open(packet)
+	return frame, ok && c.consent.valid() && (c.admit == nil || c.admit(frame))
 }
 
 func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
@@ -71,8 +81,62 @@ func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if frame, ok := c.binding.open(packet); ok && c.consent.valid() && (c.admit == nil || c.admit(frame)) {
+		if frame, ok := c.open(packet); ok {
 			return frame, nil
 		}
 	}
+}
+
+// one ICE attempt has a single endpoint reader and writer. the reader copies
+// into endpoint storage before the next read. the socket writer owns its own
+// copy even if a deadline interrupts a physical write.
+type directICE struct {
+	connectivityCarrier
+	ice     ICECarrier
+	close   func() error
+	in, out [iceSocketPacketBytes]byte
+	timer   *time.Timer
+	expired chan struct{}
+}
+
+func (c *directICE) Close() error { return c.close() }
+
+func (c *directICE) receivePacket() ([]byte, error) {
+	for {
+		n, err := c.ice.Conn.Read(c.in[:])
+		if err != nil {
+			return nil, err
+		}
+		if frame, ok := c.open(c.in[:n:n]); ok {
+			return frame, nil
+		}
+	}
+}
+
+func (c *directICE) sendPacket(frame []byte, until time.Time) error {
+	packet, err := c.sealTo(c.out[:], frame)
+	if err != nil {
+		return err
+	}
+	remaining := time.Until(until)
+	if remaining <= 0 {
+		return context.DeadlineExceeded
+	}
+	// a fired timer retires this attempt. join it before returning the write
+	// result and only reuse a timer that was stopped before its callback ran.
+	if c.timer == nil {
+		c.expired = make(chan struct{})
+		c.timer = time.AfterFunc(remaining, func() {
+			_ = c.Close()
+			close(c.expired)
+		})
+	} else {
+		c.timer.Reset(remaining)
+	}
+	err = c.ice.write(packet)
+	if !c.timer.Stop() {
+		<-c.expired
+		return context.DeadlineExceeded
+	}
+	return err
 }

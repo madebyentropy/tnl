@@ -129,6 +129,31 @@ func TestWholeDirectPacketRequiresBothAuthenticatorsAndKeepsLegacyBounds(t *test
 	}
 }
 
+func TestDirectBuffersCanAlternateWholePacketsAndShortFrames(t *testing.T) {
+	d, key, _, _ := connectorPeerDirectFixture(t)
+	outer := NewConnectorPeerDirectAuth(key).WithWholeDirect()
+	inner := NewPeerPacketAuth([32]byte{4}).WithWholeDirect()
+	var in, out [MaxWholeDirectBytes]byte
+	for i, size := range []int{1200, 1, 1000, 1001, 1199, 16} {
+		payload := bytes.Repeat([]byte{byte(i + 1)}, size)
+		p := PeerPacket{Path: 2, Sequence: uint64(i + 1), Kind: PeerData, BindingGeneration: d.Generation, Total: uint16(size), Payload: payload}
+		frame, err := inner.SignTo(in[:0], p)
+		if err != nil || &frame[0] != &in[0] || len(frame) != cap(frame) {
+			t.Fatal("wrong frame storage or exposed tail", err)
+		}
+		b, err := outer.SealTo(out[:0], d, frame)
+		if err != nil || &b[0] != &out[0] || len(b) != cap(b) {
+			t.Fatal("wrong envelope storage or exposed tail", err)
+		}
+		clear(in[:])
+		_, got, err := outer.Open(b)
+		packet, verifyErr := inner.Verify(got)
+		if err != nil || verifyErr != nil || !bytes.Equal(packet.Payload, payload) {
+			t.Fatal("reused packet changed bytes", err, verifyErr)
+		}
+	}
+}
+
 func TestConnectorPeerDirectRejectsAuthenticatedInvalidFields(t *testing.T) {
 	_, key, _, golden := connectorPeerDirectFixture(t)
 	for _, test := range []struct {

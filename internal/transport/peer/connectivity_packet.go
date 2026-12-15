@@ -39,7 +39,7 @@ func (b connectivityPacketBinding) open(packet []byte) ([]byte, bool) {
 	if err != nil || bound.Generation != b.generation || bound.Attempt != b.attempt {
 		return nil, false
 	}
-	inner, err := tunnelv1.ParsePeerPacket(frame)
+	inner, err := tunnelv1.ParseDirectPeerPacket(frame)
 	if err != nil || inner.Path != Direct || inner.Sender == b.role || inner.BindingGeneration != b.generation {
 		return nil, false
 	}

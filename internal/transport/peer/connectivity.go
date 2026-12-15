@@ -237,7 +237,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		return err
 	}
 	var packetBinding atomic.Pointer[connectivityPacketBinding]
-	dispatch := tunnelv1.NewPeerPacketAuth(c.packets.config.Key)
+	dispatch := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
 	consent := new(connectivityConsent)
 	agent, err := c.socket.newICE(urls, c.options.IncludeLoopback, func(packet []byte) bool {
 		key := packetBinding.Load()
@@ -301,7 +301,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		first, second = remote, local
 	}
 	attemptKey := connectivityPacketKey(c.packets.config.Key, binding, first, second)
-	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(attemptKey), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
+	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect(), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
 	packetBinding.Store(&key)
 	c.observe(ConnectivityChecking)
 	lost := make(chan struct{})
@@ -335,7 +335,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		Carrier: ICECarrier{Conn: direct}, binding: key, consent: consent,
 		admit: c.directAdmission(1 - key.role), sendAdmit: c.directAdmission(key.role),
 	}
-	if err := c.packets.InstallDirect(binding.Revision, carrier, consent.valid); err != nil {
+	if err := c.packets.installDirect(binding.Revision, carrier, consent.valid, true); err != nil {
 		return err
 	}
 	defer func() { _ = c.packets.InstallDirect(binding.Revision, nil, nil) }()
@@ -430,7 +430,7 @@ func connectivitySTUNURLs(ctx context.Context, addresses [2]string) ([]*stun.URI
 }
 
 func (c *Connectivity) directAdmission(sender uint8) func([]byte) bool {
-	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key)
+	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
 	return func(frame []byte) bool {
 		packet, err := verify.Verify(frame)
 		return err == nil && packet.Path == Direct && packet.Sender == sender && (c.admit == nil || c.admit(packet))

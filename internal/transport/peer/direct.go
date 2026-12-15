@@ -1,6 +1,10 @@
 package peer
 
-import "time"
+import (
+	"time"
+
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+)
 
 // CurrentBinding returns the revision and whether its packet delivery is active.
 // a staged or suspended revision remains the high-water mark, not authority.
@@ -17,6 +21,10 @@ func (e *Endpoint) CurrentBinding() (BindingRevision, bool) {
 // nonnil delivery requires an explicit, nonblocking consent check. wrappers may
 // narrow the carrier interface without hiding or bypassing that check.
 func (e *Endpoint) InstallDirect(binding BindingRevision, carrier Carrier, consent func() bool) error {
+	return e.installDirect(binding, carrier, consent, false)
+}
+
+func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, consent func() bool, probeSize bool) error {
 	e.bindingMu.Lock()
 	defer e.bindingMu.Unlock()
 	e.mu.Lock()
@@ -39,6 +47,9 @@ func (e *Endpoint) InstallDirect(binding BindingRevision, carrier Carrier, conse
 	// suspension must not wait for physical cleanup or this serialization lock.
 	// if it won during installation, retire the attempt before returning.
 	rejected := carrier != nil && (e.ctx.Err() != nil || !e.bindingActive || e.bindingEpoch != epoch)
+	if probeSize && !rejected && err == nil && carrier != nil {
+		e.paths[Direct].size = &directPacketSize{needed: true}
+	}
 	e.mu.Unlock()
 	if rejected {
 		_ = e.config.Direct.Install(nil)
@@ -65,4 +76,12 @@ func (e *Endpoint) directHealthyLocked(now time.Time) bool {
 		return false
 	}
 	return slot.current.consent != nil && slot.current.consent()
+}
+
+func (e *Endpoint) directSendAllowedLocked(p *path, frame queuedFrame, whole bool) bool {
+	if frame.kind != tunnelv1.PeerData {
+		return e.bindingActive
+	}
+	now := time.Now()
+	return e.directHealthyLocked(now) && (!whole || p.size != nil && now.Before(p.size.until))
 }

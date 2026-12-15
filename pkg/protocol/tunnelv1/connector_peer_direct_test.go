@@ -76,6 +76,59 @@ func TestConnectorPeerDirectGoldenAndAuthentication(t *testing.T) {
 	}
 }
 
+func TestWholeDirectPacketRequiresBothAuthenticatorsAndKeepsLegacyBounds(t *testing.T) {
+	d, key, small, golden := connectorPeerDirectFixture(t)
+	outer := NewConnectorPeerDirectAuth(key).WithWholeDirect()
+	inner := NewPeerPacketAuth([32]byte{9}).WithWholeDirect()
+	if b, err := outer.Seal(d, small); err != nil || !bytes.Equal(b, golden) {
+		t.Fatal("whole packet support changed legacy bytes", err)
+	}
+	for _, kind := range []PeerPacketKind{PeerData, PeerProbe, PeerProbeReply} {
+		p := PeerPacket{Kind: kind, Sequence: 42, Path: 2, BindingGeneration: 1, Total: 1200, Payload: bytes.Repeat([]byte{7}, 1200)}
+		frame, err := inner.Sign(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := outer.Seal(d, frame)
+		if err != nil || len(b) != 1306 {
+			t.Fatal("wrong whole packet size", len(b), err)
+		}
+		got, unpacked, err := outer.Open(b)
+		packet, verifyErr := inner.Verify(unpacked)
+		if err != nil || got != d || verifyErr != nil || packet.Kind != kind || !bytes.Equal(packet.Payload, p.Payload) {
+			t.Fatal("whole packet failed verification", err, verifyErr)
+		}
+		assertInvalidConnectorPeerDirect(t, b, key)
+		if _, err := ParsePeerPacket(frame); err == nil {
+			t.Fatal("legacy peer decoder accepted extended packet")
+		}
+		if _, err := (PeerDelivery{Pair: [16]byte{1}, Generation: 1}).Seal(PeerDeliveryDatagram, key, frame); err == nil {
+			t.Fatal("extended packet escaped onto a relay")
+		}
+		b[len(b)-1] ^= 1
+		if _, _, err := outer.Open(b); err == nil {
+			t.Fatal("accepted a forged attempt tag")
+		}
+		frame[len(frame)-1] ^= 1
+		if _, err := inner.Verify(frame); err == nil {
+			t.Fatal("accepted a forged session tag")
+		}
+		for _, change := range []func(*PeerPacket){
+			func(p *PeerPacket) { p.Path = 0 },
+			func(p *PeerPacket) { p.Fragment = 1 },
+			func(p *PeerPacket) { p.Total-- },
+			func(p *PeerPacket) { p.Total++; p.Payload = append(p.Payload, 0) },
+			func(p *PeerPacket) { p.Kind = PeerProbe; p.Total--; p.Payload = p.Payload[:p.Total] },
+		} {
+			invalid := p
+			change(&invalid)
+			if _, err := inner.Sign(invalid); err == nil {
+				t.Fatal("accepted invalid whole packet")
+			}
+		}
+	}
+}
+
 func TestConnectorPeerDirectRejectsAuthenticatedInvalidFields(t *testing.T) {
 	_, key, _, golden := connectorPeerDirectFixture(t)
 	for _, test := range []struct {

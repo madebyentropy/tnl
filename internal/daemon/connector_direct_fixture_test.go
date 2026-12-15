@@ -208,7 +208,7 @@ func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (dr
 	// both envelopes; the fixture never reads or stores a packet key.
 	const header, tag = tunnelv1.ConnectorPeerDirectHeaderBytes, tunnelv1.ConnectorPeerDirectTagBytes
 	if len(packet) > header+tag+tunnelv1.PeerPacketOverhead && packet[0] == tunnelv1.Version {
-		frame, err := tunnelv1.ParsePeerPacket(packet[header : len(packet)-tag])
+		frame, err := tunnelv1.ParseDirectPeerPacket(packet[header : len(packet)-tag])
 		if err == nil && frame.Path == peer.Direct {
 			attempt := binary.BigEndian.Uint64(packet[9:17])
 			for previous := p.latestAttempt.Load(); attempt > previous; previous = p.latestAttempt.Load() {

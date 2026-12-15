@@ -66,6 +66,7 @@ type path struct {
 	ack           time.Time
 	quality       pathQuality
 	proof         BindingPathProof
+	size          *directPacketSize
 	stats         PathStats
 	// reassembly and replay history survive binding changes under Endpoint.mu.
 	fragments [reassemblySlots]fragment
@@ -120,6 +121,7 @@ func (p *path) resetHealthLocked() {
 	p.ack = time.Time{}
 	p.quality = pathQuality{}
 	p.proof = BindingPathProof{}
+	p.size = nil
 	p.stats.RTT = 0
 }
 
@@ -362,11 +364,18 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	drainUntil := e.drainUntil
 	revision := e.paths[index].revision
 	generation := uint64(e.binding.Generation)
+	stride := tunnelv1.PeerFragmentBytes
+	if size := e.paths[index].size; index == Direct && size != nil && len(b) > stride {
+		size.needed = true
+		if time.Now().Before(size.until) {
+			stride = tunnelv1.MaxPeerPacketBytes
+		}
+	}
 	e.mu.Unlock()
 	seq := e.seq.Add(1)
-	for offset := 0; offset < len(b); offset += tunnelv1.PeerFragmentBytes {
-		part := b[offset:min(offset+tunnelv1.PeerFragmentBytes, len(b))]
-		e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Fragment: uint8(offset / tunnelv1.PeerFragmentBytes), Total: uint16(len(b)), Payload: part}, revision)
+	for offset := 0; offset < len(b); offset += stride {
+		part := b[offset:min(offset+stride, len(b))]
+		e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Fragment: uint8(offset / stride), Total: uint16(len(b)), Payload: part}, revision)
 	}
 	if !drainUntil.IsZero() {
 		// closing QUIC also stops connectivity and removes the direct carrier.
@@ -410,7 +419,7 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 		return false
 	}
 	if e.signer == nil {
-		signer := tunnelv1.NewPeerPacketAuth(e.config.Key)
+		signer := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeDirect()
 		e.signer = &signer
 	}
 	frame, err := e.signer.Sign(packet)
@@ -427,7 +436,7 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 		return false
 	}
 	var probe uint64
-	if packet.Kind == tunnelv1.PeerProbe {
+	if packet.Kind == tunnelv1.PeerProbe && len(packet.Payload) == 16 {
 		probe = packet.Sequence
 	}
 	select {
@@ -461,7 +470,8 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			e.mu.Lock()
 			p.refreshRevisionLocked()
 			p.quality.pressure.dequeue()
-			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
+			whole := index == Direct && len(frame.data) > tunnelv1.MaxPeerFrameBytes
+			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
 				p.stats.DroppedFrames++
 				e.mu.Unlock()
 				cancel()
@@ -491,6 +501,9 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 				p.stats.SentFrames++
 			} else {
 				p.stats.DroppedFrames++
+				if whole && p.size != nil && frame.revision == p.revision {
+					p.size.until = time.Time{}
+				}
 				if frame.probe != 0 {
 					// a locally declined probe cannot measure network loss.
 					for i := range p.quality.probes {
@@ -577,6 +590,9 @@ func (e *Endpoint) probeLoop() {
 				p.alive = false
 			}
 			e.probeLocked(index, now)
+			if index == Direct {
+				e.probeSizeLocked(p, now)
+			}
 			e.chooseLocked()
 			e.mu.Unlock()
 		}
@@ -590,6 +606,9 @@ func (e *Endpoint) probeLoop() {
 
 func (e *Endpoint) receiveLoop(index int, p *path) {
 	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
+	if index == Direct {
+		verify = verify.WithWholeDirect()
+	}
 	for {
 		var frame []byte
 		var revision carrierRevision
@@ -617,7 +636,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		e.mu.Unlock()
 		switch packet.Kind {
 		case tunnelv1.PeerProbe:
-			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: 16, Payload: packet.Payload}, revision)
+			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: packet.Total, Payload: packet.Payload}, revision)
 		case tunnelv1.PeerProbeReply:
 			e.mu.Lock()
 			p.refreshRevisionLocked()
@@ -657,24 +676,24 @@ func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrie
 	if p.complete[slot] == packet.Sequence {
 		return
 	}
-	f := &p.fragments[slot]
-	if f.sequence != packet.Sequence || f.revision != revision {
-		*f = fragment{sequence: packet.Sequence, revision: revision, total: packet.Total}
-	}
-	if f.total != packet.Total {
-		return
-	}
-	copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], packet.Payload)
-	f.mask |= 1 << packet.Fragment
-	needed := uint8(1)
-	if packet.Total > tunnelv1.PeerFragmentBytes {
-		needed = 3
-	}
-	if f.mask != needed {
-		return
+	payload := packet.Payload
+	if len(payload) != int(packet.Total) {
+		f := &p.fragments[slot]
+		if f.sequence != packet.Sequence || f.revision != revision {
+			*f = fragment{sequence: packet.Sequence, revision: revision, total: packet.Total}
+		}
+		if f.total != packet.Total {
+			return
+		}
+		copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], payload)
+		f.mask |= 1 << packet.Fragment
+		if f.mask != 3 {
+			return
+		}
+		payload = f.data[:f.total]
 	}
 	p.complete[slot] = packet.Sequence
-	b := append([]byte(nil), f.data[:f.total]...)
+	b := append([]byte(nil), payload...)
 	select {
 	case e.input <- queuedPacket{data: b, revision: revision, endpoint: e, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}:
 	default:

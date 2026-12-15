@@ -10,6 +10,7 @@ const (
 	ConnectorPeerDirectHeaderBytes = 17
 	ConnectorPeerDirectTagBytes    = sha256.Size
 	MaxConnectorPeerDirectBytes    = ConnectorPeerDirectHeaderBytes + MaxPeerFrameBytes + ConnectorPeerDirectTagBytes
+	MaxWholeDirectBytes            = ConnectorPeerDirectHeaderBytes + MaxPeerPacketBytes + PeerPacketOverhead + ConnectorPeerDirectTagBytes
 	connectorPeerDirectMACDomain   = "tnl connector direct packet v1\x00"
 )
 
@@ -22,18 +23,28 @@ type ConnectorPeerDirect struct {
 }
 
 func (d ConnectorPeerDirect) Seal(frame []byte, key [32]byte) ([]byte, error) {
-	return ConnectorPeerDirectAuth{singlePeerMAC(key, connectorPeerDirectMACDomain)}.Seal(d, frame)
+	return ConnectorPeerDirectAuth{mac: singlePeerMAC(key, connectorPeerDirectMACDomain)}.Seal(d, frame)
 }
 
 // ConnectorPeerDirectAuth authenticates envelopes for one ICE attempt.
-type ConnectorPeerDirectAuth struct{ mac peerMAC }
+type ConnectorPeerDirectAuth struct {
+	mac         peerMAC
+	wholeDirect bool
+}
 
 func NewConnectorPeerDirectAuth(key [32]byte) ConnectorPeerDirectAuth {
-	return ConnectorPeerDirectAuth{newPeerMAC(key, connectorPeerDirectMACDomain)}
+	return ConnectorPeerDirectAuth{mac: newPeerMAC(key, connectorPeerDirectMACDomain)}
+}
+
+// WithWholeDirect allows a 1306-byte datagram on an ICE path. send whole
+// data only after a full-size authenticated probe has made the round trip.
+func (a ConnectorPeerDirectAuth) WithWholeDirect() ConnectorPeerDirectAuth {
+	a.wholeDirect = true
+	return a
 }
 
 func (a ConnectorPeerDirectAuth) Seal(d ConnectorPeerDirect, frame []byte) ([]byte, error) {
-	inner, err := ParsePeerPacket(frame)
+	inner, err := parsePeerPacket(frame, a.wholeDirect)
 	if err != nil || a.mac == nil || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
 		return nil, ErrPeerPacket
 	}
@@ -47,11 +58,11 @@ func (a ConnectorPeerDirectAuth) Seal(d ConnectorPeerDirect, frame []byte) ([]by
 }
 
 func OpenConnectorPeerDirect(packet []byte, key [32]byte) (ConnectorPeerDirect, []byte, error) {
-	return ConnectorPeerDirectAuth{singlePeerMAC(key, connectorPeerDirectMACDomain)}.Open(packet)
+	return ConnectorPeerDirectAuth{mac: singlePeerMAC(key, connectorPeerDirectMACDomain)}.Open(packet)
 }
 
 func (a ConnectorPeerDirectAuth) Open(packet []byte) (ConnectorPeerDirect, []byte, error) {
-	if len(packet) <= ConnectorPeerDirectHeaderBytes+ConnectorPeerDirectTagBytes+PeerPacketOverhead || len(packet) > MaxConnectorPeerDirectBytes || packet[0] != Version || a.mac == nil {
+	if len(packet) <= ConnectorPeerDirectHeaderBytes+ConnectorPeerDirectTagBytes+PeerPacketOverhead || len(packet) > MaxWholeDirectBytes || !a.wholeDirect && len(packet) > MaxConnectorPeerDirectBytes || packet[0] != Version || a.mac == nil {
 		return ConnectorPeerDirect{}, nil, ErrPeerPacket
 	}
 	end := len(packet) - ConnectorPeerDirectTagBytes
@@ -61,7 +72,7 @@ func (a ConnectorPeerDirectAuth) Open(packet []byte) (ConnectorPeerDirect, []byt
 	}
 	d := ConnectorPeerDirect{Generation: binary.BigEndian.Uint64(packet[1:9]), Attempt: binary.BigEndian.Uint64(packet[9:17])}
 	frame := packet[ConnectorPeerDirectHeaderBytes:end]
-	inner, err := ParsePeerPacket(frame)
+	inner, err := parsePeerPacket(frame, a.wholeDirect)
 	if err != nil || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
 		return ConnectorPeerDirect{}, nil, ErrPeerPacket
 	}

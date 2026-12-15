@@ -205,7 +205,22 @@ type PeerPacket struct {
 }
 
 func (p PeerPacket) Validate() error {
-	if p.BindingGeneration == 0 || p.Sender > 1 || p.Path > 2 || p.Sequence == 0 || len(p.Payload) == 0 || len(p.Payload) > PeerFragmentBytes {
+	return p.validate(false)
+}
+
+func (p PeerPacket) validate(wholeDirect bool) error {
+	if p.BindingGeneration == 0 || p.Sender > 1 || p.Path > 2 || p.Sequence == 0 || len(p.Payload) == 0 {
+		return ErrPeerPacket
+	}
+	if len(p.Payload) > PeerFragmentBytes {
+		// only the direct extension can carry a whole, otherwise fragmented
+		// packet. a size challenge and its echo always fill the largest packet.
+		if !wholeDirect || p.Path != 2 || p.Fragment != 0 || len(p.Payload) != int(p.Total) || p.Total > MaxPeerPacketBytes {
+			return ErrPeerPacket
+		}
+		if p.Kind == PeerData || (p.Kind == PeerProbe || p.Kind == PeerProbeReply) && p.Total == MaxPeerPacketBytes {
+			return nil
+		}
 		return ErrPeerPacket
 	}
 	switch p.Kind {
@@ -225,7 +240,11 @@ func (p PeerPacket) Validate() error {
 
 // AuthenticatedBytes is the canonical MAC input, excluding the MAC itself.
 func (p PeerPacket) AuthenticatedBytes() ([]byte, error) {
-	if err := p.Validate(); err != nil {
+	return p.authenticatedBytes(false)
+}
+
+func (p PeerPacket) authenticatedBytes(wholeDirect bool) ([]byte, error) {
+	if err := p.validate(wholeDirect); err != nil {
 		return nil, err
 	}
 	b := make([]byte, 25+len(p.Payload), PeerPacketOverhead+len(p.Payload))
@@ -247,12 +266,26 @@ func (p PeerPacket) MarshalBinary() ([]byte, error) {
 }
 
 func ParsePeerPacket(b []byte) (PeerPacket, error) {
-	if len(b) <= PeerPacketOverhead || len(b) > MaxPeerFrameBytes || b[0] != Version || int(binary.BigEndian.Uint16(b[15:17])) != len(b)-PeerPacketOverhead {
+	return parsePeerPacket(b, false)
+}
+
+// ParseDirectPeerPacket also recognizes whole packets and full-size probes.
+// it checks framing only. neither relay carriers nor legacy decoders opt in.
+func ParseDirectPeerPacket(b []byte) (PeerPacket, error) {
+	p, err := parsePeerPacket(b, true)
+	if err != nil || p.Path != 2 {
+		return PeerPacket{}, ErrPeerPacket
+	}
+	return p, nil
+}
+
+func parsePeerPacket(b []byte, wholeDirect bool) (PeerPacket, error) {
+	if len(b) <= PeerPacketOverhead || len(b) > MaxPeerPacketBytes+PeerPacketOverhead || b[0] != Version || int(binary.BigEndian.Uint16(b[15:17])) != len(b)-PeerPacketOverhead {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	p := PeerPacket{Kind: PeerPacketKind(b[1]), Sender: b[2], Path: b[3], Fragment: b[4], Sequence: binary.BigEndian.Uint64(b[5:13]), Total: binary.BigEndian.Uint16(b[13:15]), BindingGeneration: binary.BigEndian.Uint64(b[17:25]), Payload: b[25 : len(b)-32]}
 	copy(p.MAC[:], b[len(b)-32:])
-	if err := p.Validate(); err != nil {
+	if err := p.validate(wholeDirect); err != nil {
 		return PeerPacket{}, err
 	}
 	return p, nil
@@ -261,21 +294,30 @@ func ParsePeerPacket(b []byte) (PeerPacket, error) {
 // SignPeerPacketFrame authenticates an endpoint frame with the stable session
 // key. relay envelope keys must never be used for this MAC.
 func SignPeerPacketFrame(packet PeerPacket, key [32]byte) ([]byte, error) {
-	return PeerPacketAuth{singlePeerMAC(key, peerPacketMACDomain)}.Sign(packet)
+	return PeerPacketAuth{mac: singlePeerMAC(key, peerPacketMACDomain)}.Sign(packet)
 }
 
 // PeerPacketAuth authenticates frames with one endpoint-only session key.
-type PeerPacketAuth struct{ mac peerMAC }
+type PeerPacketAuth struct {
+	mac         peerMAC
+	wholeDirect bool
+}
 
 func NewPeerPacketAuth(key [32]byte) PeerPacketAuth {
-	return PeerPacketAuth{newPeerMAC(key, peerPacketMACDomain)}
+	return PeerPacketAuth{mac: newPeerMAC(key, peerPacketMACDomain)}
+}
+
+// WithWholeDirect allows the direct-only size extension alongside v1 fragments.
+func (a PeerPacketAuth) WithWholeDirect() PeerPacketAuth {
+	a.wholeDirect = true
+	return a
 }
 
 func (a PeerPacketAuth) Sign(packet PeerPacket) ([]byte, error) {
 	if a.mac == nil {
 		return nil, ErrPeerPacket
 	}
-	unsigned, err := packet.AuthenticatedBytes()
+	unsigned, err := packet.authenticatedBytes(a.wholeDirect)
 	if err != nil {
 		return nil, err
 	}
@@ -284,11 +326,11 @@ func (a PeerPacketAuth) Sign(packet PeerPacket) ([]byte, error) {
 }
 
 func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
-	return PeerPacketAuth{singlePeerMAC(key, peerPacketMACDomain)}.Verify(frame)
+	return PeerPacketAuth{mac: singlePeerMAC(key, peerPacketMACDomain)}.Verify(frame)
 }
 
 func (a PeerPacketAuth) Verify(frame []byte) (PeerPacket, error) {
-	packet, err := ParsePeerPacket(frame)
+	packet, err := parsePeerPacket(frame, a.wholeDirect)
 	if err != nil || a.mac == nil {
 		return PeerPacket{}, ErrPeerPacket
 	}

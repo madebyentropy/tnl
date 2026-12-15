@@ -46,6 +46,8 @@ const (
 	RelayCertificateWorkerPrefix   = "rcw_"
 	IngressCertificateOrderPrefix  = "ico_"
 	IngressCertificateWorkerPrefix = "icw_"
+	ControlCertificateOrderPrefix  = "cco_"
+	ControlCertificateWorkerPrefix = "ccw_"
 	RelayRunPrefix                 = "rr_"
 	RequestPrefix                  = "req_"
 	SharePrefix                    = "shr_"

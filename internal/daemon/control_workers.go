@@ -164,6 +164,11 @@ func (d *daemon) startControlWorkers(
 				return err
 			})
 		})
+		if cfg.ControlProxyMode.NativeTLS() {
+			if err := d.startPublicControlTLS(lifetime, cfg, dnsProvider, dnsVerifier, account.ID, accountReady, acmeHTTPClient, metrics); err != nil {
+				return err
+			}
+		}
 		serviceClaims := certificates.NewServiceClaimQueue()
 		for index := range cfg.ServiceCertificateWorkers {
 			serviceWorkerID, err := opaqueid.New(opaqueid.ServiceCertificateWorkerPrefix)

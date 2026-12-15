@@ -28,6 +28,13 @@ type InfrastructureChallengeManager struct {
 
 func (m *InfrastructureChallengeManager) SetObserver(observer DNSObserver) { m.observer = observer }
 
+func NewControlChallengeManager(db *controlstate.Database, orders *controlstate.PublicControlCertificates, provider ChallengeProvider, verifier ChallengeVerifier, domain, zone string) (*InfrastructureChallengeManager, error) {
+	if db == nil || orders == nil {
+		return nil, controlstate.ErrRelayCertificateWorkInvalid
+	}
+	return newInfrastructureChallengeManager("control_challenge", db, orders.DNSChallenge, provider, verifier, domain, zone)
+}
+
 func newInfrastructureChallengeManager(
 	kind string,
 	store infrastructureChallengeStore,

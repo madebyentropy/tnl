@@ -27,7 +27,7 @@ var (
 )
 
 // InfrastructureCertificateOrderWork is the shared DNS-01 lifecycle payload.
-// ingress orders authorize one exact hostname; relay orders may also authorize
+// ingress and control authorize one exact hostname; relay orders may also authorize
 // the same service's connector wildcard.
 type InfrastructureCertificateOrderWork struct {
 	ID                     string
@@ -35,6 +35,7 @@ type InfrastructureCertificateOrderWork struct {
 	RelayServiceID         string
 	IngressPoolID          string
 	IngressOrigin          string
+	PublicControl          bool
 	TLSServerName          string
 	PrivateKeyPEM          []byte
 	CSRDER                 []byte
@@ -385,13 +386,20 @@ func (d *Database) relayCertificateOrderWork(
 }
 
 func validateRelayCertificateOrderWork(work RelayCertificateOrderWork) error {
+	if work.PublicControl || (work.RelayServiceID == "") == (work.IngressPoolID == "") ||
+		(!validStateText(work.RelayServiceID) && !validStateText(work.IngressPoolID)) {
+		return ErrRelayCertificateWorkInvalid
+	}
+	return validateInfrastructureWork(work)
+}
+
+func validateInfrastructureWork(work InfrastructureCertificateOrderWork) error {
 	validState := work.State.valid()
 	hasChallenge := work.ChallengeURL != "" || work.ChallengeToken != "" || work.ChallengeDigest != ([32]byte{}) ||
 		work.PresentationReference != ""
 	challengeComplete := validStateText(work.AuthorizationURL) && validStateText(work.ChallengeURL) &&
 		validStateText(work.ChallengeToken) && work.ChallengeDigest != ([32]byte{}) && validStateText(work.PresentationReference)
-	if !validStateText(work.ID) || (work.RelayServiceID == "") == (work.IngressPoolID == "") ||
-		(!validStateText(work.RelayServiceID) && !validStateText(work.IngressPoolID)) || !validStateText(work.TLSServerName) ||
+	if !validStateText(work.ID) || !validStateText(work.TLSServerName) ||
 		len(work.PrivateKeyPEM) == 0 || len(work.CSRDER) == 0 || work.CSRDigest == ([32]byte{}) || !validState ||
 		work.OrderRevision == 0 || work.OrderRevision > math.MaxInt64 || work.Attempts == 0 || work.Attempts > math.MaxInt64 ||
 		work.AvailableAt.IsZero() || len(work.LastError) > 1024 || !validStateText(work.WorkerID) ||

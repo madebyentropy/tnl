@@ -74,6 +74,7 @@ func (d *Database) countPreviousStorageSecrets(ctx context.Context) (int64, erro
 			(SELECT count(*) FROM control.relay_certificate_orders WHERE private_key_storage_key_id = $1) +
 			(SELECT count(*) FROM control.ingress_certificates WHERE private_key_storage_key_id = $1) +
 			(SELECT count(*) FROM control.ingress_certificate_orders WHERE private_key_storage_key_id = $1) +
+			(SELECT count(*) FROM control.public_control_certificates WHERE storage_key_id = $1) +
 			(SELECT count(*) FROM control.service_runs WHERE assignment_seed_storage_key_id = $1) +
 			(SELECT count(*) FROM control.connector_peer_pairs WHERE storage_key_id = $1) +
 			(SELECT count(*) FROM control.connector_peer_pairs WHERE session_key_storage_key_id = $1) +
@@ -298,6 +299,9 @@ func (d *Database) ReencryptStorageSecrets(ctx context.Context, limit int) (rota
 		query, column, keyIDColumn, table string
 		context                           func(string) string
 	}{
+		{`SELECT ctid::text,hostname,ciphertext FROM control.public_control_certificates
+			WHERE storage_key_id=$1 ORDER BY hostname LIMIT $2 FOR UPDATE SKIP LOCKED`,
+			"ciphertext", "storage_key_id", "control.public_control_certificates", publicControlKeyContext},
 		{`SELECT ctid::text,origin,private_key_ciphertext FROM control.ingress_certificates
 		  WHERE private_key_storage_key_id=$1 ORDER BY origin FOR UPDATE SKIP LOCKED LIMIT $2`,
 			"private_key_ciphertext", "private_key_storage_key_id", "control.ingress_certificates", ingressCertificateKeyContext},

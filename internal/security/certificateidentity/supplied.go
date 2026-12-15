@@ -61,6 +61,9 @@ func ValidateSuppliedChain(chain []byte, hostnames []string, now time.Time, root
 			expires = best
 		}
 	}
+	if !expires.After(now) {
+		return Supplied{}, invalid
+	}
 	digest := sha256.Sum256(leaf.Raw)
 	return Supplied{Leaf: leaf, Fingerprint: hex.EncodeToString(digest[:]), ExpiresAt: expires}, nil
 }

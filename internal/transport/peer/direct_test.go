@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
@@ -26,6 +27,82 @@ func (c droppingDirectCarrier) Send(ctx context.Context, b []byte) error {
 		return nil
 	}
 	return c.Carrier.Send(ctx, b)
+}
+
+func TestDirectPacingBoundsAStalledSender(t *testing.T) {
+	for _, event := range []string{"drain", "timeout", "deadline", "suspend", "close"} {
+		t.Run(event, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				e := selectionEndpoint(t, pathselection.PreferDirect, start)
+				e.ctx, e.cancel = context.WithCancel(t.Context())
+				defer e.Close()
+				e.write.changed = make(chan struct{})
+				p := e.paths[Direct]
+				p.pacer = &directPacer{ready: make(chan struct{}, 1)}
+				write := func() {
+					if n, err := e.WriteTo([]byte{1}, e.RemoteAddr()); n != 1 || err != nil {
+						t.Errorf("queued write = %d, %v", n, err)
+					}
+				}
+				done := make(chan struct{})
+				go func() {
+					for range directBurst {
+						write()
+					}
+					close(done)
+				}()
+				synctest.Wait()
+				if len(p.queue) != directBurst {
+					t.Fatal("producer waited before submitting a burst")
+				}
+				select {
+				case <-done:
+					t.Fatal("producer outran the paused sender")
+				default:
+				}
+				switch event {
+				case "drain":
+					e.wait.Go(func() { e.sendLoop(Direct, p) })
+				case "timeout":
+					<-done
+					// no further wait until progress, even at full capacity.
+					for range packetQueue - directBurst + 1 {
+						write()
+					}
+					if time.Since(start) != time.Millisecond || len(p.queue) != packetQueue || p.stats.QueueDrops != 1 {
+						t.Fatal("stall extended the wait or changed the queue bound", time.Since(start), p.stats)
+					}
+					// a busy sender can make progress without ever emptying the queue.
+					for range directBurst {
+						frame := <-p.queue
+						frame.buffer.release()
+						p.dequeueLocked()
+					}
+					write()
+					if time.Since(start) != 2*time.Millisecond {
+						t.Fatal("producer kept outrunning a recovering sender")
+					}
+					return
+				case "deadline":
+					_ = e.SetWriteDeadline(start)
+				case "suspend":
+					e.SuspendBinding()
+				case "close":
+					e.cancel()
+				}
+				<-done
+				if !time.Now().Equal(start) {
+					t.Fatal("producer waited for the timer after", event)
+				}
+				if event == "deadline" {
+					if n, err := e.WriteTo([]byte{2}, e.RemoteAddr()); n != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
+						t.Fatal("expired deadline allowed another write", n, err)
+					}
+				}
+			})
+		})
+	}
 }
 
 func directEndpoints(t *testing.T, ctx context.Context) [2]*Endpoint {

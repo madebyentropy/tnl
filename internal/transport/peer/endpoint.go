@@ -68,6 +68,7 @@ type path struct {
 	quality       pathQuality
 	proof         BindingPathProof
 	size          *directPacketSize
+	pacer         *directPacer
 	stats         PathStats
 	// reassembly and replay history survive binding changes under Endpoint.mu.
 	fragments [reassemblySlots]fragment
@@ -132,6 +133,8 @@ func (p *path) refreshRevisionLocked() {
 }
 
 func (p *path) resetHealthLocked() {
+	p.pacer.resumeLocked()
+	p.pacer = nil
 	p.alive = false
 	p.ack = time.Time{}
 	p.quality = pathQuality{}
@@ -367,7 +370,8 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	if addr != e.RemoteAddr() || len(b) == 0 || len(b) > tunnelv1.MaxPeerPacketBytes {
 		return 0, tunnelv1.ErrPeerPacket
 	}
-	if e.write.expired() {
+	deadline, changed := e.write.snapshot()
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		return 0, os.ErrDeadlineExceeded
 	}
 	if e.ctx.Err() != nil {
@@ -380,11 +384,12 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	}
 	e.chooseLocked()
 	index := e.active
+	p := e.paths[index]
 	drainUntil := e.drainUntil
-	revision := e.paths[index].revision
+	revision := p.revision
 	generation := uint64(e.binding.Generation)
 	stride := tunnelv1.PeerFragmentBytes
-	if size := e.paths[index].size; index == Direct && size != nil && len(b) > stride {
+	if size := p.size; index == Direct && size != nil && len(b) > stride {
 		size.needed = true
 		if time.Now().Before(size.until) {
 			stride = tunnelv1.MaxPeerPacketBytes
@@ -393,9 +398,17 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	seq := e.seq.Add(1)
 	packet := tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Total: uint16(len(b)), Payload: b[:min(stride, len(b))]}
 	queued := e.enqueueLocked(index, packet, revision)
-	depth := len(e.paths[index].queue)
+	depth := len(p.queue)
+	// pace only after a complete submission. a wakeup never retries the
+	// packet or changes its result. deadlines and close use their own bounds.
+	var pace *directPacer
+	if queued && depth >= directBurst && len(b) <= stride && drainUntil.IsZero() && deadline.IsZero() {
+		pace = p.pacer.startLocked()
+	}
 	e.mu.Unlock()
-	if queued {
+	if pace != nil {
+		pace.wait(e, changed)
+	} else if queued {
 		yieldPacketBurst(depth, packetQueue)
 	}
 	if len(b) > stride {
@@ -408,7 +421,7 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 		// owns that path. a blocked sibling must not consume the drain budget.
 		ctx, cancel := context.WithDeadline(e.ctx, drainUntil)
 		defer cancel()
-		if err := e.flush(ctx, e.paths[index]); err != nil {
+		if err := e.flush(ctx, p); err != nil {
 			return len(b), err
 		}
 	}
@@ -426,9 +439,7 @@ func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carri
 	yieldPacketBurst(depth, packetQueue)
 }
 
-// a physical read or inner QUIC burst can fill a queue in one scheduler
-// turn. let runnable consumers drain at half and full capacity, outside
-// all locks. a stalled consumer never makes the producer wait or retry.
+// give runnable consumers a turn at half and full capacity, outside all locks.
 func yieldPacketBurst(depth, capacity int) {
 	if depth == capacity/2 || depth == capacity {
 		runtime.Gosched()
@@ -490,11 +501,22 @@ func (p *path) takeBurstLocked(burst []queuedFrame, first queuedFrame, whole boo
 		if next.kind != first.kind || next.epoch != first.epoch || next.revision != first.revision || (len(next.data) > tunnelv1.MaxPeerFrameBytes) != whole {
 			return n, next
 		}
-		p.quality.pressure.dequeue()
+		p.dequeueLocked()
 		burst[n] = next
 		n++
 	}
 	return n, queuedFrame{}
+}
+
+func (p *path) dequeueLocked() {
+	p.quality.pressure.dequeue()
+	if pace := p.pacer; pace != nil && pace.remaining > 0 {
+		if pace.remaining == 1 || len(p.queue) == 0 {
+			pace.resumeLocked()
+		} else {
+			pace.remaining--
+		}
+	}
 }
 
 func (p *path) recordSendLocked(frame queuedFrame, whole bool, count, sent int) {
@@ -534,7 +556,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 		pending = queuedFrame{}
 		if frame.flushed != nil {
 			e.mu.Lock()
-			p.quality.pressure.dequeue()
+			p.dequeueLocked()
 			e.mu.Unlock()
 			close(frame.flushed)
 			continue
@@ -544,7 +566,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 		count, sent := 1, 0
 		e.mu.Lock()
 		p.refreshRevisionLocked()
-		p.quality.pressure.dequeue()
+		p.dequeueLocked()
 		whole := index == Direct && len(frame.data) > tunnelv1.MaxPeerFrameBytes
 		if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
 			p.stats.DroppedFrames++

@@ -65,6 +65,14 @@ func (p *socketPacketDispatch) packetConn() net.PacketConn {
 		}
 		return &socketPacketDispatchOOB{socketPacketDispatch: p, oob: oob, batch: readBatch}
 	}
+	// allow path MTU discovery on sockets that expose configuration but
+	// require every packet to go through ReadFrom and WriteTo.
+	if conn, ok := p.PacketConn.(syscall.Conn); ok {
+		return struct {
+			*socketPacketDispatch
+			syscall.Conn
+		}{p, conn}
+	}
 	return p
 }
 

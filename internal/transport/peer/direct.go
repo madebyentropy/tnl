@@ -48,8 +48,8 @@ func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, conse
 	// if it won during installation, retire the attempt before returning.
 	rejected := carrier != nil && (e.ctx.Err() != nil || !e.bindingActive || e.bindingEpoch != epoch)
 	if direct != nil && !rejected && err == nil && carrier != nil {
-		e.paths[Direct].size = &directPacketSize{needed: true}
-		e.paths[Direct].pacer = &directPacer{ready: make(chan struct{}, 1)}
+		e.paths[Direct].size = &packetSize{needed: true}
+		e.paths[Direct].pacer = newPacketPacer()
 	}
 	e.mu.Unlock()
 	if rejected {
@@ -57,57 +57,6 @@ func (e *Endpoint) installDirect(binding BindingRevision, carrier Carrier, conse
 		return ErrConfiguration
 	}
 	return err
-}
-
-// after one burst is queued, yield to the sender so quic-go can apply
-// backpressure in its own send queue. a stalled sender gets only one wait
-// per burst drained, even when further writes fill the rest of the queue.
-type directPacer struct {
-	ready     chan struct{}
-	timer     *time.Timer
-	waiting   bool // a producer owns the timer and wakeup
-	remaining int  // departures before another producer can wait
-}
-
-func (p *directPacer) startLocked() *directPacer {
-	if p == nil || p.waiting || p.remaining != 0 {
-		return nil
-	}
-	p.waiting, p.remaining = true, directBurst
-	return p
-}
-
-func (p *directPacer) resumeLocked() {
-	if p == nil || p.remaining == 0 {
-		return
-	}
-	p.remaining = 0
-	if p.waiting {
-		p.ready <- struct{}{}
-	}
-}
-
-func (p *directPacer) wait(e *Endpoint, changed <-chan struct{}) {
-	if p.timer == nil {
-		p.timer = time.NewTimer(time.Millisecond)
-	} else {
-		p.timer.Reset(time.Millisecond)
-	}
-	select {
-	case <-p.ready:
-	case <-changed:
-	case <-e.ctx.Done():
-	case <-p.timer.C:
-	}
-	p.timer.Stop()
-	e.mu.Lock()
-	p.waiting = false
-	// a drain can race the deadline or cancellation.
-	select {
-	case <-p.ready:
-	default:
-	}
-	e.mu.Unlock()
 }
 
 func (e *Endpoint) directHealthyLocked(now time.Time) bool {

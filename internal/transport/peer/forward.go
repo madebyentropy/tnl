@@ -35,17 +35,21 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 		if !r.toPublisher.acceptRevision(frame, revision) {
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		complete, err := r.connector.trackForward(call, revision)
+		until := time.Now().Add(time.Second)
+		complete, err := r.connector.trackForward(ctx, revision)
 		if complete == nil {
-			cancel()
 			if err != nil {
 				return err
 			}
 			continue
 		}
-		err = r.publisher.Send(call, frame)
-		cancel()
+		if d, ok := r.publisher.(*SharedDatagramCarrier); ok {
+			err = d.sendBefore(ctx, frame, until, nil)
+		} else {
+			call, cancel := context.WithDeadline(ctx, until)
+			err = r.publisher.Send(call, frame)
+			cancel()
+		}
 		complete()
 		if err != nil && err != ErrFrameDropped {
 			return err
@@ -65,9 +69,7 @@ func (r *ForwardingRegistration) ForwardToConnector(ctx context.Context) error {
 		if !r.toConnector.acceptRevision(frame.data, frame.revision) {
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, time.Second)
-		err = r.connector.sendRevision(call, frame.data, frame.revision)
-		cancel()
+		err = r.connector.sendRevisionBefore(ctx, frame.data, frame.revision, time.Now().Add(time.Second))
 		if err != nil {
 			return err
 		}

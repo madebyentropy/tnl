@@ -46,6 +46,11 @@ func TestPeerDeliveryBoundsAndGenerationFence(t *testing.T) {
 	if hex.EncodeToString(b) != golden {
 		t.Fatalf("peer delivery wire changed: %x", b)
 	}
+	var storage [MaxPeerDeliveryBytes]byte
+	reused, err := NewPeerDeliveryAuth(PeerDeliveryDatagram, key).SealTo(storage[:0], d, frame)
+	if err != nil || !bytes.Equal(reused, b) || &reused[0] != &storage[0] || cap(reused) != len(b) {
+		t.Fatal("reused delivery must match the golden frame and expose only its bytes", err)
+	}
 	got, packet, err := OpenPeerDelivery(b, PeerDeliveryDatagram, key)
 	if err != nil || got != d || !bytes.Equal(packet, frame) {
 		t.Fatal(got, err)
@@ -110,6 +115,67 @@ func TestPeerDeliveryBoundsAndGenerationFence(t *testing.T) {
 	}
 	if _, _, err := ReadPeerDeliveryFrame(bytes.NewReader([]byte{0}), PeerDeliveryStream, key); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatal("truncated stream header", err)
+	}
+}
+
+func TestWholeRelayDatagramRequiresSeparateOptIn(t *testing.T) {
+	d := PeerDelivery{Pair: [16]byte{1}, Generation: 42}
+	key := [32]byte{3}
+	legacy := NewPeerPacketAuth([32]byte{4})
+	inner, outer := legacy.WithWholeRelay(), NewRelayDatagramAuth(key)
+	for _, kind := range []PeerPacketKind{PeerData, PeerProbe, PeerProbeReply} {
+		p := PeerPacket{BindingGeneration: 42, Kind: kind, Path: 1, Sequence: 1, Total: MaxPeerPacketBytes, Payload: make([]byte, MaxPeerPacketBytes)}
+		frame, err := inner.Sign(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := outer.Seal(d, frame)
+		if err != nil || len(wire) != MaxWholeRelayBytes || MaxWholeRelayBytes != 1314 {
+			t.Fatal("whole relay envelope", len(wire), err)
+		}
+		got, raw, err := outer.Open(wire)
+		if err != nil || got != d || !bytes.Equal(raw, frame) {
+			t.Fatal("relay envelope did not round trip", err)
+		}
+		if packet, err := inner.Verify(raw); err != nil || packet.Kind != kind || packet.Path != p.Path || !bytes.Equal(packet.Payload, p.Payload) {
+			t.Fatal("relay packet did not round trip", err)
+		}
+		for _, other := range []PeerPacketAuth{legacy, legacy.WithWholeDirect()} {
+			if _, err := other.Verify(raw); err == nil {
+				t.Fatal("whole relay frame escaped into another decoder")
+			}
+			if _, err := other.Sign(p); err == nil {
+				t.Fatal("whole relay frame signed without opt-in")
+			}
+		}
+		for _, mode := range []PeerDeliveryMode{PeerDeliveryDatagram, PeerDeliveryStream} {
+			if _, _, err := OpenPeerDelivery(wire, mode, key); err == nil {
+				t.Fatal("legacy envelope accepted a whole packet")
+			}
+		}
+		if err := outer.WriteFrame(io.Discard, wire); err == nil {
+			t.Fatal("whole datagram entered a reliable stream")
+		}
+		wire[len(wire)-1] ^= 1
+		if _, _, err := outer.Open(wire); err == nil {
+			t.Fatal("changed delivery tag accepted")
+		}
+		frame[len(frame)-1] ^= 1
+		if _, err := inner.Verify(frame); err == nil {
+			t.Fatal("changed inner tag accepted")
+		}
+		p.Path = 2
+		if _, err := inner.Sign(p); err == nil {
+			t.Fatal("relay opt-in also enabled whole direct packets")
+		}
+		p.Path, p.Fragment = 0, 1
+		if _, err := inner.Sign(p); err == nil {
+			t.Fatal("whole packet had a second fragment")
+		}
+		p.Fragment, p.Total, p.Payload = 0, MaxPeerPacketBytes-1, p.Payload[1:]
+		if _, err := inner.Sign(p); (err == nil) != (kind == PeerData) {
+			t.Fatal("only data can use an intermediate size", kind, err)
+		}
 	}
 }
 

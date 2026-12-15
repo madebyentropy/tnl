@@ -50,6 +50,12 @@ func (e *Endpoint) SuspendBinding() {
 	e.bindingActive = false
 	e.bindingPending = false
 	e.bindingEpoch++
+	for _, p := range e.paths[:relayPathCount] {
+		if p != nil {
+			p.pacer.resumeLocked()
+			p.pacer, p.size = nil, nil
+		}
+	}
 	if p := e.paths[Direct]; p != nil {
 		p.resetHealthLocked()
 	}

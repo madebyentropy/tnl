@@ -143,7 +143,8 @@ func (d *connectorDelivery) close() {
 }
 
 func connectorProbe(packet tunnelv1.PeerPacket) bool {
-	return packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply
+	// prepared legs carry only binding challenges, never size discovery.
+	return packet.Total <= 16 && (packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply)
 }
 
 func (d *connectorDelivery) admit(packet tunnelv1.PeerPacket) bool {

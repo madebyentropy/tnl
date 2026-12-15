@@ -15,7 +15,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		now := time.Now()
 		e := selectionEndpoint(t, pathselection.PreferDirect, now)
 		p := e.paths[Direct]
-		p.size = &directPacketSize{needed: true}
+		p.size = &packetSize{needed: true}
 		auth := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeDirect()
 		next := func() tunnelv1.PeerPacket {
 			t.Helper()
@@ -47,7 +47,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 				}
 			}
 		}
-		e.probeSizeLocked(p, now)
+		e.probeSizeLocked(Direct, p, now)
 		reply := next()
 		if reply.Kind != tunnelv1.PeerProbe || len(reply.Payload) != len(data) {
 			t.Fatal("size probe did not cover a full datagram")
@@ -56,7 +56,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		reply.Payload[0] ^= 1
 		e.probeReplyLocked(Direct, reply, p.revision, nil, now)
 		write(false)
-		e.probeSizeLocked(p, now.Add(e.config.ProbeInterval))
+		e.probeSizeLocked(Direct, p, now.Add(e.config.ProbeInterval))
 		if len(p.queue) != 0 {
 			t.Fatal("a probe tick replaced an outstanding challenge")
 		}
@@ -65,7 +65,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		write(false)
 		e.probeReplyLocked(Direct, reply, p.revision, nil, now)
 		write(true)
-		e.probeSizeLocked(p, now)
+		e.probeSizeLocked(Direct, p, now)
 		late := next()
 		late.Kind = tunnelv1.PeerProbeReply
 		time.Sleep(e.config.PathTimeout)
@@ -76,12 +76,12 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		if p.stats.ProbeReplies != 0 || p.stats.UnansweredProbes != 0 || p.quality.next != 0 {
 			t.Fatal("size discovery affected path scoring")
 		}
-		e.probeSizeLocked(p, time.Now())
+		e.probeSizeLocked(Direct, p, time.Now())
 		fresh := next()
 		fresh.Kind = tunnelv1.PeerProbeReply
 		e.probeReplyLocked(Direct, fresh, p.revision, nil, time.Now())
 		write(true)
-		e.probeSizeLocked(p, time.Now())
+		e.probeSizeLocked(Direct, p, time.Now())
 		pending := next()
 		pending.Kind = tunnelv1.PeerProbeReply
 		p.recordSendLocked(queuedFrame{revision: p.revision}, true, 3, 2)
@@ -90,7 +90,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		if p.stats.SentFrames != 2 || p.stats.DroppedFrames != 1 {
 			t.Fatal("partial burst was not accounted per datagram", p.stats)
 		}
-		e.probeSizeLocked(p, time.Now())
+		e.probeSizeLocked(Direct, p, time.Now())
 		fresh = next()
 		fresh.Kind = tunnelv1.PeerProbeReply
 		e.probeReplyLocked(Direct, fresh, p.revision, nil, time.Now())

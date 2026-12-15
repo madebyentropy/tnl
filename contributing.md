@@ -248,13 +248,16 @@ Use `RUN='^TestLoadConnectorUDPDirectTCP$'` for the same target over plain TCP.
 Use `RUN='^TestLoadConnectorUDPStreaming$' STREAM_BYTES=8388608` for upload, download,
 and full-duplex streams. Select `direct-tcp` for plain TCP, `quic-streams` for
 one shared QUIC connection, or `direct-quic` to include both local TCP legs.
-Compare those with `auto`, `prefer-direct`, and `relay-only`. For example,
+Compare those with `auto`, `prefer-direct`, `relay-only`, and `relay-mtu`. For example,
 `RUN='^TestLoadConnectorUDPStreaming$/^direct-quic$/^direction=b$/^workers=16$'`
 selects the 16-stream duplex QUIC control with both TCP legs.
 Every stream checks exact byte counts, hashes, half-closes, and final bytes.
 Reports include process CPU and allocations for the entire in-process topology.
-The direct UDP windows block relay packets. The relay-only window disables direct
-delivery at both ends and verifies relay data. Use identical workloads and toolchains,
+The direct UDP windows block relay packets. Both relay windows disable direct
+delivery at both ends and verify relay data. `relay-only` keeps the small QUIC
+packet limit. `relay-mtu` also allows QUIC path MTU discovery and reports how
+many large data packets crossed the relay without fragmentation.
+Use identical workloads and toolchains,
 alternate comparisons without competing checks, and retain every raw result.
 `CPU_PROFILE`, `HEAP_PROFILE`, and `BLOCK_PROFILE` accept absolute output paths;
 profiled timings are diagnostic, not final performance qualification.

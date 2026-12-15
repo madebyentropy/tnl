@@ -1,11 +1,13 @@
 package peer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -18,7 +20,7 @@ type recordingDatagrams struct{ sent chan []byte }
 
 func (d recordingDatagrams) SupportsDatagrams() bool { return true }
 func (d recordingDatagrams) SendDatagram(_ context.Context, frame []byte) error {
-	d.sent <- frame
+	d.sent <- bytes.Clone(frame)
 	return nil
 }
 func (d recordingDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
@@ -197,4 +199,65 @@ func TestPeerSharedDatagramsRoundRobinAndQueueBounds(t *testing.T) {
 	if queued, _, _ := owner.QueueStats(); queued != 0 {
 		t.Fatal("writer did not release global capacity", queued)
 	}
+}
+
+func TestPeerSharedDatagramPacingJoinsReplacementAndReleasesQueue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &stalledDatagrams{started: make(chan struct{})}
+		owner, err := NewSharedDatagrams(t.Context(), transport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer owner.Close()
+		binding, _ := sharedBinding(t, 1, RelayA)
+		carrier, err := owner.Register(binding)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slot := NewCarrierSlot()
+		defer slot.Close()
+		if err := slot.Install(carrier); err != nil {
+			t.Fatal(err)
+		}
+		frame := signedFrame(t, binding)
+		if err := carrier.Send(t.Context(), frame); err != nil {
+			t.Fatal(err)
+		}
+		<-transport.started
+		now := time.Now()
+		revision := slot.Generation()
+		queued := make(chan error, 1)
+		go func() {
+			for range sharedQueuePerPeer / 2 {
+				if err := slot.sendRevisionBefore(t.Context(), frame, revision, now.Add(time.Second)); err != nil {
+					queued <- err
+					return
+				}
+			}
+			queued <- nil
+		}()
+		synctest.Wait()
+		if n, _, _ := owner.QueueStats(); n != sharedQueuePerPeer/2 || len(queued) != 0 {
+			t.Fatal("producer did not yield at half capacity", n)
+		}
+		// another pair can still enter the bounded scheduler.
+		second, _ := sharedBinding(t, 2, RelayA)
+		sibling, err := owner.Register(second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sibling.Send(t.Context(), signedFrame(t, second)); err != nil {
+			t.Fatal(err)
+		}
+		if err := slot.Install(sibling); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-queued; err != nil || !time.Now().Equal(now) {
+			t.Fatal("retirement did not wake the paced producer", err)
+		}
+		synctest.Wait()
+		if n, _, drops := owner.QueueStats(); n != 0 || drops != 0 || !slot.Generation().available() {
+			t.Fatal("old queue or cancellation leaked into replacement", n, drops)
+		}
+	})
 }

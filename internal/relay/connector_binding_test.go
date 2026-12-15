@@ -303,13 +303,14 @@ func TestConnectorBindingPublisherAdmissionFollowsCurrentCandidate(t *testing.T)
 	}
 	data := tunnelv1.PeerPacket{Kind: tunnelv1.PeerData}
 	probe := tunnelv1.PeerPacket{Kind: tunnelv1.PeerProbe}
-	if b.admit(data) || !b.admit(probe) {
+	large := tunnelv1.PeerPacket{Kind: tunnelv1.PeerProbe, Total: tunnelv1.MaxPeerPacketBytes}
+	if b.admit(data) || !b.admit(probe) || b.admit(large) {
 		t.Fatal("prepared publisher registration admitted data or blocked probes")
 	}
 	b.mu.Lock()
 	b.state = tunnelv1.ConnectorPeerLegBindingActive
 	b.mu.Unlock()
-	if !b.admit(data) {
+	if !b.admit(data) || !b.admit(large) {
 		t.Fatal("active publisher registration remained fenced")
 	}
 	second, _ := f.candidate(t, 2, "192.0.2.2:54321")

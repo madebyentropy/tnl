@@ -406,6 +406,18 @@ func TestPeerForwardRegistrationBindsBothDirections(t *testing.T) {
 			frame := func(sender uint8, sequence uint64) []byte {
 				return signedPacket(t, binding, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sender: sender, Sequence: sequence, Total: 1, Payload: []byte{byte(sequence)}})
 			}
+			// both a WSS publisher and a small outer QUIC path must survive
+			// a full-size challenge from a datagram-capable connector.
+			probe, err := tunnelv1.NewPeerPacketAuth([32]byte{17}).WithWholeRelay().Sign(tunnelv1.PeerPacket{
+				BindingGeneration: binding.Delivery.Generation, Kind: tunnelv1.PeerProbe, Sequence: 40,
+				Total: tunnelv1.MaxPeerPacketBytes, Payload: make([]byte, tunnelv1.MaxPeerPacketBytes),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := client.Send(ctx, probe); err != nil {
+				t.Fatal(err)
+			}
 			if err := client.Send(ctx, frame(0, 41)); err != nil {
 				t.Fatal(err)
 			}

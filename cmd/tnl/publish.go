@@ -233,7 +233,7 @@ func (a *commandApp) newPublishCommand() *cobra.Command {
 		}
 		return f.Publish.resolveVisitorTLSFlags()
 	}
-	cPublish.Flags().Lookup("require-post-quantum").Deprecated = "deprecated since unreleased; hybrid visitor TLS is the default. Use --allow-classical-visitor-tls instead of --require-post-quantum=false"
+	cPublish.Flags().Lookup("require-post-quantum").Deprecated = "deprecated since v0.2.0-rc.11; hybrid visitor TLS is the default. Use --allow-classical-visitor-tls instead of --require-post-quantum=false"
 	registerBackgroundFlag(cPublish)
 	limits := applicationlimits.Limits{}
 	cPublish.Flags().Lookup("concurrency").Usage += fmt.Sprintf(" Defaults to %d for HTTP and %d for TCP.", limits.Defaults(false).Concurrency, limits.Defaults(true).Concurrency)

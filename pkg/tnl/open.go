@@ -59,8 +59,8 @@ type Options struct {
 	Certificate func(context.Context) (ServiceCertificate, error)
 	// NoTelemetry opts this publication out without changing saved preferences.
 	NoTelemetry bool
-	// Deprecated: unreleased; hybrid visitor TLS is required by default.
-	// use AllowClassicalVisitorTLS only for an explicit compatibility exception.
+	// Deprecated: hybrid visitor TLS is required by default. use AllowClassicalVisitorTLS
+	// only for an explicit compatibility exception. deprecated in tnl v0.2.0-rc.11.
 	RequirePostQuantum bool
 	// AllowClassicalVisitorTLS permits classical key agreement for visitor TLS.
 	// it does not weaken publisher connections, connector sessions, or target TLS.

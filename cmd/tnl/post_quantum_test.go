@@ -71,7 +71,7 @@ func TestRequirePostQuantumRemainsAcceptedAndDeprecated(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := cmd.Flags().Lookup("require-post-quantum")
-	if old == nil || !strings.Contains(old.Deprecated, "unreleased") ||
+	if old == nil || !strings.Contains(old.Deprecated, "v0.2.0-rc.11") ||
 		!strings.Contains(old.Deprecated, "--allow-classical-visitor-tls") ||
 		flags.Publish.RequirePostQuantum == nil || *flags.Publish.RequirePostQuantum {
 		t.Fatal("old visitor flag lost its deprecation or explicit false behavior")

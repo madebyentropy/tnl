@@ -79,6 +79,7 @@ func TestQUICStreamSessionClosureKeepsClassificationAndCause(t *testing.T) {
 func TestQUICStreamNormalErrorJoinsAlreadyDecidedSessionEnd(t *testing.T) {
 	for _, cause := range []error{
 		&quic.ApplicationError{Remote: true}, &quic.ApplicationError{Remote: true, ErrorCode: 7},
+		&quic.IdleTimeoutError{}, context.DeadlineExceeded,
 		&quic.StreamError{Remote: true}, context.Canceled, io.ErrUnexpectedEOF,
 	} {
 		t.Run(fmt.Sprintf("%T/%v", cause, cause), func(t *testing.T) {
@@ -88,10 +89,11 @@ func TestQUICStreamNormalErrorJoinsAlreadyDecidedSessionEnd(t *testing.T) {
 				synctest.Wait()
 				application, normal := cause.(*quic.ApplicationError)
 				normal = normal && application.ErrorCode == 0
-				if normal {
+				_, idle := cause.(*quic.IdleTimeoutError)
+				if normal || idle {
 					select {
 					case <-result:
-						t.Fatal("normal stream error escaped before the session end joined")
+						t.Fatal("stream error escaped before the session end joined")
 					default:
 					}
 					close(done)
@@ -100,7 +102,7 @@ func TestQUICStreamNormalErrorJoinsAlreadyDecidedSessionEnd(t *testing.T) {
 				if !errors.Is(err, cause) || errors.Is(err, ErrClosed) != normal {
 					t.Fatal("session-end join changed the operation cause or classification", err)
 				}
-				if !normal {
+				if !normal && !idle {
 					close(done)
 				}
 			})

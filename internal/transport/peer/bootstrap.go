@@ -89,7 +89,7 @@ func (c *bootstrapCarrierConn) closeLifetime(readDone <-chan struct{}, session m
 			timer.Stop()
 		}
 		// a lost relay can reset both the ReturnEnded write and the FIN.
-		// only attribute those exact errors to the terminated WSS session.
+		// only attribute those exact errors to the terminated relay session.
 		// the physical close still joins and reports its own failures.
 		if carrierClosePropagation(err) || muxsession.NormalSessionCloseOnly(err) ||
 			session != nil && muxsession.SessionCloseCauseOnly(session, err) {

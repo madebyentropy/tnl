@@ -42,7 +42,7 @@ func newSharedSession(parent context.Context, outer muxsession.Session, dispatch
 	var err error
 	if packets, ok := outer.(muxsession.DatagramSession); ok {
 		// an unnegotiated QUIC transport is not a TLS stream fallback.
-		s.datagrams, err = NewSharedDatagrams(ctx, packets)
+		s.datagrams, err = newSharedDatagrams(ctx, packets, outer)
 	} else if dispatched {
 		s.streams, err = NewDispatchedSharedStreams(ctx, outer)
 	} else {

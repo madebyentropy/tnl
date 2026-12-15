@@ -568,10 +568,12 @@ func (s *quicStream) Write(b []byte) (int, error) {
 }
 
 func normalizeQUICStreamError(sessionDone <-chan struct{}, err error) error {
-	if application, ok := err.(*quic.ApplicationError); ok && application.ErrorCode == 0 {
+	application, isApplication := err.(*quic.ApplicationError)
+	_, idle := err.(*quic.IdleTimeoutError)
+	if idle || isApplication && application.ErrorCode == 0 {
 		// quic-go wakes stream i/o before canceling the connection context.
-		// join that already-decided session end before exposing its normal
-		// closure; a stream reset or independent operation never waits here.
+		// publish the already-decided session end before a lifetime writer
+		// classifies its result. stream resets and i/o deadlines never wait.
 		<-sessionDone
 	}
 	return normalizeQUICError(err)

@@ -290,13 +290,17 @@ func (p *PeerSession) Terminal(request tunnelv1.ConnectorVisitorTerminalRequest,
 		a.completionConsumed = true
 		a.complete.Do(func() { close(a.completed) })
 	} else {
-		a.abortRequested = true
-		a.abortOwnsStop = !a.retiringLocked() && a.ctx.Err() == nil
-		a.retireLocked()
+		a.requestAbortLocked()
 	}
 	b.mu.Unlock()
 	go a.serveTerminal(phase)
 	return nil
+}
+
+func (a *connectorAdmission) requestAbortLocked() {
+	a.abortRequested = true
+	a.abortOwnsStop = !a.retiringLocked() && a.ctx.Err() == nil
+	a.retireLocked()
 }
 
 func (p *PeerSession) Observed(observed tunnelv1.ConnectorVisitorTerminalObserved) error {
@@ -389,9 +393,6 @@ func (a *connectorAdmission) serveTerminal(phase *connectorTerminalPhase) {
 		b.mu.Unlock()
 	}()
 	if phase.request.Purpose == tunnelv1.ConnectorTerminalAbort {
-		if a.abortOwnsStop && a.abort != nil {
-			a.abort(errConnectorAdmissionAbort)
-		}
 		a.stopAndClose()
 	}
 	// a spent deadline is not a joined socket/callback. never abandon entered

@@ -268,7 +268,11 @@ func (m *Metrics) RegisterIngressLease(source func() time.Time) {
 
 // RegisterControlCertificate reads certificate material already in this process.
 func (m *Metrics) RegisterControlCertificate(source func() time.Time) {
-	m.gaugeFunc("tnl_control_tls_certificate_expiration_timestamp_seconds", "Locally loaded internal control certificate expiry. Public control TLS belongs to the deployment proxy.", func() float64 { return routingTimestamp(source()) })
+	m.gaugeFunc("tnl_control_tls_certificate_expiration_timestamp_seconds", "Locally loaded internal control certificate expiry.", func() float64 { return routingTimestamp(source()) })
+}
+
+func (m *Metrics) RegisterPublicControlCertificate(source func() time.Time) {
+	m.gaugeFunc("tnl_public_control_tls_certificate_expiration_timestamp_seconds", "Public control HTTPS certificate expiry; zero until the first certificate is loaded.", func() float64 { return routingTimestamp(source()) })
 }
 
 // SetGuestTrialStats observes committed service-wide counts without identity labels.
@@ -383,7 +387,7 @@ func (m *Metrics) ObserveServiceRunReadiness(outcome readiness.Outcome, duration
 }
 
 func (m *Metrics) ObserveCertificateIterationContext(ctx context.Context, kind, stage string, outcome CertificateWorkOutcome, duration time.Duration) {
-	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "control" && kind != "service" {
 		return
 	}
 	switch stage {

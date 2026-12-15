@@ -91,6 +91,23 @@ func saveInfrastructureCertificateProgress(ctx context.Context, q *controlstated
 	if err := loadInfrastructureCertificateProgress(ctx, q, &previous); err != nil {
 		return err
 	}
+	if err := validateAuthorizationContinuity(previous, work); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(work.Authorizations)
+	if err != nil {
+		return &certificateProgressInvalid{cause: err}
+	}
+	if work.Authorizations == nil {
+		payload = []byte("[]")
+	}
+	_, err = q.SaveInfrastructureCertificateProgress(ctx, controlstatedb.SaveInfrastructureCertificateProgressParams{
+		OrderID: work.ID, AvailableAt: timestamptz(work.AvailableAt), Authorizations: payload,
+	})
+	return err
+}
+
+func validateAuthorizationContinuity(previous, work InfrastructureCertificateOrderWork) error {
 	if len(previous.Authorizations) != 0 {
 		if len(previous.Authorizations) != len(work.Authorizations) {
 			return ErrRelayCertificateWorkInvalid
@@ -105,17 +122,7 @@ func saveInfrastructureCertificateProgress(ctx context.Context, q *controlstated
 			}
 		}
 	}
-	payload, err := json.Marshal(work.Authorizations)
-	if err != nil {
-		return &certificateProgressInvalid{cause: err}
-	}
-	if work.Authorizations == nil {
-		payload = []byte("[]")
-	}
-	_, err = q.SaveInfrastructureCertificateProgress(ctx, controlstatedb.SaveInfrastructureCertificateProgressParams{
-		OrderID: work.ID, AvailableAt: timestamptz(work.AvailableAt), Authorizations: payload,
-	})
-	return err
+	return nil
 }
 
 func validateInfrastructureAuthorizations(work InfrastructureCertificateOrderWork) error {

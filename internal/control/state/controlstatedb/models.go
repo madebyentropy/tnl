@@ -763,6 +763,19 @@ type ControlProjectService struct {
 	Protocol   string
 }
 
+type ControlPublicControlCertificate struct {
+	Hostname      string
+	OrderID       string
+	AccountID     string
+	Ciphertext    []byte
+	StorageKeyID  string
+	Finished      bool
+	AvailableAt   pgtype.Timestamptz
+	WorkOwner     pgtype.Text
+	WorkEpoch     int64
+	WorkExpiresAt pgtype.Timestamptz
+}
+
 type ControlPublicServiceVisitor struct {
 	WorkloadSessionID    pgtype.Text
 	VisitorConnectionID  string

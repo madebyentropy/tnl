@@ -556,7 +556,8 @@
         "alias_wildcard",
         "service_challenge",
         "relay_challenge",
-        "ingress_challenge"
+        "ingress_challenge",
+        "control_challenge"
       ],
       "semantics": "DNS worker domain",
       "dimension_policy": "bounded"
@@ -1720,7 +1721,7 @@
     },
     {
       "name": "tnl_control_tls_certificate_expiration_timestamp_seconds",
-      "semantics": "Locally loaded internal control certificate expiry. Public control TLS belongs to the deployment proxy.",
+      "semantics": "Locally loaded internal control certificate expiry.",
       "kind": "gauge",
       "dimensions": [
         "otel.metric.overflow"
@@ -2580,6 +2581,14 @@
       "dimensions": [
         "otel.metric.overflow",
         "tnl.role"
+      ]
+    },
+    {
+      "name": "tnl_public_control_tls_certificate_expiration_timestamp_seconds",
+      "semantics": "Public control HTTPS certificate expiry; zero until the first certificate is loaded.",
+      "kind": "gauge",
+      "dimensions": [
+        "otel.metric.overflow"
       ]
     },
     {

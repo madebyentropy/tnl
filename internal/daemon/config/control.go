@@ -7,12 +7,14 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/madebyentropy/tnl/internal/control/proxy"
 	"github.com/madebyentropy/tnl/internal/control/storagekey"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	ingresspool "github.com/madebyentropy/tnl/internal/naming/ingresspool"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
+	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 )
 
 func (c Config) validateControl() error {
@@ -84,6 +86,9 @@ func (c Config) validateControl() error {
 	}
 	if err := c.ControlProxy().Validate(); err != nil {
 		return err
+	}
+	if err := c.validatePublicControlTLS(); err != nil {
+		return failure.Wrap("configure public control HTTPS", failure.ServerConfigInvalid, err)
 	}
 	if err := validateCanonicalHostname(c.ManagedDomain, "managed domain"); err != nil {
 		return err
@@ -158,6 +163,30 @@ func (c Config) validateACME() (retErr error) {
 	staticTLS := c.ControlTLSCertificateFile != "" || c.ControlTLSPrivateKeyFile != ""
 	if staticTLS && (c.ControlTLSCertificateFile == "" || c.ControlTLSPrivateKeyFile == "") {
 		return errors.New("control TLS certificate and private key must be configured together")
+	}
+	return nil
+}
+
+func (c Config) validatePublicControlTLS() error {
+	if !c.ControlProxyMode.NativeTLS() {
+		if c.ControlHTTPListen != "" || c.PublicControlCertificateFile != "" || c.PublicControlKeyFile != "" {
+			return errors.New("public certificate and HTTP redirect settings require native control HTTPS")
+		}
+		return nil
+	}
+	if (c.PublicControlCertificateFile == "") != (c.PublicControlKeyFile == "") {
+		return errors.New("public control HTTPS requires both certificate and private key files")
+	}
+	if c.PublicControlCertificateFile == "" && c.Route53ServerZoneID == "" {
+		return errors.New("public control HTTPS requires a server DNS zone or static certificate files")
+	}
+	if c.ControlProxyMode == proxy.ProxyV2 {
+		if _, err := proxyproto.TrustedPeers(c.ControlProxy().TrustedPeers); err != nil {
+			return err
+		}
+	}
+	if c.ControlHTTPListen != "" {
+		return validateListenAddress(c.ControlHTTPListen)
 	}
 	return nil
 }

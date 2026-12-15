@@ -57,11 +57,10 @@ Use `REPORT=/absolute/path` to retain target logs, progress, and saved inputs.
 
 Pull requests run every target for 15 seconds across four GitHub-hosted Linux
 shards. Daily runs use two minutes per target at 08:00 UTC; manual campaigns
-default to ten minutes per target. Both use the shared macOS runner on `main`,
+default to ten minutes per target. Both use the dedicated Linux runner on `main`,
 one shard at a time. Normal Go tests replay seeds without generating mutations.
 
-Register one organization-level macOS runner with the `tnl-benchmark` label.
-Restrict its runner group to this repository's trusted `main` workflows.
+Use the [reference benchmark runner](#reference-benchmarks) for both campaigns.
 Trusted nightly and manual campaigns run by default after the workflow reaches `main`.
 CI uses the same pinned mise action on self-hosted and hosted workers.
 They share the `tnl-performance-machine` workflow concurrency group with
@@ -339,10 +338,11 @@ builds. Both use Docker to run separated, resource-limited Linux processes again
 disposable PostgreSQL and a local CA, without the race detector. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
-For the dedicated Mac, install the pinned tools and Docker, keep its Docker
-CPU/memory settings fixed, and register one GitHub runner with the
-`tnl-benchmark` label. Isolate the runner from your home network and keep secrets
-off it. Only scheduled and manual `main` runs use it; PR code never runs there.
+Register one organization-level Linux runner with the `tnl-benchmark` label.
+Restrict its runner group to this repository and to `benchmarks.yml` and
+`fuzz.yml` on `refs/heads/main`. PR jobs run on GitHub-hosted workers.
+Use a dedicated VM with fixed CPU and memory, its own Docker Engine and Compose,
+and no access to the host's Docker socket, files, or private networks.
 The four nightly workloads start at 09:17 UTC each day. Choose `full` in
 the manual Benchmarks workflow for all 16. Both share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
@@ -363,7 +363,7 @@ Nightly runs compare with the latest passing main measurement from the same
 environment. Once enforcement is enabled, regressions above 10% fail the nightly
 run, not PR checks. Failed main measurements remain visible but never
 become a passing baseline. A changed machine or toolchain needs a new main run.
-The Mac has read-only GitHub access; a separate hosted main job publishes
+The runner has read-only GitHub access; a separate hosted main job publishes
 `results.json` (nightly) and `full.json` (on demand) on `bench`. Its GitHub ruleset requires signed commits and blocks
 deletion and force pushes without blocking the publishing job's direct updates.
 Scheduled failures open or update an assigned issue, including setup failures and

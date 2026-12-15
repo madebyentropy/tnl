@@ -67,11 +67,11 @@ const workflow = z
   })
   .parse(parseDocument(source).toJS());
 
-test("trusted nightly and manual main runs use the Mac by default", () => {
+test("trusted nightly and manual main runs use the dedicated Linux runner", () => {
   expect(workflow.jobs.measure.if).toBe("github.ref == 'refs/heads/main'");
   expect(source).not.toContain("BENCHMARK_RUNNER_ENABLED");
   expect(Object.keys(workflow.on)).toEqual(["schedule", "workflow_dispatch"]);
-  expect(workflow.jobs.measure["runs-on"]).toEqual(["self-hosted", "macOS", "tnl-benchmark"]);
+  expect(workflow.jobs.measure["runs-on"]).toEqual(["self-hosted", "Linux", "tnl-benchmark"]);
   expect(workflow.jobs.measure.steps.flatMap((step) => Object.keys(step.env ?? {}))).not.toContain(
     "GH_TOKEN",
   );

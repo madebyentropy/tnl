@@ -20,11 +20,13 @@ import (
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/transport/httpstream"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/miekg/dns"
 	"github.com/pion/stun/v4"
+	quic "github.com/quic-go/quic-go"
 )
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
@@ -382,6 +384,7 @@ type connectorDirectRuntime struct {
 	service  controlv1.Service
 	listener net.Listener
 	control  *rebindingControl
+	relay    *udpRelayTraffic
 	stop     func()
 }
 
@@ -406,11 +409,17 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 	}
 	control := &rebindingControl{Control: production, t: t}
 	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: sockets[0], Connectivity: options[0], PathSelection: mode}
+	var relay *udpRelayTraffic
 	if sockets[0] != nil {
 		config.RelayWebSocket = privateDisabledConnector()
+		if options[0].DisableDirect {
+			// without ICE, the default relay dialer owns a separate socket.
+			relay = new(udpRelayTraffic)
+			config.RelayQUIC = relay.wrap(muxsession.QUICConnector{TLSConfig: f.roots, Dialer: sockets[0], Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}})
+		}
 	}
 	listener, stop := startRuntimeConnector(t, f, service, config)
-	return connectorDirectRuntime{service: service, listener: listener, control: control, stop: stop}
+	return connectorDirectRuntime{service: service, listener: listener, control: control, relay: relay, stop: stop}
 }
 
 func connectorDirectOptions(observations [2]*connectorDirectObservation) (options [2]peer.ConnectivityOptions) {

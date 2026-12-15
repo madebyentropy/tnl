@@ -3,16 +3,22 @@
 package daemon
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"net"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/testutil"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
+	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
+	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 )
 
 var connectorUDPStreamBytes = flag.Int64("tnl-connector-udp-stream-bytes", 8<<20, "application bytes per direction and retained connection in the connector UDP streaming workload")
@@ -24,18 +30,26 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	if *connectorUDPStreamBytes < 64<<10 || *connectorUDPStreamBytes > 1<<30 {
 		t.Fatal("connector UDP streaming requires 64 KiB–1 GiB per direction and connection")
 	}
-	for _, path := range []string{"direct-tcp", string(pathselection.Auto), string(pathselection.PreferDirect)} {
+	for _, path := range []string{"direct-tcp", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only"} {
 		t.Run(path, func(t *testing.T) {
 			var dial string
 			measure := func(work func()) { work() }
-			if path == "direct-tcp" {
+			if path == "direct-tcp" || path == "direct-quic" {
 				dial = startConnectorUDPStreamTargetAt(t, newRuntimeTopology(t), "127.0.0.1:0", false)
+				if path == "direct-quic" {
+					dial = connectorQUICControl(t, dial)
+				}
 			} else {
 				f := newConnectorDirectFixture(t)
 				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
 				sockets, packets := connectorDirectSockets(t, f, nil)
-				prepared := startConnectorDirectRuntime(t, f, target, sockets, connectorDirectOptions(observations), pathselection.Mode(path))
+				options, mode := connectorDirectOptions(observations), pathselection.Mode(path)
+				if path == "relay-only" {
+					mode = pathselection.Auto
+					options[0].DisableDirect, options[1].DisableDirect = true, true
+				}
+				prepared := startConnectorDirectRuntime(t, f, target, sockets, options, mode)
 				defer prepared.stop()
 				dial = prepared.listener.Addr().String()
 				warm, err := net.DialTimeout("tcp", dial, time.Second)
@@ -46,10 +60,14 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				if err = errors.Join(err, warm.Close()); err != nil {
 					t.Fatal("stream warmup", err)
 				}
-				waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+				if path == "relay-only" {
+					measure = func(work func()) { connectorRelayOnly(t, prepared.relay, packets, work) }
+				} else {
+					waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+					measure = func(work func()) { connectorDirectOnly(t, packets, work) }
+				}
 				before := readRebindingObservation(t, f, prepared.service.Id)
 				defer assertConnectorDirectOwner(t, f, prepared, before, false)
-				measure = func(work func()) { connectorDirectOnly(t, packets, work) }
 			}
 			for _, direction := range []byte{'u', 'd', 'b'} {
 				for _, workers := range []int{1, connectorUDPWorkers} {
@@ -60,6 +78,97 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 			}
 		})
 	}
+}
+
+func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, work func()) {
+	t.Helper()
+	sent, read := relay.payload.sent.Load(), relay.payload.received.Load()
+	work()
+	tx, rx := relay.payload.sent.Load()-sent, relay.payload.received.Load()-read
+	t.Logf("relay payload sent=%d received=%d sessions=%d", tx, rx, relay.sessions.Load())
+	if tx == 0 || rx == 0 || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
+		t.Error("expected two retained relay connections and valid data in both directions")
+	}
+	for i, p := range packets {
+		if p.directDataSent.Load() != 0 || p.directDataRead.Load() != 0 || p.latestAttempt.Load() != 0 {
+			t.Errorf("side %d used direct UDP with direct delivery disabled", i)
+		}
+	}
+}
+
+// keep both local TCP legs, the connector's stream windows, 1200-byte packets,
+// verified TLS and one shared QUIC connection. only the peer layer is absent.
+func connectorQUICControl(t *testing.T, target string) string {
+	t.Helper()
+	const name = "stream.test"
+	ca := newTestCertificateAuthority(t)
+	config := muxsession.QUICConfig{Config: tunnel.ConnectorQUICConfig()}
+	listener, err := muxsession.ListenQUIC("127.0.0.1:0", serviceRuntimeTLS(t, ca, name), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	dialer := muxsession.OwnedQUICConnector{TLSConfig: &tls.Config{RootCAs: ca.roots, MinVersion: tls.VersionTLS13}, Config: config}
+	client, err := dialer.Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	server, err := listener.Accept(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Close() })
+	local, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	life, stop := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	bridge := func(accept func() (net.Conn, error), open func(context.Context) (net.Conn, error)) {
+		for {
+			conn, err := accept()
+			if err != nil {
+				if life.Err() == nil {
+					t.Error("QUIC control accept", err)
+				}
+				return
+			}
+			workers.Go(func() {
+				defer conn.Close()
+				ctx, cancel := context.WithTimeout(life, 5*time.Second)
+				defer cancel()
+				out, err := open(ctx)
+				if err != nil {
+					t.Error("QUIC control open", err)
+					return
+				}
+				defer out.Close()
+				until := time.Now().Add(2 * time.Minute)
+				_ = conn.SetDeadline(until)
+				_ = out.SetDeadline(until)
+				if _, err := streamcopy.Copy(conn, out); err != nil {
+					t.Error("QUIC control copy", err)
+				}
+			})
+		}
+	}
+	workers.Go(func() {
+		bridge(local.Accept, func(ctx context.Context) (net.Conn, error) { return client.OpenStream(ctx) })
+	})
+	workers.Go(func() {
+		bridge(func() (net.Conn, error) { return server.AcceptStream(life) }, func(ctx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", target)
+		})
+	})
+	t.Cleanup(func() {
+		stop()
+		_ = local.Close()
+		workers.Wait()
+	})
+	return local.Addr().String()
 }
 
 func measureConnectorUDPStream(t *testing.T, address string, direction byte, workers int, count int64) {
@@ -75,22 +184,32 @@ func measureConnectorUDPStream(t *testing.T, address string, direction byte, wor
 	}
 	var window connectorUDPWindow
 	window.start(t)
-	results := make(chan error, workers)
+	type result struct {
+		bytes int64
+		err   error
+	}
+	results := make(chan result, workers)
 	for _, connection := range connections {
 		go func() {
-			_, err := connectorUDPStreamExchange(connection, direction, count)
-			results <- err
+			n, err := connectorUDPStreamExchange(connection, direction, count)
+			results <- result{n, err}
 		}()
 	}
+	var verified int64
 	for range connections {
-		if err := <-results; err != nil {
-			t.Error("stream exchange", err)
+		r := <-results
+		if r.err != nil {
+			t.Error("stream exchange", r.err)
 		}
+		verified += r.bytes
 	}
 	elapsed, cpu, allocated, allocations := window.finish(t)
 	total := count * int64(workers)
 	if direction == 'b' {
 		total *= 2
+	}
+	if verified != total {
+		t.Fatalf("verified %d of %d application bytes", verified, total)
 	}
 	t.Logf("connector_udp_stream direction=%c workers=%d bytes=%d elapsed=%s mbits_per_second=%.3f cpu=%s allocated_bytes=%d allocations=%d",
 		direction, workers, total, elapsed, float64(total)*8/elapsed.Seconds()/1e6, cpu, allocated, allocations)

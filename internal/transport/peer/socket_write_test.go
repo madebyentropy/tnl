@@ -53,13 +53,8 @@ func TestDirectBurstHonorsAdmissionProbesAndFlushOnUDP(t *testing.T) {
 	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{2}), generation: 1, attempt: 1}
 	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
 	flushed := make(chan struct{})
-	carrier := &directICE{socket: d, close: d.Close}
-	carrier.connectivityCarrier = connectivityCarrier{Carrier: d, binding: key, consent: consent, sendAdmit: func(frame []byte) bool {
-		packet, err := verify.Verify(frame)
-		if err != nil {
-			t.Error(err)
-			return false
-		}
+	carrier := &directICE{endpoint: e, socket: d, close: d.Close}
+	carrier.connectivityCarrier = connectivityCarrier{Carrier: d, binding: key, consent: consent, verify: verify, admit: func(packet tunnelv1.PeerPacket) bool {
 		if packet.Sequence == 6 {
 			select {
 			case <-flushed:
@@ -93,7 +88,7 @@ func TestDirectBurstHonorsAdmissionProbesAndFlushOnUDP(t *testing.T) {
 	}
 	key.role = 1
 	for _, want := range []uint64{1, 3, 4, 5, 6} {
-		frame, ok := key.open(readICEPacket(t, remote))
+		frame, ok := key.open(readICEPacket(t, remote), verify)
 		got, err := verify.Verify(frame)
 		if !ok || err != nil || got.Sequence != want || !bytes.Equal(got.Payload, bytes.Repeat([]byte{byte(want)}, 16)) {
 			t.Fatal("out-of-order or invalid datagram", want, got.Sequence, err)

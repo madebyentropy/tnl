@@ -393,8 +393,12 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := old.open(packet); !ok || !bytes.Equal(got, frame) {
+	verify := tunnelv1.NewPeerPacketAuth([32]byte{1})
+	if got, ok := old.open(packet, verify); !ok || !bytes.Equal(got, frame) {
 		t.Fatal("attempt envelope rejected its own peer frame")
+	}
+	if _, ok := old.open(packet, tunnelv1.NewPeerPacketAuth([32]byte{2})); ok {
+		t.Fatal("valid attempt envelope admitted a frame signed for a different endpoint")
 	}
 	for _, mutate := range []func(*ConnectivityBinding, *tunnelv1.ConnectorPeerConnectivity, *tunnelv1.ConnectorPeerConnectivity){
 		func(b *ConnectivityBinding, _, _ *tunnelv1.ConnectorPeerConnectivity) { b.Revision.Generation++ },
@@ -415,12 +419,12 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 		if nextKey == key {
 			t.Fatal("attempt key did not bind the complete authorized exchange")
 		}
-		if _, ok := next.open(packet); ok {
+		if _, ok := next.open(packet, verify); ok {
 			t.Fatal("old attempt frame entered a replacement agent")
 		}
 	}
 	packet[len(packet)-1] ^= 1
-	if _, ok := old.open(packet); ok {
+	if _, ok := old.open(packet, verify); ok {
 		t.Fatal("forged direct packet passed the dispatch filter")
 	}
 }
@@ -451,7 +455,14 @@ func TestConnectorConnectivityConsentAndAuthorityFenceBeforeWorkerCleanup(t *tes
 	consent.until.Store(&until)
 	local, remote := memoryPair()
 	defer remote.Close()
-	carrier := connectivityCarrier{Carrier: local, consent: consent, sendAdmit: func([]byte) bool { return false }}
+	verify := tunnelv1.NewPeerPacketAuth([32]byte{9})
+	frame, err := verify.Sign(tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData, Sender: 0, Path: Direct, Sequence: 1, Total: 1, Payload: []byte{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{3}), generation: 1, attempt: 1}
+	allowed := false
+	carrier := connectivityCarrier{Carrier: local, binding: binding, verify: verify, consent: consent, admit: func(tunnelv1.PeerPacket) bool { return allowed }}
 	slot := NewCarrierSlot()
 	defer slot.Close()
 	if err := slot.install(carrier, consent.valid); err != nil {
@@ -465,8 +476,17 @@ func TestConnectorConnectivityConsentAndAuthorityFenceBeforeWorkerCleanup(t *tes
 	if e.ActivePath() != Direct {
 		t.Fatal("fresh direct path was not eligible")
 	}
-	if err := carrier.Send(t.Context(), []byte("expired authority")); err != ErrFrameDropped || len(remote.in) != 0 {
+	if err := carrier.Send(t.Context(), frame); err != ErrFrameDropped || len(remote.in) != 0 {
 		t.Fatal("direct sender ignored the owner's authority fence", err)
+	}
+	allowed = true
+	frame[len(frame)-1] ^= 1
+	if err := carrier.Send(t.Context(), frame); err != ErrFrameDropped || len(remote.in) != 0 {
+		t.Fatal("generic carrier trusted a caller-supplied frame", err)
+	}
+	frame[len(frame)-1] ^= 1
+	if err := carrier.Send(t.Context(), frame); err != nil || len(remote.in) != 1 {
+		t.Fatal("owner could not submit a valid signed frame", err)
 	}
 	consent.lost.Store(true)
 	if e.ActivePath() == Direct || e.PathHealthy(Direct) {

@@ -30,7 +30,7 @@ func (c droppingDirectCarrier) Send(ctx context.Context, b []byte) error {
 }
 
 func TestDirectPacingBoundsAStalledSender(t *testing.T) {
-	for _, event := range []string{"drain", "timeout", "deadline", "suspend", "close"} {
+	for _, event := range []string{"drain", "timeout", "deadline", "replace", "suspend", "close"} {
 		t.Run(event, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
@@ -86,6 +86,15 @@ func TestDirectPacingBoundsAStalledSender(t *testing.T) {
 					return
 				case "deadline":
 					_ = e.SetWriteDeadline(start)
+				case "replace":
+					next, remote := memoryPair()
+					defer remote.Close()
+					if err := e.InstallDirect(e.binding, next, testDirectConsent); err != nil {
+						t.Fatal(err)
+					}
+					if p.pacer != nil || len(remote.in) != 0 {
+						t.Fatal("replacement inherited a waiter or queued packet")
+					}
 				case "suspend":
 					e.SuspendBinding()
 				case "close":

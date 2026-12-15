@@ -396,6 +396,77 @@ func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t 
 	}
 }
 
+func TestNominatedReaderChecksBothKeysBeforeQueueAndAuthorityAfter(t *testing.T) {
+	m, mux := unitICEMux(t)
+	mux.acceptPacket = func([]byte) bool { return false }
+	candidate := unitICEConn(t, mux, "authorized")
+	remote := netip.MustParseAddrPort("127.0.0.1:9001")
+	m.mu.Lock()
+	candidate.session.remotes[remote] = candidate.icePacketConn
+	m.mu.Unlock()
+
+	until := time.Now().Add(3 * time.Second)
+	consent := new(connectivityConsent)
+	consent.until.Store(&until)
+	peerKey := [32]byte{1}
+	verify := tunnelv1.NewPeerPacketAuth(peerKey)
+	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{2}), generation: 1, attempt: 1}
+	d, err := m.nominate("authorized", net.UDPAddrFromAddrPort(remote), consent.valid, func(wire []byte) ([]byte, bool) {
+		return key.open(wire, verify)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err := d.conn.SetReadDeadline(until); err != nil {
+		t.Fatal(err)
+	}
+	var denied uint64
+	var checks int
+	owner := &Endpoint{config: Config{Key: peerKey}}
+	reader := &directICE{endpoint: owner, socket: d, close: d.Close}
+	reader.connectivityCarrier = connectivityCarrier{Carrier: d, binding: key, verify: verify, consent: consent, admit: func(p tunnelv1.PeerPacket) bool {
+		checks++
+		if p.Payload != nil {
+			t.Fatal("owner callback can modify authenticated data")
+		}
+		return p.Sequence != denied
+	}}
+	slot := NewCarrierSlot()
+	defer slot.Close()
+	if err := slot.installCarrier(reader, consent.valid, reader); err != nil {
+		t.Fatal(err)
+	}
+	for i, signer := range [][32]byte{{3}, peerKey, peerKey, peerKey} {
+		frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{BindingGeneration: 1, Sender: 1, Path: Direct, Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: 1, Payload: []byte{byte(i)}}, signer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := key.seal(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.dispatch(wire, remote)
+		clear(wire)
+	}
+	if len(d.conn.queue) != 3 || checks != 0 {
+		t.Fatal("dispatch queued unverified data or called the owner under the socket lock")
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), until)
+	defer cancel()
+	denied = 2
+	frame, _, err := slot.receive(ctx, owner)
+	if err != nil || frame.direct.Sequence != 3 || !bytes.Equal(frame.direct.Payload, []byte{2}) || checks != 2 {
+		t.Fatal("reader skipped authority or lost the authenticated copy", frame.direct.Sequence, checks, err)
+	}
+	// a different endpoint must verify its own key even if given the same slot.
+	other := &Endpoint{config: Config{Key: [32]byte{3}}}
+	frame, _, err = slot.receive(ctx, other)
+	if err != nil || frame.direct.Kind != 0 || len(frame.raw) == 0 || checks != 3 {
+		t.Fatal("another endpoint borrowed authenticated input", checks, err)
+	}
+}
+
 func TestSocketICEApplicationDispatchRequiresOneMatchingAgent(t *testing.T) {
 	accept := func([]byte) bool { return true }
 	reject := func([]byte) bool { return false }

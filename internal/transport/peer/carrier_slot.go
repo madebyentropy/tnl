@@ -9,6 +9,7 @@ import (
 
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -40,8 +41,18 @@ type installedCarrier struct {
 // the physical connection is interrupted by endpoint cancellation and by
 // carrier close. independent slot callers still supply their own contexts.
 type directPacketIO interface {
+	owner() *Endpoint
 	sendPackets(frames []queuedFrame, until time.Time) (int, error)
-	receivePacket() ([]byte, error)
+	receivePacket() (tunnelv1.PeerPacket, error)
+}
+
+// only the endpoint whose key authenticated the nominated socket can use
+// its parsed packets or submit its own signed queue entries without rehashing.
+func (c *installedCarrier) directFor(e *Endpoint) directPacketIO {
+	if e == nil || c == nil || c.direct == nil || c.direct.owner() != e {
+		return nil
+	}
+	return c.direct
 }
 
 // carrierRevision is a local admission token, not a wire delivery generation.
@@ -296,33 +307,41 @@ func (s *CarrierSlot) Receive(ctx context.Context) ([]byte, error) {
 }
 
 func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevision, error) {
-	return s.receive(ctx, false)
+	frame, revision, err := s.receive(ctx, nil)
+	return frame.raw, revision, err
 }
 
-func (s *CarrierSlot) receive(ctx context.Context, endpoint bool) ([]byte, carrierRevision, error) {
+// a nominated reader returns an authenticated packet. all other carriers
+// return raw bytes for the endpoint to verify, including after replacement.
+type receivedFrame struct {
+	raw    []byte
+	direct tunnelv1.PeerPacket
+}
+
+func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (receivedFrame, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
 		s.mu.Unlock()
 		c, err := s.enter(ctx, revision)
 		if err != nil {
-			return nil, carrierRevision{}, err
+			return receivedFrame{}, carrierRevision{}, err
 		}
 		if c == nil {
 			select {
 			case <-ctx.Done():
-				return nil, carrierRevision{}, ctx.Err()
+				return receivedFrame{}, carrierRevision{}, ctx.Err()
 			case <-changed:
 				continue
 			}
 		}
-		var b []byte
-		if endpoint && c.direct != nil {
-			b, err = c.direct.receivePacket()
+		var frame receivedFrame
+		if direct := c.directFor(endpoint); direct != nil {
+			frame.direct, err = direct.receivePacket()
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)
-			b, err = c.carrier.Receive(call)
+			frame.raw, err = c.carrier.Receive(call)
 			stop()
 			cancel()
 		}
@@ -335,7 +354,7 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint bool) ([]byte, carri
 		current := !s.closed && s.revision == revision.revision
 		s.mu.Unlock()
 		if current {
-			return b, revision, nil
+			return frame, revision, nil
 		}
 	}
 }

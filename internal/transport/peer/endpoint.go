@@ -585,7 +585,11 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 		if replaceable {
 			entered, err = slot.enter(e.ctx, frame.revision)
 		}
-		if entered != nil && entered.direct != nil {
+		var direct directPacketIO
+		if index == Direct {
+			direct = entered.directFor(e)
+		}
+		if direct != nil {
 			count, pending = p.takeBurstLocked(burst[:], frame, whole)
 		}
 		e.mu.Unlock()
@@ -597,9 +601,9 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			if err == nil {
 				sent = 1
 			}
-		case entered != nil && entered.direct != nil:
+		case direct != nil:
 			var writeErr error
-			sent, writeErr = entered.direct.sendPackets(burst[:count], until)
+			sent, writeErr = direct.sendPackets(burst[:count], until)
 			slot.finishSend(frame.revision, entered, writeErr)
 			for i := 1; i < count; i++ {
 				burst[i].buffer.release()
@@ -706,25 +710,31 @@ func (e *Endpoint) probeLoop() {
 
 func (e *Endpoint) receiveLoop(index int, p *path) {
 	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
+	var owner *Endpoint
 	if index == Direct {
 		verify = verify.WithWholeDirect()
+		owner = e
 	}
 	for {
-		var frame []byte
+		var frame receivedFrame
 		var revision carrierRevision
 		var err error
 		if slot, ok := p.carrier.(*CarrierSlot); ok {
-			frame, revision, err = slot.receive(e.ctx, true)
+			frame, revision, err = slot.receive(e.ctx, owner)
 		} else {
-			frame, err = p.carrier.Receive(e.ctx)
+			frame.raw, err = p.carrier.Receive(e.ctx)
 		}
 		if err != nil {
 			e.fail(index)
 			return
 		}
-		packet, ok := authenticatePacket(frame, verify, e.config.Role, index)
-		if !ok {
-			continue
+		packet := frame.direct
+		if packet.Kind == 0 {
+			var ok bool
+			packet, ok = authenticatePacket(frame.raw, verify, e.config.Role, index)
+			if !ok {
+				continue
+			}
 		}
 		if packet.Kind == tunnelv1.PeerData {
 			e.assemble(p, packet, revision)
@@ -738,7 +748,7 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		}
 		p.stats.ReceivedFrames++
 		if packet.Kind == tunnelv1.PeerProbeReply {
-			e.probeReplyLocked(index, packet, revision, frame, time.Now())
+			e.probeReplyLocked(index, packet, revision, frame.raw, time.Now())
 		}
 		e.mu.Unlock()
 		if packet.Kind == tunnelv1.PeerProbe {

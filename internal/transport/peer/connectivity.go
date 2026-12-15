@@ -316,31 +316,23 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	// authenticate both keys before the shared queue, and keep only the inner
-	// frame. the reader checks role authority outside the socket lock.
-	dispatch := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
+	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
 	live := func() bool { return ctx.Err() == nil && consent.valid() }
 	open := func(packet []byte) ([]byte, bool) {
 		if !live() {
 			return nil, false
 		}
-		frame, ok := key.open(packet)
-		if !ok {
-			return nil, false
-		}
-		_, ok = authenticatePacket(frame, dispatch, key.role, Direct)
-		return frame, ok
+		return key.open(packet, verify)
 	}
 	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), live, open)
 	if err != nil {
 		return err
 	}
-	carrier := &directICE{socket: physical, close: sync.OnceValue(func() error {
+	carrier := &directICE{endpoint: c.packets, socket: physical, close: sync.OnceValue(func() error {
 		return errors.Join(physical.Close(), direct.Close())
 	})}
 	carrier.connectivityCarrier = connectivityCarrier{
-		Carrier: physical, binding: key, consent: consent,
-		admit: c.directAdmission(1 - key.role), sendAdmit: c.directAdmission(key.role),
+		Carrier: physical, binding: key, consent: consent, admit: c.admit, verify: verify,
 	}
 	stopIO := interruptOnCancel(c.packets.ctx, carrier.Close)
 	defer stopIO()
@@ -436,14 +428,6 @@ func connectivitySTUNURLs(ctx context.Context, addresses [2]string) ([]*stun.URI
 		}
 	}
 	return urls, nil
-}
-
-func (c *Connectivity) directAdmission(sender uint8) func([]byte) bool {
-	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
-	return func(frame []byte) bool {
-		packet, err := verify.Verify(frame)
-		return err == nil && packet.Path == Direct && packet.Sender == sender && (c.admit == nil || c.admit(packet))
-	}
 }
 
 func gatherConnectivity(ctx context.Context, agent *ice.Agent, binding ConnectivityBinding, attempt uint64) (tunnelv1.ConnectorPeerConnectivity, error) {

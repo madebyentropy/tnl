@@ -167,6 +167,15 @@ func (a *ForwardingAcceptor) AcceptSetup(ctx, setup context.Context, transport m
 }
 
 func forwardingOwnerError(ctx context.Context, err error) error {
+	// a packet registration can close before cancellation reaches the
+	// forwarding worker. check its result separately from the canceled
+	// lifetime stream, retaining the whole diagnostic if either failed.
+	if f, ok := err.(*ForwardingError); ok && ctx.Err() != nil {
+		if forwardingOwnerError(ctx, f.operation) == nil && forwardingOwnerError(ctx, f.cleanup) == nil {
+			return nil
+		}
+		return err
+	}
 	if err == nil || muxsession.NormalSessionCloseOnly(err) ||
 		ctx.Err() != nil && failure.OnlyAny(err, context.Cause(ctx), io.ErrClosedPipe) {
 		return nil

@@ -129,7 +129,7 @@ policy, as the database integration suite does. Publisher-to-target TLS still
 requires TLS 1.3 and verifies the CA and hostname. This exception does not change
 publisher connections or visitor TLS policy.
 
-The default network is a local Docker bridge, including on the reference Mac.
+The default network is a local Docker bridge, including on the reference VM.
 Images are digest-pinned; certificates use a local CA. Builds, startup, credential
 creation, and connection preparation are outside measured windows. Both paths
 warm for ten seconds. Alternate profile order and reused direct/tunnel order
@@ -176,8 +176,9 @@ boundaries beyond this reference topology. Preview restart is not measured.
 ## regression history
 
 `bench` runs nightly at 09:17 UTC on `main`. The manual Benchmarks workflow on
-`main` offers `nightly` (default) and `full`. Register one macOS runner with
-the `tnl-benchmark` label. CI installs tools through the existing pinned mise
+`main` offers `nightly` (default) and `full`. Use the dedicated
+[Linux runner](../../contributing.md#reference-benchmarks) with the
+`tnl-benchmark` label. CI installs tools through the existing pinned mise
 action. Nightly benchmarks and the daily 08:00 UTC fuzz campaign run by default
 once merged to `main`.
 
@@ -198,7 +199,7 @@ Every attempt retains profile logs, partial repetitions, and any complete result
 for 30 days. Scheduled setup, workload, timeout, comparison, or publishing failures
 open an issue assigned to `0xcadams`, or comment on the existing open issue.
 Disabled runs are quiet, and a later green run does not close an issue. Reporting
-and history publication run on hosted Linux workers; the Mac has no issue-writing
+and history publication run on GitHub-hosted workers; the VM has no issue-writing
 or history-publishing credentials.
 
 Compare with the last passing different commit in the same suite and tier.

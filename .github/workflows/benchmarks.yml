@@ -22,7 +22,7 @@ jobs:
   measure:
     name: Performance
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, macOS, tnl-benchmark]
+    runs-on: [self-hosted, Linux, tnl-benchmark]
     timeout-minutes: ${{ inputs.tier == 'full' && 270 || 75 }}
     outputs:
       measured: ${{ steps.measured.outputs.complete }}

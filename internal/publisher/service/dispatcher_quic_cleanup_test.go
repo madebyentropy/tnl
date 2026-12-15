@@ -322,11 +322,15 @@ func TestServiceDispatcherQUICClosureRetainsOnlyIndependentCleanupFailures(t *te
 			serveErr := claimedAwait(t, ended)
 			waitDispatcherQUICCleanupSlot(t, slots, nil)
 			dispatchErr, claimErr, slotsErr := fixture.claimed.dispatcher.Close(), fixture.claimed.Close(), slots.Close()
+			// the slot can announce readiness and lose its owner before Serve
+			// starts. force that ordering too, with the same cached close result.
+			lateErr := fixture.claimed.Serve(owner)
 			// transport evidence must remain typed even when owned cleanup is normal.
 			assertDispatcherQUICCleanupCause(t, fixture.claimed.session.Err(), test.code, test.remote, test.timeout)
-			for name, result := range map[string]error{"serve": serveErr, "dispatcher": dispatchErr, "claimed": claimErr, "retired slots": slotsErr} {
-				operationResult := name == "serve" || name == "dispatcher"
-				retainClose := name != "dispatcher" && (name != "serve" || !test.contextOnlyClose)
+			for name, result := range map[string]error{"serve": serveErr, "late serve": lateErr, "dispatcher": dispatchErr, "claimed": claimErr, "retired slots": slotsErr} {
+				served := name == "serve" || name == "late serve"
+				operationResult := served || name == "dispatcher"
+				retainClose := name != "dispatcher" && (!served || !test.contextOnlyClose)
 				retainOperation := operationResult && (test.timeout || test.code != 0 || test.acceptFailure != nil)
 				retain := retainOperation || retainClose && test.closeFailure != nil
 				if !retain {

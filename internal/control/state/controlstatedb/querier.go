@@ -44,6 +44,7 @@ type Querier interface {
 	ClaimIngressCertificate(ctx context.Context, arg ClaimIngressCertificateParams) (ControlIngressCertificate, error)
 	ClaimIngressCertificateOrder(ctx context.Context, arg ClaimIngressCertificateOrderParams) (ControlIngressCertificateOrder, error)
 	ClaimInvitationEmail(ctx context.Context, arg ClaimInvitationEmailParams) (ControlTeamInvitationEmailDelivery, error)
+	ClaimPublicControlCertificate(ctx context.Context, arg ClaimPublicControlCertificateParams) (ControlPublicControlCertificate, error)
 	ClaimPublisherAssertion(ctx context.Context, arg ClaimPublisherAssertionParams) (int64, error)
 	ClaimRelayCertificateOrderWork(ctx context.Context, arg ClaimRelayCertificateOrderWorkParams) (ControlRelayCertificateOrder, error)
 	ClaimRelayServiceForCertificateOrder(ctx context.Context, arg ClaimRelayServiceForCertificateOrderParams) (ClaimRelayServiceForCertificateOrderRow, error)
@@ -499,6 +500,7 @@ type Querier interface {
 	ParkRelayCertificateOrder(ctx context.Context, arg ParkRelayCertificateOrderParams) (string, error)
 	PrepareConnectorPeerRebind(ctx context.Context, arg PrepareConnectorPeerRebindParams) (int64, error)
 	PrepareDNSChallengeCache(ctx context.Context, arg PrepareDNSChallengeCacheParams) (ControlDnsChallengeCache, error)
+	PreparePublicControlCertificate(ctx context.Context, arg PreparePublicControlCertificateParams) (int64, error)
 	// caller holds owner, preparation and service authority, checks the live grant
 	// and enrolled key, and reserves the run number under preparation's guard.
 	// advance the saved counter at final publication in the same transaction.
@@ -507,6 +509,7 @@ type Querier interface {
 	// retained provenance only for this exact service, hostname and domain.
 	PrepareServiceRun(ctx context.Context, arg PrepareServiceRunParams) (ControlServiceRun, error)
 	PreviewInvitation(ctx context.Context, arg PreviewInvitationParams) (PreviewInvitationRow, error)
+	PublicControlCertificate(ctx context.Context, hostname string) (ControlPublicControlCertificate, error)
 	// reuse checks include retired keys and revoked publishers.
 	PublisherPublicKeyExists(ctx context.Context, publicKey []byte) (bool, error)
 	PublisherRuntimeActive(ctx context.Context, arg PublisherRuntimeActiveParams) (bool, error)
@@ -618,6 +621,7 @@ type Querier interface {
 	SaveInfrastructureCertificateProgress(ctx context.Context, arg SaveInfrastructureCertificateProgressParams) (string, error)
 	SaveIngressCertificateOrder(ctx context.Context, arg SaveIngressCertificateOrderParams) (ControlIngressCertificateOrder, error)
 	SaveProjectServiceDeclaration(ctx context.Context, arg SaveProjectServiceDeclarationParams) error
+	SavePublicControlCertificate(ctx context.Context, arg SavePublicControlCertificateParams) (int64, error)
 	SaveRelayCertificateOrderWork(ctx context.Context, arg SaveRelayCertificateOrderWorkParams) (ControlRelayCertificateOrder, error)
 	SaveServiceConnectivityObservations(ctx context.Context, arg SaveServiceConnectivityObservationsParams) error
 	SaveServiceEndpointDNSWork(ctx context.Context, arg SaveServiceEndpointDNSWorkParams) (ControlServiceEndpoint, error)

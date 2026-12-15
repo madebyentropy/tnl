@@ -109,16 +109,7 @@ func (d *Database) PrepareIngressCertificateOrder(ctx context.Context, account s
 	if err != nil {
 		return false, err
 	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return false, err
-	}
-	der, err := x509.MarshalPKCS8PrivateKey(key)
-	if err != nil {
-		return false, err
-	}
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{entry.Hostname}}, key)
+	keyPEM, csr, err := exactCertificateRequest(entry.Hostname)
 	if err != nil {
 		return false, err
 	}
@@ -136,6 +127,19 @@ func (d *Database) PrepareIngressCertificateOrder(ctx context.Context, account s
 		return false, err
 	}
 	return true, tx.Commit(ctx)
+}
+
+func exactCertificateRequest(hostname string) ([]byte, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{DNSNames: []string{hostname}}, key)
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), csr, err
 }
 
 func (d *Database) ClaimIngressCertificateOrderWork(ctx context.Context, worker string, now time.Time, lease time.Duration) (_ InfrastructureCertificateOrderWork, _ bool, retErr error) {

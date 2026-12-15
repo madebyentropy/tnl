@@ -13,7 +13,7 @@ import (
 )
 
 func TestIntegrationInfrastructureAuthorizationSetSurvivesEveryClaim(t *testing.T) {
-	for _, kind := range []string{"relay", "ingress"} {
+	for _, kind := range []string{"relay", "ingress", "control"} {
 		t.Run(kind, func(t *testing.T) {
 			database, _ := relayLifecycleDatabase(t)
 			now := time.Now().UTC().Truncate(time.Microsecond)
@@ -39,6 +39,12 @@ func TestIntegrationInfrastructureAuthorizationSetSurvivesEveryClaim(t *testing.
 				}
 				names = []string{"*." + host, host}
 				orders, load = relayOrders{database}, database.GetRelayDNSChallengeContext
+			} else if kind == "control" {
+				control, err := database.PublicControlCertificates(host)
+				if err != nil {
+					t.Fatal(err)
+				}
+				orders, load = control, control.DNSChallenge
 			} else {
 				if err := database.ConfigureIngressCertificates(t.Context(), map[string]string{"https://" + host: "ingress-a"}, true); err != nil {
 					t.Fatal(err)

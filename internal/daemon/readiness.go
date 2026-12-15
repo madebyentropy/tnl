@@ -47,6 +47,9 @@ func (d *daemon) readyControl(role daemonconfig.Role, now time.Time) error {
 	if d.controlServer == nil || d.controlListener == nil {
 		return errors.New("control listener is not ready")
 	}
+	if d.publicControlTLS != nil && !d.publicControlTLS.ready(now) {
+		return errPublicControlCertificate
+	}
 	if role == daemonconfig.RoleControl && (d.privateControlServer == nil || d.privateControlListener == nil) {
 		return errors.New("private control listener is not ready")
 	}

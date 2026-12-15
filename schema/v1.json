@@ -3442,7 +3442,19 @@
         },
         "control_listen": {
           "type": "string",
-          "description": "Private HTTP backend for the deployment's control HTTPS proxy."
+          "description": "Control listener for native HTTPS or a private HTTP backend behind a trusted HTTPS proxy."
+        },
+        "control_http_listen": {
+          "type": "string",
+          "description": "Optional HTTP redirect and readiness listener for native control HTTPS."
+        },
+        "control_tls_certificate_file": {
+          "type": "string",
+          "description": "Static certificate chain for public control HTTPS instead of managed DNS-01."
+        },
+        "control_tls_private_key_file": {
+          "type": "string",
+          "description": "Private key for the static public control HTTPS certificate."
         },
         "control_trusted_proxies": {
           "items": {
@@ -3454,8 +3466,8 @@
         },
         "control_proxy_mode": {
           "type": "string",
-          "enum": ["single-xff", "last-xff"],
-          "description": "Read the trusted HTTPS proxy's X-Forwarded-For header: single-xff requires one address; last-xff uses the final address appended by the proxy. Addresses must not include ports."
+          "enum": ["direct-tls", "proxy-v2", "single-xff", "last-xff"],
+          "description": "Serve HTTPS directly (direct-tls) or behind a trusted TCP proxy (proxy-v2). For external HTTPS termination use single-xff or last-xff."
         },
         "private_control_listen": {
           "type": "string",
@@ -3523,7 +3535,7 @@
         },
         "control_url": {
           "type": "string",
-          "description": "External HTTPS origin of the control deployment proxy; defaults to https://control.\u003cserver-domain\u003e."
+          "description": "External control HTTPS origin; defaults to https://control.\u003cserver-domain\u003e."
         },
         "control_hostname": {
           "type": "string",

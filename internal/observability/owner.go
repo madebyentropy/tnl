@@ -98,6 +98,7 @@ func SharedVocabulary() Vocabulary {
 	m.RegisterIngressPool(func() IngressPoolSnapshot { return IngressPoolSnapshot{} })
 	m.RegisterRelayPeers(func() RelayPeerSnapshot { return RelayPeerSnapshot{} })
 	m.RegisterControlCertificate(func() time.Time { return time.Time{} })
+	m.RegisterPublicControlCertificate(func() time.Time { return time.Time{} })
 	instruments := append(m.InstrumentDefinitions(), RuntimeInstrumentDefinitions()...)
 	slices.SortFunc(instruments, func(a, b InstrumentDefinition) int { return strings.Compare(a.Name, b.Name) })
 	return Vocabulary{1, "internal/observability: vocabulary.go and instrument declarations", 2000, VocabularyAttributes(), instruments}

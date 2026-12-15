@@ -1,5 +1,5 @@
-// package controlproxy admits HTTP requests from an explicitly trusted HTTPS
-// terminator. the external origin is configuration, never forwarded input.
+// package proxy admits direct HTTPS and requests from a trusted proxy.
+// the external origin is configuration, never forwarded input.
 package proxy
 
 import (
@@ -26,9 +26,13 @@ type Mode string
 const (
 	SingleXFF Mode = "single-xff"
 	LastXFF   Mode = "last-xff"
+	DirectTLS Mode = "direct-tls"
+	ProxyV2   Mode = "proxy-v2"
 )
 
-var errProxyMode = errors.New("select single-xff or last-xff for the trusted HTTPS proxy")
+func (m Mode) NativeTLS() bool { return m == DirectTLS || m == ProxyV2 }
+
+var errProxyMode = errors.New("select direct-tls, proxy-v2, single-xff or last-xff for control")
 
 func (m Mode) clientIP(headers http.Header) netip.Addr {
 	values := headers.Values("X-Forwarded-For")
@@ -53,6 +57,9 @@ func (c Config) Validate() error {
 func (c Config) Handler(next http.Handler) (http.Handler, error) {
 	canonical, canonicalErr := naming.CanonicalControlURL(c.Origin)
 	if canonicalErr == nil && canonical == c.Origin && naming.IsLoopbackHTTP(c.Origin) {
+		if c.Mode.NativeTLS() {
+			return nil, failure.Wrap("configure control HTTPS", failure.ServerConfigInvalid, errProxyMode)
+		}
 		origin, _ := url.Parse(c.Origin)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != origin.Host {
@@ -68,6 +75,19 @@ func (c Config) Handler(next http.Handler) (http.Handler, error) {
 	origin, err := url.Parse(c.Origin)
 	if err != nil || origin.Scheme != "https" || origin.Host == "" || origin.User != nil || origin.Path != "" || origin.RawQuery != "" || origin.Fragment != "" {
 		return nil, errors.New("control proxy requires a canonical external HTTPS origin")
+	}
+	if c.Mode.NativeTLS() {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS == nil || r.TLS.ServerName != origin.Hostname() || r.Host != origin.Host && !(origin.Port() == "" && r.Host == origin.Host+":443") {
+				serverhttp.WriteProblem(w, http.StatusBadRequest, "invalid_request", "control HTTPS origin is invalid", "")
+				return
+			}
+			request := r.Clone(r.Context())
+			request.Host = origin.Host
+			request.URL.Scheme, request.URL.Host = origin.Scheme, origin.Host
+			stripForwardingHeaders(request.Header)
+			next.ServeHTTP(w, request)
+		}), nil
 	}
 	if c.Mode != SingleXFF && c.Mode != LastXFF {
 		return nil, failure.Wrap("select control proxy mode", failure.ServerConfigInvalid, errProxyMode)

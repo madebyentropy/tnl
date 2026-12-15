@@ -158,7 +158,7 @@ func (m *Metrics) ObserveRecoveryAttempt(outcome RecoveryAttemptOutcome) {
 }
 
 func (m *Metrics) ObserveCertificateClaim(kind string, outcome CertificateClaimOutcome) {
-	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" && kind != "service_queue" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "control" && kind != "service" && kind != "service_queue" {
 		return
 	}
 	if outcome != CertificateClaimed && outcome != CertificateEmpty && outcome != CertificateError {
@@ -175,7 +175,7 @@ func (m *Metrics) ObserveCertificateOrder(kind, domain, plan string) {
 }
 
 func (m *Metrics) ObserveCertificateTransition(kind, state string) {
-	if m == nil || kind != "relay" && kind != "ingress" && kind != "service" {
+	if m == nil || kind != "relay" && kind != "ingress" && kind != "control" && kind != "service" {
 		return
 	}
 	switch state {
@@ -195,7 +195,7 @@ func (m *Metrics) ObserveDNSWorkContext(ctx context.Context, kind, phase string,
 		return
 	}
 	switch kind {
-	case "authority", "service", "service_challenge", "relay_challenge", "ingress_challenge":
+	case "authority", "service", "service_challenge", "relay_challenge", "ingress_challenge", "control_challenge":
 	default:
 		return
 	}

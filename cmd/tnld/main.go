@@ -242,6 +242,8 @@ func resolveConfigWithSources(path string, base daemonconfig.Config, sources map
 	for name, target := range map[string]*string{
 		"oidc_admission_file":                  &base.OIDCAdmissionFile,
 		"private_control_tls_certificate_file": &base.ControlTLSCertificateFile,
+		"control_tls_certificate_file":         &base.PublicControlCertificateFile,
+		"control_tls_private_key_file":         &base.PublicControlKeyFile,
 		"private_control_tls_private_key_file": &base.ControlTLSPrivateKeyFile,
 		"relay_tls_certificate_file":           &base.RelayTLSCertificateFile,
 		"relay_tls_private_key_file":           &base.RelayTLSPrivateKeyFile,

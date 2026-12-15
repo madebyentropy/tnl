@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -179,7 +180,7 @@ func waitConnectorDirectState(t *testing.T, observations [2]*connectorDirectObse
 // production relay connectors, signaling, ICE agents or packet authentication.
 type connectorDirectPacketConn struct {
 	net.PacketConn
-	relays         map[string]bool
+	relays         map[netip.AddrPort]bool
 	blockDirect    atomic.Bool
 	blockChecks    atomic.Bool
 	blockRelays    atomic.Bool
@@ -195,7 +196,7 @@ type connectorDirectPacketConn struct {
 }
 
 func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (drop, data, relay bool) {
-	relay = p.relays[address.String()]
+	relay = p.relays[connectorUDPAddress(address)]
 	if relay {
 		return p.blockRelays.Load() && !stun.IsMessage(packet), false, true
 	}
@@ -224,6 +225,11 @@ func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (dr
 		p.directDropped.Add(1)
 	}
 	return drop, data, false
+}
+
+func connectorUDPAddress(address net.Addr) netip.AddrPort {
+	addr := address.(*net.UDPAddr).AddrPort()
+	return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 }
 
 func (p *connectorDirectPacketConn) WriteTo(packet []byte, address net.Addr) (int, error) {
@@ -279,13 +285,13 @@ func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *at
 		if err != nil {
 			t.Fatal(err)
 		}
-		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[string]bool)}
+		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool)}
 		for advertised, address := range f.quicAddresses {
 			resolved, err := net.ResolveUDPAddr("udp4", advertised)
 			if err != nil || resolved.String() != address {
 				t.Fatal("direct qualification requires real advertised relay UDP addresses")
 			}
-			packet.relays[address] = true
+			packet.relays[connectorUDPAddress(resolved)] = true
 		}
 		// testing cancels t.Context before cleanup starts. this fixture owns the
 		// sockets until both native owners have drained and joined their work.

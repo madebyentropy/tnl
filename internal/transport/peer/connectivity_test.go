@@ -11,6 +11,7 @@ import (
 	"net"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,14 +26,27 @@ const directPacketOverhead = tunnelv1.ConnectorPeerDirectHeaderBytes + tunnelv1.
 
 type connectivityGate struct {
 	net.PacketConn
-	dropDirect  atomic.Bool
-	dropChecks  atomic.Bool
-	directSent  atomic.Uint64
-	directDelay atomic.Int64
+	dropDirect    atomic.Bool
+	dropChecks    atomic.Bool
+	directSent    atomic.Uint64
+	directDelay   atomic.Int64
+	rejectLarge   atomic.Bool
+	dropLarge     atomic.Bool
+	largeRejected atomic.Uint64
 }
 
 func (g *connectivityGate) WriteTo(packet []byte, addr net.Addr) (int, error) {
 	if len(packet) > directPacketOverhead && packet[0] == tunnelv1.Version && !stun.IsMessage(packet) {
+		if len(packet) > tunnelv1.MaxConnectorPeerDirectBytes {
+			if g.rejectLarge.Load() {
+				g.largeRejected.Add(1)
+				return 0, syscall.EMSGSIZE
+			}
+			if g.dropLarge.Load() {
+				g.largeRejected.Add(1)
+				return len(packet), nil
+			}
+		}
 		// inject network delay, not a readiness wait.
 		time.Sleep(time.Duration(g.directDelay.Load()))
 		g.directSent.Add(1)
@@ -47,6 +61,43 @@ func (g *connectivityGate) WriteTo(packet []byte, addr net.Addr) (int, error) {
 		}
 	}
 	return g.PacketConn.WriteTo(packet, addr)
+}
+
+func TestConnectorConnectivitySmallPathRetainsICEAndRecoversSize(t *testing.T) {
+	f := newConnectivityFixture(t)
+	exchange := f.exchangeBytes(t, 32<<10)
+	f.gates[0].rejectLarge.Store(true)
+	f.start(t)
+	left, right := f.endpoints[0], f.endpoints[1]
+	awaitPath(t, f.ctx, left, right, Direct)
+	awaitDirectCondition(t, f.ctx, func() bool { return f.gates[0].largeRejected.Load() != 0 })
+	revision := left.config.Direct.Generation()
+	proved := func() bool {
+		left.mu.Lock()
+		defer left.mu.Unlock()
+		s := left.paths[Direct].size
+		return s != nil && time.Now().Before(s.until)
+	}
+	if proved() {
+		t.Fatal("small path enabled whole packets")
+	}
+	exchange()
+	f.gates[0].rejectLarge.Store(false)
+	exchange()
+	awaitDirectCondition(t, f.ctx, proved)
+	exchange()
+	// a path can shrink without reporting EMSGSIZE. small health probes
+	// continue to work, but an unanswered size challenge must age out.
+	rejections := f.gates[0].largeRejected.Load()
+	f.gates[0].dropLarge.Store(true)
+	exchange()
+	awaitDirectCondition(t, f.ctx, func() bool {
+		return f.gates[0].largeRejected.Load() > rejections && !proved()
+	})
+	exchange()
+	if left.config.Direct.Generation() != revision || left.ActivePath() != Direct {
+		t.Fatal("a rejected size probe retired working direct delivery")
+	}
 }
 
 type connectivityFixture struct {
@@ -183,6 +234,10 @@ func (f *connectivityFixture) start(t *testing.T) {
 }
 
 func (f *connectivityFixture) exchange(t *testing.T) func() {
+	return f.exchangeBytes(t, 1)
+}
+
+func (f *connectivityFixture) exchangeBytes(t *testing.T, size int) func() {
 	t.Helper()
 	out, err := f.connections[0].OpenStreamSync(f.ctx)
 	if err != nil {
@@ -213,11 +268,12 @@ func (f *connectivityFixture) exchange(t *testing.T) func() {
 		if err := out.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := out.Write([]byte{counter}); err != nil {
+		data := bytes.Repeat([]byte{counter}, size)
+		if _, err := out.Write(data); err != nil {
 			t.Fatal(err)
 		}
-		var reply [1]byte
-		if _, err := io.ReadFull(out, reply[:]); err != nil || reply[0] != counter {
+		reply := make([]byte, size)
+		if _, err := io.ReadFull(out, reply); err != nil || !bytes.Equal(reply, data) {
 			t.Fatal("retained application stream lost its exchange", err)
 		}
 	}
@@ -337,8 +393,12 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := old.open(packet); !ok || !bytes.Equal(got, frame) {
+	verify := tunnelv1.NewPeerPacketAuth([32]byte{1})
+	if got, ok := old.open(packet, verify); !ok || !bytes.Equal(got, frame) {
 		t.Fatal("attempt envelope rejected its own peer frame")
+	}
+	if _, ok := old.open(packet, tunnelv1.NewPeerPacketAuth([32]byte{2})); ok {
+		t.Fatal("valid attempt envelope admitted a frame signed for a different endpoint")
 	}
 	for _, mutate := range []func(*ConnectivityBinding, *tunnelv1.ConnectorPeerConnectivity, *tunnelv1.ConnectorPeerConnectivity){
 		func(b *ConnectivityBinding, _, _ *tunnelv1.ConnectorPeerConnectivity) { b.Revision.Generation++ },
@@ -359,12 +419,12 @@ func TestConnectorConnectivityRejectsOldAttemptEnvelope(t *testing.T) {
 		if nextKey == key {
 			t.Fatal("attempt key did not bind the complete authorized exchange")
 		}
-		if _, ok := next.open(packet); ok {
+		if _, ok := next.open(packet, verify); ok {
 			t.Fatal("old attempt frame entered a replacement agent")
 		}
 	}
 	packet[len(packet)-1] ^= 1
-	if _, ok := old.open(packet); ok {
+	if _, ok := old.open(packet, verify); ok {
 		t.Fatal("forged direct packet passed the dispatch filter")
 	}
 }
@@ -395,7 +455,14 @@ func TestConnectorConnectivityConsentAndAuthorityFenceBeforeWorkerCleanup(t *tes
 	consent.until.Store(&until)
 	local, remote := memoryPair()
 	defer remote.Close()
-	carrier := connectivityCarrier{Carrier: local, consent: consent, sendAdmit: func([]byte) bool { return false }}
+	verify := tunnelv1.NewPeerPacketAuth([32]byte{9})
+	frame, err := verify.Sign(tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData, Sender: 0, Path: Direct, Sequence: 1, Total: 1, Payload: []byte{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{3}), generation: 1, attempt: 1}
+	allowed := false
+	carrier := connectivityCarrier{Carrier: local, binding: binding, verify: verify, consent: consent, admit: func(tunnelv1.PeerPacket) bool { return allowed }}
 	slot := NewCarrierSlot()
 	defer slot.Close()
 	if err := slot.install(carrier, consent.valid); err != nil {
@@ -409,8 +476,17 @@ func TestConnectorConnectivityConsentAndAuthorityFenceBeforeWorkerCleanup(t *tes
 	if e.ActivePath() != Direct {
 		t.Fatal("fresh direct path was not eligible")
 	}
-	if err := carrier.Send(t.Context(), []byte("expired authority")); err != ErrFrameDropped || len(remote.in) != 0 {
+	if err := carrier.Send(t.Context(), frame); err != ErrFrameDropped || len(remote.in) != 0 {
 		t.Fatal("direct sender ignored the owner's authority fence", err)
+	}
+	allowed = true
+	frame[len(frame)-1] ^= 1
+	if err := carrier.Send(t.Context(), frame); err != ErrFrameDropped || len(remote.in) != 0 {
+		t.Fatal("generic carrier trusted a caller-supplied frame", err)
+	}
+	frame[len(frame)-1] ^= 1
+	if err := carrier.Send(t.Context(), frame); err != nil || len(remote.in) != 1 {
+		t.Fatal("owner could not submit a valid signed frame", err)
 	}
 	consent.lost.Store(true)
 	if e.ActivePath() == Direct || e.PathHealthy(Direct) {

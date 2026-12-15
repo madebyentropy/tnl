@@ -48,7 +48,9 @@ func CanonicalizeHostname(input string) (string, error) {
 	if hostname == "" {
 		return "", invalid(ErrorEmpty)
 	}
-	if net.ParseIP(hostname) != nil {
+	// ordinary DNS names are checked on every connector stream read. avoid
+	// allocating a parse error unless IPv4 or IPv6 syntax is possible.
+	if (hostname[0] >= '0' && hostname[0] <= '9' || strings.Contains(hostname, ":")) && net.ParseIP(hostname) != nil {
 		return "", invalid(ErrorIPLiteral)
 	}
 	if len(hostname) > MaxHostnameBytes {

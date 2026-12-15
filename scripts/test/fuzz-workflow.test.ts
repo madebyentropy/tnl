@@ -20,7 +20,7 @@ test("PR smoke, daily deep, and manual fuzz campaigns share automatic discovery"
   const fuzz = record(jobs.fuzz);
   expect(fuzz.if).toBe("github.event_name == 'pull_request' || github.ref == 'refs/heads/main'");
   expect(fuzz["runs-on"]).toBe(
-    '${{ fromJSON(github.event_name == \'pull_request\' && \'["ubuntu-latest"]\' || \'["self-hosted","macOS","tnl-benchmark"]\') }}',
+    '${{ fromJSON(github.event_name == \'pull_request\' && \'["ubuntu-latest"]\' || \'["self-hosted","Linux","tnl-benchmark"]\') }}',
   );
   expect(record(record(fuzz.strategy).matrix).shard).toEqual([1, 2, 3, 4]);
   expect(record(fuzz.strategy)["fail-fast"]).toBe(false);

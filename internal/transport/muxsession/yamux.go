@@ -314,6 +314,39 @@ type yamuxStream struct {
 	owner *yamuxSession
 }
 
+func (s *yamuxStream) Read(p []byte) (int, error) {
+	n, err := s.Stream.Read(p)
+	return n, s.operationError(err)
+}
+
+func (s *yamuxStream) Write(p []byte) (int, error) {
+	n, err := s.Stream.Write(p)
+	return n, s.operationError(err)
+}
+
+// yamux can select the writer failure for the session but force-close its
+// streams with the reader's consequent socket close. report the selected
+// cause only for that exact reset, never for a peer reset or another failure.
+func (s *yamuxStream) operationError(err error) error {
+	if err == nil || !errors.Is(err, yamux.ErrStreamReset) {
+		return err
+	}
+	terminal := s.owner.Err()
+	if terminal == nil {
+		return err
+	}
+	return s.owner.owned.resetCause(err, terminal)
+}
+
+func (c *yamuxNetwork) resetCause(err, terminal error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if NormalSessionCloseOnly(c.readErr) && yamuxTerminalCloseOnly(err, c.readErr) && yamuxTerminalCloseOnly(terminal, c.writeErr) {
+		return fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, terminal)
+	}
+	return err
+}
+
 // JoinedLocalClose reports an I/O result from explicit local shutdown after
 // the stream's socket and workers have closed without error. only yamux
 // currently provides this evidence; peer resets are not local close results.
@@ -412,8 +445,8 @@ func yamuxTerminalCloseOnly(err, terminal error) bool {
 		return true
 	}
 	switch err.(type) {
-	case *yamux.StreamError, *yamux.GoAwayError:
-		// a separate reset is not propagation of this session's terminal cause.
+	case *yamux.StreamError, *yamux.GoAwayError, *QUICTransportCloseError:
+		// a separate reset or physical close is not session propagation.
 		return false
 	}
 	if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
@@ -444,7 +477,7 @@ func yamuxTerminalCloseOnly(err, terminal error) bool {
 }
 
 func (s *yamuxStream) CloseWrite() error {
-	return normalizeYamuxError(s.closeBounded(s.Stream.CloseWrite))
+	return normalizeYamuxError(s.operationError(s.closeBounded(s.Stream.CloseWrite)))
 }
 
 func (s *yamuxStream) Reset(code uint32) error {

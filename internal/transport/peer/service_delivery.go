@@ -71,8 +71,11 @@ func watchServiceLifetime(c Carrier, control net.Conn) func() error {
 		var err error
 		if bootstrap, ok := control.(*bootstrapCarrierConn); ok {
 			var session muxsession.Session
-			if stream, ok := c.(*registeredStreamCarrier); ok {
-				session = stream.pair.owner.session
+			switch carrier := c.(type) {
+			case *registeredStreamCarrier:
+				session = carrier.pair.owner.session
+			case *SharedDatagramCarrier:
+				session = carrier.owner.outer
 			}
 			err = bootstrap.closeLifetime(done, session)
 		} else {

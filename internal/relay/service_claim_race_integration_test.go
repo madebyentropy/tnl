@@ -30,6 +30,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 // separate live relay processes in one assigned service let both real
@@ -450,6 +451,9 @@ func startPrivateClaimCandidate(t *testing.T, parent context.Context, transport 
 			if !ok || !bound.RemoteIPBound() {
 				peerErr = errors.Join(peerErr, errors.New("QUIC candidate has no transport-layer source pin"))
 			}
+			if packets, ok := mux.(muxsession.DatagramSession); !ok || !packets.SupportsDatagrams() {
+				peerErr = errors.Join(peerErr, errors.New("QUIC candidate did not negotiate protected UDP"))
+			}
 		}
 		c.peer <- peerErr
 		err := peerErr
@@ -462,7 +466,8 @@ func startPrivateClaimCandidate(t *testing.T, parent context.Context, transport 
 	})
 	var connector muxsession.Connector = muxsession.WebSocketConnector{TLSConfig: clientTLS}
 	if transport == tunnel.TransportQUIC {
-		connector = muxsession.QUICConnector{TLSConfig: clientTLS, Dialer: transporttest.QUICTransport(t)}
+		connector = muxsession.QUICConnector{TLSConfig: clientTLS, Dialer: transporttest.QUICTransport(t),
+			Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}}
 	}
 	var result privateClaimDial
 	done := make(chan struct{})

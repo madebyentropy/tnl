@@ -484,7 +484,14 @@ func (a *connectorAdmission) Stop() {
 	b := a.peer.bound
 	b.mu.Lock()
 	a.retireLocked()
+	aborted := a.abortOwnsStop
 	b.mu.Unlock()
+	// a guard can see the authenticated abort and finish forwarding before
+	// the terminal worker runs. both owners must publish the same stop cause.
+	if aborted && a.abort != nil {
+		a.abort(errConnectorAdmissionAbort)
+		return
+	}
 	a.cancel()
 }
 

@@ -194,6 +194,7 @@ func (w *replayWindow) acceptPacket(p tunnelv1.PeerPacket, revision carrierRevis
 // it owns the only reader and joins its workers before returning the session.
 type SharedDatagrams struct {
 	conn   muxsession.DatagramSession
+	outer  muxsession.Session
 	ctx    context.Context
 	cancel context.CancelFunc
 	// the single reader can authenticate and admit a packet independently
@@ -217,11 +218,15 @@ type SharedDatagrams struct {
 }
 
 func NewSharedDatagrams(parent context.Context, conn muxsession.DatagramSession) (*SharedDatagrams, error) {
+	return newSharedDatagrams(parent, conn, nil)
+}
+
+func newSharedDatagrams(parent context.Context, conn muxsession.DatagramSession, outer muxsession.Session) (*SharedDatagrams, error) {
 	if conn == nil || !conn.SupportsDatagrams() {
 		return nil, ErrConfiguration
 	}
 	ctx, cancel := context.WithCancel(parent)
-	s := &SharedDatagrams{conn: conn, ctx: ctx, cancel: cancel,
+	s := &SharedDatagrams{conn: conn, outer: outer, ctx: ctx, cancel: cancel,
 		peers: make(map[[16]byte]*sharedPeer), lastGeneration: make(map[[16]byte]uint64), wake: make(chan struct{}, 1)}
 	s.wait.Go(s.readLoop)
 	s.wait.Go(s.writeLoop)
@@ -471,7 +476,10 @@ func (s *SharedDatagrams) submit(p *sharedPeer, frames []*deliveryDatagram, pack
 	// the writer owns the physical result even when the registration was
 	// removed during submission. a sibling can still use the shared socket.
 	retired := p.ctx.Err() != nil
-	if !muxsession.NormalSessionCloseOnly(err) && !(retired && failure.Only(err, context.Cause(p.ctx))) {
+	// a send waiting for the writer can instead return the outer session's
+	// terminal cause without entering the socket. keep independent failures.
+	terminated := s.outer != nil && muxsession.SessionCloseCauseOnly(s.outer, err)
+	if !terminated && !muxsession.NormalSessionCloseOnly(err) && !(retired && failure.Only(err, context.Cause(p.ctx))) {
 		p.writeErr = err
 		if s.writeErr == nil {
 			s.writeErr = err

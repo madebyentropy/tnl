@@ -11,6 +11,9 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	quic "github.com/quic-go/quic-go"
 )
 
 func TestPeerBootstrapRejectsUntrustedPublisherBeforeExchange(t *testing.T) {
@@ -167,4 +170,71 @@ func TestPeerBootstrapCarrierCloseJoinsWithoutAnotherPacketRead(t *testing.T) {
 			t.Fatal("retired carrier accepted queued bytes")
 		}
 	})
+}
+
+type terminatingRelay struct {
+	muxsession.Session
+	recordingDatagrams
+	done chan struct{}
+	end  error
+	send error
+}
+
+func (r *terminatingRelay) Done() <-chan struct{} { return r.done }
+func (r *terminatingRelay) Err() error            { return r.end }
+func (r *terminatingRelay) SendDatagram(context.Context, []byte) error {
+	close(r.done)
+	return r.send
+}
+
+type failedLifetimeEnd struct {
+	net.Conn
+	end, cleanup error
+}
+
+func (c *failedLifetimeEnd) CloseWrite() error { return c.end }
+func (c *failedLifetimeEnd) Close() error      { return errors.Join(c.Conn.Close(), c.cleanup) }
+
+func TestPeerServiceLifetimeJoinsDatagramShutdown(t *testing.T) {
+	idle := &quic.IdleTimeoutError{}
+	fault := errors.New("independent failure")
+	for _, test := range []struct {
+		name               string
+		send, end, cleanup error
+		want               error
+	}{
+		{"session timeout", idle, errors.Join(idle), nil, nil},
+		{"socket write", errors.Join(idle, fault), idle, nil, fault},
+		{"end frame", idle, errors.Join(idle, fault), nil, fault},
+		{"independent deadline", idle, context.DeadlineExceeded, nil, context.DeadlineExceeded},
+		{"physical close", idle, idle, fault, fault},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			relay := &terminatingRelay{done: make(chan struct{}), end: idle, send: test.send}
+			owner, err := NewSharedSession(t.Context(), relay)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer owner.Close()
+			binding, _ := sharedBinding(t, 1, RelayA)
+			carrier, err := owner.Register(binding, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			left, right := net.Pipe()
+			defer right.Close()
+			stream := &failedLifetimeEnd{Conn: left, end: test.end, cleanup: test.cleanup}
+			path := BindServiceLifetime(carrier, &bootstrapCarrierConn{Conn: left, outer: stream, publisher: true})
+			if err := path.Send(t.Context(), signedFrame(t, binding)); err != nil {
+				t.Fatal(err)
+			}
+			<-owner.Done()
+			if err := path.Close(); !errors.Is(err, test.want) {
+				t.Fatal("wrong lifetime cleanup", err)
+			}
+			if err := owner.Close(); errors.Is(err, fault) != errors.Is(test.send, fault) || relay.Err() != idle {
+				t.Fatal("lost physical write or changed session termination", err, relay.Err())
+			}
+		})
+	}
 }

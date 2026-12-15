@@ -129,6 +129,29 @@ func TestYamuxTerminalCloseRequiresExactCauseAndKeepsJoinedFailures(t *testing.T
 	}
 }
 
+func TestYamuxStreamResetKeepsSelectedWriterFailure(t *testing.T) {
+	read := fmt.Errorf("reader: %w", net.ErrClosed)
+	write := errors.New("writer failed")
+	c := &yamuxNetwork{readErr: read, writeErr: write}
+	reset := fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, read)
+	got := c.resetCause(reset, write)
+	if !errors.Is(got, write) || !errors.Is(got, yamux.ErrStreamReset) || !yamuxTerminalCloseOnly(got, write) {
+		t.Fatal("stream lost the session's write failure", got)
+	}
+	for _, other := range []error{
+		fmt.Errorf("%w: connection closed: %w", yamux.ErrStreamReset, fmt.Errorf("reader: %w", net.ErrClosed)),
+		&yamux.StreamError{Remote: true, ErrorCode: 7},
+		errors.Join(reset, io.ErrUnexpectedEOF),
+	} {
+		if c.resetCause(other, write) != other {
+			t.Fatal("session failure displaced an independent error", other)
+		}
+	}
+	if c.resetCause(reset, errors.New(write.Error())) != reset {
+		t.Fatal("unrelated terminal cause replaced the reset")
+	}
+}
+
 func TestYamuxStreamCleanupRequiresAnExactOwnedTerminalCause(t *testing.T) {
 	read := fmt.Errorf("owned reader: %w", io.EOF)
 	write := fmt.Errorf("owned writer: %w", io.ErrClosedPipe)

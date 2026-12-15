@@ -149,10 +149,11 @@ func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, err
 		request := writes[i]
 		size := request.size
 		n, err := conn.waitWrite(request)
-		switch err := directWriteResult(size, n, err); err {
-		case nil:
+		if n == size {
 			sent++
-		case ErrFrameDropped:
+		}
+		switch err := directWriteResult(size, n, err); err {
+		case nil, ErrFrameDropped:
 		default:
 			if failure == nil {
 				failure = err

@@ -4,21 +4,102 @@ package peer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
 	"net/netip"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
 	"golang.org/x/net/ipv4"
 )
+
+func TestDirectBurstHonorsAdmissionProbesAndFlushOnUDP(t *testing.T) {
+	m, mux := unitICEMux(t)
+	if runtime.GOOS == "linux" && m.batch == nil {
+		t.Fatal("native Linux UDP socket did not enable batch writes")
+	}
+	remote, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	addr, _ := iceRemote(remote.LocalAddr())
+	mux.acceptPacket = func([]byte) bool { return false }
+	candidate := unitICEConn(t, mux, "burst")
+	m.mu.Lock()
+	candidate.session.remotes[addr] = candidate.icePacketConn
+	m.mu.Unlock()
+	d, err := m.nominate("burst", remote.LocalAddr(), testDirectConsent, func([]byte) ([]byte, bool) { return nil, false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := selectionEndpoint(t, pathselection.PreferDirect, time.Now())
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	e.ctx = ctx
+	defer func() { stop(); e.wait.Wait() }()
+	until := time.Now().Add(time.Minute)
+	consent := new(connectivityConsent)
+	consent.until.Store(&until)
+	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{2}), generation: 1, attempt: 1}
+	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
+	flushed := make(chan struct{})
+	carrier := &directICE{socket: d, close: d.Close}
+	carrier.connectivityCarrier = connectivityCarrier{Carrier: d, binding: key, consent: consent, sendAdmit: func(frame []byte) bool {
+		packet, err := verify.Verify(frame)
+		if err != nil {
+			t.Error(err)
+			return false
+		}
+		if packet.Sequence == 6 {
+			select {
+			case <-flushed:
+			default:
+				t.Error("data crossed the flush marker")
+			}
+		}
+		return packet.Sequence != 2
+	}}
+	if err := e.installDirect(e.binding, carrier, consent.valid, carrier); err != nil {
+		t.Fatal(err)
+	}
+	p := e.paths[Direct]
+	p.ack, p.alive = time.Now(), true
+	for i := uint64(1); i <= 6; i++ {
+		kind := tunnelv1.PeerData
+		if i == 4 {
+			kind = tunnelv1.PeerProbeReply
+		}
+		e.enqueue(Direct, tunnelv1.PeerPacket{Kind: kind, Sequence: i, Total: 16, Payload: bytes.Repeat([]byte{byte(i)}, 16)}, p.revision)
+		if i == 5 {
+			p.queue <- queuedFrame{flushed: flushed}
+		}
+	}
+	e.wait.Go(func() { e.sendLoop(Direct, p) })
+	if err := e.flush(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if stats := e.Stats(Direct); stats.SentFrames != 5 || stats.DroppedFrames != 1 || !e.PathHealthy(Direct) {
+		t.Fatal("local rejection changed submission counts or retired the path", stats)
+	}
+	key.role = 1
+	for _, want := range []uint64{1, 3, 4, 5, 6} {
+		frame, ok := key.open(readICEPacket(t, remote))
+		got, err := verify.Verify(frame)
+		if !ok || err != nil || got.Sequence != want || !bytes.Equal(got.Payload, bytes.Repeat([]byte{byte(want)}, 16)) {
+			t.Fatal("out-of-order or invalid datagram", want, got.Sequence, err)
+		}
+	}
+}
 
 func TestSocketBatchPreservesAcceptedPrefixAndTerminalFailure(t *testing.T) {
 	for _, test := range []struct {
@@ -28,6 +109,7 @@ func TestSocketBatchPreservesAcceptedPrefixAndTerminalFailure(t *testing.T) {
 	}{
 		{"partial", 2, nil},
 		{"failed suffix", 2, net.ErrClosed},
+		{"terminal after prefix", 4, net.ErrClosed},
 		{"failed syscall", -1, syscall.EMSGSIZE},
 		{"no progress", 0, nil},
 	} {
@@ -67,6 +149,10 @@ func TestSocketBatchPreservesAcceptedPrefixAndTerminalFailure(t *testing.T) {
 			for i, write := range writes {
 				n, err := c.waitWrite(write)
 				switch {
+				case test.count == len(writes) && i == len(writes)-1:
+					if n != 1 || err != test.err {
+						t.Fatal("lost the final submission or its terminal error", n, err)
+					}
 				case i < test.count:
 					if n != 1 || err != nil {
 						t.Fatal("lost a completed send", n, err)
@@ -318,6 +404,11 @@ func TestSocketICEWriteQueueIsBoundedAndSocketCloseJoinsPhysicalWriter(t *testin
 	}
 	if _, err := c.WriteTo([]byte{1}, net.UDPAddrFromAddrPort(remote)); !errors.Is(err, ErrConfiguration) {
 		t.Fatal("blocked physical writer admitted an unbounded queue", err)
+	}
+	direct := newICEPacketConn(socket.mux, "nominated", nil)
+	direct.consent = testDirectConsent
+	if err := direct.submitWrites([]*iceSocketWrite{direct.newWrite(remote)}, time.Now().Add(time.Second)); err != ErrFrameDropped {
+		t.Fatal("direct queue saturation should only decline the local send", err)
 	}
 	closed := make(chan error, 1)
 	go func() { closed <- socket.Close() }()

@@ -63,6 +63,10 @@ func (w *socketBatchWriter) write(m *socketICEMux, first *iceSocketWrite) {
 		size := w.messages[i].N
 		w.buffers[i], w.messages[i] = nil, ipv4.Message{}
 		switch {
+		case i == count-1 && n == count && err != nil:
+			// a wrapper may report a terminal error alongside the entire
+			// accepted prefix. preserve the error even without a suffix.
+			request.result <- iceSocketWriteResult{n: size, err: err}
 		case i < n:
 			request.result <- iceSocketWriteResult{n: size}
 		case err != nil:

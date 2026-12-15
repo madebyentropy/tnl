@@ -31,14 +31,21 @@ type connectivityGate struct {
 	directSent    atomic.Uint64
 	directDelay   atomic.Int64
 	rejectLarge   atomic.Bool
+	dropLarge     atomic.Bool
 	largeRejected atomic.Uint64
 }
 
 func (g *connectivityGate) WriteTo(packet []byte, addr net.Addr) (int, error) {
 	if len(packet) > directPacketOverhead && packet[0] == tunnelv1.Version && !stun.IsMessage(packet) {
-		if len(packet) > tunnelv1.MaxConnectorPeerDirectBytes && g.rejectLarge.Load() {
-			g.largeRejected.Add(1)
-			return 0, syscall.EMSGSIZE
+		if len(packet) > tunnelv1.MaxConnectorPeerDirectBytes {
+			if g.rejectLarge.Load() {
+				g.largeRejected.Add(1)
+				return 0, syscall.EMSGSIZE
+			}
+			if g.dropLarge.Load() {
+				g.largeRejected.Add(1)
+				return len(packet), nil
+			}
 		}
 		// inject network delay, not a readiness wait.
 		time.Sleep(time.Duration(g.directDelay.Load()))
@@ -78,6 +85,15 @@ func TestConnectorConnectivitySmallPathRetainsICEAndRecoversSize(t *testing.T) {
 	f.gates[0].rejectLarge.Store(false)
 	exchange()
 	awaitDirectCondition(t, f.ctx, proved)
+	exchange()
+	// a path can shrink without reporting EMSGSIZE. small health probes
+	// continue to work, but an unanswered size challenge must age out.
+	rejections := f.gates[0].largeRejected.Load()
+	f.gates[0].dropLarge.Store(true)
+	exchange()
+	awaitDirectCondition(t, f.ctx, func() bool {
+		return f.gates[0].largeRejected.Load() > rejections && !proved()
+	})
 	exchange()
 	if left.config.Direct.Generation() != revision || left.ActivePath() != Direct {
 		t.Fatal("a rejected size probe retired working direct delivery")

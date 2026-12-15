@@ -160,6 +160,63 @@ func awaitSocketBlockedWrite(t *testing.T, blocked *socketBlockedPacket) {
 	}
 }
 
+func TestNominatedBurstRechecksConsentBehindBlockedSocketWrite(t *testing.T) {
+	socket, blocked := blockedSocketFixture(t)
+	defer blocked.unblock()
+	mux := &agentICEMux{socketICEMux: socket.mux, acceptPacket: func([]byte) bool { return false }}
+	sibling := unitICEConn(t, mux, "sibling")
+	selected := unitICEConn(t, mux, "selected")
+	remote, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remote.Close()
+	addr := remote.LocalAddr().(*net.UDPAddr).AddrPort()
+	socket.mux.mu.Lock()
+	selected.session.remotes[addr] = selected.icePacketConn
+	socket.mux.mu.Unlock()
+	consent := new(connectivityConsent)
+	until := time.Now().Add(time.Minute)
+	consent.until.Store(&until)
+	d, err := socket.mux.nominate("selected", remote.LocalAddr(), consent.valid, func([]byte) ([]byte, bool) { return nil, false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	predecessor := sibling.newWrite(addr)
+	predecessor.data[0], predecessor.size = 1, 1
+	if err := sibling.submitWrites([]*iceSocketWrite{predecessor}, until); err != nil {
+		t.Fatal(err)
+	}
+	awaitSocketBlockedWrite(t, blocked)
+	var writes [directBurst]*iceSocketWrite
+	for i := range writes {
+		request := d.conn.newWrite(addr)
+		request.data[0], request.size = 2, 1
+		writes[i] = request
+	}
+	if err := d.conn.submitWrites(writes[:], until); err != nil {
+		t.Fatal(err)
+	}
+	consent.lost.Store(true)
+	blocked.unblock()
+	if _, err := sibling.waitWrite(predecessor); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range writes {
+		if n, err := d.conn.waitWrite(request); n != 0 || err != ErrFrameDropped {
+			t.Fatal("queued burst outlived consent", n, err)
+		}
+	}
+	if _, err := sibling.WriteTo([]byte{3}, remote.LocalAddr()); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []byte{1, 3} {
+		if got := readICEPacket(t, remote); !bytes.Equal(got, []byte{want}) {
+			t.Fatal("expired packet reached the wire or broke a sibling", got)
+		}
+	}
+}
+
 func TestSocketICEBlockedWriteRetiresLocallyAndPreservesSibling(t *testing.T) {
 	for _, mode := range []string{"close", "deadline", "budget"} {
 		t.Run(mode, func(t *testing.T) {

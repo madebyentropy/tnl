@@ -622,24 +622,30 @@ func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 	// require a unique recipient even for two agents using the same remote.
 	// nominated delivery also requires the exact source selected by pion.
 	var recipient *icePacketConn
+	var application []byte
 	for _, session := range m.conns {
 		c := session.remotes[remote]
+		data := b
 		if d := session.direct; d != nil {
-			if d.remote != remote {
+			if d.remote != remote || d.conn.closed {
+				continue
+			}
+			var ok bool
+			data, ok = d.open(b)
+			if !ok {
 				continue
 			}
 			c = d.conn
-		}
-		if c == nil || c.closed || c.acceptPacket != nil && !c.acceptPacket(b) {
+		} else if c == nil || c.closed || c.acceptPacket != nil && !c.acceptPacket(b) {
 			continue
 		}
 		if recipient != nil {
 			return
 		}
-		recipient = c
+		recipient, application = c, data
 	}
 	if recipient != nil {
-		depth = recipient.enqueueLocked(b, remote)
+		depth = recipient.enqueueLocked(application, remote)
 	}
 }
 

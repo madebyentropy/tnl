@@ -355,24 +355,25 @@ func TestSocketICEAuthenticatedPacketsKeepSiblingQueuesSeparate(t *testing.T) {
 
 func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t *testing.T) {
 	m, mux := unitICEMux(t)
-	mux.acceptPacket = func(b []byte) bool { return bytes.Equal(b, []byte{1, 2}) }
+	mux.acceptPacket = func([]byte) bool { return false }
+	open := func(b []byte) ([]byte, bool) { return b[1:], bytes.Equal(b, []byte{1, 2}) }
 	c := unitICEConn(t, mux, "selected")
 	remote := netip.MustParseAddrPort("127.0.0.1:9001")
 	other := netip.MustParseAddrPort("127.0.0.1:9002")
-	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent); err == nil {
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent, open); err == nil {
 		t.Fatal("selected an unknown remote")
 	}
 	c.session.remotes[remote], c.session.remotes[other] = c.icePacketConn, c.icePacketConn
-	d, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent)
+	d, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent, open)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(other), testDirectConsent); err == nil {
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(other), testDirectConsent, open); err == nil {
 		t.Fatal("changed the nominated remote within an attempt")
 	}
 	m.dispatch([]byte{1, 2}, other)
 	m.dispatch([]byte{1, 3}, remote)
-	overlap := unitICEConn(t, mux, "overlap")
+	overlap := unitICEConn(t, &agentICEMux{socketICEMux: m}, "overlap")
 	overlap.session.remotes[remote] = overlap.icePacketConn
 	m.dispatch([]byte{1, 2}, remote)
 	if c.session.queued != 0 || overlap.session.queued != 0 {
@@ -386,7 +387,7 @@ func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t 
 	if len(c.queue) != 1 || len(d.conn.queue) != iceSocketQueue-1 || m.queueDrops.Load() != 1 {
 		t.Fatal("application traffic bypassed the shared bound or took a STUN check")
 	}
-	if b, err := d.Receive(t.Context()); err != nil || !bytes.Equal(b, []byte{1, 2}) {
+	if b, err := d.Receive(t.Context()); err != nil || !bytes.Equal(b, []byte{2}) {
 		t.Fatal("missing application packet", err)
 	}
 	_ = c.Close()

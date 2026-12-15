@@ -260,7 +260,11 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Send(t.Context(), packet); err != nil {
+	opened, ok := binding.open(packet)
+	if !ok {
+		t.Fatal("expected an authenticated packet before the consent check")
+	}
+	if err := remote.Send(t.Context(), opened); err != nil {
 		t.Fatal(err)
 	}
 	read, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)

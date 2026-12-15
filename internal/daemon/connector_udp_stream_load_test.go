@@ -34,7 +34,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 		t.Run(path, func(t *testing.T) {
 			var address string
 			dial := func() (net.Conn, error) { return net.DialTimeout("tcp", address, time.Second) }
-			measure := func(work func()) { work() }
+			measure := func(_ *testing.T, work func()) { work() }
 			switch path {
 			case "quic-streams":
 				client, server := connectorQUICSessions(t)
@@ -74,10 +74,10 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 					t.Fatal("stream warmup", err)
 				}
 				if path == "relay-only" {
-					measure = func(work func()) { connectorRelayOnly(t, prepared.relay, packets, work) }
+					measure = func(t *testing.T, work func()) { connectorRelayOnly(t, prepared.relay, packets, work) }
 				} else {
 					waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
-					measure = func(work func()) { connectorDirectOnly(t, packets, work) }
+					measure = func(t *testing.T, work func()) { connectorDirectOnly(t, packets, work) }
 				}
 				before := readRebindingObservation(t, f, prepared.service.Id)
 				defer assertConnectorDirectOwner(t, f, prepared, before, false)
@@ -85,7 +85,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 			for _, direction := range []byte{'u', 'd', 'b'} {
 				for _, workers := range []int{1, connectorUDPWorkers} {
 					t.Run(fmt.Sprintf("direction=%c/workers=%d", direction, workers), func(t *testing.T) {
-						measure(func() { measureConnectorUDPStream(t, dial, direction, workers, *connectorUDPStreamBytes) })
+						measure(t, func() { measureConnectorUDPStream(t, dial, direction, workers, *connectorUDPStreamBytes) })
 					})
 				}
 			}

@@ -70,18 +70,19 @@ func (c connectivityCarrier) sealTo(dst, frame []byte) ([]byte, error) {
 	return c.binding.auth.SealTo(dst, tunnelv1.ConnectorPeerDirect{Generation: c.binding.generation, Attempt: c.binding.attempt}, frame)
 }
 
-func (c connectivityCarrier) open(packet []byte) ([]byte, bool) {
-	frame, ok := c.binding.open(packet)
-	return frame, ok && c.consent.valid() && (c.admit == nil || c.admit(frame))
+// the nominated socket has opened the attempt envelope. recheck consent and
+// the owner's authority after the queue wait, before passing the frame on.
+func (c connectivityCarrier) accepts(frame []byte) bool {
+	return c.consent.valid() && (c.admit == nil || c.admit(frame))
 }
 
 func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
 	for {
-		packet, err := c.Carrier.Receive(ctx)
+		frame, err := c.Carrier.Receive(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if frame, ok := c.open(packet); ok {
+		if c.accepts(frame) {
 			return frame, nil
 		}
 	}
@@ -105,7 +106,7 @@ func (c *directICE) receivePacket() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if frame, ok := c.open(c.in[:n:n]); ok {
+		if frame := c.in[:n:n]; c.accepts(frame) {
 			return frame, nil
 		}
 	}

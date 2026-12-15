@@ -236,23 +236,9 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	if err != nil {
 		return err
 	}
-	var packetBinding atomic.Pointer[connectivityPacketBinding]
-	dispatch := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
 	consent := new(connectivityConsent)
-	agent, err := c.socket.newICE(urls, c.options.IncludeLoopback, func(packet []byte) bool {
-		key := packetBinding.Load()
-		if key == nil || ctx.Err() != nil || !consent.valid() {
-			return false
-		}
-		frame, valid := key.open(packet)
-		// socket dispatch holds its mux lock. only cryptographic checks belong
-		// here; native authority is checked by the carrier outside shared locks.
-		if !valid {
-			return false
-		}
-		_, valid = authenticatePacket(frame, dispatch, c.packets.config.Role, Direct)
-		return valid
-	})
+	// only STUN reaches pion. enable application delivery after nomination.
+	agent, err := c.socket.newICE(urls, c.options.IncludeLoopback, func([]byte) bool { return false })
 	if err != nil {
 		return err
 	}
@@ -302,7 +288,6 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	}
 	attemptKey := connectivityPacketKey(c.packets.config.Key, binding, first, second)
 	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect(), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
-	packetBinding.Store(&key)
 	c.observe(ConnectivityChecking)
 	lost := make(chan struct{})
 	var once sync.Once
@@ -331,7 +316,22 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), consent.valid)
+	// authenticate both keys before the shared queue, and keep only the inner
+	// frame. the reader checks role authority outside the socket lock.
+	dispatch := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
+	live := func() bool { return ctx.Err() == nil && consent.valid() }
+	open := func(packet []byte) ([]byte, bool) {
+		if !live() {
+			return nil, false
+		}
+		frame, ok := key.open(packet)
+		if !ok {
+			return nil, false
+		}
+		_, ok = authenticatePacket(frame, dispatch, key.role, Direct)
+		return frame, ok
+	}
+	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), live, open)
 	if err != nil {
 		return err
 	}
@@ -344,7 +344,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	}
 	stopIO := interruptOnCancel(c.packets.ctx, carrier.Close)
 	defer stopIO()
-	if err := c.packets.installDirect(binding.Revision, carrier, consent.valid, carrier); err != nil {
+	if err := c.packets.installDirect(binding.Revision, carrier, live, carrier); err != nil {
 		return err
 	}
 	defer func() { _ = c.packets.InstallDirect(binding.Revision, nil, nil) }()

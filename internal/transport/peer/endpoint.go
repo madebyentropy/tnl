@@ -504,7 +504,9 @@ func (p *path) recordSendLocked(frame queuedFrame, whole bool, count, sent int) 
 	}
 	p.stats.DroppedFrames += uint64(count - sent)
 	if whole && p.size != nil && frame.revision == p.revision {
-		p.size.until = time.Time{}
+		// a reply already in flight predates this local rejection. require
+		// a new challenge before trying whole data again.
+		p.size.until, p.size.sent = time.Time{}, time.Time{}
 	}
 	if frame.probe != 0 {
 		// a locally declined probe cannot measure network loss.
@@ -702,6 +704,10 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 		if !ok {
 			continue
 		}
+		if packet.Kind == tunnelv1.PeerData {
+			e.assemble(p, packet, revision)
+			continue
+		}
 		e.mu.Lock()
 		p.refreshRevisionLocked()
 		if packet.BindingGeneration != uint64(e.binding.Generation) || p.revision != revision {
@@ -709,17 +715,12 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 			continue
 		}
 		p.stats.ReceivedFrames++
-		e.mu.Unlock()
-		switch packet.Kind {
-		case tunnelv1.PeerProbe:
-			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: packet.Total, Payload: packet.Payload}, revision)
-		case tunnelv1.PeerProbeReply:
-			e.mu.Lock()
-			p.refreshRevisionLocked()
+		if packet.Kind == tunnelv1.PeerProbeReply {
 			e.probeReplyLocked(index, packet, revision, frame, time.Now())
-			e.mu.Unlock()
-		case tunnelv1.PeerData:
-			e.assemble(p, packet, revision)
+		}
+		e.mu.Unlock()
+		if packet.Kind == tunnelv1.PeerProbe {
+			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: packet.Total, Payload: packet.Payload}, revision)
 		}
 	}
 }
@@ -737,10 +738,11 @@ func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrie
 	defer e.mu.Unlock()
 	if e.ctx != nil {
 		p.refreshRevisionLocked()
-		if !e.bindingActive || packet.BindingGeneration != uint64(e.binding.Generation) || p.revision != revision {
+		if packet.BindingGeneration != uint64(e.binding.Generation) || p.revision != revision {
 			return
 		}
-		if p == e.paths[Direct] && !e.directHealthyLocked(time.Now()) {
+		p.stats.ReceivedFrames++
+		if !e.bindingActive || p == e.paths[Direct] && !e.directHealthyLocked(time.Now()) {
 			return
 		}
 	}

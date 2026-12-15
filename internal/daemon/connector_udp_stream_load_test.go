@@ -30,16 +30,29 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	if *connectorUDPStreamBytes < 64<<10 || *connectorUDPStreamBytes > 1<<30 {
 		t.Fatal("connector UDP streaming requires 64 KiB–1 GiB per direction and connection")
 	}
-	for _, path := range []string{"direct-tcp", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only"} {
+	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only"} {
 		t.Run(path, func(t *testing.T) {
-			var dial string
+			var address string
+			dial := func() (net.Conn, error) { return net.DialTimeout("tcp", address, time.Second) }
 			measure := func(work func()) { work() }
-			if path == "direct-tcp" || path == "direct-quic" {
-				dial = startConnectorUDPStreamTargetAt(t, newRuntimeTopology(t), "127.0.0.1:0", false)
-				if path == "direct-quic" {
-					dial = connectorQUICControl(t, dial)
+			switch path {
+			case "quic-streams":
+				client, server := connectorQUICSessions(t)
+				ctx, stop := context.WithCancel(t.Context())
+				serveConnectorStreamTarget(t, newRuntimeTopology(t), func() (net.Conn, error) {
+					return server.AcceptStream(ctx)
+				}, stop, false)
+				dial = func() (net.Conn, error) {
+					open, cancel := context.WithTimeout(ctx, time.Second)
+					defer cancel()
+					return client.OpenStream(open)
 				}
-			} else {
+			case "direct-tcp", "direct-quic":
+				address = startConnectorUDPStreamTargetAt(t, newRuntimeTopology(t), "127.0.0.1:0", false)
+				if path == "direct-quic" {
+					address = connectorQUICControl(t, address)
+				}
+			default:
 				f := newConnectorDirectFixture(t)
 				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
@@ -51,8 +64,8 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				}
 				prepared := startConnectorDirectRuntime(t, f, target, sockets, options, mode)
 				defer prepared.stop()
-				dial = prepared.listener.Addr().String()
-				warm, err := net.DialTimeout("tcp", dial, time.Second)
+				address = prepared.listener.Addr().String()
+				warm, err := dial()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -96,9 +109,9 @@ func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connec
 	}
 }
 
-// keep both local TCP legs, the connector's stream windows, 1200-byte packets,
-// verified TLS and one shared QUIC connection. only the peer layer is absent.
-func connectorQUICControl(t *testing.T, target string) string {
+// both controls use the connector's stream windows, 1200-byte packets,
+// verified TLS and one shared QUIC connection.
+func connectorQUICSessions(t *testing.T) (muxsession.Session, muxsession.Session) {
 	t.Helper()
 	const name = "stream.test"
 	ca := newTestCertificateAuthority(t)
@@ -121,6 +134,13 @@ func connectorQUICControl(t *testing.T, target string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = server.Close() })
+	return client, server
+}
+
+// keep the two local TCP legs for comparison with tnl.
+func connectorQUICControl(t *testing.T, target string) string {
+	t.Helper()
+	client, server := connectorQUICSessions(t)
 	local, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -171,11 +191,11 @@ func connectorQUICControl(t *testing.T, target string) string {
 	return local.Addr().String()
 }
 
-func measureConnectorUDPStream(t *testing.T, address string, direction byte, workers int, count int64) {
+func measureConnectorUDPStream(t *testing.T, dial func() (net.Conn, error), direction byte, workers int, count int64) {
 	t.Helper()
 	connections := make([]net.Conn, workers)
 	for index := range connections {
-		connection, err := net.DialTimeout("tcp", address, time.Second)
+		connection, err := dial()
 		if err != nil {
 			t.Fatal(err)
 		}

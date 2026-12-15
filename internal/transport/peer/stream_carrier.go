@@ -4,6 +4,8 @@ import (
 	"context"
 	"net"
 	"sync"
+
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 // Carrier reserves the registered pair without starting its stream introduction
@@ -62,6 +64,14 @@ func (c *registeredStreamCarrier) carrier(ctx context.Context, send bool) (*Shar
 }
 
 func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error {
+	// a QUIC peer may be probing across a mixed bridge, or still have
+	// size evidence from before the other leg switched to a stream.
+	if len(frame) > tunnelv1.MaxPeerFrameBytes {
+		if _, err := tunnelv1.ParseRelayPeerPacket(frame); err == nil {
+			return ErrFrameDropped
+		}
+		return tunnelv1.ErrPeerPacket
+	}
 	live, err := c.carrier(ctx, true)
 	if err != nil {
 		return err

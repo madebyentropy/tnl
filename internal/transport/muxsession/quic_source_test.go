@@ -14,7 +14,51 @@ import (
 	"time"
 
 	quic "github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
 )
+
+func TestQUICSourceBatchPreservesMetadataOwnershipAndBudget(t *testing.T) {
+	p := &sourceQUICOOBSocket{&sourceQUICSocket{owner: new(sourceQUICListener), ctx: t.Context(),
+		packets: make(chan sourceQUICPacket, sourceQUICQueue), readChanged: make(chan struct{})}}
+	const size = 1314
+	var messages [3]ipv4.Message
+	for i := range messages {
+		messages[i].Buffers = [][]byte{make([]byte, 1), make([]byte, size-1)}
+		messages[i].OOB = make([]byte, 4)
+	}
+	for i := 1; i <= 4; i++ {
+		udp := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 5000 + i}
+		packet := sourceQUICPacket{flags: i, address: udp}
+		data, oob := bytes.Repeat([]byte{byte(i)}, size), []byte{42, byte(i)}
+		packet.store(data, oob)
+		clear(data)
+		clear(oob)
+		p.owner.queuedBytes += packet.size()
+		p.packets <- packet
+	}
+	if n, err := p.ReadBatch(messages[:], 0); err != nil || n != len(messages) || p.owner.queuedBytes != size+2 {
+		t.Fatal("wrong batch or byte budget", n, err, p.owner.queuedBytes)
+	}
+	for i, m := range messages {
+		if m.N != size || m.NN != 2 || m.Flags != i+1 || m.Addr.(*net.UDPAddr).Port != 5001+i ||
+			!bytes.Equal(m.OOB[:m.NN], []byte{42, byte(i + 1)}) ||
+			!bytes.Equal(bytes.Join(m.Buffers, nil), bytes.Repeat([]byte{byte(i + 1)}, size)) {
+			t.Fatal("metadata or payload crossed datagrams", i)
+		}
+	}
+	if err := p.SetReadDeadline(time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := p.ReadBatch(messages[:], 0); err == nil || n != 0 || p.owner.queuedBytes != size+2 {
+		t.Fatal("expired deadline consumed queued data", n, err, p.owner.queuedBytes)
+	}
+	if err := p.SetReadDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := p.ReadBatch(messages[:], 0); err != nil || n != 1 || p.owner.queuedBytes != 0 || messages[0].Flags != 4 {
+		t.Fatal("partial batch did not drain", n, err, p.owner.queuedBytes)
+	}
+}
 
 // change only the server's observed source; packets retain real QUIC encryption
 // and connection IDs. replies use the physical loopback socket on every host.

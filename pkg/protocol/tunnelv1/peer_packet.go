@@ -24,6 +24,8 @@ const (
 	PeerDeliveryTagBytes    = sha256.Size
 	peerDeliveryOverhead    = PeerDeliveryHeaderBytes + PeerPacketOverhead + PeerDeliveryTagBytes
 	MaxPeerDeliveryBytes    = PeerDeliveryHeaderBytes + MaxPeerFrameBytes + PeerDeliveryTagBytes
+	// opt-in QUIC datagrams only. reliable streams retain the v1 bound.
+	MaxWholeRelayBytes = peerDeliveryOverhead + MaxPeerPacketBytes
 )
 
 var ErrPeerPacket = errors.New("peer packet is invalid")
@@ -100,31 +102,59 @@ func (d PeerDelivery) Seal(mode PeerDeliveryMode, key [32]byte, frame []byte) ([
 }
 
 // PeerDeliveryAuth belongs to one relay envelope key and transport mode.
-type PeerDeliveryAuth struct{ mac peerMAC }
+type PeerDeliveryAuth struct {
+	mac        peerMAC
+	wholeRelay bool
+}
 
 func singlePeerDeliveryAuth(mode PeerDeliveryMode, key [32]byte) PeerDeliveryAuth {
 	if !mode.valid() {
 		return PeerDeliveryAuth{}
 	}
-	return PeerDeliveryAuth{singlePeerMAC(key, peerDeliveryMACDomain+string(byte(mode)))}
+	return PeerDeliveryAuth{mac: singlePeerMAC(key, peerDeliveryMACDomain+string(byte(mode)))}
 }
 
 func NewPeerDeliveryAuth(mode PeerDeliveryMode, key [32]byte) PeerDeliveryAuth {
 	if !mode.valid() {
 		return PeerDeliveryAuth{}
 	}
-	return PeerDeliveryAuth{newPeerMAC(key, peerDeliveryMACDomain+string(byte(mode)))}
+	return PeerDeliveryAuth{mac: newPeerMAC(key, peerDeliveryMACDomain+string(byte(mode)))}
+}
+
+// NewRelayDatagramAuth accepts full-size probes and whole relay packets as
+// well as v1 fragments. it cannot authenticate a stream introduction.
+func NewRelayDatagramAuth(key [32]byte) PeerDeliveryAuth {
+	a := NewPeerDeliveryAuth(PeerDeliveryDatagram, key)
+	a.wholeRelay = true
+	return a
+}
+
+func (a PeerDeliveryAuth) parse(frame []byte) (PeerPacket, error) {
+	if a.wholeRelay {
+		return ParseRelayPeerPacket(frame)
+	}
+	return ParsePeerPacket(frame)
 }
 
 func (a PeerDeliveryAuth) Seal(d PeerDelivery, frame []byte) ([]byte, error) {
+	return a.SealTo(nil, d, frame)
+}
+
+// SealTo borrows dst's capacity for the complete authenticated envelope.
+// dst and frame must not overlap. the caller owns the returned bytes.
+func (a PeerDeliveryAuth) SealTo(dst []byte, d PeerDelivery, frame []byte) ([]byte, error) {
 	header, err := d.Header()
 	if err != nil || a.mac == nil {
 		return nil, ErrPeerPacket
 	}
-	if p, err := ParsePeerPacket(frame); err != nil || p.BindingGeneration != d.Generation {
+	if p, err := a.parse(frame); err != nil || p.BindingGeneration != d.Generation {
 		return nil, ErrPeerPacket
 	}
-	b := make([]byte, 0, len(header)+len(frame)+PeerDeliveryTagBytes)
+	size := len(header) + len(frame) + PeerDeliveryTagBytes
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	}
+	b := dst[:0:size]
 	b = append(b, header[:]...)
 	b = append(b, frame...)
 	tag := a.mac(b)
@@ -137,7 +167,7 @@ func OpenPeerDelivery(b []byte, mode PeerDeliveryMode, key [32]byte) (PeerDelive
 }
 
 func (a PeerDeliveryAuth) Open(b []byte) (PeerDelivery, []byte, error) {
-	if len(b) <= peerDeliveryOverhead || len(b) > MaxPeerDeliveryBytes || a.mac == nil {
+	if len(b) <= peerDeliveryOverhead || len(b) > MaxWholeRelayBytes || !a.wholeRelay && len(b) > MaxPeerDeliveryBytes || a.mac == nil {
 		return PeerDelivery{}, nil, ErrPeerPacket
 	}
 	d, err := ParsePeerDeliveryHeader(b[:PeerDeliveryHeaderBytes])
@@ -145,7 +175,7 @@ func (a PeerDeliveryAuth) Open(b []byte) (PeerDelivery, []byte, error) {
 		return PeerDelivery{}, nil, err
 	}
 	frameEnd := len(b) - PeerDeliveryTagBytes
-	if p, err := ParsePeerPacket(b[PeerDeliveryHeaderBytes:frameEnd]); err != nil || p.BindingGeneration != d.Generation {
+	if p, err := a.parse(b[PeerDeliveryHeaderBytes:frameEnd]); err != nil || p.BindingGeneration != d.Generation {
 		return PeerDelivery{}, nil, ErrPeerPacket
 	}
 	tag := a.mac(b[:frameEnd])
@@ -162,6 +192,9 @@ func WritePeerDeliveryFrame(w io.Writer, b []byte, mode PeerDeliveryMode, key [3
 }
 
 func (a PeerDeliveryAuth) WriteFrame(w io.Writer, b []byte) error {
+	if len(b) > MaxPeerDeliveryBytes {
+		return ErrPeerPacket
+	}
 	if _, _, err := a.Open(b); err != nil {
 		return err
 	}
@@ -208,14 +241,13 @@ func (p PeerPacket) Validate() error {
 	return p.validate(false)
 }
 
-func (p PeerPacket) validate(wholeDirect bool) error {
+func (p PeerPacket) validate(whole bool) error {
 	if p.BindingGeneration == 0 || p.Sender > 1 || p.Path > 2 || p.Sequence == 0 || len(p.Payload) == 0 {
 		return ErrPeerPacket
 	}
 	if len(p.Payload) > PeerFragmentBytes {
-		// only the direct extension can carry a whole, otherwise fragmented
-		// packet. a size challenge and its echo always fill the largest packet.
-		if !wholeDirect || p.Path != 2 || p.Fragment != 0 || len(p.Payload) != int(p.Total) || p.Total > MaxPeerPacketBytes {
+		// a size challenge and its echo always fill the largest packet.
+		if !whole || p.Fragment != 0 || len(p.Payload) != int(p.Total) || p.Total > MaxPeerPacketBytes {
 			return ErrPeerPacket
 		}
 		if p.Kind == PeerData || (p.Kind == PeerProbe || p.Kind == PeerProbeReply) && p.Total == MaxPeerPacketBytes {
@@ -243,8 +275,8 @@ func (p PeerPacket) AuthenticatedBytes() ([]byte, error) {
 	return p.authenticatedBytes(nil, false)
 }
 
-func (p PeerPacket) authenticatedBytes(dst []byte, wholeDirect bool) ([]byte, error) {
-	if err := p.validate(wholeDirect); err != nil {
+func (p PeerPacket) authenticatedBytes(dst []byte, whole bool) ([]byte, error) {
+	if err := p.validate(whole); err != nil {
 		return nil, err
 	}
 	size := PeerPacketOverhead + len(p.Payload)
@@ -274,7 +306,7 @@ func ParsePeerPacket(b []byte) (PeerPacket, error) {
 }
 
 // ParseDirectPeerPacket also recognizes whole packets and full-size probes.
-// it checks framing only. neither relay carriers nor legacy decoders opt in.
+// it checks framing only and rejects relay paths.
 func ParseDirectPeerPacket(b []byte) (PeerPacket, error) {
 	p, err := parsePeerPacket(b, true)
 	if err != nil || p.Path != 2 {
@@ -283,13 +315,23 @@ func ParseDirectPeerPacket(b []byte) (PeerPacket, error) {
 	return p, nil
 }
 
-func parsePeerPacket(b []byte, wholeDirect bool) (PeerPacket, error) {
+// ParseRelayPeerPacket checks framing on the two relay paths, including the
+// whole-packet datagram extension. it does not authenticate either MAC.
+func ParseRelayPeerPacket(b []byte) (PeerPacket, error) {
+	p, err := parsePeerPacket(b, true)
+	if err != nil || p.Path > 1 {
+		return PeerPacket{}, ErrPeerPacket
+	}
+	return p, nil
+}
+
+func parsePeerPacket(b []byte, whole bool) (PeerPacket, error) {
 	if len(b) <= PeerPacketOverhead || len(b) > MaxPeerPacketBytes+PeerPacketOverhead || b[0] != Version || int(binary.BigEndian.Uint16(b[15:17])) != len(b)-PeerPacketOverhead {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	p := PeerPacket{Kind: PeerPacketKind(b[1]), Sender: b[2], Path: b[3], Fragment: b[4], Sequence: binary.BigEndian.Uint64(b[5:13]), Total: binary.BigEndian.Uint16(b[13:15]), BindingGeneration: binary.BigEndian.Uint64(b[17:25]), Payload: b[25 : len(b)-32]}
 	copy(p.MAC[:], b[len(b)-32:])
-	if err := p.validate(wholeDirect); err != nil {
+	if err := p.validate(whole); err != nil {
 		return PeerPacket{}, err
 	}
 	return p, nil
@@ -305,6 +347,7 @@ func SignPeerPacketFrame(packet PeerPacket, key [32]byte) ([]byte, error) {
 type PeerPacketAuth struct {
 	mac         peerMAC
 	wholeDirect bool
+	wholeRelay  bool
 }
 
 func NewPeerPacketAuth(key [32]byte) PeerPacketAuth {
@@ -317,6 +360,16 @@ func (a PeerPacketAuth) WithWholeDirect() PeerPacketAuth {
 	return a
 }
 
+// WithWholeRelay allows full-size probes and whole data on relay paths.
+func (a PeerPacketAuth) WithWholeRelay() PeerPacketAuth {
+	a.wholeRelay = true
+	return a
+}
+
+func (a PeerPacketAuth) whole(path uint8) bool {
+	return path == 2 && a.wholeDirect || path < 2 && a.wholeRelay
+}
+
 func (a PeerPacketAuth) Sign(packet PeerPacket) ([]byte, error) {
 	return a.SignTo(nil, packet)
 }
@@ -327,7 +380,7 @@ func (a PeerPacketAuth) SignTo(dst []byte, packet PeerPacket) ([]byte, error) {
 	if a.mac == nil {
 		return nil, ErrPeerPacket
 	}
-	unsigned, err := packet.authenticatedBytes(dst, a.wholeDirect)
+	unsigned, err := packet.authenticatedBytes(dst, a.whole(packet.Path))
 	if err != nil {
 		return nil, err
 	}
@@ -340,8 +393,8 @@ func VerifyPeerPacketFrame(frame []byte, key [32]byte) (PeerPacket, error) {
 }
 
 func (a PeerPacketAuth) Verify(frame []byte) (PeerPacket, error) {
-	packet, err := parsePeerPacket(frame, a.wholeDirect)
-	if err != nil || a.mac == nil {
+	packet, err := parsePeerPacket(frame, a.wholeDirect || a.wholeRelay)
+	if err != nil || a.mac == nil || len(frame) > MaxPeerFrameBytes && !a.whole(packet.Path) {
 		return PeerPacket{}, ErrPeerPacket
 	}
 	// ParsePeerPacket already checked the canonical header and payload bounds.

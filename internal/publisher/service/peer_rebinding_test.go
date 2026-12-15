@@ -330,6 +330,10 @@ func TestConnectorPeerPacketAdmissionDoesNotWaitForDeadlineWatch(t *testing.T) {
 			if got := b.admitPeerPacket(binding.pairID, binding.generation, packet); got != (boundary == "prepared data") {
 				t.Fatal("prepared probes bypassed a deadline or lost their staging path")
 			}
+			packet.Total = tunnelv1.MaxPeerPacketBytes
+			if b.admitPeerPacket(binding.pairID, binding.generation, packet) {
+				t.Fatal("size discovery used prepared or expired authority")
+			}
 		})
 	}
 }

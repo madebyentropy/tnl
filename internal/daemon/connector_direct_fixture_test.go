@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -273,6 +274,10 @@ func (p *connectorDirectPacketConn) ReadFrom(packet []byte) (int, net.Addr, erro
 }
 
 func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
+	return connectorSockets(t, f, source, false)
+}
+
+func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, discoverMTU bool) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
 	t.Helper()
 	for side := range sockets {
 		var physical net.PacketConn
@@ -295,7 +300,14 @@ func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *at
 		}
 		// testing cancels t.Context before cleanup starts. this fixture owns the
 		// sockets until both native owners have drained and joined their work.
-		socket, err := peer.ListenSocketPacket(context.WithoutCancel(t.Context()), packet)
+		var observed net.PacketConn = packet
+		if discoverMTU {
+			observed = struct {
+				*connectorDirectPacketConn
+				syscall.Conn
+			}{packet, physical.(syscall.Conn)}
+		}
+		socket, err := peer.ListenSocketPacket(context.WithoutCancel(t.Context()), observed)
 		if err != nil {
 			_ = physical.Close()
 			t.Fatal(err)

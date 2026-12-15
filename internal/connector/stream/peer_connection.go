@@ -500,7 +500,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	for slot := range 2 {
 		path := &p.paths[slot]
 		path.carrier = peer.NewCarrierSlot()
-		if result = path.carrier.Install(connectorLegCarrier{path.leg}); result != nil {
+		if result = path.carrier.Install(path.leg.packetCarrier()); result != nil {
 			return nil, result
 		}
 		path.leg.observation.Carrier = path.carrier.Generation()
@@ -1240,7 +1240,7 @@ func (p *connectorConnection) reconnectLeg(binding context.Context, slot int, pr
 			return retirePath, stateErr
 		}
 		// no authority lock spans physical cancellation or joined carrier work.
-		if err := p.paths[slot].carrier.Install(connectorLegCarrier{next}); err != nil {
+		if err := p.paths[slot].carrier.Install(next.packetCarrier()); err != nil {
 			if cleanup := connectorCleanupFailure(next.Close()); cleanup != nil {
 				return terminateConnection, errors.Join(err, cleanup)
 			}

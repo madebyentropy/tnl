@@ -333,7 +333,7 @@ func AdoptQUICProtocol(connection *quic.Conn, protocol string) (MeasuredSession,
 // boundary. the caller must own datagram reception exclusively; stream
 // acceptance and the session lifetime remain with the role owner.
 type DatagramSession interface {
-	// SendDatagram may wait for outer capacity. cancellation releases the
+	// SendDatagram borrows the bytes until return. cancellation releases the
 	// caller, not the borrowed session; a submitted packet may already be in flight.
 	SendDatagram(context.Context, []byte) error
 	ReceiveDatagram(context.Context) ([]byte, error)

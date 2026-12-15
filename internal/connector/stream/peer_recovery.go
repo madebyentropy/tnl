@@ -598,7 +598,7 @@ func (p *connectorConnection) connectPendingLegs(op *connectorRebindOperation) c
 		if op.installed[slot] {
 			continue
 		}
-		if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, connectorLegCarrier{leg}); err != nil {
+		if err := p.endpoint.InstallBindingCarrier(connectorBindingRevision(op.pair), slot, leg.packetCarrier()); err != nil {
 			err = errors.Join(err, connectorCleanupFailure(leg.Close()))
 			op.legs[slot], op.installed[slot], op.activated[slot] = nil, false, false
 			return connectorRecoveryResult{err: err}

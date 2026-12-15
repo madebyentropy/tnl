@@ -337,7 +337,7 @@ func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
 	if !valid {
 		return tunnelv1.ErrPeerPacket
 	}
-	if admit := c.pair.binding.AdmitPacket; admit != nil && !admit(packet) {
+	if !c.pair.binding.admit(packet) {
 		return ErrFrameDropped
 	}
 	s := c.pair.owner
@@ -412,7 +412,7 @@ func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) 
 		}
 		// a complete, authenticated frame can arrive during a packet-authority
 		// pause. drop it without poisoning the retained stream's framing.
-		if admit := c.pair.binding.AdmitPacket; admit != nil && !admit(packet) {
+		if !c.pair.binding.admit(packet) {
 			continue
 		}
 		return queuedFrame{data: b, revision: revision}, nil

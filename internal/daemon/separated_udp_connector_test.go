@@ -36,6 +36,7 @@ type udpRelayTraffic struct {
 	sessions, sent, received, probes atomic.Uint64
 	payload                          udpPayload
 	invalid                          atomic.Uint64
+	whole                            atomic.Uint64
 }
 
 type observedUDPRelay struct {
@@ -64,13 +65,16 @@ func (f *udpRelayTraffic) observe(wire []byte, data, payload *atomic.Uint64) {
 	// envelope. count unknown framing against the direct-only assertion.
 	const header, tag = tunnelv1.PeerDeliveryHeaderBytes, tunnelv1.PeerDeliveryTagBytes
 	if len(wire) > header+tag {
-		packet, err := tunnelv1.ParsePeerPacket(wire[header : len(wire)-tag])
+		packet, err := tunnelv1.ParseRelayPeerPacket(wire[header : len(wire)-tag])
 		if err == nil {
 			switch packet.Kind {
 			case tunnelv1.PeerProbe, tunnelv1.PeerProbeReply:
 				f.probes.Add(1)
 				return
 			case tunnelv1.PeerData:
+				if len(packet.Payload) > tunnelv1.PeerFragmentBytes {
+					f.whole.Add(1)
+				}
 				data.Add(1)
 				payload.Add(uint64(len(packet.Payload)))
 				return
@@ -104,6 +108,24 @@ func TestReferenceUDPRelayEvidence(t *testing.T) {
 	if traffic.probes.Load() != 4 || traffic.sent.Load() != 1 || traffic.received.Load() != 2 ||
 		traffic.invalid.Load() != 1 || traffic.payload.sent.Load() != 16 || traffic.payload.received.Load() != 16 {
 		t.Fatal("relay traffic must account for both directions and reject unknown framing")
+	}
+	inner := tunnelv1.NewPeerPacketAuth([32]byte{1}).WithWholeRelay()
+	outer := tunnelv1.NewRelayDatagramAuth([32]byte{2})
+	for _, kind := range []tunnelv1.PeerPacketKind{tunnelv1.PeerProbe, tunnelv1.PeerProbeReply, tunnelv1.PeerData} {
+		frame, err := inner.Sign(tunnelv1.PeerPacket{BindingGeneration: 1, Kind: kind, Sequence: 2,
+			Total: tunnelv1.MaxPeerPacketBytes, Payload: make([]byte, tunnelv1.MaxPeerPacketBytes)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		packet, err := outer.Seal(delivery, frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		traffic.observe(packet, &traffic.sent, &traffic.payload.sent)
+	}
+	if traffic.probes.Load() != 6 || traffic.whole.Load() != 1 || traffic.sent.Load() != 2 ||
+		traffic.invalid.Load() != 1 || traffic.payload.sent.Load() != 16+tunnelv1.MaxPeerPacketBytes {
+		t.Fatal("whole data was counted as a size probe or malformed traffic")
 	}
 }
 

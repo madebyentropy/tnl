@@ -39,7 +39,7 @@ func TestDirectPacingBoundsAStalledSender(t *testing.T) {
 				defer e.Close()
 				e.write.changed = make(chan struct{})
 				p := e.paths[Direct]
-				p.pacer = &directPacer{ready: make(chan struct{}, 1)}
+				p.pacer = newPacketPacer()
 				write := func() {
 					if n, err := e.WriteTo([]byte{1}, e.RemoteAddr()); n != 1 || err != nil {
 						t.Errorf("queued write = %d, %v", n, err)

@@ -55,24 +55,26 @@ func connectorSocketIP(accepted muxsession.AcceptedPeer) (netip.Addr, error) {
 	if accepted == nil {
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	address := accepted.RemoteAddr()
-	switch socket := address.(type) {
+	var ip netip.Addr
+	switch socket := accepted.RemoteAddr().(type) {
 	case *net.TCPAddr:
-		if socket == nil {
+		if socket == nil || socket.Zone != "" || socket.Port < 0 || socket.Port > 65535 {
 			return netip.Addr{}, errConnectorSocketSource
 		}
+		ip = socket.AddrPort().Addr()
 	case *net.UDPAddr:
-		if socket == nil {
+		if socket == nil || socket.Zone != "" || socket.Port < 0 || socket.Port > 65535 {
 			return netip.Addr{}, errConnectorSocketSource
 		}
+		ip = socket.AddrPort().Addr()
 	default:
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	socket, err := netip.ParseAddrPort(address.String())
-	if err != nil || socket.Addr().Unmap().IsUnspecified() || socket.Addr().Zone() != "" {
+	ip = ip.Unmap()
+	if !ip.IsValid() || ip.IsUnspecified() {
 		return netip.Addr{}, errConnectorSocketSource
 	}
-	return socket.Addr().Unmap(), nil
+	return ip, nil
 }
 
 func (s *connectorSocketSource) check() error {
@@ -124,7 +126,8 @@ func newConnectorBindingCarrier(carrier peer.Carrier, source *connectorSocketSou
 }
 
 func (c *connectorBindingCarrier) permits(frame []byte) bool {
-	packet, err := tunnelv1.ParsePeerPacket(frame)
+	packet, err := tunnelv1.ParseRelayPeerPacket(frame)
+	packet.Payload = nil
 	return err == nil && c.admitPacket(packet)
 }
 

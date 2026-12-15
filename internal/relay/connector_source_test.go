@@ -87,7 +87,14 @@ func TestConnectorSocketSourceUsesOnlyCanonicalAcceptedIP(t *testing.T) {
 			t.Fatal("source-port change changed IP authority", err)
 		}
 	}
-	for _, address := range []net.Addr{nil, (*net.TCPAddr)(nil), (*net.UDPAddr)(nil), &net.UnixAddr{Name: "192.0.2.1:443"}, &net.UDPAddr{IP: net.IPv6zero, Port: 443}, &net.UDPAddr{IP: net.ParseIP("::ffff:0.0.0.0"), Port: 443}, &net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: 443, Zone: "en0"}} {
+	for _, address := range []net.Addr{
+		nil, (*net.TCPAddr)(nil), (*net.UDPAddr)(nil), &net.UnixAddr{Name: "192.0.2.1:443"},
+		&net.UDPAddr{IP: net.IPv6zero, Port: 443}, &net.UDPAddr{IP: net.ParseIP("::ffff:0.0.0.0"), Port: 443},
+		&net.UDPAddr{IP: net.ParseIP("fe80::1"), Port: 443, Zone: "en0"},
+		&net.UDPAddr{IP: net.IP{1, 2, 3}, Port: 443},
+		&net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 65536},
+		&net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: -1},
+	} {
 		if _, err := newConnectorSocketSource(&connectorSourcePeer{address: address}); !errors.Is(err, errConnectorSocketSource) {
 			t.Fatal("noncanonical accepted source was allowed", address, err)
 		}
@@ -193,7 +200,12 @@ func connectorBindingFrame(t *testing.T, kind tunnelv1.PeerPacketKind) []byte {
 func TestConnectorBindingCarrierUsesOwnerAdmission(t *testing.T) {
 	physical := &connectorSourceTestCarrier{}
 	active := false
-	binding := newConnectorBindingCarrier(physical, nil, func(packet tunnelv1.PeerPacket) bool { return active || connectorProbe(packet) }, func() {})
+	binding := newConnectorBindingCarrier(physical, nil, func(packet tunnelv1.PeerPacket) bool {
+		if packet.Payload != nil {
+			t.Fatal("admission received mutable packet bytes")
+		}
+		return active || connectorProbe(packet)
+	}, func() {})
 	binding.ready.Store(true)
 	for _, kind := range []tunnelv1.PeerPacketKind{tunnelv1.PeerData, tunnelv1.PeerProbe, tunnelv1.PeerProbeReply} {
 		before := physical.sends.Load()

@@ -73,6 +73,19 @@ func (r carrierRevision) available() bool {
 	return !r.slot.closed && r.slot.current != nil && r.slot.revision == r.revision
 }
 
+func (r carrierRevision) datagrams() *SharedDatagramCarrier {
+	if r.slot == nil {
+		return nil
+	}
+	r.slot.mu.Lock()
+	defer r.slot.mu.Unlock()
+	if r.slot.closed || r.slot.current == nil || r.slot.revision != r.revision {
+		return nil
+	}
+	d, _ := r.slot.current.carrier.(*SharedDatagramCarrier)
+	return d
+}
+
 // copyTo commits input under the same lock that fences carrier replacement.
 // the zero token belongs to an endpoint path with a non-replaceable carrier.
 func (r carrierRevision) copyTo(destination, source []byte) (int, bool) {
@@ -274,18 +287,31 @@ func (s *CarrierSlot) Send(ctx context.Context, b []byte) error {
 }
 
 func (s *CarrierSlot) sendRevision(ctx context.Context, b []byte, revision carrierRevision) error {
+	return s.sendRevisionBefore(ctx, b, revision, time.Time{})
+}
+
+func (s *CarrierSlot) sendRevisionBefore(ctx context.Context, b []byte, revision carrierRevision, until time.Time) error {
 	c, err := s.enter(ctx, revision)
 	if c == nil {
 		return err
 	}
-	s.sendEntered(ctx, b, revision, c)
+	s.sendEntered(ctx, b, revision, c, until)
 	return nil
 }
 
 // a failed send retires only this revision. the slot stays usable, but the
 // endpoint must not count the failed call as a successful submission.
-func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier) bool {
-	call, cancel := context.WithCancel(ctx)
+func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier, until time.Time) bool {
+	if d, ok := c.carrier.(*SharedDatagramCarrier); ok {
+		return s.finishSend(revision, c, d.sendBefore(ctx, b, until, c.ctx))
+	}
+	var call context.Context
+	var cancel context.CancelFunc
+	if until.IsZero() {
+		call, cancel = context.WithCancel(ctx)
+	} else {
+		call, cancel = context.WithDeadline(ctx, until)
+	}
 	stop := context.AfterFunc(c.ctx, cancel)
 	err := c.carrier.Send(call, b)
 	stop()
@@ -338,6 +364,9 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		var frame receivedFrame
 		if direct := c.directFor(endpoint); direct != nil {
 			frame.direct, err = direct.receivePacket()
+		} else if d, ok := c.carrier.(*SharedDatagramCarrier); ok {
+			// registration close wakes the read independently of the caller.
+			frame.raw, err = d.Receive(ctx)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)

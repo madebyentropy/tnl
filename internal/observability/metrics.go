@@ -97,6 +97,7 @@ type Metrics struct {
 	connectorReservations       *gauge
 	connectorPacketIO           *counter
 	connectorPacketBytes        *counter
+	connectorPacketSuccess      [2]connectorPacketOptions
 	guestTrialStats             *gauge
 	placementDecisions          *counter
 	assignmentReplacements      *counter

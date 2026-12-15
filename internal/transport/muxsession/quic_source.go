@@ -58,9 +58,32 @@ type sourceQUICPacket struct {
 	oob     []byte
 	flags   int
 	address *net.UDPAddr
+	storage *sourceQUICBuffer
 }
 
 func (p sourceQUICPacket) size() int { return len(p.data) + len(p.oob) }
+
+// pool only full-size packets. small packets and larger receives keep their
+// exact-size allocations so short inputs cannot pin a large receive buffer.
+type sourceQUICBuffer [1500 + sourceQUICOOBBytes]byte
+
+var sourceQUICBuffers = sync.Pool{New: func() any { return new(sourceQUICBuffer) }}
+
+func (p *sourceQUICPacket) store(data, oob []byte) {
+	if len(data) >= 1024 && len(data)+len(oob) <= len(sourceQUICBuffer{}) {
+		p.storage = sourceQUICBuffers.Get().(*sourceQUICBuffer)
+		p.data = p.storage[:0:len(data)]
+		p.oob = p.storage[len(data):len(data)]
+	}
+	p.data = append(p.data, data...)
+	p.oob = append(p.oob, oob...)
+}
+
+func (p sourceQUICPacket) release() {
+	if p.storage != nil {
+		sourceQUICBuffers.Put(p.storage)
+	}
+}
 
 type sourceQUICSocket struct {
 	owner           *sourceQUICListener
@@ -164,8 +187,9 @@ func (s *sourceQUICListener) receive() {
 			}
 		}
 		if source != nil && source.ctx.Err() == nil && len(source.packets) < sourceQUICQueue && s.queuedBytes+n+oobn <= sourceQUICQueueBytes {
-			copyAddress := net.UDPAddrFromAddrPort(udp.AddrPort())
-			source.packets <- sourceQUICPacket{data: append([]byte(nil), buffer[:n]...), oob: append([]byte(nil), oob[:oobn]...), flags: flags, address: copyAddress}
+			packet := sourceQUICPacket{address: net.UDPAddrFromAddrPort(udp.AddrPort()), flags: flags}
+			packet.store(buffer[:n], oob[:oobn])
+			source.packets <- packet
 			s.queuedBytes += n + oobn
 		}
 		s.mu.Unlock()
@@ -342,7 +366,9 @@ func (p *sourceQUICSocket) close() {
 		_ = p.transport.Close()
 		p.owner.mu.Lock()
 		for len(p.packets) > 0 {
-			p.owner.queuedBytes -= (<-p.packets).size()
+			packet := <-p.packets
+			p.owner.queuedBytes -= packet.size()
+			packet.release()
 		}
 		p.owner.mu.Unlock()
 	})
@@ -353,7 +379,9 @@ func (p *sourceQUICSocket) ReadFrom(buffer []byte) (int, net.Addr, error) {
 	if err != nil {
 		return 0, nil, err
 	}
-	return copy(buffer, packet.data), packet.address, nil
+	n := copy(buffer, packet.data)
+	packet.release()
+	return n, packet.address, nil
 }
 
 func (p *sourceQUICSocket) readPacket() (sourceQUICPacket, error) {
@@ -391,6 +419,7 @@ func (p *sourceQUICSocket) readPacket() (sourceQUICPacket, error) {
 			p.owner.queuedBytes -= packet.size()
 			p.owner.mu.Unlock()
 			if p.ctx.Err() != nil {
+				packet.release()
 				return sourceQUICPacket{}, net.ErrClosed
 			}
 			return packet, nil

@@ -1,6 +1,16 @@
 package observability
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"go.opentelemetry.io/otel/metric"
+)
+
+type connectorPacketOptions struct {
+	direction string
+	io, bytes [1]metric.AddOption
+}
 
 type ConnectorDeliveryOperation uint8
 
@@ -38,6 +48,14 @@ func (m *Metrics) initRelayConnector() {
 	m.connectorReservations = newGauge(m.meter, "tnl_relay_connector_session_reservations", "Reserved connector admission slots, including setup and candidate sessions; not visitor connections.")
 	m.connectorPacketIO = newCounter(m.meter, "tnl_relay_connector_packet_io_total", "Admitted packet receives, terminal receive errors and attempted sends at the connector-facing relay carrier, by direction and outcome. Includes protocol packets, not application request results.", Direction, OutcomeKey)
 	m.connectorPacketBytes = newCounter(m.meter, "tnl_relay_connector_packet_bytes_total", "Successfully received or sent encrypted connector packet bytes including packet framing; not customer payload size or bandwidth while using a direct path.", Direction)
+	// bind the two success series once. each packet still records both
+	// measurements immediately, without rebuilding attribute sets.
+	for i, direction := range []string{"visitor_to_publisher", "publisher_to_visitor"} {
+		options := &m.connectorPacketSuccess[i]
+		options.direction = direction
+		options.io[0] = metric.WithAttributeSet(m.connectorPacketIO.With(Direction.Dimension(direction), OutcomeKey.Dimension(Success)).attrs)
+		options.bytes[0] = metric.WithAttributeSet(m.connectorPacketBytes.With(Direction.Dimension(direction)).attrs)
+	}
 	m.connectorSessions.With(State.Dimension(StatePending)).Set(0)
 	m.connectorSessions.With(State.Dimension(StateActive)).Set(0)
 	m.connectorReservations.Set(0)
@@ -95,14 +113,16 @@ func (m *Metrics) ObserveRelayConnectorPacket(toConnector bool, size int, err er
 	if m == nil || size < 0 {
 		return
 	}
-	direction := "visitor_to_publisher"
+	options := &m.connectorPacketSuccess[0]
 	if toConnector {
-		direction = "publisher_to_visitor"
+		options = &m.connectorPacketSuccess[1]
 	}
-	m.connectorPacketIO.With(Direction.Dimension(direction), OutcomeKey.Dimension(connectorDeliveryOutcome(err))).Inc()
-	if err == nil {
-		m.connectorPacketBytes.With(Direction.Dimension(direction)).Add(float64(size))
+	if err != nil {
+		m.connectorPacketIO.With(Direction.Dimension(options.direction), OutcomeKey.Dimension(connectorDeliveryOutcome(err))).Inc()
+		return
 	}
+	m.connectorPacketIO.instrument.Add(context.Background(), 1, options.io[:]...)
+	m.connectorPacketBytes.instrument.Add(context.Background(), float64(size), options.bytes[:]...)
 }
 
 // a joined cleanup or operation failure is not cancellation-only. keep the

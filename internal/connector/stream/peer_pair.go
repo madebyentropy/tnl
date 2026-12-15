@@ -688,6 +688,13 @@ func activateConnectorLeg(ctx context.Context, l *connectorRelayLeg, replacement
 // is still connected. the slot closes this wrapper after canceling packet work.
 type connectorLegCarrier struct{ *connectorRelayLeg }
 
+func (l *connectorRelayLeg) packetCarrier() peer.Carrier {
+	if packets, ok := l.carrier.(*peer.SharedDatagramCarrier); ok {
+		return packets.WithClose(l.Close)
+	}
+	return connectorLegCarrier{l}
+}
+
 func (c connectorLegCarrier) Send(ctx context.Context, b []byte) error { return c.carrier.Send(ctx, b) }
 func (c connectorLegCarrier) Receive(ctx context.Context) ([]byte, error) {
 	return c.carrier.Receive(ctx)

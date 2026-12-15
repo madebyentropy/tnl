@@ -30,7 +30,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	if *connectorUDPStreamBytes < 64<<10 || *connectorUDPStreamBytes > 1<<30 {
 		t.Fatal("connector UDP streaming requires 64 KiB–1 GiB per direction and connection")
 	}
-	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only"} {
+	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only", "relay-mtu"} {
 		t.Run(path, func(t *testing.T) {
 			var address string
 			dial := func() (net.Conn, error) { return net.DialTimeout("tcp", address, time.Second) }
@@ -56,9 +56,10 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				f := newConnectorDirectFixture(t)
 				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
-				sockets, packets := connectorDirectSockets(t, f, nil)
+				sockets, packets := connectorSockets(t, f, nil, path == "relay-mtu")
 				options, mode := connectorDirectOptions(observations), pathselection.Mode(path)
-				if path == "relay-only" {
+				relayOnly := path == "relay-only" || path == "relay-mtu"
+				if relayOnly {
 					mode = pathselection.Auto
 					options[0].DisableDirect, options[1].DisableDirect = true, true
 				}
@@ -73,7 +74,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				if err = errors.Join(err, warm.Close()); err != nil {
 					t.Fatal("stream warmup", err)
 				}
-				if path == "relay-only" {
+				if relayOnly {
 					measure = func(t *testing.T, work func()) { connectorRelayOnly(t, prepared.relay, packets, work) }
 				} else {
 					waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
@@ -95,10 +96,10 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 
 func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, work func()) {
 	t.Helper()
-	sent, read := relay.payload.sent.Load(), relay.payload.received.Load()
+	sent, read, whole := relay.payload.sent.Load(), relay.payload.received.Load(), relay.whole.Load()
 	work()
 	tx, rx := relay.payload.sent.Load()-sent, relay.payload.received.Load()-read
-	t.Logf("relay payload sent=%d received=%d sessions=%d", tx, rx, relay.sessions.Load())
+	t.Logf("relay payload sent=%d received=%d sessions=%d whole=%d", tx, rx, relay.sessions.Load(), relay.whole.Load()-whole)
 	if tx == 0 || rx == 0 || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
 		t.Error("expected two retained relay connections and valid data in both directions")
 	}

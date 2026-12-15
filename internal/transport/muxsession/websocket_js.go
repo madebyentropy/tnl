@@ -122,7 +122,7 @@ func dialHostWebSocket(ctx context.Context, address string) (*hostWebSocketNetwo
 	}
 	c.on("open", func(js.Value) {
 		if c.socket.Get("protocol").String() != WebSocketProtocol {
-			c.finish(&WebSocketError{Code: "subprotocol_invalid"})
+			c.finish(&WebSocketError{Code: "subprotocol_invalid", Err: ErrIncompatibleTunnel})
 			return
 		}
 		if extensions := c.socket.Get("extensions"); extensions.Type() == js.TypeString && extensions.String() != "" {

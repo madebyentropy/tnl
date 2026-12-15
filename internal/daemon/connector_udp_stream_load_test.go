@@ -33,8 +33,9 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only", "relay-mtu"} {
 		t.Run(path, func(t *testing.T) {
 			var address string
+			var legs [2]referencePacketCounts
 			dial := func() (net.Conn, error) { return net.DialTimeout("tcp", address, time.Second) }
-			measure := func(_ *testing.T, work func()) { work() }
+			measure := func(_ *testing.T, _ byte, _ int, work func()) { work() }
 			switch path {
 			case "quic-streams":
 				client, server := connectorQUICSessions(t)
@@ -56,12 +57,15 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				f := newConnectorDirectFixture(t)
 				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
-				sockets, packets := connectorSockets(t, f, nil, path == "relay-mtu")
+				sockets, packets := connectorSockets(t, f, nil, path == "relay-mtu", path == "relay-only")
 				options, mode := connectorDirectOptions(observations), pathselection.Mode(path)
 				relayOnly := path == "relay-only" || path == "relay-mtu"
 				if relayOnly {
 					mode = pathselection.Auto
 					options[0].DisableDirect, options[1].DisableDirect = true, true
+					for i := range options {
+						options[i].ObservePacket = legs[i].observe
+					}
 				}
 				prepared := startConnectorDirectRuntime(t, f, target, sockets, options, mode)
 				defer prepared.stop()
@@ -75,10 +79,19 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 					t.Fatal("stream warmup", err)
 				}
 				if relayOnly {
-					measure = func(t *testing.T, work func()) { connectorRelayOnly(t, prepared.relay, packets, work) }
+					measure = func(t *testing.T, direction byte, workers int, work func()) {
+						size := uint64(*connectorUDPStreamBytes) * uint64(workers)
+						want := [2]uint64{size, size}
+						if direction == 'u' {
+							want[1] = 1
+						} else if direction == 'd' {
+							want[0] = 1
+						}
+						connectorRelayOnly(t, prepared.relay, packets, &legs, want, work)
+					}
 				} else {
 					waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
-					measure = func(t *testing.T, work func()) { connectorDirectOnly(t, packets, work) }
+					measure = func(t *testing.T, _ byte, _ int, work func()) { connectorDirectOnly(t, packets, work) }
 				}
 				before := readRebindingObservation(t, f, prepared.service.Id)
 				defer assertConnectorDirectOwner(t, f, prepared, before, false)
@@ -86,7 +99,7 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 			for _, direction := range []byte{'u', 'd', 'b'} {
 				for _, workers := range []int{1, connectorUDPWorkers} {
 					t.Run(fmt.Sprintf("direction=%c/workers=%d", direction, workers), func(t *testing.T) {
-						measure(t, func() { measureConnectorUDPStream(t, dial, direction, workers, *connectorUDPStreamBytes) })
+						measure(t, direction, workers, func() { measureConnectorUDPStream(t, dial, direction, workers, *connectorUDPStreamBytes) })
 					})
 				}
 			}
@@ -94,16 +107,38 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	}
 }
 
-func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, work func()) {
+func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, legs *[2]referencePacketCounts, want [2]uint64, work func()) {
 	t.Helper()
 	sent, read, whole := relay.payload.sent.Load(), relay.payload.received.Load(), relay.whole.Load()
+	before := [2]map[string]referenceCarrierCounts{legs[0].snapshot(), legs[1].snapshot()}
+	var sentBefore, readBefore [2]uint64
+	for i, p := range packets {
+		sentBefore[i], readBefore[i] = p.protectedSent.Load(), p.protectedRead.Load()
+	}
 	work()
 	tx, rx := relay.payload.sent.Load()-sent, relay.payload.received.Load()-read
 	t.Logf("relay payload sent=%d received=%d sessions=%d whole=%d", tx, rx, relay.sessions.Load(), relay.whole.Load()-whole)
-	if tx == 0 || rx == 0 || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
+	if tx < want[0] || rx < want[1] || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
 		t.Error("expected two retained relay connections and valid data in both directions")
 	}
 	for i, p := range packets {
+		start, end := before[i]["udp"], legs[i].snapshot()["udp"]
+		submitted, received := end.Submitted-start.Submitted, end.Received-start.Received
+		t.Logf("relay UDP side=%d attempted=%d submitted=%d received=%d send_dropped=%d receive_dropped=%d probes_sent=%d probes_received=%d",
+			i, end.Attempted-start.Attempted, submitted, received, end.SendDropped-start.SendDropped,
+			end.ReceiveDropped-start.ReceiveDropped, end.ProbeSent-start.ProbeSent, end.ProbeReceived-start.ProbeReceived)
+		// the connector sends uploads; the publisher sends downloads.
+		// even a one-way transfer needs the verified request and final reply.
+		if submitted < want[i] || received < want[1-i] || end.Submitted+end.SendDropped > end.Attempted {
+			t.Errorf("side %d lacks protected UDP delivery: need at least %d sent and %d received", i, want[i], want[1-i])
+		}
+		// the socket sees ciphertext, including framing and probes. require
+		// wire coverage independently of authenticated data above on both legs.
+		wireSent, wireRead := p.protectedSent.Load()-sentBefore[i], p.protectedRead.Load()-readBefore[i]
+		t.Logf("protected UDP socket side=%d sent=%d received=%d", i, wireSent, wireRead)
+		if wireSent < want[i] || wireRead < want[1-i] {
+			t.Errorf("side %d lacks physical UDP coverage", i)
+		}
 		if p.directDataSent.Load() != 0 || p.directDataRead.Load() != 0 || p.latestAttempt.Load() != 0 {
 			t.Errorf("side %d used direct UDP with direct delivery disabled", i)
 		}

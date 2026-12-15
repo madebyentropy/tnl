@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
+	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/observability"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 )
@@ -79,6 +80,7 @@ type runtimeListeners struct {
 }
 
 type runtimeOptions struct {
+	configureForwarder       func(*ingress.ForwarderConfig)
 	publisherTLS             *tls.Config
 	acmeHTTPClient           *http.Client
 	serviceHTTPClient        *http.Client
@@ -197,6 +199,7 @@ func serveRuntime(ctx context.Context, cfg daemonconfig.Config, options runtimeO
 		}
 	case daemonconfig.RoleIngress:
 		settings := ingressProcessSettingsFrom(cfg)
+		settings.configureForwarder = options.configureForwarder
 		settings.publisherTLS = options.publisherTLS
 		settings.listener = options.listeners.ingress
 		if err := d.startIngress(ctx, lifetime, settings, metrics); err != nil {

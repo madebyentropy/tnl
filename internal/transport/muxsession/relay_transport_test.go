@@ -3,10 +3,26 @@ package muxsession
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"testing"
 	"time"
 )
+
+func TestRelayTransportRejectsV1BeforeOpeningStreams(t *testing.T) {
+	serverTLS, roots := testTLSConfigs(t)
+	listener, err := listenQUICWithALPN("127.0.0.1:0", serverTLS, QUICConfig{}, "tnl-tunnel/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	s, err := (OwnedQUICConnector{TLSConfig: roots}).Connect(ctx, Endpoint{Address: listener.Addr().String(), ServerName: "relay.test"})
+	if s != nil || !errors.Is(err, ErrIncompatibleTunnel) {
+		t.Fatal("v1 management session was not rejected at setup", err)
+	}
+}
 
 func TestRelayTransportRejectsRetiredALPNAndWrongHostname(t *testing.T) {
 	for _, name := range []string{"quic", "wss"} {

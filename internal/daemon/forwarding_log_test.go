@@ -25,12 +25,12 @@ import (
 
 func TestPeerPacketLogFieldsKeepPeerAndSocketCountersSeparate(t *testing.T) {
 	packets := ingress.PeerPacketStats{PacketStats: peer.PacketStats{SelectedPath: peer.Direct},
-		Socket: peer.SocketStats{NonQUICQueueDrops: 7, ICEQueueDrops: 11}}
+		Socket: peer.SocketStats{NonQUICQueueDrops: 7, ICEQueueDrops: 11, RelayQueueDrops: 31}}
 	packets.Healthy[peer.Direct] = true
 	packets.Paths[peer.Direct] = peer.PathStats{SentFrames: 13, ReceivedFrames: 17,
 		DroppedFrames: 19, QueueDrops: 23, UnansweredProbes: 29}
 	fields := appendPeerPacketLogFields(nil, packets)
-	if len(fields) != 21 {
+	if len(fields) != 22 {
 		t.Fatal("peer diagnostics grew beyond their fixed field set", len(fields))
 	}
 	got := make(map[string]string)
@@ -41,6 +41,7 @@ func TestPeerPacketLogFieldsKeepPeerAndSocketCountersSeparate(t *testing.T) {
 		"peer_selected_path":            "direct",
 		"socket_non_quic_queue_drops":   "7",
 		"socket_ice_queue_drops":        "11",
+		"socket_relay_queue_drops":      "31",
 		"peer_direct_healthy":           "true",
 		"peer_direct_sent_frames":       "13",
 		"peer_direct_received_frames":   "17",

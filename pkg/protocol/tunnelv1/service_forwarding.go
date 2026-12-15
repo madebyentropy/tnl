@@ -97,6 +97,9 @@ func (h ServiceForwardingHeader) Validate() error {
 		return err
 	}
 	if h.Peer != nil {
+		if k := h.Peer.DeliveryKey; k != nil && (h.Peer.Mode != ServicePeerCarrier || len(k) != 32 || [32]byte(k) == [32]byte{}) {
+			return errors.New("tunnelv1: invalid carrier delivery key")
+		}
 		if h.Peer.Mode != ServicePeerReserveBatch && h.Peer.VisitorConnectionIDs != nil {
 			return errors.New("tunnelv1: visitor batch requires a batch reservation")
 		}

@@ -111,14 +111,14 @@ func (b PeerBinding) expected() tunnelv1.ConnectorPeerSession {
 }
 
 func (b *Bound) peerCurrentLocked(binding PeerBinding) bool {
-	return b.peerIdentityCurrentLocked(binding.peerIdentity) && binding.until.After(time.Now()) &&
+	if p := b.connectorPeers[binding.pairID]; p != nil && p.ownerRetired {
+		return false
+	}
+	return b.peerIdentityCurrentLocked(&binding.peerIdentity) && binding.until.After(time.Now()) &&
 		(binding.state != controlv1.ConnectorPeerPairBindingActive || binding.expected().Validate() == nil) && binding.key != [32]byte{}
 }
 
-func (b *Bound) peerIdentityCurrentLocked(identity peerIdentity) bool {
-	if p := b.connectorPeers[identity.pairID]; p != nil && p.ownerRetired {
-		return false
-	}
+func (b *Bound) peerIdentityCurrentLocked(identity *peerIdentity) bool {
 	return !b.closed && b.prepared.policy != nil && identity.sessionKey != [32]byte{} && identity.trustRevision == b.prepared.metadataRevision &&
 		identity.serviceID == b.prepared.Preparation.ServiceId && identity.runID == b.prepared.Preparation.ServiceRunId &&
 		identity.number == uint64(b.prepared.Preparation.RunNumber) && identity.publisherID == b.prepared.Preparation.PublisherIdentityId
@@ -127,9 +127,9 @@ func (b *Bound) peerIdentityCurrentLocked(identity peerIdentity) bool {
 // assignment checks apply only to delivery; they do not define owner lifetime.
 // connector endpoints name the owning process, while publisher assignments name
 // the relay service. match the claimed connection, not those distinct addresses.
-func (b *Bound) peerRelaysCurrentLocked(binding PeerBinding) bool {
-	for slot, relay := range binding.relays {
-		current := b.connections[slot]
+func (b *Bound) peerRelaysCurrentLocked(relays *[2]controlv1.ConnectorPeerPairRelay) bool {
+	for slot := range relays {
+		relay, current := &relays[slot], &b.connections[slot]
 		if current.PublisherConnectionId != relay.PublisherConnectionId || current.ConnectionAssignmentRevision != relay.AssignmentRevision || current.RelayServiceId != relay.RelayLease.RelayServiceId {
 			return false
 		}

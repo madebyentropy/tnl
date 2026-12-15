@@ -18,7 +18,7 @@ func TestQUICWildcardListenerReplySource(t *testing.T) {
 			for _, pinned := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/reserved=%t/pinned=%t", network, reserved, pinned), func(t *testing.T) {
 					serverTLS, clientTLS := testTLSConfigs(t)
-					config := QUICConfig{UDPNetwork: network}
+					config := QUICConfig{UDPNetwork: network, Config: &quic.Config{EnableDatagrams: true}}
 					if pinned {
 						config.PinnedRemoteIPLimit = 4
 					}
@@ -58,12 +58,16 @@ func TestQUICWildcardListenerReplySource(t *testing.T) {
 						// a connected UDP socket discards replies from the wrong source IP,
 						// enforcing the same address constraint as a stateful firewall or NAT.
 						transport := &quic.Transport{Conn: connectedQUICPacketConn{packet}}
-						t.Cleanup(func() { _ = transport.Close() })
-						connection, err := transport.Dial(ctx, remote, clientTLS, quicConnectorConfig(nil))
+						var view relayPacketView
+						t.Cleanup(func() { _ = transport.Close(); view.join() })
+						connection, err := transport.Dial(ctx, remote, clientTLS, quicConnectorConfig(config.Config))
 						if err != nil {
 							t.Fatalf("connect to %s: %v", remote, err)
 						}
-						client := newQUICSession(connection)
+						client, err := relaySession(connection, false, func() *RelaySocket { return view.start(transport) })
+						if err != nil {
+							t.Fatal(err)
+						}
 						t.Cleanup(func() { _ = client.Close() })
 						server, err := listener.Accept(ctx)
 						if err != nil {
@@ -77,6 +81,17 @@ func TestQUICWildcardListenerReplySource(t *testing.T) {
 					for range 2 {
 						for i, pair := range pairs {
 							assertRoundTrip(t, pair[0], pair[1], fmt.Sprintf("connection %d", i))
+							// full segments and a short tail must arrive as separate
+							// authenticated records from the same wildcard address.
+							payloads := [][]byte{[]byte("protected"), []byte("different"), []byte("tail")}
+							if n, err := pair[1].(DatagramBatchSender).SendDatagrams(ctx, payloads); err != nil || n != len(payloads) {
+								t.Fatal(n, err)
+							}
+							for _, want := range payloads {
+								if got, err := pair[0].(DatagramSession).ReceiveDatagram(ctx); err != nil || string(got) != string(want) {
+									t.Fatal("protected reply lost its source address or boundary", i, err)
+								}
+							}
 						}
 					}
 				})

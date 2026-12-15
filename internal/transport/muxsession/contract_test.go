@@ -163,6 +163,9 @@ func TestSessionContract(t *testing.T) {
 				if err := a.Reset(7); err != nil {
 					t.Fatal(err)
 				}
+				if err := a.Close(); err != nil {
+					t.Fatal("local reset reported as a cleanup failure", err)
+				}
 				err := muxAwait(t, result)
 				var timeout net.Error
 				if err == nil || errors.As(err, &timeout) && timeout.Timeout() {

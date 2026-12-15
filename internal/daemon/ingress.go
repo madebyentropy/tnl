@@ -62,6 +62,7 @@ func (d *daemon) publishIngressRuntime(runtime *ingressRuntime) {
 }
 
 type ingressProcessSettings struct {
+	configureForwarder   func(*ingress.ForwarderConfig)
 	publisherTLS         *tls.Config
 	controlEndpoint      string
 	controlAddress       string
@@ -115,7 +116,8 @@ func (d *daemon) startIngress(startup, ctx context.Context, settings ingressProc
 		}
 	}
 	if err := d.startIngressRuntime(ctx, settings.runtime, metrics, ingressRuntimeConfig{
-		publisherTLS: settings.publisherTLS, client: privateClient, ingressID: settings.ingressID, runID: runID, listener: listener, clusterSecret: settings.forwardingCredential,
+		configureForwarder: settings.configureForwarder,
+		publisherTLS:       settings.publisherTLS, client: privateClient, ingressID: settings.ingressID, runID: runID, listener: listener, clusterSecret: settings.forwardingCredential,
 	}); err != nil {
 		_ = listener.Close()
 		return err

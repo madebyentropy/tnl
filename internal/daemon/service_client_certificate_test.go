@@ -8,11 +8,18 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"testing"
+
+	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 )
 
 // public endpoint tests issue their own client material; connectors do not
 // export application client certificates or maintain a local certificate cache.
 func issueServiceClientCertificate(t *testing.T, f *privateSeparatedFixture, service, device string) tls.Certificate {
+	t.Helper()
+	return issueVisitorCertificate(t, f.identity.routes, service, device)
+}
+
+func issueVisitorCertificate(t *testing.T, control *clientcontrol.Client, service, device string) tls.Certificate {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -22,7 +29,7 @@ func issueServiceClientCertificate(t *testing.T, f *privateSeparatedFixture, ser
 	if err != nil {
 		t.Fatal(err)
 	}
-	issued, err := f.identity.routes.IssueServiceClientCertificate(t.Context(), service, device, csr)
+	issued, err := control.IssueServiceClientCertificate(t.Context(), service, device, csr)
 	if err != nil {
 		t.Fatal(err)
 	}

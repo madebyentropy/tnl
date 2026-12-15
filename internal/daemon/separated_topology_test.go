@@ -18,10 +18,10 @@ import (
 // processes, including the outer runner, read its saved projections rather
 // than selecting their own topology from workload flags.
 func newSeparatedPlan(workload, scenario, path string, count int, ha bool) (map[string][]string, error) {
-	if workload != "public-url" && workload != "connect" && workload != "postgres" && workload != "connector-udp" {
+	if workload != "public-url" && workload != "connect" && workload != "postgres" && workload != "connector-udp" && workload != "ingress-peer" {
 		return nil, fmt.Errorf("invalid runtime workload %q", workload)
 	}
-	single := workload == "postgres" || workload == "connector-udp"
+	single := workload == "postgres" || workload == "connector-udp" || workload == "ingress-peer"
 	if single && count != 1 || !single && (count < 4 || count > 10000) {
 		return nil, fmt.Errorf("invalid runtime publication count %d for %s", count, workload)
 	}
@@ -58,7 +58,7 @@ func newSeparatedPlan(workload, scenario, path string, count int, ha bool) (map[
 	} else if workload == "connector-udp" {
 		p["connectors"] = []string{"connector"}
 		p["connector-visitor.connector"] = p["visitors"]
-	} else {
+	} else if workload != "ingress-peer" {
 		// even a four-publication smoke run uses all four visitor sources.
 		p["visitors"] = append(p["visitors"], "visitor-2", "visitor-3", "visitor-4")
 	}

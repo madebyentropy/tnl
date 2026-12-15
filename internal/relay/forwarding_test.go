@@ -38,6 +38,11 @@ func TestForwardingAcceptorRejectsLegacyOpeningWithoutClosingSession(t *testing.
 	testForwardingHeaderIsolation(t, "legacy")
 }
 
+func TestForwardingAcceptorCanceledBeforeHeader(t *testing.T) {
+	testForwardingHeaderIsolation(t, "empty")
+	testForwardingHeaderIsolation(t, "truncated")
+}
+
 func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	t.Helper()
 	reports := make(chan error, 2)
@@ -85,7 +90,19 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	if err := relayAwait(t, controlResult); err != nil {
 		t.Fatal(err)
 	}
-	if variant != "stalled" {
+	if variant == "empty" || variant == "truncated" {
+		// even a zero-byte pipe write waits for the reader to enter Read.
+		var prefix []byte
+		if variant == "truncated" {
+			prefix = []byte{0}
+		}
+		if _, err := stalledClient.Write(prefix); err != nil {
+			t.Fatal(err)
+		}
+		if err := stalledClient.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else if variant != "stalled" {
 		var writeErr error
 		if variant == "legacy" {
 			legacy := []byte(`{"protocol_version":1,"kind":"internal_forward","public_url_id":"url_0123456789abcdefghijkl","publish_run_id":"pr_0123456789abcdefghijkl"}`)
@@ -115,7 +132,7 @@ func testForwardingHeaderIsolation(t *testing.T, variant string) {
 	}
 	// reading the rejection does not join the header reader. let it report the
 	// malformed opening before cancellation starts collecting shutdown errors.
-	if variant != "stalled" {
+	if variant != "stalled" && variant != "empty" {
 		var header *tunnel.StreamHeaderError
 		if err := relayAwait(t, reports); !errors.As(err, &header) || header.Kind != "service forwarding" {
 			t.Fatalf("header report = %v", err)

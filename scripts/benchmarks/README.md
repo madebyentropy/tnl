@@ -8,31 +8,33 @@ mise exec -- task bench:profile PROFILE=udp-relay-only
 mise exec -- task bench:test
 ```
 
-Suite 4 selects from the same 16 fixed workloads as suite 3. All use
+Suite 5 selects from 25 fixed workloads. All use
 `go:test:load:runtime`, including its publishers, fixed-offer visitors, resource
 observers, fault owner, and joined shutdown. Start from a clean checkout.
 
-| Command         | Workloads                                 | Repetitions | Result                          |
-| --------------- | ----------------------------------------- | ----------: | ------------------------------- |
-| `bench:quick`   | `web32`, `udp-auto`                       |           1 | 61 measurements in `quick.json` |
-| `bench`         | `web32`, `web256`, `postgres`, `udp-auto` |           3 | 88 measurements in `run.json`   |
-| `bench:full`    | All 16 below                              |           3 | 334 measurements in `run.json`  |
-| `bench:profile` | One named workload                        |           1 | `profile.json`                  |
+| Command         | Workloads                                         | Repetitions | Result                           |
+| --------------- | ------------------------------------------------- | ----------: | -------------------------------- |
+| `bench:quick`   | `web32`, `udp-auto`, `ingress-udp-udp`            |           1 | 121 measurements in `quick.json` |
+| `bench`         | Quick plus `web256`, `postgres`, `udp-relay-only` |           3 | 202 measurements in `run.json`   |
+| `bench:full`    | All 25 below                                      |           3 | 848 measurements in `run.json`   |
+| `bench:profile` | One named workload                                |           1 | `profile.json`                   |
 
 The required PR load check runs `bench:quick` on hosted Linux. It verifies HTTP
-delivery, connector echoes and transfers, and interruption and recovery on 16
+delivery, connector and ingress echoes and transfers, and connector interruption and recovery on 16
 retained sockets. A missed ordinary offer fails any tier, including a missed
 direct control. The relay-kill workload records expected interruptions separately.
 One-pass timings are informational. Each run keeps its logs, raw samples and
 summary under `bench-results/`; set `RESULTS` to a fresh directory to name it.
 
-The 17 primary measurements are:
+The 37 primary measurements are:
 
 - HTTP request p95 at 32 and 256 requests/s, each over QUIC and WSS.
 - PostgreSQL request p95 through the connector.
 - Automatic UDP echo request p95 for 256 B and 64 KiB on one and 16 sockets.
 - Automatic UDP upload, download and full-duplex MiB/s on one and 16 sockets.
 - Worst automatic UDP fallback and recovery times.
+- The same echo and transfer measurements for forced UDP relays, once through
+  a connector and once through ingress.
 
 The other measurements help explain a change. For example, if scheduled time
 increases while request time stays flat, check generator delay. The 10% budget
@@ -42,7 +44,7 @@ applies to the primary measurements. Correctness checks apply to every workload.
 
 For `bench:profile`, choose `web32`, `web128`, `web256`, `latency`, `loss`,
 `postgres`, `relay`, `control`, `mixed`, `stability`, `fleet8`, `fleet32`, or
-one of the four `udp-` profiles below.
+one of the `udp-` and `ingress-` profiles below.
 
 | Workload            | Offered work                                                                                                                                                                                                                                                            |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -74,7 +76,7 @@ one cohort more than the other. A cohort difference alone cannot identify a
 transport cost. The impairment profiles measure behavior with a worse relay
 path, not a guarantee that every request crossed the impaired link.
 
-### connector paths
+### connector and ingress paths
 
 ```text
 plain TCP    visitor ---------------------------------------------> target
@@ -86,20 +88,30 @@ auto         each peer chooses its outgoing path
 The visitor and connector share loopback, as do the publisher and target.
 All four have separate containers, CPU quotas, and memory limits. Every profile
 includes plain TCP to the same target. The connector uses the native stream
-owner with service authorization and TLS. Both QUIC relay legs stay live.
+owner with service authorization and TLS. Public TCP visitors present a client
+certificate through the ingress address. A small echo confirms target admission
+before the full echo preparation exchange. Both relay services stay live.
 A changed owner, leg, publisher connection, service run, or delivery generation
 invalidates the measurement.
 
-| Profile             | Network and evidence                                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `udp-prefer-direct` | Both ends must select direct UDP. Only probes may cross the relays.                                                               |
-| `udp-auto`          | Same check under automatic selection. Both direct profiles add 20 ms RTT only between publisher and relays.                       |
-| `udp-relay-only`    | No added delay. Disable direct delivery at both ends and require relay data in both directions in every connector window.         |
-| `udp-adaptive`      | No added delay. Prove direct connectivity, let each end choose, and record path changes and relay share separately per direction. |
+| Profile                          | Network and evidence                                                                                                                      |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `udp-prefer-direct`              | Both ends must select direct UDP. Only probes may cross the relays.                                                                       |
+| `udp-auto`                       | Same check under automatic selection. Both direct profiles add 20 ms RTT only between publisher and relays.                               |
+| `udp-relay-only`                 | No added delay. Disable direct delivery at both ends and require relay data in both directions in every connector window.                 |
+| `udp-adaptive`                   | No added delay. Prove direct connectivity, let each end choose, and record path changes and relay share separately per direction.         |
+| `ingress-direct`                 | Direct UDP with 20 ms added publisher–relay RTT. Interrupt direct traffic and verify recovery on retained visitor and target connections. |
+| `ingress-adaptive`               | Both paths available without added delay. Report relay share separately in each direction.                                                |
+| `ingress-udp-udp`                | Protected UDP on both relay legs, with direct delivery disabled.                                                                          |
+| `udp-udp-wss`, `ingress-udp-wss` | Protected UDP to the relay, WSS between relay and publisher.                                                                              |
+| `udp-wss-udp`, `ingress-wss-udp` | WSS to the relay, protected UDP between relay and publisher.                                                                              |
+| `udp-wss-wss`, `ingress-wss-wss` | WSS on both legs.                                                                                                                         |
 
-The two unshaped profiles count inner QUIC data bytes at the connector,
-excluding health probes. Those counts include retransmissions and protocol
-overhead. Each direction must cover its verified application bytes. Path
+Sample each endpoint before and after every measured tunnel phase. Check the
+actual carrier in both directions using submitted and authenticated received
+bytes, separately from attempts, local drops and probes. These counts include
+retransmissions and QUIC overhead. Each direction must cover its verified
+application bytes. Connector path
 changes come from each peer's connectivity observations, which can miss brief
 changes between samples. Count changes from the first observed path through
 the last transfer; exclude startup and teardown traffic from the byte shares.
@@ -116,8 +128,10 @@ the last transfer; exclude startup and teardown traffic from the byte shares.
   via the relays and recovery on a new direct path. Each interval starts when
   the fixture changes delivery and ends with the first verified echo, including
   coordination time. Verify all 16 exchanges at the target in each phase.
-- Keep raw timings, counts and resource intervals. Chart connector and publisher
-  CPU and peak sampled memory for the 64 KiB, 16-socket connector echo.
+- Keep raw timings, counts and resource intervals. Chart endpoint CPU and peak
+  sampled memory for the 64 KiB, 16-socket echo. For 16-socket duplex, sum CPU
+  and Go allocations across endpoints and relays per verified GiB. Report
+  throttled time and endpoint drops separately.
 
 For local profiling use `mise exec -- task go:test:load:connector-udp DURATION=5s`.
 Those in-process workers issue the next echo immediately after the previous
@@ -188,7 +202,7 @@ The schedules request fuzz first, but GitHub can delay or reorder queued runs.
 This lock covers Actions workflows, not commands run in a terminal: keep local
 builds and experiments off the reference machine during either campaign.
 
-Before setting `BENCHMARK_V4_GATE_ENABLED=true`, run `bench` at least three
+Before setting `BENCHMARK_V5_GATE_ENABLED=true`, run `bench` at least three
 times on one unchanged commit with no competing builds. Record the runtime
 of each campaign. Compare the best and worst campaign summaries for each
 primary measurement against the 10% budget. Investigate unstable measurements
@@ -204,7 +218,7 @@ or history-publishing credentials.
 
 Compare with the last passing different commit in the same suite and tier.
 Match the repetition count, runner, hardware, OS, Go, Docker resources, Docker
-kernel, and exact fixture image. Suite 2 and 3 history stays readable. A new
+kernel, and exact fixture image. Suite 2–4 history stays readable. A new
 suite, tier or environment needs its own baseline. Keep failed measurements
 even in report-only mode; they cannot become the next passing baseline.
 

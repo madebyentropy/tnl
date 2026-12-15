@@ -72,11 +72,14 @@ func (c WebSocketConnector) Connect(ctx context.Context, endpoint Endpoint) (Ses
 				_ = response.Body.Close()
 			}
 		}
+		if status == http.StatusUpgradeRequired {
+			return nil, &WebSocketError{Code: "incompatible_tunnel_version", Status: status, Err: errors.Join(ErrIncompatibleTunnel, err)}
+		}
 		return nil, &WebSocketError{Code: "upgrade_failed", Status: status, Err: err}
 	}
 	if connection.Subprotocol() != WebSocketProtocol {
 		_ = connection.CloseNow()
-		return nil, &WebSocketError{Code: "subprotocol_invalid"}
+		return nil, &WebSocketError{Code: "subprotocol_invalid", Err: ErrIncompatibleTunnel}
 	}
 	return newWebSocketSession(ctx, connection, accepted, true, c.Config.MaxIncomingStreams)
 }
@@ -129,6 +132,13 @@ func AcceptWebSocket(ctx context.Context, network net.Conn, config *tls.Config, 
 			serverName := secure.ConnectionState().ServerName
 			// TLS omits SNI for literal IP addresses.
 			matchesHost := host == serverName || serverName == "" && net.ParseIP(host) != nil
+			if r.URL.Path == WebSocketPath && r.Header.Get("Sec-WebSocket-Protocol") == "tnl-yamux-v1" {
+				w.Header().Set("Upgrade", "websocket")
+				http.Error(w, ErrIncompatibleTunnel.Error(), http.StatusUpgradeRequired)
+				_ = http.NewResponseController(w).Flush()
+				upgradeErr = &WebSocketError{Code: "incompatible_tunnel_version", Status: http.StatusUpgradeRequired, Err: ErrIncompatibleTunnel}
+				return
+			}
 			if r.Method != http.MethodGet || r.URL.Path != WebSocketPath || r.URL.RawQuery != "" ||
 				!matchesHost || r.ContentLength > 0 || len(r.TransferEncoding) != 0 ||
 				r.Header.Get("Sec-WebSocket-Protocol") != WebSocketProtocol {

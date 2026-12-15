@@ -56,7 +56,7 @@ func withTransportALPN(result *tls.Config, alpn string) {
 
 func requireTransportALPN(state tls.ConnectionState, alpn string) error {
 	if state.NegotiatedProtocol != alpn {
-		return fmt.Errorf("muxsession: negotiated ALPN %q; want %q", state.NegotiatedProtocol, alpn)
+		return fmt.Errorf("%w: negotiated ALPN %q; want %q", ErrIncompatibleTunnel, state.NegotiatedProtocol, alpn)
 	}
 	return nil
 }
@@ -340,7 +340,16 @@ func JoinedLocalClose(stream Stream, err error) bool {
 }
 
 func (s *yamuxStream) Close() error {
-	err := s.closeBounded(s.Stream.Close)
+	err := s.closeBounded(func() error {
+		// yamux returns our own ResetWithError result from every later
+		// Close. the stream is already retired. keep remote resets and
+		// let closeBounded join any independent socket failure.
+		err := s.Stream.Close()
+		if reset, ok := err.(*yamux.StreamError); ok && !reset.Remote {
+			return nil
+		}
+		return err
+	})
 	select {
 	case <-s.owner.Done():
 	default:
@@ -375,6 +384,24 @@ func (s *yamuxSession) streamCloseCauseOnly(err, terminal error) bool {
 	// match the whole result to one exact producer, never an arbitrary EOF,
 	// equal-looking error, or a join containing an independent failure.
 	return yamuxTerminalCloseOnly(err, read) || yamuxTerminalCloseOnly(err, write)
+}
+
+// SessionCloseCauseOnly recognizes a failed stream operation caused by an
+// already terminated session. the caller still owns and checks stream Close.
+func SessionCloseCauseOnly(session Session, err error) bool {
+	if err == nil {
+		return false
+	}
+	select {
+	case <-session.Done():
+	default:
+		return false
+	}
+	if owner, ok := session.(*yamuxSession); ok {
+		_, terminal := owner.session.OpenStream(context.Background())
+		return owner.streamCloseCauseOnly(err, terminal)
+	}
+	return yamuxTerminalCloseOnly(err, session.Err())
 }
 
 func yamuxTerminalCloseOnly(err, terminal error) bool {

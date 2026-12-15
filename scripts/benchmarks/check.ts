@@ -23,7 +23,7 @@ if (response.status !== 404) {
 const { baseline, failures, regressions } = compareBenchmarks(run, history);
 const bootstrap = isMainBenchmarkRun(process.env.GITHUB_REF, process.env.GITHUB_EVENT_NAME);
 const missing = !baseline && !bootstrap;
-const enforce = run.tier === "nightly" && process.env.BENCHMARK_V4_GATE_ENABLED === "true";
+const enforce = run.tier === "nightly" && process.env.BENCHMARK_V5_GATE_ENABLED === "true";
 await writeFile(
   join(dirname(path), "comparison.json"),
   `${JSON.stringify(

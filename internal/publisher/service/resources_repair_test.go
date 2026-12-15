@@ -3,6 +3,7 @@ package service
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -184,7 +185,12 @@ func TestPublisherResourcesWSSRetainsIdlePeersDuringRepair(t *testing.T) {
 
 // use the run's actual connector and claimed serving owner so a lower configured
 // WSS ceiling fails at the transport, before the publisher can read the header.
-func newResourceRepairRelay(t *testing.T, ctx context.Context, bound *Bound, slot uint8) (*Claimed, *tunnel.Session) {
+type resourceRepairRelay struct {
+	*tunnel.Session
+	packets *peer.SharedSession
+}
+
+func newResourceRepairRelay(t *testing.T, ctx context.Context, bound *Bound, slot uint8) (*Claimed, *resourceRepairRelay) {
 	t.Helper()
 	serverTLS, roots := privateTransportTLS(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -240,6 +246,15 @@ func newResourceRepairRelay(t *testing.T, ctx context.Context, bound *Bound, slo
 		t.Fatal(relay.err)
 	}
 	t.Cleanup(func() { _ = relay.session.Close() })
+	transport, err := relay.session.BorrowServicePublisherTransport()
+	if err != nil {
+		t.Fatal(err)
+	}
+	packets, err := peer.NewDispatchedSharedSession(ctx, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = packets.Close() })
 	served, capacity := make(chan error, 1), make(chan error, 1)
 	go func() { served <- claimed.Serve(ctx) }()
 	go func() { capacity <- relay.session.ServeServiceCapacity(ctx) }()
@@ -251,7 +266,7 @@ func newResourceRepairRelay(t *testing.T, ctx context.Context, bound *Bound, slo
 			t.Error("relay capacity cleanup", err)
 		}
 	})
-	return claimed, relay.session
+	return claimed, &resourceRepairRelay{relay.session, packets}
 }
 
 type resourceRepairPeer struct {
@@ -317,14 +332,19 @@ func newResourceRepairPeer(t *testing.T, ctx context.Context, f *sourceForwardin
 
 type resourceRepairResult struct {
 	connection net.Conn
+	carrier    peer.Carrier
 	installed  tunnelv1.ServicePeerInstalled
 	err        error
 }
 
-func (p *resourceRepairPeer) open(t *testing.T, ctx context.Context, relay *tunnel.Session, hold <-chan struct{}) (<-chan error, <-chan resourceRepairResult) {
+func (p *resourceRepairPeer) open(t *testing.T, ctx context.Context, relay *resourceRepairRelay, hold <-chan struct{}) (<-chan error, <-chan resourceRepairResult) {
 	t.Helper()
 	h, offer := p.header, *p.header.Peer
 	h.Peer = &offer
+	offer.DeliveryKey = make([]byte, 32)
+	if _, err := rand.Read(offer.DeliveryKey); err != nil {
+		t.Fatal(err)
+	}
 	ready, done, joined := make(chan error, 1), make(chan resourceRepairResult, 1), make(chan struct{})
 	go func() {
 		defer close(joined)
@@ -357,6 +377,9 @@ func (p *resourceRepairPeer) open(t *testing.T, ctx context.Context, relay *tunn
 			}
 			return activatePublicCarrier(exchange, h.Peer.PeerID, h.Peer.Revision)
 		})
+		if result.err == nil {
+			result.carrier, result.err = relay.packets.RegisterService(h, 0, nil, nil)
+		}
 		if result.err != nil {
 			result.err = errors.Join(result.err, raw.Close())
 		}
@@ -371,7 +394,7 @@ func (p *resourceRepairPeer) install(t *testing.T, result resourceRepairResult) 
 		t.Fatal("install carrier", result.err)
 	}
 	p.streams = result.installed.Streams
-	if err := p.path.Install(&peer.StreamCarrier{Conn: result.connection}); err != nil {
+	if err := p.path.Install(peer.BindServiceLifetime(result.carrier, result.connection)); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -91,7 +91,7 @@ func (p *PeerSession) stageBinding(binding PeerBinding) (result error) {
 	defer p.installMu.Unlock()
 	b := p.bound
 	b.mu.Lock()
-	valid := p.currentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(binding) &&
+	valid := p.currentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(&binding.relays) &&
 		binding.peerIdentity == p.identity && binding.state != controlv1.ConnectorPeerPairBindingActive && binding.state != controlv1.ConnectorPeerPairBindingSuspended &&
 		binding.operation != "" && p.packets != nil
 	if !valid {
@@ -150,7 +150,7 @@ func (p *PeerSession) stageBinding(binding PeerBinding) (result error) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !p.currentLocked() || p.pending == nil || p.deliveryState != peerDeliveryStaging || !p.pending.until.After(time.Now()) || !p.pending.peerNetworkBinding.sameOperation(binding.peerNetworkBinding) || b.packetSlots != slots || !b.peerRelaysCurrentLocked(binding) {
+	if !p.currentLocked() || p.pending == nil || p.deliveryState != peerDeliveryStaging || !p.pending.until.After(time.Now()) || !p.pending.peerNetworkBinding.sameOperation(binding.peerNetworkBinding) || b.packetSlots != slots || !b.peerRelaysCurrentLocked(&binding.relays) {
 		return ErrPrivateStream
 	}
 	p.deliverySlots = slots
@@ -170,7 +170,7 @@ func (p *PeerSession) activateBinding(binding PeerBinding) error {
 	defer p.installMu.Unlock()
 	b := p.bound
 	b.mu.Lock()
-	valid := p.currentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(binding) &&
+	valid := p.currentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(&binding.relays) &&
 		binding.peerIdentity == p.identity && binding.state == controlv1.ConnectorPeerPairBindingActive && p.pending != nil &&
 		p.deliveryState == peerDeliveryPrepared && p.pending.peerNetworkBinding.sameOperation(binding.peerNetworkBinding) && p.pending.until.After(time.Now()) && p.packets != nil && b.packetSlots == p.deliverySlots
 	if !valid {
@@ -210,7 +210,7 @@ func (p *PeerSession) activateBinding(binding PeerBinding) error {
 	}
 	b.mu.Lock()
 	if !p.currentLocked() || p.pending == nil || p.deliveryState != peerDeliveryPrepared || !p.pending.until.After(time.Now()) ||
-		!p.pending.peerNetworkBinding.sameOperation(binding.peerNetworkBinding) || b.packetSlots != p.deliverySlots || !b.peerRelaysCurrentLocked(binding) {
+		!p.pending.peerNetworkBinding.sameOperation(binding.peerNetworkBinding) || b.packetSlots != p.deliverySlots || !b.peerRelaysCurrentLocked(&binding.relays) {
 		b.mu.Unlock()
 		p.packets.SuspendBinding()
 		return ErrPrivateStream

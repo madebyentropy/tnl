@@ -3,16 +3,25 @@ package muxsession
 import (
 	"context"
 	"sync/atomic"
+
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-// quic-go's datagram enqueue blocks when its transport queue fills and has no
-// context parameter. this session-owned worker holds at most one submitted
-// packet outside that queue. borrowers can cancel and join without closing a
-// shared session or leaving a goroutine per canceled packet. the session closes
-// QUIC before joining this worker, which releases any blocked library enqueue.
+// a burst is a prefix of already queued records from one registration.
+// no coalescing timer delays an interactive packet.
+const DatagramBurst = 16
+
+// the scheduler borrows the buffers through physical completion, including
+// after cancellation. only the returned prefix has been submitted.
+type DatagramBatchSender interface {
+	SendDatagrams(context.Context, [][]byte) (int, error)
+}
+
+// individual callers can cancel without changing a shared socket's deadline.
+// unlike the scheduler they cannot lend storage through physical completion.
 type quicDatagramSender struct {
 	ctx      context.Context
-	requests chan quicDatagramRequest
+	requests chan *quicDatagramRequest
 	done     chan struct{}
 	spare    atomic.Pointer[quicDatagramRequest]
 }
@@ -25,13 +34,11 @@ type quicDatagramRequest struct {
 
 func (s *quicDatagramSender) release(r *quicDatagramRequest) {
 	r.ctx = nil
-	if cap(r.packet) <= 2048 {
-		s.spare.Store(r)
-	}
+	s.spare.Store(r)
 }
 
-func newQUICDatagramSender(ctx context.Context, send func([]byte) error) *quicDatagramSender {
-	s := &quicDatagramSender{ctx: ctx, requests: make(chan quicDatagramRequest), done: make(chan struct{})}
+func newQUICDatagramSender(ctx context.Context, send func(context.Context, []byte) error) *quicDatagramSender {
+	s := &quicDatagramSender{ctx: ctx, requests: make(chan *quicDatagramRequest), done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		for {
@@ -47,7 +54,9 @@ func newQUICDatagramSender(ctx context.Context, send func([]byte) error) *quicDa
 					request.result <- err
 					continue
 				}
-				request.result <- send(request.packet)
+				// a concurrent batch may still own the writer. keep the
+				// borrower's cancellation fence through that wait.
+				request.result <- send(request.ctx, request.packet)
 			}
 		}
 	}()
@@ -61,8 +70,10 @@ func (s *quicDatagramSender) send(ctx context.Context, packet []byte) error {
 	if err := context.Cause(s.ctx); err != nil {
 		return normalizeQUICError(err)
 	}
-	// the caller can reuse its bytes after cancellation even while quic-go
-	// still holds the single submitted request on the session's worker.
+	if len(packet) > tunnelv1.MaxWholeRelayBytes {
+		return tunnelv1.ErrRelayRecord
+	}
+	// the caller can reuse its bytes after cancellation even during a write.
 	request := s.spare.Swap(nil)
 	if request == nil {
 		request = &quicDatagramRequest{result: make(chan error, 1)}
@@ -76,7 +87,7 @@ func (s *quicDatagramSender) send(ctx context.Context, packet []byte) error {
 	case <-s.ctx.Done():
 		s.release(request)
 		return normalizeQUICError(context.Cause(s.ctx))
-	case s.requests <- *request:
+	case s.requests <- request:
 	}
 	// after handoff, only consuming the result proves the worker has
 	// finished. abandon the storage if either cancellation wins instead.

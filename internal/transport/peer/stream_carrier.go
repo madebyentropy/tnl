@@ -2,6 +2,7 @@ package peer
 
 import (
 	"context"
+	"io"
 	"net"
 	"sync"
 
@@ -80,6 +81,89 @@ func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error 
 		return ErrFrameDropped
 	}
 	return live.Send(ctx, frame)
+}
+
+// write only already queued fragments from one endpoint and one revision.
+// each fragment retains its own length and MAC. the reader needs no batch
+// support, and the writer never replays a partial frame.
+type streamBurst [directBurst * (2 + tunnelv1.MaxPeerDeliveryBytes)]byte
+
+var streamBursts = sync.Pool{New: func() any { return new(streamBurst) }}
+
+func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame) (int, error) {
+	live, err := c.carrier(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	if live == nil {
+		return 0, ErrFrameDropped
+	}
+	return live.sendPackets(ctx, frames)
+}
+
+func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame) (int, error) {
+	if len(frames) == 0 || len(frames) > directBurst {
+		return 0, tunnelv1.ErrPeerPacket
+	}
+	p := c.pair
+	b := streamBursts.Get().(*streamBurst)
+	defer streamBursts.Put(b)
+	var events [directBurst]PacketEvent
+	var ends [directBurst]int
+	count, used := 0, 0
+	for _, frame := range frames {
+		packet, valid := p.binding.packet(frame.data, p.binding.Role)
+		if !valid || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
+			return 0, tunnelv1.ErrPeerPacket
+		}
+		if !p.binding.admit(packet) {
+			continue
+		}
+		wire, err := p.auth.SealFrameTo(b[used:], p.binding.Delivery, frame.data)
+		if err != nil {
+			return 0, err
+		}
+		used += len(wire)
+		ends[count] = used
+		events[count] = PacketEvent{RelayWSS, Attempted, packet.Kind, len(packet.Payload)}
+		count++
+	}
+	if count == 0 {
+		return 0, ErrFrameDropped
+	}
+	if !c.current() {
+		return 0, net.ErrClosed
+	}
+	observe := p.binding.ObservePacket
+	if observe != nil {
+		for _, event := range events[:count] {
+			observe(event)
+		}
+	}
+	written := 0
+	err := c.sendFramed(ctx, func() error {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		n, err := c.Conn.Write(b[:used:used])
+		written = n
+		if err == nil && n != used {
+			return io.ErrShortWrite
+		}
+		return err
+	})
+	sent := 0
+	for i, end := range ends[:count] {
+		events[i].Stage = SendDropped
+		if end <= written {
+			sent++
+			events[i].Stage = Submitted
+		}
+		if observe != nil {
+			observe(events[i])
+		}
+	}
+	return sent, err
 }
 
 func (c *registeredStreamCarrier) Receive(ctx context.Context) ([]byte, error) {

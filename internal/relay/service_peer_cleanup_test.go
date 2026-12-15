@@ -6,15 +6,18 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/observability"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -66,7 +69,7 @@ func TestPublicPeerCarrierRetainsCopyAndCleanupFailures(t *testing.T) {
 			}
 			err := relayAwait(t, done)
 			if len(test.want) == 0 && err != nil {
-				t.Fatal("clean carrier returned failure", err)
+				t.Fatal("clean carrier returned failure", errors.Unwrap(err))
 			}
 			for _, want := range test.want {
 				if !errors.Is(err, want) {
@@ -114,6 +117,130 @@ func TestPublicPeerCarrierRetainsCopyAndCleanupFailures(t *testing.T) {
 			if peers != 0 {
 				t.Fatal("carrier cleanup retained its reservation owner")
 			}
+		})
+	}
+}
+
+func TestPublicPeerCarrierChargesOnlyDestinationSubmissions(t *testing.T) {
+	var total atomic.Int64
+	var live int64
+	observe := peerTransfers(&total, func(n int64) { live += n })
+	for _, carrier := range []peer.PacketCarrier{peer.RelayUDP, peer.RelayWSS} {
+		for _, stage := range []peer.PacketStage{peer.Attempted, peer.Received, peer.SendDropped, peer.ReceiveDropped, peer.Submitted} {
+			observe(peer.PacketEvent{Carrier: carrier, Kind: tunnelv1.PeerData, Stage: stage, Bytes: 900})
+		}
+	}
+	if live != 2*(900+tunnelv1.PeerPacketOverhead) || total.Load() != live {
+		t.Fatal("live/final forwarding bytes", live, total.Load())
+	}
+}
+
+func TestPublicPeerPublisherEndBoundsMissingIngressFIN(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newServicePeerCleanupFixture(t)
+		var ended bytes.Buffer
+		if err := tunnelv1.WriteReturnFrame(&ended, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnEnded}); err != nil {
+			t.Fatal(err)
+		}
+		f.publisher.tail = bytes.NewReader(ended.Bytes())
+		f.incoming.readErr = os.ErrDeadlineExceeded
+		f.incoming.readDeadline = func(until time.Time) {
+			time.AfterFunc(time.Until(until), f.incoming.finishRead)
+		}
+		done := f.start(t)
+		<-f.incoming.readStarted
+		<-f.publisher.readStarted
+		start := time.Now()
+		f.publisher.finishRead()
+		if err := <-done; !errors.Is(err, os.ErrDeadlineExceeded) || time.Since(start) != time.Second {
+			t.Fatal("publisher drain lost the lifetime timeout", time.Since(start), err)
+		}
+		if f.acceptor.PeerSnapshot().Connections != 0 {
+			t.Fatal("missing ingress FIN retained the publisher carrier")
+		}
+	})
+}
+
+func TestPublicPeerCarrierWSSFrameEnd(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		tail []byte
+		end  bool
+		want error
+	}{
+		{name: "lifetime reply follows packet FIN", end: true},
+		{name: "missing lifetime reply", want: io.EOF},
+		{name: "partial length", tail: []byte{0}, want: io.ErrUnexpectedEOF},
+		{name: "length only", tail: []byte{0, 120}, want: io.ErrUnexpectedEOF},
+		{name: "partial body", tail: []byte{0, 120, 1}, want: io.ErrUnexpectedEOF},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newServicePeerCleanupFixture(t)
+				if test.end {
+					f.incoming.readErr, f.publisher.readErr = io.EOF, io.EOF
+					var ended bytes.Buffer
+					if err := tunnelv1.WriteReturnFrame(&ended, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnEnded}); err != nil {
+						t.Fatal(err)
+					}
+					f.publisher.tail = bytes.NewReader(ended.Bytes())
+				}
+				done := f.start(t)
+				<-f.incoming.readStarted
+				<-f.publisher.readStarted
+				// the publisher's packet stream is distinct from the lifetime stream.
+				f.publisherTransport.outgoing = newServicePeerFaultStream(nil)
+				h := f.request.Header
+				binding, err := peer.ServiceDelivery(h, 0, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{
+					BindingGeneration: 1, Path: h.ConnectionSlot, Kind: tunnelv1.PeerProbe,
+					Sequence: 1, Total: 16, Payload: make([]byte, 16),
+				}, [32]byte{8})
+				if err != nil {
+					t.Fatal(err)
+				}
+				auth := tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, binding.Key).WithServiceBinding()
+				wire, err := auth.Seal(binding.Delivery, frame)
+				if err != nil {
+					t.Fatal(err)
+				}
+				header, err := binding.Delivery.Header()
+				if err != nil {
+					t.Fatal(err)
+				}
+				intro := bytes.NewBuffer(header[:])
+				if err := auth.WriteFrame(intro, wire); err != nil {
+					t.Fatal(err)
+				}
+				stream := newServicePeerFaultStream(intro.Bytes())
+				stream.readErr, stream.tail = io.EOF, bytes.NewReader(test.tail)
+				f.packets.AcceptIntroduction(f.ctx, stream)
+				<-stream.readStarted
+				now := time.Now()
+				stream.finishRead()
+				synctest.Wait()
+				if test.end {
+					if len(done) != 0 || f.incoming.resets.Load() != 0 {
+						t.Fatal("packet FIN interrupted the lifetime reply")
+					}
+					f.incoming.finishRead()
+					f.publisher.finishRead()
+				}
+				err = <-done
+				if !errors.Is(err, test.want) {
+					t.Fatalf("packet stream ended with %v, want %v", err, test.want)
+				}
+				want := time.Duration(0)
+				if test.want == io.EOF {
+					want = time.Second
+				}
+				if time.Since(now) != want {
+					t.Fatalf("waited %v, want %v", time.Since(now), want)
+				}
+			})
 		})
 	}
 }
@@ -232,7 +359,7 @@ func TestPublicPeerCarrierCountsReservationsUntilPhysicalCloseJoins(t *testing.T
 	}
 	unblock()
 	if err := relayAwait(t, done); err != nil {
-		t.Fatal(err)
+		t.Fatal(errors.Unwrap(err))
 	}
 	if snapshot := f.acceptor.PeerSnapshot(); snapshot.Connections != 0 || snapshot.Visitors != 0 {
 		t.Fatal("joined retirement retained peer accounting", snapshot)
@@ -251,6 +378,7 @@ type servicePeerCopyObserver struct {
 func (o *servicePeerCopyObserver) ObserveRelayPeerTransfer(int64, int64, error) { close(o.copied) }
 
 type servicePeerCleanupFixture struct {
+	packets                              *peer.SharedSession
 	ctx                                  context.Context
 	cancel                               context.CancelFunc
 	acceptor                             *ForwardingAcceptor
@@ -269,6 +397,7 @@ func newServicePeerCleanupFixtureWithHeader(t *testing.T, header tunnelv1.Servic
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	var opening, accepted bytes.Buffer
+	header.Peer.DeliveryKey = bytes.Repeat([]byte{9}, 32)
 	if _, err := tunnelv1.WriteServiceOpening(&opening, header); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +437,21 @@ func newServicePeerCleanupFixtureWithHeader(t *testing.T, header tunnelv1.Servic
 	lease := relayv1.RelayLease{RelayServiceId: header.RelayServiceID, RelayId: header.RelayID, RelayRunId: header.RelayRunID,
 		RelayLeaseRevision: int64(header.RelayLeaseRevision), ServingUntil: header.ServingUntil}
 	registry := NewServiceRegistry()
-	if err := registry.insert(&serviceConnection{ref: ref, lease: lease, paths: newStreamLifetime(publisherSession)}); err != nil {
+	packets, err := peer.NewDispatchedSharedSession(ctx, ingressTransport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = packets.Close() })
+	publication, err := newConnectorPacketSession(ctx, publisherTransport, serviceStreamReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := publication.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := registry.insert(&serviceConnection{ref: ref, lease: lease, paths: newStreamLifetime(publisherSession), packets: publication}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = registry.Close() })
@@ -320,13 +463,13 @@ func newServicePeerCleanupFixtureWithHeader(t *testing.T, header tunnelv1.Servic
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &servicePeerCleanupFixture{ctx: ctx, cancel: cancel, acceptor: acceptor, request: request, incoming: incoming, publisher: publisher,
+	return &servicePeerCleanupFixture{ctx: ctx, cancel: cancel, acceptor: acceptor, request: request, incoming: incoming, publisher: publisher, packets: packets,
 		ingressTransport: ingressTransport, publisherTransport: publisherTransport}
 }
 
 func (f *servicePeerCleanupFixture) start(t *testing.T) <-chan error {
 	t.Helper()
-	return relayWorker(t, f.cancel, func() error { return f.acceptor.forwardPeerCarrier(f.ctx, f.request) })
+	return relayWorker(t, f.cancel, func() error { return f.acceptor.forwardPeerCarrier(f.ctx, f.request, f.packets) })
 }
 
 type servicePeerFaultSession struct {
@@ -345,6 +488,7 @@ type servicePeerFaultStream struct {
 	readStarted, readDone       chan struct{}
 	readOnce, finishOnce        sync.Once
 	readErr, closeErr, resetErr error
+	readDeadline                func(time.Time)
 	resetWait                   func()
 	closeWait                   func()
 	closes, resets              atomic.Int64
@@ -384,9 +528,14 @@ func (s *servicePeerFaultStream) Reset(uint32) error {
 	}
 	return s.resetErr
 }
-func (*servicePeerFaultStream) CloseWrite() error                { return nil }
-func (*servicePeerFaultStream) LocalAddr() net.Addr              { return &net.TCPAddr{} }
-func (*servicePeerFaultStream) RemoteAddr() net.Addr             { return &net.TCPAddr{} }
-func (*servicePeerFaultStream) SetDeadline(time.Time) error      { return nil }
-func (*servicePeerFaultStream) SetReadDeadline(time.Time) error  { return nil }
+func (*servicePeerFaultStream) CloseWrite() error           { return nil }
+func (*servicePeerFaultStream) LocalAddr() net.Addr         { return &net.TCPAddr{} }
+func (*servicePeerFaultStream) RemoteAddr() net.Addr        { return &net.TCPAddr{} }
+func (*servicePeerFaultStream) SetDeadline(time.Time) error { return nil }
+func (s *servicePeerFaultStream) SetReadDeadline(until time.Time) error {
+	if s.readDeadline != nil && !until.IsZero() {
+		s.readDeadline(until)
+	}
+	return nil
+}
 func (*servicePeerFaultStream) SetWriteDeadline(time.Time) error { return nil }

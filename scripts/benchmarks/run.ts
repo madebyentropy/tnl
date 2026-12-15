@@ -101,7 +101,7 @@ const metrics = Object.fromEntries(
 const measurement = {
   commit,
   measured_at: new Date().toISOString(),
-  suite_version: 4,
+  suite_version: 5,
   tier: plan.mode,
   samples,
   runner: { ...runner, runtime_image: runtimeImage },

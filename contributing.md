@@ -326,15 +326,15 @@ mise exec -- task bench
 mise exec -- task bench:test
 ```
 
-`bench:quick` runs one HTTP and one automatic connector workload. The required
+`bench:quick` runs HTTP, automatic connector and UDP-only ingress workloads. The required
 PR load check runs it on hosted Linux. Delivery must pass; timings are informational.
 `bench:profile` runs one named workload. These checks verify delivery once and
 write `quick.json` or `profile.json` for diagnosis. Only a complete reference
-run produces `run.json`. `bench:full` runs all 16 workloads three times.
+run produces `run.json`. `bench:full` runs all 25 workloads three times.
 
-`bench` runs `web32`, `web256`, `postgres`, and `udp-auto` three times. Allow
-about 40 minutes for `bench` and 3½ hours for `bench:full`, with no competing
-builds. Both use Docker to run separated, resource-limited Linux processes against
+`bench` runs `web32`, `web256`, `postgres`, `udp-auto`, `udp-relay-only` and
+`ingress-udp-udp` three times. Keep the runner free of competing builds.
+Both use Docker to run separated, resource-limited Linux processes against
 disposable PostgreSQL and a local CA, without the race detector. Results appear under `bench-results/`;
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
@@ -343,8 +343,8 @@ Restrict its runner group to this repository and to `benchmarks.yml` and
 `fuzz.yml` on `refs/heads/main`. PR jobs run on GitHub-hosted workers.
 Use a dedicated VM with fixed CPU and memory, its own Docker Engine and Compose,
 and no access to the host's Docker socket, files, or private networks.
-The four nightly workloads start at 09:17 UTC each day. Choose `full` in
-the manual Benchmarks workflow for all 16. Both share a
+The six nightly workloads start at 09:17 UTC each day. Choose `full` in
+the manual Benchmarks workflow for all 25. Both share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 
@@ -357,7 +357,7 @@ with no bypass.
 
 Correctness checks always apply. Timing and throughput comparisons start
 report-only. Qualify at least three unchanged-commit nightly runs against
-the 10% budget before setting `BENCHMARK_V4_GATE_ENABLED=true`.
+the 10% budget before setting `BENCHMARK_V5_GATE_ENABLED=true`.
 See [the workloads and qualification rules](scripts/benchmarks/README.md).
 Nightly runs compare with the latest passing main measurement from the same
 environment. Once enforcement is enabled, regressions above 10% fail the nightly

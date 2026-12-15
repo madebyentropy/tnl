@@ -66,15 +66,15 @@ matched QUIC. These are goals, not release measurements.
 
 Run the following matrix for both connector and ingress:
 
-| Case | Evidence required |
-| --- | --- |
-| Plain application control | Identical target and verified application bytes |
-| Direct UDP | No relay data; relay health probes still arrive |
-| UDP / UDP | Protected UDP data on both legs, no direct or stream data |
-| UDP / WSS and WSS / UDP | Named carrier on each leg, in both directions |
-| WSS / WSS | Successful transfer without UDP |
-| Automatic | Prove available paths and record each direction's actual choices |
-| Interruption | Retain sockets and target state across loss and restoration |
+| Case                      | Evidence required                                                |
+| ------------------------- | ---------------------------------------------------------------- |
+| Plain application control | Identical target and verified application bytes                  |
+| Direct UDP                | No relay data; relay health probes still arrive                  |
+| UDP / UDP                 | Protected UDP data on both legs, no direct or stream data        |
+| UDP / WSS and WSS / UDP   | Named carrier on each leg, in both directions                    |
+| WSS / WSS                 | Successful transfer without UDP                                  |
+| Automatic                 | Prove available paths and record each direction's actual choices |
+| Interruption              | Retain sockets and target state across loss and restoration      |
 
 Count attempts, accepted submissions, authenticated receives, local drops and
 probes separately. Reject missing or contradictory path evidence. Report

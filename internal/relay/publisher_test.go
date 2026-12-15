@@ -146,7 +146,7 @@ func TestPublisherAcceptorReadyFailureRemovesRegistrationAndDisconnects(t *testi
 }
 
 func TestPublisherDisconnectDistinguishesLossFromDrainAndCleanupFailure(t *testing.T) {
-	for _, mode := range []string{"loss", "publisher-drain", "relay-drain", "canceled", "failed-cleanup"} {
+	for _, mode := range []string{"loss", "packet-loss", "publisher-drain", "relay-drain", "cancel-after-drain", "canceled", "failed-cleanup"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -174,13 +174,24 @@ func TestPublisherDisconnectDistinguishesLossFromDrainAndCleanupFailure(t *testi
 			}
 			relayAwait(t, ready)
 			switch mode {
+			case "packet-loss":
+				// only the packet workers stop. the publisher keeps its
+				// management connection open until the relay retires it.
+				if err := registry.snapshot()[0].packets.SharedSession.Close(); err != nil {
+					t.Fatal(err)
+				}
+				relayAwait(t, session.Done())
 			case "publisher-drain", "failed-cleanup":
 				if err := session.RequestPublisherDrain(t.Context(), "drain"); err != nil {
 					t.Fatal(err)
 				}
-			case "relay-drain":
+			case "relay-drain", "cancel-after-drain":
 				if err := registry.Drain(t.Context()); err != nil {
 					t.Fatal(err)
+				}
+				if mode == "cancel-after-drain" {
+					cancel()
+					relayAwait(t, session.Done())
 				}
 			case "canceled":
 				cancel()
@@ -189,7 +200,7 @@ func TestPublisherDisconnectDistinguishesLossFromDrainAndCleanupFailure(t *testi
 				t.Fatal(err)
 			}
 			body := relayAwait(t, disconnected)
-			if body.Unexpected == nil || *body.Unexpected != (mode == "loss") {
+			if body.Unexpected == nil || *body.Unexpected != (mode == "loss" || mode == "packet-loss") {
 				t.Fatal("disconnect confused planned cleanup with transport loss", body.Unexpected)
 			}
 			err = relayAwait(t, done)

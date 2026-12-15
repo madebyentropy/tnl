@@ -156,8 +156,9 @@ func (s *Session) HandleConnectorLegControl(ctx context.Context, activate func(c
 				authErr = &ProtocolError{Code: tunnelv1.Unauthenticated}
 			} else {
 				authErr = activate(ctx, *request.ConnectorLegBinding)
-				if authErr == nil {
-					authErr = context.Cause(ctx)
+				if authErr == nil && ctx.Err() != nil {
+					// losing packet delivery during activation is not a denial.
+					authErr = errors.Join(&ProtocolError{Code: tunnelv1.Unavailable}, context.Cause(ctx))
 				}
 			}
 			if authErr != nil {

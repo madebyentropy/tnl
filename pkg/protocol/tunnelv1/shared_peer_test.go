@@ -27,6 +27,9 @@ func TestSharedPeerCarrierOperationsAreNotVisitorAdmission(t *testing.T) {
 	for _, mode := range []ServicePeerMode{ServicePeerCarrier, ServicePeerReserve, ServicePeerRelease, ServicePeerRenew} {
 		h := sharedPeerCarrierFixture()
 		h.Peer.Mode = mode
+		if mode == ServicePeerCarrier {
+			h.Peer.DeliveryKey = bytes.Repeat([]byte{2}, 32)
+		}
 		if mode == ServicePeerReserve || mode == ServicePeerRelease {
 			h.VisitorConnectionID = testOpaqueID("vc_")
 		}
@@ -37,6 +40,12 @@ func TestSharedPeerCarrierOperationsAreNotVisitorAdmission(t *testing.T) {
 		got, err := ReadServiceForwardingHeader(&wire)
 		if err != nil || !reflect.DeepEqual(got, h) {
 			t.Fatal("carrier operation did not round trip", mode, err)
+		}
+		if mode != ServicePeerCarrier {
+			got.Peer.DeliveryKey = bytes.Repeat([]byte{2}, 32)
+			if got.Validate() == nil {
+				t.Fatal("management operation accepted a carrier key", mode)
+			}
 		}
 		if mode == ServicePeerCarrier || mode == ServicePeerRenew {
 			h.VisitorConnectionID = testOpaqueID("vc_")

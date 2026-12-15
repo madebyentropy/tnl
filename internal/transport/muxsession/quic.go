@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -16,8 +17,8 @@ const defaultQUICKeepAlivePeriod = 30 * time.Second
 
 const compatibleQUICPacketSize = 1200
 
-// QUICConfig configures the QUIC transport. peer-capable role owners opt in to
-// DATAGRAMs with Config.EnableDatagrams; ordinary sessions keep the default off.
+// use the negotiated datagram capability bit for protected UDP on v2.
+// the QUIC connection carries management streams, never peer datagrams.
 type QUICConfig struct {
 	Config *quic.Config
 	// UDPNetwork selects udp (the default), udp4, or udp6 for listeners.
@@ -118,17 +119,48 @@ func connectQUIC(ctx context.Context, endpoint Endpoint, roots *tls.Config, tran
 	}
 	connection, err := dialSharedQUIC(ctx, dialer, endpoint.Address, tlsConfig, config, net.DefaultResolver.LookupNetIP)
 	if err != nil {
+		// RFC 9001: CRYPTO_ERROR + TLS no_application_protocol.
+		var transportError *quic.TransportError
+		if errors.As(err, &transportError) && transportError.ErrorCode == 0x100+120 {
+			return nil, errors.Join(ErrIncompatibleTunnel, err)
+		}
 		return nil, fmt.Errorf("muxsession: dial QUIC: %w", err)
 	}
 	if err := requireTransportALPN(connection.ConnectionState().TLS, alpn); err != nil {
 		_ = connection.CloseWithError(1, "unexpected publisher transport protocol")
 		return nil, err
 	}
-	return newQUICSession(connection), nil
+	return relaySession(connection, false, func() *RelaySocket {
+		if d, ok := dialer.(interface{ RelaySocket() *RelaySocket }); ok {
+			return d.RelaySocket()
+		}
+		return nil
+	})
+}
+
+func relaySession(connection *quic.Conn, server bool, socket func() *RelaySocket) (*quicSession, error) {
+	supported := connection.ConnectionState().SupportsDatagrams
+	if !supported.Local || !supported.Remote {
+		return newQUICSession(connection), nil
+	}
+	owner := socket()
+	if owner == nil {
+		_ = connection.CloseWithError(1, "missing relay UDP socket")
+		return nil, errors.New("muxsession: protected UDP requires a shared socket dispatcher")
+	}
+	packets, err := owner.attach(connection, server)
+	if err != nil {
+		_ = connection.CloseWithError(1, "relay UDP setup failed")
+		return nil, err
+	}
+	session := newQUICSession(connection)
+	session.relay = packets
+	return session, nil
 }
 
 // QUICListener accepts QUIC multiplexed sessions.
 type QUICListener struct {
+	relay      relayPacketView
 	listener   *quic.Listener
 	transport  *quic.Transport
 	packetConn net.PacketConn
@@ -234,7 +266,15 @@ func (l *QUICListener) Accept(ctx context.Context) (Session, error) {
 		_ = connection.CloseWithError(1, "unexpected publisher transport protocol")
 		return nil, err
 	}
-	session := newQUICSession(connection)
+	session, err := relaySession(connection, true, func() *RelaySocket {
+		if l.sources != nil {
+			return l.sources.relay
+		}
+		return l.relay.start(l.transport)
+	})
+	if err != nil {
+		return nil, err
+	}
 	session.remoteIPBound = l.sources != nil
 	return session, nil
 }
@@ -269,6 +309,7 @@ func (l *QUICListener) Close() error {
 			return
 		}
 		l.closeErr = errors.Join(l.StopAccepting(), normalizeQUICError(l.transport.Close()), l.packetConn.Close())
+		l.relay.join()
 	})
 	return l.closeErr
 }
@@ -298,6 +339,7 @@ type quicSession struct {
 	closeErr      error
 	packetOnce    sync.Once
 	packets       *quicDatagramSender
+	relay         *relayUDP
 	remoteIPBound bool
 }
 
@@ -310,7 +352,7 @@ func newQUICSession(connection *quic.Conn) *quicSession {
 	return session
 }
 
-// AdoptQUIC owns an established v1 QUIC connection without taking ownership of
+// AdoptQUIC owns an established QUIC connection without taking ownership of
 // its shared UDP socket. the dialing/listening owner supplies transport trust.
 func AdoptQUIC(connection *quic.Conn) (MeasuredSession, error) {
 	return AdoptQUICProtocol(connection, ALPN)
@@ -347,19 +389,82 @@ var (
 
 func (s *quicSession) SendDatagram(ctx context.Context, b []byte) error {
 	s.packetOnce.Do(func() {
-		s.packets = newQUICDatagramSender(s.connection.Context(), s.connection.SendDatagram)
+		if s.relay != nil {
+			s.packets = newQUICDatagramSender(s.connection.Context(), func(call context.Context, b []byte) error {
+				_, err := s.SendDatagrams(call, [][]byte{b})
+				return err
+			})
+		}
 	})
 	if s.packets == nil {
 		return ErrClosed
 	}
 	return s.packets.send(ctx, b)
 }
+
+// the shared scheduler already owns a writer and the borrowed buffers. keep
+// that ownership until the socket returns the exact accepted prefix, even if
+// the registration retires during the write. never queue another worker hop.
+func (s *quicSession) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+	if s.relay == nil {
+		return 0, ErrClosed
+	}
+	if len(packets) == 0 || len(packets) > DatagramBurst {
+		return 0, tunnelv1.ErrRelayRecord
+	}
+	p := s.relay
+	select {
+	case p.writing <- struct{}{}:
+		defer func() { <-p.writing }()
+	case <-ctx.Done():
+		return 0, context.Cause(ctx)
+	case <-s.Done():
+		return 0, s.Err()
+	}
+	if err := context.Cause(ctx); err != nil {
+		return 0, err
+	}
+	if p.socket.batch != nil {
+		return p.sendBatch(ctx, packets)
+	}
+	for i, b := range packets {
+		if err := context.Cause(ctx); err != nil {
+			return i, err
+		}
+		if accepted, err := p.send(ctx, b); err != nil {
+			if accepted {
+				i++
+			}
+			return i, err
+		}
+	}
+	return len(packets), nil
+}
+
 func (s *quicSession) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	return s.connection.ReceiveDatagram(ctx)
+	b, _, err := s.ReceiveOwnedDatagram(ctx)
+	return b, err
+}
+
+func (s *quicSession) ReceiveOwnedDatagram(ctx context.Context) ([]byte, *DatagramBuffer, error) {
+	if s.relay == nil {
+		return nil, nil, ErrClosed
+	}
+	select {
+	case <-ctx.Done():
+		return nil, nil, context.Cause(ctx)
+	case <-s.Done():
+		return nil, nil, s.Err()
+	case b := <-s.relay.in:
+		if err := s.Err(); err != nil {
+			b.Release()
+			return nil, nil, err
+		}
+		return b.data[:b.n:b.n], b, nil
+	}
 }
 func (s *quicSession) SupportsDatagrams() bool {
-	supported := s.connection.ConnectionState().SupportsDatagrams
-	return supported.Local && supported.Remote
+	return s.relay != nil
 }
 
 func (s *quicSession) LocalAddr() net.Addr  { return s.connection.LocalAddr() }
@@ -399,7 +504,11 @@ func (s *quicSession) Close() error {
 	s.closeOnce.Do(func() {
 		s.closeErr = normalizeQUICError(s.connection.CloseWithError(0, ""))
 		<-s.rttDone
-		// stop the connection before joining its possibly blocked datagram enqueue.
+		if s.relay != nil {
+			<-s.relay.released
+			s.relay.writing <- struct{}{}
+			<-s.relay.writing
+		}
 		// seal lazy startup too, including concurrent sends after session closure.
 		s.packetOnce.Do(func() {})
 		if s.packets != nil {

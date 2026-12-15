@@ -155,7 +155,7 @@ async function httpTraffic(
 async function requirePublisherImpairment(directory: string, profile: ReferenceProfile) {
   const loss = profile.id === "loss";
   const expected =
-    profile.profile === "connector-udp"
+    "first" in profile
       ? ["publishers", "relay-a", "relay-b"]
       : ["publishers", "publishers-2", "publishers-3", "publishers-4", "relay-a", "relay-b"];
   const config = z
@@ -250,7 +250,7 @@ export async function collectProfile(
   const metrics: Record<string, number> = {};
   if ("scenario" in profile && ["latency", "packet-loss"].includes(profile.scenario))
     await requirePublisherImpairment(directory, profile);
-  if (profile.profile === "connector-udp") return collectConnectorUDP(profile, directory);
+  if ("first" in profile) return collectPeer(profile, directory);
   if (profile.profile === "postgres") {
     z.object({
       target_tls_classical_compatibility: z.literal(true),
@@ -469,14 +469,15 @@ async function collectDirectRecovery(
   id: string,
   metrics: Record<string, number>,
 ) {
-  z.object({
-    policy: z.literal(id.slice(4)),
-    direct: z.literal(true),
-    relay_sends: z.literal(0),
-    relay_receives: z.literal(0),
-    relay_probes: count.positive(),
-    sessions: z.literal(2),
-  }).parse(await json(directory, "udp-path"));
+  if (id !== "ingress-direct")
+    z.object({
+      policy: z.literal(id.slice(4)),
+      direct: z.literal(true),
+      relay_sends: z.literal(0),
+      relay_receives: z.literal(0),
+      relay_probes: count.positive(),
+      sessions: z.literal(2),
+    }).parse(await json(directory, "udp-path"));
   z.object({
     dropped_in: count.positive(),
     dropped_out: count.positive(),
@@ -484,8 +485,7 @@ async function collectDirectRecovery(
     fallback_receives: count.positive(),
     recovery_sends: z.literal(0),
     recovery_receives: z.literal(0),
-    selections: z.literal(1),
-    sessions: z.literal(2),
+    ...(id === "ingress-direct" ? {} : { selections: z.literal(1), sessions: z.literal(2) }),
   }).parse(await json(directory, "udp-continuity"));
   const recovery = z
     .object({
@@ -518,7 +518,7 @@ async function collectLocalSelection(
         direct_attempts_succeeded: count,
       })
       .parse(await json(directory, `udp-${role}`));
-    if (id === "udp-relay-only") {
+    if (id !== "udp-adaptive") {
       if (states.length || direct_attempts_succeeded)
         throw new Error(`unexpected direct attempt by ${role}`);
     } else {
@@ -532,45 +532,209 @@ async function collectLocalSelection(
   }
 }
 
-async function collectConnectorUDP(
-  profile: Extract<ReferenceProfile, { profile: "connector-udp" }>,
+type PeerProfile = Extract<ReferenceProfile, { first: string }>;
+const packetCounts = z.object({
+  Attempted: count,
+  Submitted: count,
+  Received: count,
+  SendDropped: count,
+  ReceiveDropped: count,
+  ProbeSent: count,
+  ProbeReceived: count,
+});
+const peerResource = resource.extend({
+  ThrottledUsec: count,
+  AllocatedBytes: count,
+  Allocations: count,
+  Packets: z.object({ direct: packetCounts, udp: packetCounts, wss: packetCounts }),
+  Direct: z.boolean(),
+  DirectAvailable: z.boolean(),
+});
+
+// both endpoints sample inside the same prepared/done barriers. only actual
+// submissions and authenticated receives cover the verified byte lower bound.
+// snapshots are sequential: a packet in flight can straddle a sample boundary.
+async function peerInterval(
+  profile: PeerProfile,
   directory: string,
+  phase: string,
+  upload: number,
+  download: number,
+  metrics: Record<string, number>,
 ) {
+  const read = async (when: string) =>
+    snapshotWithPackets.parse(await json(directory, `${phase}-${when}`)).Resources;
+  const snapshotWithPackets = z.object({ Resources: z.record(z.string(), z.unknown()) });
+  const [before, after] = await Promise.all([read("before"), read("after")]);
+  const ingress = profile.profile === "ingress-peer";
+  const first = ingress ? ["ingress-a", "ingress-b"] : ["connector"];
+  const costs = {
+    cpu_gib: 0,
+    allocated_gib: 0,
+    allocations_gib: 0,
+    throttled: 0,
+    send_dropped: 0,
+    receive_dropped: 0,
+  };
+  function interval(name: string) {
+    const a = peerResource.parse(before[name]),
+      b = peerResource.parse(after[name]);
+    if (
+      !a.ProcessRunID ||
+      a.ProcessRunID !== b.ProcessRunID ||
+      Date.parse(a.At) >= Date.parse(b.At) ||
+      a.CPUQuota !== "100000 100000" ||
+      a.CPUQuota !== b.CPUQuota ||
+      a.MemoryLimit !== "536870912" ||
+      a.MemoryLimit !== b.MemoryLimit ||
+      b.MemoryMaxEvents !== a.MemoryMaxEvents ||
+      b.OOMKills !== a.OOMKills
+    )
+      throw new Error(`invalid peer resource interval: ${phase} ${name}`);
+    for (const key of ["CPUUsec", "ThrottledUsec", "AllocatedBytes", "Allocations"] as const)
+      if (b[key] < a[key]) throw new Error(`reset ${key} in ${phase} ${name}`);
+    const gib = (upload + download) / 2 ** 30;
+    if (gib) {
+      costs.cpu_gib += (b.CPUUsec - a.CPUUsec) / 1e6 / gib;
+      costs.allocated_gib += (b.AllocatedBytes - a.AllocatedBytes) / gib;
+      costs.allocations_gib += (b.Allocations - a.Allocations) / gib;
+    }
+    costs.throttled += (b.ThrottledUsec - a.ThrottledUsec) / 1000;
+    return { a, b };
+  }
+  function leg(names: string[], expected: PeerProfile["first"], tx: number, rx: number) {
+    let sent = 0,
+      received = 0,
+      relaySent = 0,
+      relayReceived = 0,
+      probesOut = 0,
+      probesIn = 0,
+      directProbesOut = 0,
+      directProbesIn = 0;
+    for (const name of names) {
+      const { a, b } = interval(name);
+      let active = false;
+      for (const carrier of ["direct", "udp", "wss"] as const) {
+        const start = a.Packets[carrier],
+          end = b.Packets[carrier];
+        for (const field of Object.keys(packetCounts.shape)) {
+          const key = z.keyof(packetCounts).parse(field);
+          if (end[key] < start[key])
+            throw new Error(`reset ${carrier} counter in ${phase} ${name}`);
+        }
+        if (end.Submitted + end.SendDropped > end.Attempted)
+          throw new Error(`impossible ${carrier} submissions in ${phase} ${name}`);
+        const out = end.Submitted - start.Submitted,
+          incoming = end.Received - start.Received;
+        const dropped = end.SendDropped - start.SendDropped,
+          rejected = end.ReceiveDropped - start.ReceiveDropped;
+        const attempted = end.Attempted - start.Attempted;
+        if (out || incoming || attempted || dropped || rejected) {
+          active = true;
+          if (expected === "auto" ? carrier === "wss" : carrier !== expected)
+            throw new Error(`unexpected ${carrier} data in ${phase} ${name}, expected ${expected}`);
+        }
+        costs.send_dropped += dropped;
+        costs.receive_dropped += rejected;
+        sent += out;
+        received += incoming;
+        if (carrier === "direct") {
+          directProbesOut += end.ProbeSent - start.ProbeSent;
+          directProbesIn += end.ProbeReceived - start.ProbeReceived;
+        } else {
+          relaySent += out;
+          relayReceived += incoming;
+          if (carrier === (expected === "wss" ? "wss" : "udp")) {
+            probesOut += end.ProbeSent - start.ProbeSent;
+            probesIn += end.ProbeReceived - start.ProbeReceived;
+          }
+        }
+      }
+      if (
+        active &&
+        (expected === "auto"
+          ? !a.DirectAvailable
+          : expected === "direct"
+            ? !a.Direct || !b.Direct
+            : a.DirectAvailable || b.DirectAvailable)
+      )
+        throw new Error(`unexpected path selection in ${phase} ${name}`);
+    }
+    if (sent < Math.max(1, tx) || received < Math.max(1, rx))
+      throw new Error(`incomplete ${expected} path evidence: ${phase} ${names.join("/")}`);
+    if (phase.startsWith("echo-") && (!probesOut || !probesIn))
+      throw new Error(`missing bidirectional relay probes: ${phase} ${names.join("/")}`);
+    if (
+      phase.startsWith("echo-") &&
+      (expected === "auto" || expected === "direct") &&
+      (!directProbesOut || !directProbesIn)
+    )
+      throw new Error(`missing bidirectional direct probes: ${phase} ${names.join("/")}`);
+    return { sent, received, relaySent, relayReceived };
+  }
+  const observed = leg(first, profile.first, upload, download);
+  const publisher = leg(["publishers"], profile.last, download, upload);
+  // a direct packet cannot arrive over a relay. intersect the sender,
+  // receiver and independent connector socket observations per direction.
+  const wire =
+    ingress || profile.path === "udp"
+      ? undefined
+      : z
+          .object({
+            relay_sent: count,
+            relay_received: count,
+            direct_sent: count,
+            direct_received: count,
+          })
+          .parse(await json(directory, `${phase}-delivery`));
+  if (profile.path === "relay" && wire && (wire.direct_sent || wire.direct_received))
+    throw new Error(`direct data in relay-only measurement: ${phase}`);
+  function covered(
+    sent: typeof observed,
+    read: typeof observed,
+    relay = Infinity,
+    direct = Infinity,
+  ) {
+    return (
+      Math.min(sent.relaySent, read.relayReceived, relay) +
+      Math.min(sent.sent - sent.relaySent, read.received - read.relayReceived, direct)
+    );
+  }
+  if (
+    covered(observed, publisher, wire?.relay_sent, wire?.direct_sent) < Math.max(1, upload) ||
+    covered(publisher, observed, wire?.relay_received, wire?.direct_received) <
+      Math.max(1, download)
+  )
+    throw new Error(`incomplete connector path evidence: ${phase}`);
+  if (phase === "stream-b-16-udp") {
+    for (const name of ["relay-a", "relay-b"]) interval(name);
+    for (const [key, value] of Object.entries(costs)) metrics[`${profile.id}.${key}`] = value;
+  }
+  return observed;
+}
+
+async function collectPeer(profile: PeerProfile, directory: string) {
   const metrics: Record<string, number> = {};
-  const { id, rate } = profile;
-  const carrier = id === "udp-adaptive" ? "auto" : id === "udp-relay-only" ? "relay" : "udp";
+  const { id, rate, path: carrier } = profile;
   z.object({ open_runs: z.literal(0), live_native_owners: z.literal(0) }).parse(
     await json(directory, "connect-cleanup"),
   );
   if (carrier === "udp") await collectDirectRecovery(directory, id, metrics);
-  else await collectLocalSelection(directory, id, metrics);
+  else if (profile.profile === "connector-udp") await collectLocalSelection(directory, id, metrics);
 
   let relaySent = 0,
     relayReceived = 0,
     sent = 0,
     received = 0;
   async function delivery(phase: string, upload: number, download: number) {
-    const data = z
-      .object({
-        relay_sent: count,
-        relay_received: count,
-        direct_sent: count,
-        direct_received: count,
-      })
-      .parse(await json(directory, `${phase}-delivery`));
-    const tx = data.relay_sent + data.direct_sent;
-    const rx = data.relay_received + data.direct_received;
-    if (carrier === "relay" && (data.direct_sent || data.direct_received))
-      throw new Error(`direct data in relay-only measurement: ${phase}`);
-    if (tx < Math.max(1, upload) || rx < Math.max(1, download))
-      throw new Error(`incomplete connector path evidence: ${phase}`);
-    sent += tx;
-    received += rx;
-    relaySent += data.relay_sent;
-    relayReceived += data.relay_received;
+    const observed = await peerInterval(profile, directory, phase, upload, download, metrics);
+    sent += observed.sent;
+    received += observed.received;
+    relaySent += observed.relaySent;
+    relayReceived += observed.relayReceived;
   }
   for (const path of ["tcp", carrier]) {
-    const transport = path === "tcp" ? "direct" : "quic";
+    const transport = path === "tcp" ? "direct" : profile.last === "wss" ? "wss" : "quic";
     const suffix = path === "tcp" ? "tcp" : "udp";
     for (const workers of [1, 16]) {
       for (const size of [256, 65536]) {
@@ -593,7 +757,7 @@ async function collectConnectorUDP(
         )
           throw new Error(`invalid connector echo measurement: ${phase}`);
         const prefix = `${id}.echo.${size}.${workers}`;
-        if (path !== "tcp" && carrier !== "udp") await delivery(phase, result.bytes, result.bytes);
+        if (path !== "tcp") await delivery(phase, result.bytes, result.bytes);
         metrics[`${prefix}.failures.${path}`] = data.failures;
         metrics[`${prefix}.p95.${path}`] = latencies(data.rows, transport, 95);
         metrics[`${prefix}.request.p95.${path}`] = latencies(data.rows, transport, 95, "request");
@@ -613,7 +777,7 @@ async function collectConnectorUDP(
             elapsed: count.positive(),
           })
           .parse(await json(directory, phase));
-        if (path !== "tcp" && carrier !== "udp")
+        if (path !== "tcp")
           await delivery(phase, direction === "d" ? 0 : oneWay, direction === "u" ? 0 : oneWay);
         metrics[`${id}.stream.${direction}.${workers}.${path}`] =
           bytes / 2 ** 20 / (stream.elapsed / 1e9);
@@ -650,7 +814,9 @@ async function collectResources(
     )
     .parse(await json(directory, `${phase}-resource-trend`));
   const roles =
-    prefix === "load" ? ["control", "ingress", "relay", "publisher"] : ["connector", "publisher"];
+    prefix === "load"
+      ? ["control", "ingress", "relay", "publisher"]
+      : [prefix.startsWith("ingress-") ? "ingress" : "connector", "publisher"];
   for (const role of roles) {
     const components = Object.keys(after.Resources).filter((name) => name.startsWith(role));
     if (components.length === 0) throw new Error(`missing measured role: ${role}`);

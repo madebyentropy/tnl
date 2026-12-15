@@ -17,6 +17,7 @@ type ConnectivityOptions struct {
 	Observe         func(ConnectivityState)
 	ObserveAttempt  func(ConnectivityAttempt)
 	ObserveFallback func()
+	ObservePacket   PacketObserver
 }
 
 type ConnectivityAttempt struct {

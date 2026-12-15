@@ -21,6 +21,7 @@ import (
 type publicCarrierFixture struct {
 	peer    *publicPeer
 	claimed *Claimed
+	ingress *peer.SharedSession
 	header  tunnelv1.ServiceForwardingHeader
 	child   [32]byte
 	trust   *tls.Config
@@ -57,7 +58,18 @@ func newPublicCarrierFixture(t *testing.T) publicCarrierFixture {
 			_ = path.Close()
 		}
 	})
-	return publicCarrierFixture{peer: p, header: h, child: child, trust: trust}
+	left, right := make(chan []byte, 64), make(chan []byte, 64)
+	outer, stop := context.WithCancel(t.Context())
+	t.Cleanup(stop)
+	packets := func(in, out chan []byte) *peer.SharedSession {
+		s, err := peer.NewSharedSession(outer, &connectorPacketWire{ctx: outer, cancel: stop, in: in, out: out})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	return publicCarrierFixture{peer: p, header: h, child: child, trust: trust, claimed: &Claimed{packets: packets(left, right)}, ingress: packets(right, left)}
 }
 
 type publicCarrierResult struct {
@@ -81,6 +93,7 @@ func (f publicCarrierFixture) open(ctx context.Context, revision uint64, ready f
 		h := f.header
 		offer := *h.Peer
 		offer.Revision = revision
+		offer.DeliveryKey = bytes.Repeat([]byte{byte(revision)}, 32)
 		h.Peer = &offer
 		accepted := make(chan error, 1)
 		go func() {
@@ -182,7 +195,14 @@ func TestPublicPeerCarrierInstallationSerializesRevisions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := (&peer.StreamCarrier{Conn: b.connection}).Send(ctx, packet); err != nil {
+		h := f.header
+		h.Peer.Revision, h.Peer.DeliveryKey = 2, bytes.Repeat([]byte{2}, 32)
+		sender, err := f.ingress.RegisterService(h, 0, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer sender.Close()
+		if err := sender.Send(ctx, packet); err != nil {
 			t.Fatal(err)
 		}
 		if got := <-received; !bytes.Equal(got, packet) {

@@ -83,7 +83,7 @@ func (b *Bound) BindPeer(ctx context.Context, binding PeerBinding) (*PeerSession
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.peerCurrentLocked(binding) || !b.peerRelaysCurrentLocked(binding) || binding.state != controlv1.ConnectorPeerPairBindingActive || binding.operation != "" {
+	if !b.peerCurrentLocked(binding) || !b.peerRelaysCurrentLocked(&binding.relays) || binding.state != controlv1.ConnectorPeerPairBindingActive || binding.operation != "" {
 		return nil, ErrPrivateStream
 	}
 	b.prunePeerOwnersLocked(time.Now())
@@ -114,7 +114,7 @@ func (p *PeerSession) Renew(binding PeerBinding) error {
 	b := p.bound
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	valid := p.deliveryCurrentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(binding) &&
+	valid := p.deliveryCurrentLocked() && b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(&binding.relays) &&
 		binding.peerIdentity == p.identity && binding.peerNetworkBinding == p.network && binding.state == controlv1.ConnectorPeerPairBindingActive && p.pending == nil
 	if !valid {
 		return ErrPrivateStream
@@ -135,12 +135,12 @@ func (p *PeerSession) Renew(binding PeerBinding) error {
 
 func (p *PeerSession) currentLocked() bool {
 	return !p.unbound && !p.ownerRetired && !p.controlFailed && !p.terminalSealed && p.replayUntil.IsZero() && p.ctx.Err() == nil && p.owner.until.After(time.Now()) &&
-		p.bound.connectorPeers[p.identity.pairID] == p && p.bound.peerIdentityCurrentLocked(p.identity)
+		p.bound.connectorPeers[p.identity.pairID] == p && p.bound.peerIdentityCurrentLocked(&p.identity)
 }
 
 func (p *PeerSession) deliveryCurrentLocked() bool {
 	return p.currentLocked() && p.deliveryState == peerDeliveryActive && p.pending == nil && p.lease.until.After(time.Now()) &&
-		(p.installedUntil.IsZero() || p.installedUntil.After(time.Now())) && p.bound.peerRelaysCurrentLocked(p.bindingLocked())
+		(p.installedUntil.IsZero() || p.installedUntil.After(time.Now())) && p.bound.peerRelaysCurrentLocked(&p.network.relays)
 }
 
 func (p *PeerSession) watch() {

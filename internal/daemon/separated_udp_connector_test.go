@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,18 +21,18 @@ import (
 )
 
 func referenceUDPPolicy() pathselection.Mode {
-	if *runtimeReference == "udp-prefer-direct" {
+	if *runtimeReference == "udp-prefer-direct" || *runtimeReference == "ingress-direct" {
 		return pathselection.PreferDirect
 	}
 	return pathselection.Auto
 }
 
 func referenceLocalPaths() bool {
-	return *runtimeReference == "udp-relay-only" || *runtimeReference == "udp-adaptive"
+	return referencePeerWorkload() && *runtimeLoadScenario == "relay-restart"
 }
 
-// both QUIC relay legs carry peer packets exclusively in datagrams. observe
-// them without interfering with path probes, selection or authority renewal.
+// observe protected UDP separately from QUIC management traffic. preserve the
+// native batch writer and borrowed receive buffers while recording each leg.
 type udpRelayTraffic struct {
 	sessions, sent, received, probes atomic.Uint64
 	payload                          udpPayload
@@ -130,34 +131,71 @@ func TestReferenceUDPRelayEvidence(t *testing.T) {
 }
 
 func (s *observedUDPRelay) SendDatagram(ctx context.Context, packet []byte) error {
+	if err := s.DatagramSession.SendDatagram(ctx, packet); err != nil {
+		return err
+	}
 	s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
-	return s.DatagramSession.SendDatagram(ctx, packet)
+	return nil
+}
+
+func (s *observedUDPRelay) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
+	if batch, ok := s.DatagramSession.(muxsession.DatagramBatchSender); ok {
+		n, err := batch.SendDatagrams(ctx, packets)
+		for _, packet := range packets[:n] {
+			s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
+		}
+		return n, err
+	}
+	for i, packet := range packets {
+		if err := s.SendDatagram(ctx, packet); err != nil {
+			return i, err
+		}
+	}
+	return len(packets), nil
 }
 
 func (s *observedUDPRelay) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	packet, err := s.DatagramSession.ReceiveDatagram(ctx)
+	packet, _, err := s.ReceiveOwnedDatagram(ctx)
+	return packet, err
+}
+
+func (s *observedUDPRelay) ReceiveOwnedDatagram(ctx context.Context) ([]byte, *muxsession.DatagramBuffer, error) {
+	packet, buf, err := muxsession.ReceiveOwnedDatagram(ctx, s.DatagramSession)
 	if err == nil {
 		s.traffic.observe(packet, &s.traffic.received, &s.traffic.payload.received)
 	}
-	return packet, err
+	return packet, buf, err
 }
 
 // lose direct UDP in both directions only during the retained-connection probe.
 // the Linux socket still exposes batched reads, packet info, ECN and GSO.
 type referenceUDPSocket struct {
 	*net.UDPConn
-	batch      *ipv4.PacketConn
-	publisher  net.IP
-	measure    bool
-	payload    udpPayload
-	blocked    atomic.Bool
-	droppedIn  atomic.Uint64
-	droppedOut atomic.Uint64
+	readBatch   func([]ipv4.Message, int) (int, error)
+	directBatch func([]ipv4.Message, int) (int, error)
+	relayBatch  func([]ipv4.Message, int) (int, error)
+	directPeers map[netip.Addr]bool
+	measure     bool
+	payload     udpPayload
+	blocked     atomic.Bool
+	droppedIn   atomic.Uint64
+	droppedOut  atomic.Uint64
+}
+
+func newReferenceUDPSocket(conn *net.UDPConn, peers map[netip.Addr]bool) *referenceUDPSocket {
+	single := ipv4.NewPacketConn(conn)
+	read := muxsession.UDPBatchReader(conn)
+	if read == nil {
+		read = single.ReadBatch
+	}
+	return &referenceUDPSocket{UDPConn: conn, directPeers: peers,
+		readBatch: read, directBatch: single.WriteBatch,
+		relayBatch: muxsession.UDPBatchWriter(conn)}
 }
 
 func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int, error) {
 	for {
-		n, err := s.batch.ReadBatch(messages, flags)
+		n, err := s.readBatch(messages, flags)
 		blocked := s.blocked.Load()
 		if !blocked && !s.measure || err != nil {
 			return n, err
@@ -165,7 +203,7 @@ func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int,
 		kept := 0
 		for i := range n {
 			m := &messages[i]
-			if addr, ok := m.Addr.(*net.UDPAddr); ok && addr.IP.Equal(s.publisher) {
+			if addr, ok := m.Addr.(*net.UDPAddr); ok && s.directPeers[addr.AddrPort().Addr().Unmap()] {
 				if blocked {
 					s.droppedIn.Add(1)
 					continue
@@ -188,16 +226,18 @@ func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int,
 }
 
 func (s *referenceUDPSocket) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
-	if addr.IP.Equal(s.publisher) {
+	direct := s.directPeers[addr.AddrPort().Addr().Unmap()]
+	if direct {
 		if s.blocked.Load() {
 			s.droppedOut.Add(1)
 			return len(b), len(oob), nil
 		}
-		if s.measure {
-			observeDirectPayload(b, &s.payload.sent)
-		}
 	}
-	return s.UDPConn.WriteMsgUDP(b, oob, addr)
+	n, nn, err := s.UDPConn.WriteMsgUDP(b, oob, addr)
+	if n == len(b) && s.measure && direct {
+		observeDirectPayload(b, &s.payload.sent)
+	}
+	return n, nn, err
 }
 
 // direct batches contain only one nominated destination. apply the same
@@ -212,7 +252,7 @@ func (s *referenceUDPSocket) WriteBatch(messages []ipv4.Message, flags int) (int
 			return 0, errors.New("direct UDP batch mixed destinations")
 		}
 	}
-	direct := messages[0].Addr.(*net.UDPAddr).IP.Equal(s.publisher)
+	direct := s.directPeers[address.Addr().Unmap()]
 	if direct && s.blocked.Load() {
 		s.droppedOut.Add(uint64(len(messages)))
 		for i := range messages {
@@ -220,7 +260,10 @@ func (s *referenceUDPSocket) WriteBatch(messages []ipv4.Message, flags int) (int
 		}
 		return len(messages), nil
 	}
-	n, err := s.batch.WriteBatch(messages, flags)
+	if !direct && s.relayBatch != nil {
+		return s.relayBatch(messages, flags)
+	}
+	n, err := s.directBatch(messages, flags)
 	if direct && s.measure {
 		for i := range n {
 			observeDirectPayload(messages[i].Buffers[0][:messages[i].N], &s.payload.sent)
@@ -256,7 +299,8 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire := &referenceUDPSocket{UDPConn: physical, batch: ipv4.NewPacketConn(physical), publisher: publisher.IP, measure: referenceLocalPaths()}
+	wire := newReferenceUDPSocket(physical, map[netip.Addr]bool{publisher.AddrPort().Addr().Unmap(): true})
+	wire.measure = referenceLocalPaths()
 	socket, err := peer.ListenSocketPacket(context.WithoutCancel(ctx), wire)
 	if err != nil {
 		t.Fatal(err)
@@ -267,17 +311,42 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 		}
 	}()
 	var relay udpRelayTraffic
-	var path connectorDirectObservation
+	path := &referencePath
 	selection := &rebindingControl{Control: control, t: t}
 	roots := separatedRelayTLS(t)
 	outer := muxsession.QUICConnector{TLSConfig: roots, Dialer: socket, Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}}
 	started := time.Now()
-	listener, stop := serveRuntimeConnector(t, service.Service, serviceRuntimeListener(t, owner), connectorstream.Config{
+	config := connectorstream.Config{
 		Control: selection, IdentityID: person.Identity.Id, PeerSocket: socket,
 		TransportTLS: roots, ServiceTLS: &tls.Config{RootCAs: separatedRoots(t, "route-roots.pem"), MinVersion: tls.VersionTLS13},
 		PathSelection: referenceUDPPolicy(), RelayQUIC: relay.wrap(outer), RelayWebSocket: privateDisabledConnector(),
-		Connectivity: referencePathOptions(t, &path),
-	})
+		Connectivity: referencePathOptions(t, path),
+	}
+	if referenceFirstWSS() {
+		config.RelayQUIC = privateDisabledConnector()
+		config.RelayWebSocket = muxsession.ConnectorFunc(func(ctx context.Context, ep muxsession.Endpoint) (muxsession.Session, error) {
+			session, err := (muxsession.WebSocketConnector{TLSConfig: roots}).Connect(ctx, ep)
+			if err == nil {
+				relay.sessions.Add(1)
+			}
+			return session, err
+		})
+		config.Connectivity.ObservePacket = func(e peer.PacketEvent) {
+			referencePackets.observe(e)
+			if e.Carrier != peer.RelayWSS || (e.Stage != peer.Submitted && e.Stage != peer.Received) {
+				return
+			}
+			switch {
+			case e.Kind != tunnelv1.PeerData:
+				relay.probes.Add(1)
+			case e.Stage == peer.Submitted:
+				relay.payload.sent.Add(uint64(e.Bytes))
+			default:
+				relay.payload.received.Add(uint64(e.Bytes))
+			}
+		}
+	}
+	listener, stop := serveRuntimeConnector(t, service.Service, serviceRuntimeListener(t, owner), config)
 	defer stop()
 	var startup benchworkload.Histogram
 	startup.Observe(time.Since(started))
@@ -285,7 +354,7 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 		privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return path.state() == peer.ConnectivityDirect, nil })
 	}
 	if referenceLocalPaths() {
-		waitReferencePath(t, &path)
+		waitReferencePath(t, path)
 		separatedWait(t, "udp.publisher-ready", 25*time.Second, nil)
 	} else {
 		waitDirect()
@@ -295,7 +364,7 @@ func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopo
 	separatedWrite(t, "udp.listener", listener.Addr().String())
 	separatedWrite(t, "udp.startup", startup)
 	if referenceLocalPaths() {
-		measureLocalDelivery(t, ctx, &path, &relay, wire, selection)
+		measureLocalDelivery(t, ctx, path, &relay, wire, selection)
 		stop()
 		separatedWrite(t, "connector.connect-stopped", !t.Failed())
 		<-ctx.Done()

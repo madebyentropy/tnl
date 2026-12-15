@@ -56,15 +56,49 @@ func BootstrapCarrier(ctx context.Context, outer net.Conn, trust *tls.Config, se
 	if err = exchange(secured); err != nil {
 		return nil, err
 	}
-	return &bootstrapCarrierConn{Conn: secured, outer: outer}, nil
+	return &bootstrapCarrierConn{Conn: secured, outer: outer, publisher: server}, nil
 }
 
 type bootstrapCarrierConn struct {
 	net.Conn
-	outer net.Conn
+	outer     net.Conn
+	publisher bool
 }
 
-func (c *bootstrapCarrierConn) Close() error { return c.outer.Close() }
+func (c *bootstrapCarrierConn) Close() error {
+	return c.closeLifetime(nil, nil)
+}
+
+func (c *bootstrapCarrierConn) closeLifetime(readDone <-chan struct{}, session muxsession.Session) error {
+	// the publisher's reply stream must send ReturnEnded. a bare FIN is a
+	// truncated reply at the relay, even after a successful bootstrap.
+	// ingress sends its FIN first and lets the existing lifetime reader
+	// consume ReturnEnded before Close cancels reads on the shared transport.
+	if stream, ok := c.outer.(interface{ CloseWrite() error }); ok && (c.publisher || readDone != nil) {
+		until := time.Now().Add(time.Second)
+		err := c.outer.SetWriteDeadline(until)
+		if err == nil {
+			err = stream.CloseWrite()
+		}
+		if !c.publisher && err == nil {
+			timer := time.NewTimer(time.Until(until))
+			select {
+			case <-readDone:
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		// a lost relay can reset both the ReturnEnded write and the FIN.
+		// only attribute those exact errors to the terminated WSS session.
+		// the physical close still joins and reports its own failures.
+		if carrierClosePropagation(err) || muxsession.NormalSessionCloseOnly(err) ||
+			session != nil && muxsession.SessionCloseCauseOnly(session, err) {
+			err = nil
+		}
+		return errors.Join(err, c.outer.Close())
+	}
+	return c.outer.Close()
+}
 
 // reserve room for peer control even when every visitor requests capacity.
 func ServiceControlLimit(visitors int) int { return visitors + 3 }

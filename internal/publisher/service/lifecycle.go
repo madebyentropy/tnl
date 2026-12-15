@@ -257,21 +257,26 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			<-canceled
 		}
 	}()
-	var dialer muxsession.QUICDialer
+	var socket *peer.Socket
 	var udpErr error
 	network := "udp"
 	if config.RelayIPv4Only {
 		network = "udp4"
 	}
-	if peer.HostUDP && config.RelayQUIC == nil {
-		var transport *muxsession.QUICTransport
-		transport, udpErr = muxsession.ListenQUICTransport(network, ":0")
-		if udpErr == nil {
-			dialer = transport
-			defer func() { result = errors.Join(result, transport.Close()) }()
+	if peer.HostUDP && (config.RelayQUIC == nil || !config.Connectivity.DisableDirect) {
+		// the same dispatcher serves relay records, discovery and direct data.
+		// a borrowed socket cannot guarantee the guest claim's address family.
+		if !config.RelayIPv4Only {
+			socket = config.PeerSocket
+		}
+		if socket == nil {
+			socket, udpErr = peer.ListenSocket(context.WithoutCancel(ctx), network, ":0")
+			if socket != nil {
+				defer func() { result = errors.Join(result, socket.Close()) }()
+			}
 		}
 	}
-	connectOptions, err := config.connectionOptions(dialer, udpErr)
+	connectOptions, err := config.connectionOptions(socket, udpErr)
 	if err != nil {
 		return err
 	}
@@ -455,25 +460,8 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	bound.telemetry = telemetry
 	bound.connectivityOptions = telemetry.Connectivity(config.Connectivity)
 	bound.pathSelection = config.PathSelection
-	if peer.HostUDP && !config.Connectivity.DisableDirect {
-		// a borrowed socket has no family guarantee. guest relay claims must
-		// use the same address family as admission, including after ICE setup.
-		if !config.RelayIPv4Only {
-			bound.peerSocket = config.PeerSocket
-		}
-		if bound.peerSocket == nil {
-			// UDP is an optimization; a blocked socket leaves relay WSS usable.
-			// relay slots retain admitted visitors through caller cancellation.
-			// the deferred close follows their bounded drain and joined cleanup.
-			bound.peerSocket, _ = peer.ListenSocket(context.WithoutCancel(ctx), network, ":0")
-			if bound.peerSocket != nil {
-				defer bound.peerSocket.Close()
-			}
-		}
-		if connector, ok := connectOptions.QUIC.(muxsession.QUICConnector); ok && bound.peerSocket != nil && config.RelayQUIC == nil {
-			connector.Dialer = bound.peerSocket
-			connectOptions.QUIC = connector
-		}
+	if !config.Connectivity.DisableDirect {
+		bound.peerSocket = socket
 	}
 	// close and join visitors before flushing their final observations. the
 	// reporter outlives caller cancellation but retains a fixed shutdown budget.

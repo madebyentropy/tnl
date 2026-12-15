@@ -58,8 +58,14 @@ func publicPeerBudgetRelay(t *testing.T, ctx context.Context, f *sourceForwardin
 				if err != nil {
 					return
 				}
+				packets, err := peer.NewDispatchedSharedSession(life, transport)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer packets.Close()
 				for {
-					incoming, err := session.AcceptServiceForwardingStream(life)
+					incoming, err := session.AcceptIngressForwardingStream(life, packets)
 					if err != nil {
 						return
 					}
@@ -80,7 +86,7 @@ func publicPeerBudgetRelay(t *testing.T, ctx context.Context, f *sourceForwardin
 					work.Go(func() {
 						setup, finish := context.WithTimeout(life, 5*time.Second)
 						defer finish()
-						if err := f.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream(), nil); err != nil {
+						if err := f.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream(), &Claimed{packets: packets}); err != nil {
 							_ = incoming.Stream().Close()
 						}
 					})

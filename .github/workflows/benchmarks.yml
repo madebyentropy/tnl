@@ -23,7 +23,9 @@ jobs:
     name: Performance
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, tnl-benchmark]
-    timeout-minutes: ${{ inputs.tier == 'full' && 270 || 75 }}
+    # three passes over the peer workloads alone take about 230 minutes
+    # for full and 52 minutes for nightly, before HTTP and PostgreSQL.
+    timeout-minutes: ${{ inputs.tier == 'full' && 480 || 120 }}
     outputs:
       measured: ${{ steps.measured.outputs.complete }}
     steps:
@@ -49,7 +51,7 @@ jobs:
         # a complete run can fail correctness. keep its comparison and history.
         if: ${{ !cancelled() && steps.measured.outputs.complete == 'true' }}
         env:
-          BENCHMARK_V4_GATE_ENABLED: ${{ vars.BENCHMARK_V4_GATE_ENABLED }}
+          BENCHMARK_V5_GATE_ENABLED: ${{ vars.BENCHMARK_V5_GATE_ENABLED }}
         run: node scripts/benchmarks/check.ts bench-results/ci/run.json
 
       - name: Retain measurements

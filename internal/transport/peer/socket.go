@@ -34,6 +34,7 @@ const (
 // checks, and direct packet delivery. agents borrow its mux; closing one agent
 // must not close this process-owned socket or another agent's selected path.
 type Socket struct {
+	relay     *muxsession.RelaySocket
 	transport *quic.Transport
 	packet    net.PacketConn
 	mux       *socketICEMux
@@ -59,7 +60,11 @@ func (d *socketQueueDrops) RecordEvent(event qlogwriter.Event) {
 func (*socketQueueDrops) Close() error { return nil }
 
 func (s *Socket) Stats() SocketStats {
-	return SocketStats{NonQUICQueueDrops: s.drops.nonQUIC.Load(), ICEQueueDrops: s.mux.queueDrops.Load()}
+	stats := SocketStats{NonQUICQueueDrops: s.drops.nonQUIC.Load(), ICEQueueDrops: s.mux.queueDrops.Load()}
+	if s.relay != nil {
+		stats.RelayQueueDrops = s.relay.QueueDrops()
+	}
+	return stats
 }
 
 // HostUDP indicates whether the build can open physical UDP sockets.
@@ -101,7 +106,12 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 	transport := &quic.Transport{Conn: dispatch.packetConn(), Tracer: &s.drops}
 	mux := prepareSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
 	mux.batch = newSocketBatchWriter(packet)
-	dispatch.dispatch = mux.dispatch
+	s.relay = muxsession.NewRelaySocket(packet, transport.WriteTo)
+	dispatch.dispatch = func(b []byte, remote netip.AddrPort) {
+		if !s.relay.Dispatch(b, remote) {
+			mux.dispatch(b, remote)
+		}
+	}
 	mux.start()
 	s.transport, s.mux = transport, mux
 	// watch the parent, not ctx: explicit close cancels the borrowed packet view
@@ -111,6 +121,8 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 }
 
 func (s *Socket) LocalAddr() net.Addr { return s.packet.LocalAddr() }
+
+func (s *Socket) RelaySocket() *muxsession.RelaySocket { return s.relay }
 
 func (s *Socket) DialQUIC(ctx context.Context, remote net.Addr, tlsConfig *tls.Config, config *quic.Config) (*quic.Conn, error) {
 	return s.transport.Dial(ctx, remote, tlsConfig, config)

@@ -288,12 +288,19 @@ test("reference profiles always select separated, non-race, bounded workloads", 
 
 test("one-pass plans select existing workloads and cannot claim a full load ladder", () => {
   const quick = benchmarkPlan("quick");
-  expect(quick.profiles).toEqual([selectedProfile("web32"), selectedProfile("udp-auto")]);
+  expect(quick.profiles.map((p) => p.id)).toEqual(["web32", "udp-auto", "ingress-udp-udp"]);
   expect(quick.samples).toBe(1);
   const nightly = benchmarkPlan("nightly");
   expect(nightly.samples).toBe(3);
-  expect(nightly.profiles.map(({ id }) => id)).toEqual(["web32", "web256", "postgres", "udp-auto"]);
-  expect(benchmarkPlan("full").profiles).toHaveLength(16);
+  expect(nightly.profiles.map(({ id }) => id)).toEqual([
+    "web32",
+    "web256",
+    "postgres",
+    "udp-auto",
+    "udp-relay-only",
+    "ingress-udp-udp",
+  ]);
+  expect(benchmarkPlan("full").profiles).toHaveLength(25);
   expect(benchmarkPlan("profile", "udp-relay-only").profiles).toEqual([
     selectedProfile("udp-relay-only"),
   ]);
@@ -311,20 +318,46 @@ test("one-pass plans select existing workloads and cannot claim a full load ladd
   expect(full).toEqual({ "load.rate": 128 });
 });
 
-async function resources(path: string, seconds: number, phase = "tunnel") {
+type Carrier = "direct" | "udp" | "wss" | "mixed";
+async function resources(
+  path: string,
+  seconds: number,
+  phase = "tunnel",
+  first: Carrier = "direct",
+  last: Carrier = first,
+) {
   const before: Record<string, unknown> = {},
     after: Record<string, unknown> = {},
     trends: Record<string, unknown> = {};
   for (const name of [
     "control-a",
     "ingress-a",
+    "ingress-b",
     "relay-a",
+    "relay-b",
     "publishers",
     "connector",
     "app",
     "visitor-1",
     "postgres",
   ]) {
+    const carrier = name === "publishers" ? last : first;
+    const idle = {
+      Attempted: 0,
+      Submitted: 0,
+      Received: 0,
+      SendDropped: 0,
+      ReceiveDropped: 0,
+      ProbeSent: 0,
+      ProbeReceived: 0,
+    };
+    const active = {
+      ...idle,
+      Attempted: 150_000_000,
+      Submitted: 150_000_000,
+      Received: 150_000_000,
+    };
+    const mixed = carrier === "mixed";
     const base = {
       At: new Date(epoch).toISOString(),
       ProcessRunID: name,
@@ -335,12 +368,43 @@ async function resources(path: string, seconds: number, phase = "tunnel") {
       MemoryLimit: name === "control-a" ? "1073741824" : "536870912",
       OOMKills: 0,
       MemoryMaxEvents: 0,
+      Allocations: 0,
+      AllocatedBytes: 0,
+      ThrottledUsec: 0,
+      Direct: carrier === "direct",
+      DirectAvailable: carrier === "direct" || mixed,
+      Packets: { direct: idle, udp: idle, wss: idle },
     };
     before[name] = base;
     after[name] = {
       ...base,
       At: new Date(epoch + seconds * 1000).toISOString(),
       CPUUsec: 1000 + (1e6 * seconds) / 10,
+      Allocations: 100,
+      AllocatedBytes: 10000,
+      ThrottledUsec: 1000,
+      Packets:
+        name === "ingress-b"
+          ? base.Packets
+          : {
+              direct:
+                carrier === "direct" || mixed
+                  ? {
+                      ...active,
+                      ...(mixed &&
+                        name === "connector" && { Attempted: 450_000_000, Submitted: 450_000_000 }),
+                      ...(mixed && name === "publishers" && { Received: 450_000_000 }),
+                      ProbeSent: 10,
+                      ProbeReceived: 10,
+                    }
+                  : idle,
+              udp: {
+                ...(carrier === "udp" || mixed ? active : idle),
+                ProbeSent: 10,
+                ProbeReceived: 10,
+              },
+              wss: { ...(carrier === "wss" ? active : idle), ProbeSent: 10, ProbeReceived: 10 },
+            },
       Memory: 200,
       OpenFileDescriptors: 11,
     };
@@ -384,16 +448,17 @@ test("requires active impairment on each declared link even when all responses s
   );
 });
 
-async function connectorWorkload(path: string) {
+async function connectorWorkload(path: string, first: Carrier = "direct", last: Carrier = first) {
   await json(path, "connect-cleanup", { open_runs: 0, live_native_owners: 0 });
-  await resources(path, 30, "echo-65536-16-udp");
   for (const carrier of ["tcp", "udp"]) {
     for (const workers of [1, 16]) {
       for (const size of [256, 65536]) {
+        if (carrier === "udp")
+          await resources(path, 30, `echo-${size}-${workers}-udp`, first, last);
         const missed = carrier === "udp" && workers === 1 && size === 256 ? 1 : 0;
         const completed = 1920 - missed;
         const rows = Array.from({ length: completed }, (_, i) => ({
-          publisher_transport: carrier === "tcp" ? "direct" : "quic",
+          publisher_transport: carrier === "tcp" ? "direct" : last === "wss" ? "wss" : "quic",
           url: "tcp://127.0.0.1:9999",
           scheduled: new Date(epoch + (i * 1000) / 64).toISOString(),
           started: new Date(epoch + (i * 1000) / 64 + 1).toISOString(),
@@ -422,6 +487,8 @@ async function connectorWorkload(path: string) {
         ]);
       }
       for (const direction of ["u", "d", "b"]) {
+        if (carrier === "udp")
+          await resources(path, 2, `stream-${direction}-${workers}-udp`, first, last);
         await json(path, `stream-${direction}-${workers}-${carrier}`, {
           direction,
           workers,
@@ -506,7 +573,7 @@ test("connector measurements require direct delivery, retained sockets and compl
 
 test("relay-only requires bidirectional data in each window; adaptive keeps mixed paths and misses", async () => {
   const path = await directory();
-  await connectorWorkload(path);
+  await connectorWorkload(path, "udp");
   const relay = selectedProfile("udp-relay-only");
   const adaptive = selectedProfile("udp-adaptive");
   const evidence = {
@@ -548,9 +615,17 @@ test("relay-only requires bidirectional data in each window; adaptive keeps mixe
     states: ["checking", "direct"],
     direct_attempts_succeeded: 1,
   });
-  for (const phase of phases)
+  for (const phase of phases) {
+    const name = phase.replace("-delivery", "");
+    await resources(path, name.startsWith("echo-") ? 30 : 2, name, "mixed");
     await json(path, phase, { ...payload, direct_sent: 450_000_000, direct_received: 150_000_000 });
+  }
   const mixed = await collectProfile(adaptive, path);
+  await resources(path, 2, "stream-b-16-udp");
+  await json(path, "stream-b-16-udp-delivery", payload);
+  await expect(collectProfile(adaptive, path)).rejects.toThrow(
+    "incomplete connector path evidence",
+  );
   expect(mixed).toMatchObject({
     "udp-adaptive.switches.connector": 2,
     "udp-adaptive.switches.publisher": 0,
@@ -569,6 +644,23 @@ test("relay-only requires bidirectional data in each window; adaptive keeps mixe
         .sort(),
     );
   }
+});
+
+test("ingress requires the named carrier and authenticated return data on both legs", async () => {
+  const path = await directory();
+  const profile = selectedProfile("ingress-udp-wss");
+  await connectorWorkload(path, "udp", "wss");
+  const measured = await collectProfile(profile, path);
+  expect(measured["ingress-udp-wss.stream.b.16.relay"]).toBe(128);
+  expect(measured["ingress-udp-wss.allocations_gib"]).toBe(2000);
+  await resources(path, 2, "stream-b-16-udp", "udp", "udp");
+  await expect(collectProfile(profile, path)).rejects.toThrow("unexpected udp data");
+  await resources(path, 2, "stream-b-16-udp", "udp", "wss");
+  const name = "stream-b-16-udp-after";
+  const after = JSON.parse(await readFile(join(path, `${name}.json`), "utf8"));
+  after.Resources.publishers.Packets.wss.Received = 0;
+  await json(path, name, after);
+  await expect(collectProfile(profile, path)).rejects.toThrow("incomplete wss path evidence");
 });
 
 test("reports only tnl roles, with fixed quotas, sampled peak memory, and observed CPU", async () => {

@@ -9,8 +9,8 @@ import (
 )
 
 // a full-size echo proves both peer support and delivery in both directions.
-// it never contributes a health sample. older peers discard this datagram and
-// keep exchanging ordinary probes and fragments. refresh only for active use.
+// it never contributes a health sample. smaller paths and mixed UDP/WSS
+// bridges keep exchanging ordinary probes and fragments.
 type packetSize struct {
 	challenge   [tunnelv1.MaxPeerPacketBytes]byte
 	sent, until time.Time
@@ -19,7 +19,7 @@ type packetSize struct {
 	rejections  uint64
 }
 
-// relay submission is asynchronous. an outer QUIC size rejection invalidates
+// relay submission is asynchronous. a socket size rejection invalidates
 // both the proof and any pending challenge on this exact registration.
 func (s *packetSize) refresh() {
 	if s.relay != nil {

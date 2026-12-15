@@ -108,6 +108,15 @@ func (s *Session) BorrowServicePublisherTransport() (muxsession.Session, error) 
 	return s.transport, nil
 }
 
+// BorrowIngressTransport leaves stream acceptance with the ingress capacity
+// reader. packet registrations may initiate streams but never accept them.
+func (s *Session) BorrowIngressTransport() (muxsession.Session, error) {
+	if s == nil || s.transport == nil || s.role != tunnelv1.Ingress {
+		return nil, &ProtocolError{Code: tunnelv1.Unauthenticated}
+	}
+	return s.transport, nil
+}
+
 // Dial performs the client side of the shared tunnelv1 handshake.
 func Dial(ctx context.Context, transport muxsession.Session, hello tunnelv1.Message) (*Session, error) {
 	result := dial(ctx, transport, hello, "", false)
@@ -408,6 +417,36 @@ func (s *Session) AcceptServiceForwardingStream(ctx context.Context) (*IncomingS
 		return nil, err
 	}
 	return s.readServiceForwardingStream(ctx, stream)
+}
+
+// AcceptIngressForwardingStream shares the bounded header readers with WSS
+// introductions. no second accept loop can steal a reservation or a peer frame.
+func (s *Session) AcceptIngressForwardingStream(ctx context.Context, packets PeerStreamIntroduction) (*IncomingServiceForwardingStream, error) {
+	if s == nil || s.role != tunnelv1.Ingress || packets == nil {
+		return nil, &ProtocolError{Code: tunnelv1.Unauthenticated}
+	}
+	for {
+		stream, err := s.acceptStream(ctx, "service forwarding")
+		if err != nil {
+			return nil, err
+		}
+		var first [1]byte
+		if _, err := io.ReadFull(stream, first[:]); err != nil {
+			cleanup := stream.Close()
+			// a canceled opener can send a FIN before writing its first
+			// byte. there is no request or visitor to report in that case.
+			// once a prefix begins, truncation is always a header failure.
+			if err == io.EOF && cleanup == nil {
+				continue
+			}
+			return nil, &StreamHeaderError{Kind: "service forwarding", Err: errors.Join(err, cleanup)}
+		}
+		prefixed := &prefixedStream{Stream: stream, prefix: bytes.NewReader(first[:])}
+		if first[0] != tunnelv1.Version {
+			return s.readServiceForwardingStream(ctx, prefixed)
+		}
+		packets.AcceptIntroduction(ctx, prefixed)
+	}
 }
 
 // AcceptDispatchedServiceForwardingStream consumes the sole outer stream owner.

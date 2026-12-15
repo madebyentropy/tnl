@@ -16,9 +16,17 @@ import (
 // fresh requests include remote admission/TLS; Connect measures only the local dial.
 type TCPVisitor struct {
 	PayloadBytes int
+	DialContext  func(context.Context, string, string) (net.Conn, error)
 	sequence     atomic.Uint64
 	connections  map[string]chan net.Conn
 	owned        []net.Conn
+}
+
+func (v *TCPVisitor) dial(ctx context.Context, address string) (net.Conn, error) {
+	if v.DialContext != nil {
+		return v.DialContext(ctx, "tcp", address)
+	}
+	return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 }
 
 // Prepare opens and verifies reusable sockets before the paced measurement window.
@@ -38,7 +46,7 @@ func (v *TCPVisitor) Prepare(ctx context.Context, addresses []string, workers in
 		for range workers {
 			started := time.Now()
 			bounded, cancel := context.WithTimeout(ctx, RequestTimeout)
-			conn, err := (&net.Dialer{}).DialContext(bounded, "tcp", address)
+			conn, err := v.dial(bounded, address)
 			if err == nil {
 				v.owned = append(v.owned, conn)
 				_, _, err = v.exchange(bounded, conn)
@@ -104,7 +112,7 @@ func (v *TCPVisitor) request(parent context.Context, address string, scheduled t
 		}
 	} else {
 		started := time.Now()
-		connection, err = (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		connection, err = v.dial(ctx, address)
 		result.Connect = time.Since(started)
 		if err != nil {
 			return

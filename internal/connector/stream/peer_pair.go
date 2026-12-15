@@ -662,7 +662,7 @@ func dialConnectorLeg(ctx, lifetime context.Context, config Config, signer Signe
 		return nil, err
 	}
 	id, _ := tunnelv1.ParsePeerDeliveryIdentifier(pair.DeliveryId)
-	l.carrier, err = l.packets.Register(peer.PairBinding{Delivery: tunnelv1.PeerDelivery{Pair: id, Generation: uint64(pair.DeliveryGeneration)}, Key: key, Role: 0, Path: uint8(slot)}, true)
+	l.carrier, err = l.packets.Register(peer.PairBinding{Delivery: tunnelv1.PeerDelivery{Pair: id, Generation: uint64(pair.DeliveryGeneration)}, Key: key, Role: 0, Path: uint8(slot), ObservePacket: config.Connectivity.ObservePacket}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -684,19 +684,8 @@ func activateConnectorLeg(ctx context.Context, l *connectorRelayLeg, replacement
 	return err
 }
 
-// a packet-carrier failure must wake the leg owner even when its control stream
-// is still connected. the slot closes this wrapper after canceling packet work.
-type connectorLegCarrier struct{ *connectorRelayLeg }
-
+// a packet-carrier failure must wake the leg owner even when its control
+// stream is still connected.
 func (l *connectorRelayLeg) packetCarrier() peer.Carrier {
-	if packets, ok := l.carrier.(*peer.SharedDatagramCarrier); ok {
-		return packets.WithClose(l.Close)
-	}
-	return connectorLegCarrier{l}
+	return peer.WithCarrierClose(l.carrier, l.Close)
 }
-
-func (c connectorLegCarrier) Send(ctx context.Context, b []byte) error { return c.carrier.Send(ctx, b) }
-func (c connectorLegCarrier) Receive(ctx context.Context) ([]byte, error) {
-	return c.carrier.Receive(ctx)
-}
-func (c connectorLegCarrier) Close() error { return c.connectorRelayLeg.Close() }

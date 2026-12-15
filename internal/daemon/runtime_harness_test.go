@@ -18,6 +18,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/testutil/relayservices"
 
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
+	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/controloutage"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
@@ -27,6 +28,7 @@ const testOIDCIssuer = "https://identity.fixture.test"
 const testStorageKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 type integrationProcessOptions struct {
+	configureForwarder       func(*ingress.ForwarderConfig)
 	publisherTLS             *tls.Config
 	context                  context.Context
 	acmeHTTPClient           *http.Client
@@ -195,6 +197,7 @@ func startIntegrationProcessWithOptions(t *testing.T, cfg daemonconfig.Config, o
 			acmeHTTPClient: options.acmeHTTPClient, serviceHTTPClient: options.serviceHTTPClient,
 			publisherTLS: options.publisherTLS, relayClientTLS: options.relayClientTLS, dns: options.dns, listeners: options.listeners,
 			observeOperationalReport: options.observeOperationalReport,
+			configureForwarder:       options.configureForwarder,
 		})
 		process.mu.Lock()
 		process.err = err

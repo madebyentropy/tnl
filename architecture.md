@@ -57,6 +57,14 @@ service run. Every visitor has independent data and completion streams, visitor
 TLS, and a target connection. Packets travel through either assigned relay
 service's exact connected process, or directly to a native publisher.
 
+Ingress and connectors use the same packet delivery code. Each relay leg can
+use protected UDP or WSS, independently of the other leg. A native QUIC
+management connection authenticates the leg and supplies directional UDP keys.
+The shared socket dispatches those records alongside QUIC, STUN and direct UDP.
+WSS carries bounded frames on a dedicated yamux stream. The relay checks each
+registration and forwards packets without terminating the end-to-end QUIC peer.
+The ingress bootstrap stream stays open for the lifetime of its registration.
+
 The run owns the peer. Closing the first visitor or replacing a connection
 through relay A does not close its other visitors. A replacement becomes usable
 only after it has allowance for every current visitor. Relay allowance counts
@@ -65,8 +73,8 @@ admitted visitors, not reserved bandwidth.
 Control distinguishes a run's authority from its connected relays. Losing both
 relays can leave an existing peer serving directly or waiting for recovery within
 its current deadlines. Revocation, endpoint-policy changes, and expired authority
-still close affected visitors. Older endpoints select ordinary forwarding before
-peer bootstrap or visitor bytes.
+still close affected visitors. Tunnel peers reject incompatible transport versions
+during setup, before visitor bytes.
 `transport/peer` owns this delivery machinery for ingress and connectors; ingress
 admission and publisher visitor policy stay with their existing owners.
 Its inner-session setup applies the same TLS policy and stream adoption at both

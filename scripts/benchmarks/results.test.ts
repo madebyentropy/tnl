@@ -48,12 +48,12 @@ test("the job summary shows every primary sample and marks the worst recovery", 
   const { metrics, observations } = run();
   observations["udp-auto.recovery"] = [10, 11, 100];
   const rows = primaryMeasurements(metrics, observations);
-  expect(rows.filter((row) => row.startsWith("| `"))).toHaveLength(17);
+  expect(rows.filter((row) => row.startsWith("| `"))).toHaveLength(37);
   expect(rows).toContain("| `udp-auto.recovery` | 100.000 ms | max | 10.000, 11.000, 100.000 |");
 });
 
-test("only the 17 primary timings and transfer rates gate either reference tier", () => {
-  expect(primaryBenchmarkIds.size).toBe(17);
+test("direct and both forced UDP relay paths gate either reference tier", () => {
+  expect(primaryBenchmarkIds.size).toBe(37);
   for (const tier of ["nightly", "full"] as const) {
     const baseline = run("a", 100, tier);
     const history = appendBenchmark({ schema_version: 2, runs: [] }, baseline, true);
@@ -71,9 +71,9 @@ test("only the 17 primary timings and transfer rates gate either reference tier"
 });
 
 test("requires every metric exactly once in a complete run", () => {
-  expect(new Set(benchmarkMetrics.map((metric) => metric.id)).size).toBe(334);
+  expect(new Set(benchmarkMetrics.map((metric) => metric.id)).size).toBe(848);
   const candidate = run();
-  expect(Object.keys(candidate.metrics)).toHaveLength(88);
+  expect(Object.keys(candidate.metrics)).toHaveLength(202);
   expect(candidate.metrics).not.toHaveProperty(["load.rate"]);
   delete candidate.metrics["web32.p95.quic"];
   expect(() => benchmarkRunSchema.parse(candidate)).toThrow("missing benchmark");
@@ -112,7 +112,7 @@ test("quick and single workloads require complete evidence but cannot seed histo
         metrics.map(({ id }) => [id, full.observations[id]?.slice(0, 1)]),
       ),
     });
-    if (!profile) expect(Object.keys(result.metrics)).toHaveLength(61);
+    if (!profile) expect(Object.keys(result.metrics)).toHaveLength(121);
     expect(benchmarkRunSchema.safeParse(result).success).toBe(false);
     expect(
       benchmarkHistorySchema.safeParse({ schema_version: 2, runs: [{ ...result, passed: true }] })
@@ -124,9 +124,25 @@ test("quick and single workloads require complete evidence but cannot seed histo
   }
 });
 
-test("keeps exact suites 2 and 3 without using either for a suite 4 comparison", () => {
+test("keeps exact suites 2 through 4 without using them for suite 5 comparisons", () => {
   const { tier, ...previous } = run("a", 100, "full");
+  for (const id of Object.keys(previous.metrics)) {
+    if (/^(ingress-|udp-(udp|wss)-)/.test(id) || /(_gib|_dropped|\.throttled)$/.test(id)) {
+      delete previous.metrics[id];
+      delete previous.observations[id];
+    }
+  }
+  expect(Object.keys(previous.metrics)).toHaveLength(334);
   const extended = { ...previous, suite_version: 3, passed: true };
+  const fourth = { ...extended, suite_version: 4, tier };
+  const nightly = { ...structuredClone(fourth), tier: "nightly" };
+  for (const id of Object.keys(nightly.metrics)) {
+    if (!/^(web32|web256|postgres|udp-auto|load)\./.test(id) || id === "load.rate") {
+      delete nightly.metrics[id];
+      delete nightly.observations[id];
+    }
+  }
+  expect(Object.keys(nightly.metrics)).toHaveLength(88);
   const legacy = { ...structuredClone(extended), suite_version: 2 };
   for (const id of Object.keys(legacy.metrics)) {
     if (id.startsWith("udp-") || id === "mixed.failures.direct") {
@@ -135,7 +151,16 @@ test("keeps exact suites 2 and 3 without using either for a suite 4 comparison",
     }
   }
   expect(Object.keys(legacy.metrics)).toHaveLength(133);
-  const history = benchmarkHistorySchema.parse({ schema_version: 2, runs: [legacy, extended] });
+  const history = benchmarkHistorySchema.parse({
+    schema_version: 2,
+    runs: [legacy, extended, fourth, nightly],
+  });
+  expect(() =>
+    benchmarkHistorySchema.parse({ schema_version: 2, runs: [{ ...nightly, tier: "full" }] }),
+  ).toThrow("missing benchmark");
+  expect(() =>
+    benchmarkHistorySchema.parse({ schema_version: 2, runs: [{ ...fourth, tier: "nightly" }] }),
+  ).toThrow("unknown benchmark");
   expect(() =>
     benchmarkHistorySchema.parse({
       schema_version: 2,
@@ -150,10 +175,10 @@ test("keeps exact suites 2 and 3 without using either for a suite 4 comparison",
   expect(comparison.failures).toEqual([expect.stringContaining("requires zero")]);
   expect(compareBenchmarks(run("b", 100, tier), history).baseline).toBeUndefined();
   const withNightly = appendBenchmark(history, run("c"), true);
-  expect(withNightly.runs.slice(0, 2)).toEqual([legacy, extended]);
+  expect(withNightly.runs.slice(0, 4)).toEqual([legacy, extended, fourth, nightly]);
   expect(compareBenchmarks(run("d", 100, tier), withNightly).baseline).toBeUndefined();
   const both = appendBenchmark(withNightly, run("c", 200, tier), true);
-  expect(both.runs).toHaveLength(4);
+  expect(both.runs).toHaveLength(6);
   expect(compareBenchmarks(candidate, both).regressions).toEqual([
     expect.stringContaining("web32.request.p95.wss"),
   ]);

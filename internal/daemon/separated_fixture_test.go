@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/metrics"
 	"runtime/pprof"
 	"slices"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 	daemonconfig "github.com/madebyentropy/tnl/internal/daemon/config"
 	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/testutil"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 )
 
 const separatedDirectory = "/load"
@@ -291,6 +293,9 @@ func separatedConfig(t *testing.T, component string) daemonconfig.Config {
 }
 
 type separatedResources struct {
+	Packets                                            map[string]referenceCarrierCounts `json:",omitempty"`
+	AllocatedBytes, Allocations                        uint64
+	Direct, DirectAvailable                            bool
 	ProcessRunID                                       string
 	NetworkNamespace                                   string
 	At                                                 time.Time
@@ -330,6 +335,13 @@ func readSeparatedResources() (separatedResources, error) {
 	r.GOMAXPROCS = runtime.GOMAXPROCS(0)
 	r.VisibleCPUs = runtime.NumCPU()
 	r.ProcessRunID = separatedObserverRunID
+	if *runtimeReference != "" {
+		r.Packets = referencePackets.snapshot()
+		r.Direct, r.DirectAvailable = referencePath.state() == peer.ConnectivityDirect, referencePath.directAvailable()
+		samples := []metrics.Sample{{Name: "/gc/heap/allocs:bytes"}, {Name: "/gc/heap/allocs:objects"}}
+		metrics.Read(samples)
+		r.AllocatedBytes, r.Allocations = samples[0].Value.Uint64(), samples[1].Value.Uint64()
+	}
 	if err == nil {
 		var files []os.DirEntry
 		files, err = os.ReadDir("/proc/self/fd")

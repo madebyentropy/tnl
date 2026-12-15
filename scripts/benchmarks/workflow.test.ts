@@ -40,7 +40,7 @@ const workflow = z
         if: z.string(),
         environment: z.never().optional(),
         permissions: z.never().optional(),
-        "timeout-minutes": z.literal("${{ inputs.tier == 'full' && 270 || 75 }}"),
+        "timeout-minutes": z.literal("${{ inputs.tier == 'full' && 480 || 120 }}"),
         "runs-on": z.array(z.string()),
         steps: z.array(stepSchema),
       }),
@@ -160,12 +160,12 @@ test("reports nightly measurement and publishing failures only from a hosted job
   );
 });
 
-test("complete failures still get compared and suite 4 requires independent qualification", () => {
+test("complete failures still get compared and suite 5 requires independent qualification", () => {
   expect(
     workflow.jobs.measure.steps.find((step) => step.name === "Check for regressions"),
   ).toMatchObject({
     if: "${{ !cancelled() && steps.measured.outputs.complete == 'true' }}",
-    env: { BENCHMARK_V4_GATE_ENABLED: "${{ vars.BENCHMARK_V4_GATE_ENABLED }}" },
+    env: { BENCHMARK_V5_GATE_ENABLED: "${{ vars.BENCHMARK_V5_GATE_ENABLED }}" },
   });
 });
 

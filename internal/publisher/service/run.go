@@ -293,7 +293,7 @@ func (b *Bound) ApplyHeartbeat(state controlv1.ServiceRunState) error {
 	b.connections = next
 	for _, p := range b.connectorPeers {
 		binding := p.deliveryBindingLocked()
-		if !b.peerRelaysCurrentLocked(binding) {
+		if !b.peerRelaysCurrentLocked(&binding.relays) {
 			if p.deliveryState == peerDeliveryActive {
 				p.deliveryState = peerDeliverySuspended
 			}
@@ -391,7 +391,7 @@ func (b *Bound) ConnectSlot(ctx context.Context, slot uint8, options ConnectOpti
 	if err != nil {
 		return nil, errors.Join(err, session.Close())
 	}
-	dispatcher, err := tunnel.NewServiceStreamDispatcher(ctx, session, packets)
+	dispatcher, err := tunnel.NewServiceStreamDispatcher(packets.Context(), session, packets)
 	if err != nil {
 		return nil, errors.Join(err, packets.Close(), session.Close())
 	}
@@ -602,7 +602,11 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 				defer finish()
 				setup = context.WithValue(setup, publisherTransportKey{}, publisherPathSource{c.transport, c.session.RTT})
 				if err := c.bound.acceptPublicCarrier(setup, incoming.Header, incoming.Stream(), c); err != nil {
-					recordWorkerFailure(errors.Join(err, incoming.Stream().Close()))
+					// AcceptPeer opened a framed reply, even if ingress withdrew
+					// before activation. a bare FIN would truncate it at the relay.
+					end, cancel := context.WithTimeout(setup, time.Second)
+					defer cancel()
+					recordWorkerFailure(errors.Join(err, incoming.CloseWrite(end), incoming.Stream().Close()))
 				}
 			})
 			continue

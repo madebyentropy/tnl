@@ -131,6 +131,31 @@ func TestConnectorEnteredActivationRejectionSurvivesAuthorityStop(t *testing.T) 
 	}
 }
 
+func TestConnectorActivationLosingDeliveryDoesNotDenyAuthority(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client, server, _, _ := connectorRenewalPair(t)
+		delivery, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := tunnelWorker(t, func() { _ = server.Close() }, func() error {
+			return server.HandleConnectorLegControl(delivery, func(context.Context, tunnelv1.ConnectorLegBinding) error {
+				cancel()
+				return nil
+			}, func(context.Context, tunnelv1.ConnectorPairLegProof) (tunnelv1.ConnectorPairLegAccepted, error) {
+				t.Error("activation entered renewal")
+				return tunnelv1.ConnectorPairLegAccepted{}, nil
+			})
+		})
+		err := client.ActivateConnectorLeg(t.Context(), "lost")
+		var received *ProtocolError
+		if !errors.As(err, &received) || received.Code != tunnelv1.Unavailable {
+			t.Error("packet loss did not return a retryable activation failure", err)
+		}
+		if err := await(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatal("relay lost the packet cancellation", err)
+		}
+	})
+}
+
 func TestConnectorRejectionKeepsOriginalDeadlineAndDrainBudget(t *testing.T) {
 	for _, original := range []time.Duration{0, 250 * time.Millisecond} {
 		t.Run(original.String(), func(t *testing.T) {

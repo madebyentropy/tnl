@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,9 +11,65 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
+func referenceIngress() bool { return *runtimeLoadWorkload == "ingress-peer" }
+func referencePeerWorkload() bool {
+	return referenceIngress() || *runtimeLoadWorkload == "connector-udp"
+}
+func referenceFirstWSS() bool     { return strings.Contains(*runtimeReference, "-wss-") }
+func referencePublisherWSS() bool { return strings.HasSuffix(*runtimeReference, "-wss") }
+func referenceAdaptive() bool     { return strings.HasSuffix(*runtimeReference, "-adaptive") }
+
+// each separated component runs in its own process. the coordinator samples
+// both endpoints inside the same prepared/done barriers as resource counters.
+var referencePackets referencePacketCounts
+var referencePath connectorDirectObservation
+
+type referencePacketCounts [3][5]struct {
+	data, probes atomic.Uint64
+}
+
+type referenceCarrierCounts struct {
+	Attempted, Submitted, Received, SendDropped, ReceiveDropped uint64
+	ProbeSent, ProbeReceived                                    uint64
+}
+
+func referencePacketObserver() peer.PacketObserver {
+	if *runtimeReference == "" {
+		return nil
+	}
+	return referencePackets.observe
+}
+
+func (p *referencePacketCounts) observe(event peer.PacketEvent) {
+	counter := &p[event.Carrier][event.Stage]
+	if event.Kind == tunnelv1.PeerData {
+		counter.data.Add(uint64(event.Bytes))
+	} else {
+		counter.probes.Add(1)
+	}
+}
+
+func (p *referencePacketCounts) snapshot() map[string]referenceCarrierCounts {
+	out := make(map[string]referenceCarrierCounts, len(p))
+	for i, name := range []string{"direct", "udp", "wss"} {
+		c := &p[i]
+		// sample attempts last so a concurrent completion never gets
+		// ahead of its corresponding attempt in the same snapshot.
+		out[name] = referenceCarrierCounts{
+			Submitted: c[peer.Submitted].data.Load(),
+			Received:  c[peer.Received].data.Load(), SendDropped: c[peer.SendDropped].data.Load(),
+			Attempted:      c[peer.Attempted].data.Load(),
+			ReceiveDropped: c[peer.ReceiveDropped].data.Load(), ProbeSent: c[peer.Submitted].probes.Load(),
+			ProbeReceived: c[peer.Received].probes.Load(),
+		}
+	}
+	return out
+}
+
 func referencePathOptions(t *testing.T, path *connectorDirectObservation) peer.ConnectivityOptions {
 	return peer.ConnectivityOptions{
-		DisableDirect:  *runtimeReference == "udp-relay-only",
+		DisableDirect:  referenceLocalPaths() && !referenceAdaptive(),
+		ObservePacket:  referencePackets.observe,
 		ObserveAttempt: path.observeAttempt,
 		Observe: func(state peer.ConnectivityState) {
 			path.observe(state)
@@ -22,7 +79,7 @@ func referencePathOptions(t *testing.T, path *connectorDirectObservation) peer.C
 }
 
 func waitReferencePath(t *testing.T, path *connectorDirectObservation) {
-	if *runtimeReference == "udp-adaptive" {
+	if referenceAdaptive() {
 		// require a working alternative, without dictating which path wins.
 		privateWait(t, 25*time.Second, func(context.Context) (bool, error) { return path.directAvailable(), nil })
 	}
@@ -34,7 +91,7 @@ func recordReferencePath(t *testing.T, role string, path *connectorDirectObserva
 	attempts := path.succeeded
 	path.mu.Unlock()
 	separatedResult(t, "udp-"+role, map[string]any{"states": history, "direct_attempts_succeeded": attempts})
-	if *runtimeReference == "udp-relay-only" && (len(history) != 0 || attempts != 0) {
+	if !referenceAdaptive() && (len(history) != 0 || attempts != 0) {
 		t.Errorf("%s attempted direct delivery in relay-only workload", role)
 	}
 }
@@ -76,7 +133,7 @@ func measureLocalDelivery(t *testing.T, ctx context.Context, path *connectorDire
 		separatedResult(t, phase.name+"-delivery", map[string]uint64{
 			"relay_sent": tx, "relay_received": rx, "direct_sent": directTx, "direct_received": directRx,
 		})
-		if *runtimeReference == "udp-relay-only" && (tx == 0 || rx == 0 || directTx != 0 || directRx != 0) {
+		if !referenceAdaptive() && (tx == 0 || rx == 0 || directTx != 0 || directRx != 0) {
 			t.Errorf("%s: expected relay-only data in both directions", phase.name)
 		}
 		separatedWrite(t, phase.name+".observed", true)

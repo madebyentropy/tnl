@@ -24,6 +24,85 @@ func (d admissionDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error)
 	}
 }
 
+func TestPeerForwardedEnvelopeKeepsDestinationAuthorityAndKey(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	src := admissionDatagrams{in: make(chan []byte, 1)}
+	reader, err := NewSharedDatagrams(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	out, in := sharedBinding(t, 1, RelayA)
+	c, err := reader.Register(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := signedFrame(t, out)
+	wire, err := tunnelv1.NewRelayDatagramAuth(out.Key).Seal(out.Delivery, frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.in <- wire
+	raw, proof, err := c.(*SharedDatagramCarrier).ReceiveOwned(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proof.Release()
+	if !proof.matches(out, raw) || proof.matches(in, raw) || proof.matches(out, bytes.Clone(raw)) {
+		t.Fatal("delivery proof did not bind the exact borrowed frame and direction")
+	}
+	otherPath, otherMode, otherRevision := out, out, out
+	otherPath.Path = RelayB
+	otherMode.service = true
+	otherRevision.Delivery.Generation++
+	for _, dst := range []PairBinding{otherPath, otherMode, otherRevision} {
+		if proof.matches(dst, raw) {
+			t.Fatal("delivery proof crossed a path, service or generation boundary")
+		}
+	}
+	for _, change := range []string{"unchanged", "key", "pair"} {
+		dst := out
+		switch change {
+		case "key":
+			dst.Key[0] ^= 1
+		case "pair":
+			dst.Delivery.Pair[0]++
+		}
+		var allowed atomic.Bool
+		dst.AdmitPacket = func(tunnelv1.PeerPacket) bool { return allowed.Load() }
+		sink := recordingDatagrams{sent: make(chan []byte, 1)}
+		writer, err := NewSharedDatagrams(ctx, sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		c, err := writer.Register(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		send := func() error {
+			return c.(*SharedDatagramCarrier).SendBefore(ctx, raw, proof, time.Now().Add(time.Second), nil)
+		}
+		if err := send(); err != ErrFrameDropped {
+			t.Fatal(change, "bypassed destination admission", err)
+		}
+		allowed.Store(true)
+		if err := send(); err != nil {
+			t.Fatal(change, err)
+		}
+		select {
+		case sent := <-sink.sent:
+			id, got, err := tunnelv1.NewRelayDatagramAuth(dst.Key).Open(sent)
+			if err != nil || id != dst.Delivery || !bytes.Equal(got, frame) || bytes.Equal(sent, wire) != (change == "unchanged") {
+				t.Fatal(change, "forwarded wrong delivery envelope", err)
+			}
+		case <-ctx.Done():
+			t.Fatal(change, "missing forwarded packet")
+		}
+	}
+}
+
 func TestPeerAdmissionRejectsDataBeforeSharedDatagramQueues(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

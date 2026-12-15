@@ -100,6 +100,7 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 	dispatch := &socketPacketDispatch{PacketConn: packet}
 	transport := &quic.Transport{Conn: dispatch.packetConn(), Tracer: &s.drops}
 	mux := prepareSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
+	mux.batch = newSocketBatchWriter(packet)
 	dispatch.dispatch = mux.dispatch
 	mux.start()
 	s.transport, s.mux = transport, mux

@@ -76,6 +76,84 @@ func TestConnectorPeerDirectGoldenAndAuthentication(t *testing.T) {
 	}
 }
 
+func TestWholeDirectPacketRequiresBothAuthenticatorsAndKeepsLegacyBounds(t *testing.T) {
+	d, key, small, golden := connectorPeerDirectFixture(t)
+	outer := NewConnectorPeerDirectAuth(key).WithWholeDirect()
+	inner := NewPeerPacketAuth([32]byte{9}).WithWholeDirect()
+	if b, err := outer.Seal(d, small); err != nil || !bytes.Equal(b, golden) {
+		t.Fatal("whole packet support changed legacy bytes", err)
+	}
+	for _, kind := range []PeerPacketKind{PeerData, PeerProbe, PeerProbeReply} {
+		p := PeerPacket{Kind: kind, Sequence: 42, Path: 2, BindingGeneration: 1, Total: 1200, Payload: bytes.Repeat([]byte{7}, 1200)}
+		frame, err := inner.Sign(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := outer.Seal(d, frame)
+		if err != nil || len(b) != 1306 {
+			t.Fatal("wrong whole packet size", len(b), err)
+		}
+		got, unpacked, err := outer.Open(b)
+		packet, verifyErr := inner.Verify(unpacked)
+		if err != nil || got != d || verifyErr != nil || packet.Kind != kind || !bytes.Equal(packet.Payload, p.Payload) {
+			t.Fatal("whole packet failed verification", err, verifyErr)
+		}
+		assertInvalidConnectorPeerDirect(t, b, key)
+		if _, err := ParsePeerPacket(frame); err == nil {
+			t.Fatal("legacy peer decoder accepted extended packet")
+		}
+		if _, err := (PeerDelivery{Pair: [16]byte{1}, Generation: 1}).Seal(PeerDeliveryDatagram, key, frame); err == nil {
+			t.Fatal("extended packet escaped onto a relay")
+		}
+		b[len(b)-1] ^= 1
+		if _, _, err := outer.Open(b); err == nil {
+			t.Fatal("accepted a forged attempt tag")
+		}
+		frame[len(frame)-1] ^= 1
+		if _, err := inner.Verify(frame); err == nil {
+			t.Fatal("accepted a forged session tag")
+		}
+		for _, change := range []func(*PeerPacket){
+			func(p *PeerPacket) { p.Path = 0 },
+			func(p *PeerPacket) { p.Fragment = 1 },
+			func(p *PeerPacket) { p.Total-- },
+			func(p *PeerPacket) { p.Total++; p.Payload = append(p.Payload, 0) },
+			func(p *PeerPacket) { p.Kind = PeerProbe; p.Total--; p.Payload = p.Payload[:p.Total] },
+		} {
+			invalid := p
+			change(&invalid)
+			if _, err := inner.Sign(invalid); err == nil {
+				t.Fatal("accepted invalid whole packet")
+			}
+		}
+	}
+}
+
+func TestDirectBuffersCanAlternateWholePacketsAndShortFrames(t *testing.T) {
+	d, key, _, _ := connectorPeerDirectFixture(t)
+	outer := NewConnectorPeerDirectAuth(key).WithWholeDirect()
+	inner := NewPeerPacketAuth([32]byte{4}).WithWholeDirect()
+	var in, out [MaxWholeDirectBytes]byte
+	for i, size := range []int{1200, 1, 1000, 1001, 1199, 16} {
+		payload := bytes.Repeat([]byte{byte(i + 1)}, size)
+		p := PeerPacket{Path: 2, Sequence: uint64(i + 1), Kind: PeerData, BindingGeneration: d.Generation, Total: uint16(size), Payload: payload}
+		frame, err := inner.SignTo(in[:0], p)
+		if err != nil || &frame[0] != &in[0] || len(frame) != cap(frame) {
+			t.Fatal("wrong frame storage or exposed tail", err)
+		}
+		b, err := outer.SealTo(out[:0], d, frame)
+		if err != nil || &b[0] != &out[0] || len(b) != cap(b) {
+			t.Fatal("wrong envelope storage or exposed tail", err)
+		}
+		clear(in[:])
+		_, got, err := outer.Open(b)
+		packet, verifyErr := inner.Verify(got)
+		if err != nil || verifyErr != nil || !bytes.Equal(packet.Payload, payload) {
+			t.Fatal("reused packet changed bytes", err, verifyErr)
+		}
+	}
+}
+
 func TestConnectorPeerDirectRejectsAuthenticatedInvalidFields(t *testing.T) {
 	_, key, _, golden := connectorPeerDirectFixture(t)
 	for _, test := range []struct {

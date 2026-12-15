@@ -8,6 +8,35 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
+// a full-size echo proves both peer support and delivery in both directions.
+// it never contributes a health sample. older peers discard this datagram and
+// keep exchanging ordinary probes and fragments. refresh only for active use.
+type directPacketSize struct {
+	challenge   [tunnelv1.MaxPeerPacketBytes]byte
+	sent, until time.Time
+	needed      bool
+}
+
+func (e *Endpoint) probeSizeLocked(p *path, now time.Time) {
+	s := p.size
+	if s == nil || !s.needed || !s.sent.IsZero() && now.Sub(s.sent) < e.config.PathTimeout || len(p.queue) == cap(p.queue) {
+		return
+	}
+	if _, err := rand.Read(s.challenge[:16]); err != nil {
+		return
+	}
+	if e.enqueueLocked(Direct, tunnelv1.PeerPacket{Kind: tunnelv1.PeerProbe, Sequence: e.seq.Add(1), Total: uint16(len(s.challenge)), Payload: s.challenge[:]}, p.revision) {
+		s.sent, s.needed = now, false
+	}
+}
+
+func (s *directPacketSize) reply(payload []byte, now time.Time, timeout time.Duration) {
+	if s == nil || s.sent.IsZero() || now.Sub(s.sent) >= timeout || !hmac.Equal(s.challenge[:], payload) {
+		return
+	}
+	s.until, s.sent = s.sent.Add(timeout), time.Time{}
+}
+
 func (q *pathQuality) start(sequence uint64, now time.Time) bool {
 	for i := range q.probes {
 		probe := &q.probes[i]
@@ -48,6 +77,10 @@ func (e *Endpoint) probeLocked(index int, now time.Time) {
 func (e *Endpoint) probeReplyLocked(index int, packet tunnelv1.PeerPacket, revision carrierRevision, frame []byte, now time.Time) {
 	p := e.paths[index]
 	if packet.BindingGeneration != uint64(e.binding.Generation) || p.failed || p.revision != revision || index == Direct && !e.bindingActive {
+		return
+	}
+	if index == Direct && len(packet.Payload) == tunnelv1.MaxPeerPacketBytes {
+		p.size.reply(packet.Payload, now, e.config.PathTimeout)
 		return
 	}
 	p.quality.expire(now, e.config.PathTimeout, &p.stats)

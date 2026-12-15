@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -20,11 +21,13 @@ import (
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/transport/httpstream"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/miekg/dns"
 	"github.com/pion/stun/v4"
+	quic "github.com/quic-go/quic-go"
 )
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
@@ -177,7 +180,7 @@ func waitConnectorDirectState(t *testing.T, observations [2]*connectorDirectObse
 // production relay connectors, signaling, ICE agents or packet authentication.
 type connectorDirectPacketConn struct {
 	net.PacketConn
-	relays         map[string]bool
+	relays         map[netip.AddrPort]bool
 	blockDirect    atomic.Bool
 	blockChecks    atomic.Bool
 	blockRelays    atomic.Bool
@@ -193,7 +196,7 @@ type connectorDirectPacketConn struct {
 }
 
 func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (drop, data, relay bool) {
-	relay = p.relays[address.String()]
+	relay = p.relays[connectorUDPAddress(address)]
 	if relay {
 		return p.blockRelays.Load() && !stun.IsMessage(packet), false, true
 	}
@@ -206,7 +209,7 @@ func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (dr
 	// both envelopes; the fixture never reads or stores a packet key.
 	const header, tag = tunnelv1.ConnectorPeerDirectHeaderBytes, tunnelv1.ConnectorPeerDirectTagBytes
 	if len(packet) > header+tag+tunnelv1.PeerPacketOverhead && packet[0] == tunnelv1.Version {
-		frame, err := tunnelv1.ParsePeerPacket(packet[header : len(packet)-tag])
+		frame, err := tunnelv1.ParseDirectPeerPacket(packet[header : len(packet)-tag])
 		if err == nil && frame.Path == peer.Direct {
 			attempt := binary.BigEndian.Uint64(packet[9:17])
 			for previous := p.latestAttempt.Load(); attempt > previous; previous = p.latestAttempt.Load() {
@@ -222,6 +225,11 @@ func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (dr
 		p.directDropped.Add(1)
 	}
 	return drop, data, false
+}
+
+func connectorUDPAddress(address net.Addr) netip.AddrPort {
+	addr := address.(*net.UDPAddr).AddrPort()
+	return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 }
 
 func (p *connectorDirectPacketConn) WriteTo(packet []byte, address net.Addr) (int, error) {
@@ -277,13 +285,13 @@ func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *at
 		if err != nil {
 			t.Fatal(err)
 		}
-		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[string]bool)}
+		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool)}
 		for advertised, address := range f.quicAddresses {
 			resolved, err := net.ResolveUDPAddr("udp4", advertised)
 			if err != nil || resolved.String() != address {
 				t.Fatal("direct qualification requires real advertised relay UDP addresses")
 			}
-			packet.relays[address] = true
+			packet.relays[connectorUDPAddress(resolved)] = true
 		}
 		// testing cancels t.Context before cleanup starts. this fixture owns the
 		// sockets until both native owners have drained and joined their work.
@@ -382,6 +390,7 @@ type connectorDirectRuntime struct {
 	service  controlv1.Service
 	listener net.Listener
 	control  *rebindingControl
+	relay    *udpRelayTraffic
 	stop     func()
 }
 
@@ -406,11 +415,17 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 	}
 	control := &rebindingControl{Control: production, t: t}
 	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: sockets[0], Connectivity: options[0], PathSelection: mode}
+	var relay *udpRelayTraffic
 	if sockets[0] != nil {
 		config.RelayWebSocket = privateDisabledConnector()
+		if options[0].DisableDirect {
+			// without ICE, the default relay dialer owns a separate socket.
+			relay = new(udpRelayTraffic)
+			config.RelayQUIC = relay.wrap(muxsession.QUICConnector{TLSConfig: f.roots, Dialer: sockets[0], Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}})
+		}
 	}
 	listener, stop := startRuntimeConnector(t, f, service, config)
-	return connectorDirectRuntime{service: service, listener: listener, control: control, stop: stop}
+	return connectorDirectRuntime{service: service, listener: listener, control: control, relay: relay, stop: stop}
 }
 
 func connectorDirectOptions(observations [2]*connectorDirectObservation) (options [2]peer.ConnectivityOptions) {

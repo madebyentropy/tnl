@@ -23,9 +23,9 @@ type nominatedSocket struct {
 	remote netip.AddrPort
 }
 
-func (m *socketICEMux) nominate(ufrag string, addr net.Addr) (*nominatedSocket, error) {
+func (m *socketICEMux) nominate(ufrag string, addr net.Addr, consent func() bool) (*nominatedSocket, error) {
 	remote, ok := iceRemote(addr)
-	if !ok || !validConnectivityIP(remote.Addr()) {
+	if !ok || !validConnectivityIP(remote.Addr()) || consent == nil || !consent() {
 		return nil, ErrConfiguration
 	}
 	m.mu.Lock()
@@ -39,7 +39,7 @@ func (m *socketICEMux) nominate(ufrag string, addr net.Addr) (*nominatedSocket, 
 		return nil, ErrConfiguration
 	}
 	reader := newICEPacketConn(m, ufrag, c.acceptPacket)
-	reader.session = s
+	reader.session, reader.consent = s, consent
 	s.direct = &nominatedSocket{conn: reader, remote: remote}
 	return s.direct, nil
 }

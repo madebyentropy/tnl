@@ -24,6 +24,7 @@ const (
 	pathCount         = relayPathCount
 	deliveryPathCount = 3
 	packetQueue       = 64
+	directBurst       = 8
 	// a fixed ring bounds incomplete fragments independently of sender input.
 	reassemblySlots = 64
 )
@@ -389,11 +390,17 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 			stride = tunnelv1.MaxPeerPacketBytes
 		}
 	}
-	e.mu.Unlock()
 	seq := e.seq.Add(1)
-	for offset := 0; offset < len(b); offset += stride {
-		part := b[offset:min(offset+stride, len(b))]
-		e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Fragment: uint8(offset / stride), Total: uint16(len(b)), Payload: part}, revision)
+	packet := tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Total: uint16(len(b)), Payload: b[:min(stride, len(b))]}
+	queued := e.enqueueLocked(index, packet, revision)
+	depth := len(e.paths[index].queue)
+	e.mu.Unlock()
+	if queued {
+		yieldPacketBurst(depth, packetQueue)
+	}
+	if len(b) > stride {
+		packet.Fragment, packet.Payload = 1, b[stride:]
+		e.enqueue(index, packet, revision)
 	}
 	if !drainUntil.IsZero() {
 		// closing QUIC also stops connectivity and removes the direct carrier.
@@ -472,81 +479,122 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	}
 }
 
+// the sender is the queue's only consumer. take ready data with the same
+// admission and size proof. keep the first different frame (including a flush)
+// for the next turn so probes and flushes stay in order.
+func (p *path) takeBurstLocked(burst []queuedFrame, first queuedFrame, whole bool) (int, queuedFrame) {
+	burst[0] = first
+	n := 1
+	for first.kind == tunnelv1.PeerData && n < len(burst) && len(p.queue) != 0 {
+		next := <-p.queue
+		if next.kind != first.kind || next.epoch != first.epoch || next.revision != first.revision || (len(next.data) > tunnelv1.MaxPeerFrameBytes) != whole {
+			return n, next
+		}
+		p.quality.pressure.dequeue()
+		burst[n] = next
+		n++
+	}
+	return n, queuedFrame{}
+}
+
+func (p *path) recordSendLocked(frame queuedFrame, whole bool, count, sent int) {
+	p.stats.SentFrames += uint64(sent)
+	if sent == count {
+		return
+	}
+	p.stats.DroppedFrames += uint64(count - sent)
+	if whole && p.size != nil && frame.revision == p.revision {
+		p.size.until = time.Time{}
+	}
+	if frame.probe != 0 {
+		// a locally declined probe cannot measure network loss.
+		for i := range p.quality.probes {
+			if p.quality.probes[i].sequence == frame.probe {
+				p.quality.probes[i] = pathProbe{}
+				break
+			}
+		}
+	}
+}
+
 func (e *Endpoint) sendLoop(index int, p *path) {
+	var pending queuedFrame
+	var burst [directBurst]queuedFrame
 	for {
-		select {
-		case <-e.ctx.Done():
-			return
-		case frame := <-p.queue:
-			if frame.flushed != nil {
-				e.mu.Lock()
-				p.quality.pressure.dequeue()
-				e.mu.Unlock()
-				close(frame.flushed)
-				continue
-			}
-			until := time.Now().Add(e.config.PathTimeout)
-			var err error
-			var sent bool
-			e.mu.Lock()
-			p.refreshRevisionLocked()
-			p.quality.pressure.dequeue()
-			whole := index == Direct && len(frame.data) > tunnelv1.MaxPeerFrameBytes
-			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
-				p.stats.DroppedFrames++
-				e.mu.Unlock()
-				frame.buffer.release()
-				continue
-			}
-			if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
-				p.stats.DroppedFrames++
-				e.mu.Unlock()
-				frame.buffer.release()
-				continue
-			}
-			if slot, ok := p.carrier.(*CarrierSlot); ok {
-				var entered *installedCarrier
-				entered, err = slot.enter(e.ctx, frame.revision)
-				e.mu.Unlock()
-				if entered != nil && entered.direct != nil {
-					writeErr := entered.direct.sendPacket(frame.data, until)
-					sent = slot.finishSend(frame.revision, entered, writeErr)
-				} else if entered != nil {
-					ctx, cancel := context.WithDeadline(e.ctx, until)
-					sent = slot.sendEntered(ctx, frame.data, frame.revision, entered)
-					cancel()
-				}
-			} else {
-				e.mu.Unlock()
-				ctx, cancel := context.WithDeadline(e.ctx, until)
-				err = p.carrier.Send(ctx, frame.data)
-				cancel()
-				sent = err == nil
-			}
-			frame.buffer.release()
-			e.mu.Lock()
-			if sent {
-				p.stats.SentFrames++
-			} else {
-				p.stats.DroppedFrames++
-				if whole && p.size != nil && frame.revision == p.revision {
-					p.size.until = time.Time{}
-				}
-				if frame.probe != 0 {
-					// a locally declined probe cannot measure network loss.
-					for i := range p.quality.probes {
-						if p.quality.probes[i].sequence == frame.probe {
-							p.quality.probes[i] = pathProbe{}
-							break
-						}
-					}
-				}
-			}
-			e.mu.Unlock()
-			if err != nil && err != ErrFrameDropped {
-				e.fail(index)
+		frame := pending
+		if frame.data == nil && frame.flushed == nil {
+			select {
+			case <-e.ctx.Done():
 				return
+			case frame = <-p.queue:
 			}
+		}
+		pending = queuedFrame{}
+		if frame.flushed != nil {
+			e.mu.Lock()
+			p.quality.pressure.dequeue()
+			e.mu.Unlock()
+			close(frame.flushed)
+			continue
+		}
+		until := time.Now().Add(e.config.PathTimeout)
+		var err error
+		count, sent := 1, 0
+		e.mu.Lock()
+		p.refreshRevisionLocked()
+		p.quality.pressure.dequeue()
+		whole := index == Direct && len(frame.data) > tunnelv1.MaxPeerFrameBytes
+		if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
+			p.stats.DroppedFrames++
+			e.mu.Unlock()
+			frame.buffer.release()
+			continue
+		}
+		if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
+			p.stats.DroppedFrames++
+			e.mu.Unlock()
+			frame.buffer.release()
+			continue
+		}
+		slot, replaceable := p.carrier.(*CarrierSlot)
+		var entered *installedCarrier
+		if replaceable {
+			entered, err = slot.enter(e.ctx, frame.revision)
+		}
+		if entered != nil && entered.direct != nil {
+			count, pending = p.takeBurstLocked(burst[:], frame, whole)
+		}
+		e.mu.Unlock()
+		switch {
+		case !replaceable:
+			ctx, cancel := context.WithDeadline(e.ctx, until)
+			err = p.carrier.Send(ctx, frame.data)
+			cancel()
+			if err == nil {
+				sent = 1
+			}
+		case entered != nil && entered.direct != nil:
+			var writeErr error
+			sent, writeErr = entered.direct.sendPackets(burst[:count], until)
+			slot.finishSend(frame.revision, entered, writeErr)
+			for i := 1; i < count; i++ {
+				burst[i].buffer.release()
+			}
+			clear(burst[:count])
+		case entered != nil:
+			ctx, cancel := context.WithDeadline(e.ctx, until)
+			if slot.sendEntered(ctx, frame.data, frame.revision, entered) {
+				sent = 1
+			}
+			cancel()
+		}
+		frame.buffer.release()
+		e.mu.Lock()
+		p.recordSendLocked(frame, whole, count, sent)
+		e.mu.Unlock()
+		if err != nil && err != ErrFrameDropped {
+			e.fail(index)
+			return
 		}
 	}
 }

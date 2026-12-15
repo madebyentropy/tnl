@@ -359,15 +359,15 @@ func TestNominatedSocketRequiresUniqueAuthenticatedSourceAndSharesQueueBudget(t 
 	c := unitICEConn(t, mux, "selected")
 	remote := netip.MustParseAddrPort("127.0.0.1:9001")
 	other := netip.MustParseAddrPort("127.0.0.1:9002")
-	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote)); err == nil {
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent); err == nil {
 		t.Fatal("selected an unknown remote")
 	}
 	c.session.remotes[remote], c.session.remotes[other] = c.icePacketConn, c.icePacketConn
-	d, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote))
+	d, err := m.nominate("selected", net.UDPAddrFromAddrPort(remote), testDirectConsent)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(other)); err == nil {
+	if _, err := m.nominate("selected", net.UDPAddrFromAddrPort(other), testDirectConsent); err == nil {
 		t.Fatal("changed the nominated remote within an attempt")
 	}
 	m.dispatch([]byte{1, 2}, other)

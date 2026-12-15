@@ -19,7 +19,7 @@ type directPacketSize struct {
 
 func (e *Endpoint) probeSizeLocked(p *path, now time.Time) {
 	s := p.size
-	if s == nil || !s.needed || len(p.queue) == cap(p.queue) {
+	if s == nil || !s.needed || !s.sent.IsZero() && now.Sub(s.sent) < e.config.PathTimeout || len(p.queue) == cap(p.queue) {
 		return
 	}
 	if _, err := rand.Read(s.challenge[:16]); err != nil {

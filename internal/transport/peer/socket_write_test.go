@@ -17,7 +17,77 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
+	"golang.org/x/net/ipv4"
 )
+
+func TestSocketBatchPreservesAcceptedPrefixAndTerminalFailure(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		count int
+		err   error
+	}{
+		{"partial", 2, nil},
+		{"failed suffix", 2, net.ErrClosed},
+		{"failed syscall", -1, syscall.EMSGSIZE},
+		{"no progress", 0, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			m, mux := unitICEMux(t)
+			c := unitICEConn(t, mux, "burst")
+			remote, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remote.Close()
+			// drive one writer turn without a competing consumer.
+			writer := &socketICEMux{packet: m.packet, writes: make(chan *iceSocketWrite, 4)}
+			var writes [4]*iceSocketWrite
+			for i := range writes {
+				request := c.newWrite(remote.LocalAddr().(*net.UDPAddr).AddrPort())
+				request.data[0], request.size = byte(i+1), 1
+				request.expires = time.Now().Add(time.Second)
+				writes[i] = request
+				if i != 0 {
+					writer.writes <- request
+				}
+			}
+			writes[0].burst = len(writes)
+			batch := socketBatchWriter{send: func(messages []ipv4.Message, _ int) (int, error) {
+				for i, msg := range messages {
+					if msg.Buffers[0][0] != byte(i+1) || msg.Addr.String() != remote.LocalAddr().String() {
+						t.Fatal("batch changed packet order or destination")
+					}
+					if i < test.count {
+						messages[i].N = 1
+					}
+				}
+				return test.count, test.err
+			}}
+			batch.write(writer, writes[0])
+			for i, write := range writes {
+				n, err := c.waitWrite(write)
+				switch {
+				case i < test.count:
+					if n != 1 || err != nil {
+						t.Fatal("lost a completed send", n, err)
+					}
+				case test.err != nil:
+					if n != 0 || err != test.err {
+						t.Fatal("hid the socket failure", n, err)
+					}
+				case test.count == 0:
+					if n != 0 || err != io.ErrShortWrite {
+						t.Fatal("accepted a zero-length submission", n, err)
+					}
+				default:
+					if n != 1 || err != nil || !bytes.Equal(readICEPacket(t, remote), []byte{byte(i + 1)}) {
+						t.Fatal("replayed accepted data or lost the unsent suffix", n, err)
+					}
+				}
+			}
+		})
+	}
+}
 
 func TestDirectWriteOnlyDeclinesAnOversizedDatagram(t *testing.T) {
 	large := tunnelv1.MaxWholeDirectBytes

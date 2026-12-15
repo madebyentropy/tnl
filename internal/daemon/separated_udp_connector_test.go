@@ -178,6 +178,35 @@ func (s *referenceUDPSocket) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int,
 	return s.UDPConn.WriteMsgUDP(b, oob, addr)
 }
 
+// direct batches contain only one nominated destination. apply the same
+// interruption and count only the prefix accepted by the physical socket.
+func (s *referenceUDPSocket) WriteBatch(messages []ipv4.Message, flags int) (int, error) {
+	if len(messages) == 0 {
+		return 0, nil
+	}
+	address := messages[0].Addr.(*net.UDPAddr).AddrPort()
+	for _, m := range messages {
+		if m.Addr.(*net.UDPAddr).AddrPort() != address {
+			return 0, errors.New("direct UDP batch mixed destinations")
+		}
+	}
+	direct := messages[0].Addr.(*net.UDPAddr).IP.Equal(s.publisher)
+	if direct && s.blocked.Load() {
+		s.droppedOut.Add(uint64(len(messages)))
+		for i := range messages {
+			messages[i].N = len(messages[i].Buffers[0])
+		}
+		return len(messages), nil
+	}
+	n, err := s.batch.WriteBatch(messages, flags)
+	if direct && s.measure {
+		for i := range n {
+			observeDirectPayload(messages[i].Buffers[0][:messages[i].N], &s.payload.sent)
+		}
+	}
+	return n, err
+}
+
 func runReferenceConnector(t *testing.T, ctx context.Context, owner *runtimeTopology) {
 	var services []connectLoadService
 	if !separatedRead(t, ctx, "connect.services", &services) {

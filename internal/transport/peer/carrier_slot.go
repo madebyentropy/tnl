@@ -40,7 +40,7 @@ type installedCarrier struct {
 // the physical connection is interrupted by endpoint cancellation and by
 // carrier close. independent slot callers still supply their own contexts.
 type directPacketIO interface {
-	sendPacket(frame []byte, until time.Time) error
+	sendPackets(frames []queuedFrame, until time.Time) (int, error)
 	receivePacket() ([]byte, error)
 }
 

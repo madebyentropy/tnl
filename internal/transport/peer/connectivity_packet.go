@@ -92,9 +92,9 @@ func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
 // copy even if a deadline interrupts a physical write.
 type directICE struct {
 	connectivityCarrier
-	socket  *nominatedSocket
-	close   func() error
-	in, out [iceSocketPacketBytes]byte
+	socket *nominatedSocket
+	close  func() error
+	in     [iceSocketPacketBytes]byte
 }
 
 func (c *directICE) Close() error { return c.close() }
@@ -111,13 +111,55 @@ func (c *directICE) receivePacket() ([]byte, error) {
 	}
 }
 
-func (c *directICE) sendPacket(frame []byte, until time.Time) error {
-	packet, err := c.sealTo(c.out[:], frame)
-	if err != nil {
-		return err
+// pipeline a bounded burst through the shared writer. each packet has its own
+// authority check, physical result and buffer lifetime. never retry a prefix.
+func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, error) {
+	var writes [directBurst]*iceSocketWrite
+	var failure error
+	count := 0
+	conn := c.socket.conn
+	for _, frame := range frames {
+		request := conn.newWrite(c.socket.remote)
+		packet, err := c.sealTo(request.data[:], frame.data)
+		if err != nil {
+			conn.completeWrite(request, iceSocketWriteResult{})
+			if err == ErrFrameDropped {
+				continue
+			}
+			failure = err
+			break
+		}
+		request.size = len(packet)
+		writes[count] = request
+		count++
 	}
-	if !time.Now().Before(until) {
-		return context.DeadlineExceeded
+	if count != 0 {
+		if err := conn.submitWrites(writes[:count], until); err != nil {
+			for _, request := range writes[:count] {
+				conn.completeWrite(request, iceSocketWriteResult{})
+			}
+			return 0, err
+		}
 	}
-	return c.socket.write(packet, until)
+	sent := 0
+	// all writes share a deadline. waiting on the tail lets the socket run
+	// through a burst without a sender wakeup per datagram.
+	for i := count - 1; i >= 0; i-- {
+		request := writes[i]
+		size := request.size
+		n, err := conn.waitWrite(request)
+		switch err := directWriteResult(size, n, err); err {
+		case nil:
+			sent++
+		case ErrFrameDropped:
+		default:
+			if failure == nil {
+				failure = err
+			}
+		}
+	}
+	if failure == nil && sent < len(frames) {
+		failure = ErrFrameDropped
+	}
+	return sent, failure
 }

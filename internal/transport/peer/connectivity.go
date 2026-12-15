@@ -331,7 +331,7 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr())
+	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), consent.valid)
 	if err != nil {
 		return err
 	}

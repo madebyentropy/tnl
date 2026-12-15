@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -24,11 +25,28 @@ type servicePeerKey struct{ ingressRun, run string }
 var errSharedPeerUnsupported = errors.New("ingress: shared peer unavailable before visitor bytes")
 
 type ingressPeerCarrier struct {
-	life       context.Context
+	life context.Context
+	// snapshots share this revision's fence, never the replacement's. packet
+	// admission cannot take the repair gate: retirement joins the writer there.
+	until      *atomic.Pointer[time.Time]
 	relay      ingressv1.ServiceRelay
 	header     tunnelv1.ServiceForwardingHeader
 	probeUntil time.Time
 }
+
+func (c *ingressPeerCarrier) renew(h tunnelv1.ServiceForwardingHeader) {
+	c.header = h
+	if c.until != nil {
+		until := privateMinTime(h.ExpiresAt, h.ServingUntil)
+		c.until.Store(&until)
+	}
+}
+
+func (c *ingressPeerCarrier) admit(tunnelv1.PeerPacket) bool {
+	until := c.until.Load()
+	return until != nil && time.Now().Before(*until)
+}
+
 type ingressPeerVisitor struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -241,7 +259,7 @@ func (p *ingressPeer) serve() {
 		direct = peer.NewCarrierSlot()
 	}
 	p.packets, err = peer.New(p.ctx, peer.Config{
-		Key: p.secret, Role: 0, Binding: peer.ServiceBinding(p.id),
+		Key: p.secret, Role: 0, Binding: peer.ServiceBinding(p.id), ObservePacket: p.owner.peerConnectivity.ObservePacket,
 		Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: p.owner.peerMode,
 	})
 	if err != nil {
@@ -537,6 +555,9 @@ func (p *ingressPeer) retireCarrier(slot int, carrier *ingressPeerCarrier) error
 }
 
 func (p *ingressPeer) removeCarrierLocked(slot int) error {
+	if c := p.carriers[slot]; c != nil && c.until != nil {
+		c.until.Store(nil)
+	}
 	err := p.paths[slot].Install(nil)
 	p.cleanup.Record(p.ctx, err)
 	p.carriers[slot] = nil

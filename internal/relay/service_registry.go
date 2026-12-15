@@ -146,7 +146,7 @@ func (r *ServiceRegistry) remove(c *serviceConnection) error {
 	}
 	r.mu.Unlock()
 	if c.packets != nil {
-		c.packets.Close()
+		return errors.Join(c.packets.Close(), c.paths.Close())
 	}
 	return c.paths.Close()
 }
@@ -162,7 +162,16 @@ func (r *ServiceRegistry) establishedCarrier(h tunnelv1.ServiceForwardingHeader,
 }
 
 func (r *ServiceRegistry) findCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
-	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) ||
+	if h.Validate() != nil {
+		return nil, false
+	}
+	return r.validatedCandidate(h, lease, now, established)
+}
+
+// packet admission reuses an already validated opening or renewal, but never
+// caches the current lease, registration, drain state or clock.
+func (r *ServiceRegistry) validatedCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
+	if !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) ||
 		lease.Draining && (!established || lease.DrainDeadline == nil || !lease.DrainDeadline.After(now)) || !lease.ServingUntil.After(now) ||
 		h.RelayServiceID != lease.RelayServiceId || h.RelayID != lease.RelayId || h.RelayRunID != lease.RelayRunId || h.RelayLeaseRevision != uint64(lease.RelayLeaseRevision) {
 		return nil, false
@@ -220,7 +229,7 @@ func (r *ServiceRegistry) Close() error {
 		r.mu.Unlock()
 		for _, c := range connections {
 			if c.packets != nil {
-				c.packets.Close()
+				r.closeErr = errors.Join(r.closeErr, c.packets.Close())
 			}
 			r.closeErr = errors.Join(r.closeErr, c.paths.Close())
 		}
@@ -239,14 +248,15 @@ func (r *ServiceRegistry) Drain(ctx context.Context) error {
 	var mu sync.Mutex
 	for _, c := range r.snapshot() {
 		group.Go(func() {
-			if c.packets != nil {
-				c.packets.Close()
-			}
+			// established ingress peers still use packet delivery during grace.
 			err := c.paths.Drain(ctx)
 			if err == net.ErrClosed {
 				// packet retirement may already be closing this connection. join
 				// that close rather than treating a completed drain as a failure.
 				err = c.paths.Close()
+			}
+			if c.packets != nil {
+				err = errors.Join(err, c.packets.Close())
 			}
 			mu.Lock()
 			result = errors.Join(result, err)
@@ -323,27 +333,20 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 	}
 	paths := newStreamLifetime(session)
 	connection := &serviceConnection{ref: c.ref, lease: c.lease, paths: paths}
-	if acceptor.connector != nil {
-		packets, err := newConnectorPacketSession(ctx, outer, serviceStreamReader)
-		if err != nil {
-			return errors.Join(err, session.Close())
-		}
-		connection.packets = packets
-		defer packets.Close()
+	packets, err := newConnectorPacketSession(ctx, outer, serviceStreamReader)
+	if err != nil {
+		return errors.Join(err, session.Close())
 	}
+	connection.packets = packets
 	if err := c.target.Registry.insert(connection); err != nil {
 		var protocol *tunnel.ProtocolError
 		if errors.As(err, &protocol) && protocol.Code == tunnelv1.CapacityExceeded {
 			acceptor.capacity()
 		}
-		return errors.Join(err, session.Close())
+		return errors.Join(err, packets.Close(), session.Close())
 	}
 	defer func() { result = errors.Join(result, c.target.Registry.remove(connection)) }()
-	var peerStreams tunnel.PeerStreamIntroduction
-	if connection.packets != nil {
-		peerStreams = connection.packets.SharedSession
-	}
-	dispatcher, err := tunnel.NewServiceStreamDispatcher(ctx, session, peerStreams)
+	dispatcher, err := tunnel.NewServiceStreamDispatcher(ctx, session, packets.SharedSession)
 	if err != nil {
 		return errors.Join(err, session.Close())
 	}
@@ -354,12 +357,26 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 	ready = true
 	acceptor.readyDelta(1)
 	finishAdmission(nil)
-	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
-	defer stop()
-	err = session.HandlePublisherDrain(ctx, func(drain context.Context) error {
-		if connection.packets != nil {
-			connection.packets.Close()
+	// a failed packet worker cannot leave its publisher registered as ready.
+	// an explicit packet close during drain must still let the control stream
+	// acknowledge Drained. the registry joins the physical close in both cases.
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(packets.Context(), func() {
+		defer close(interrupted)
+		packets.mu.Lock()
+		closing := packets.closed
+		packets.mu.Unlock()
+		if !closing || ctx.Err() != nil {
+			_ = session.Close()
 		}
+	})
+	defer func() {
+		if !stop() {
+			<-interrupted
+		}
+	}()
+	err = session.HandlePublisherDrain(ctx, func(drain context.Context) error {
+		defer connection.packets.Close()
 		return paths.Drain(drain)
 	})
 	// drain is an explicit lifecycle fact, not an error classification. failed
@@ -393,9 +410,6 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 }
 
 func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunnel.IncomingServiceForwardingStream) (retErr error) {
-	if incoming.Header.Kind == tunnelv1.ServicePeerCarrierStream {
-		return a.forwardPeerCarrier(ctx, incoming)
-	}
 	ctx, endSpan := observability.Start(ctx, "relay.open_connector_visitor_stream")
 	observability.Visitor(ctx, incoming.Header.VisitorConnectionID)
 	finishOpen := startOperation(ctx, a.observer, observability.OpRelayOpenVisitorStream)

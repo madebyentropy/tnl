@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"syscall"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	quic "github.com/quic-go/quic-go"
 	"golang.org/x/net/ipv4"
 )
@@ -45,23 +46,13 @@ func (p *socketPacketDispatch) packetConn() net.PacketConn {
 		batch, ok := p.PacketConn.(interface {
 			ReadBatch([]ipv4.Message, int) (int, error)
 		})
-		_, isConn := p.PacketConn.(net.Conn)
+		udp, original := p.PacketConn.(*net.UDPConn)
 		var readBatch func([]ipv4.Message, int) (int, error)
 		switch {
 		case ok:
 			readBatch = batch.ReadBatch
-		case isConn:
-			readBatch = ipv4.NewPacketConn(p.PacketConn).ReadBatch
-		default:
-			readBatch = func(messages []ipv4.Message, _ int) (int, error) {
-				m := &messages[0]
-				n, nn, flags, addr, err := oob.ReadMsgUDP(m.Buffers[0], m.OOB)
-				m.N, m.NN, m.Flags, m.Addr = n, nn, flags, addr
-				if err != nil {
-					return 0, err
-				}
-				return 1, nil
-			}
+		case original:
+			readBatch = muxsession.UDPBatchReader(udp)
 		}
 		return &socketPacketDispatchOOB{socketPacketDispatch: p, oob: oob, batch: readBatch}
 	}
@@ -122,7 +113,20 @@ func (p *socketPacketDispatchOOB) ReadBatch(messages []ipv4.Message, flags int) 
 		}
 	}
 	for {
+		if p.batch == nil {
+			m := &messages[0]
+			n, nn, flags, addr, err := p.ReadMsgUDP(m.Buffers[0], m.OOB)
+			if err != nil {
+				return 0, err
+			}
+			m.N, m.NN, m.Flags, m.Addr = n, nn, flags, addr
+			return 1, nil
+		}
 		n, err := p.batch(messages, flags)
+		if n == 0 && errors.Is(err, errors.ErrUnsupported) {
+			p.batch = nil
+			continue
+		}
 		kept := 0
 		for i := range n {
 			message := &messages[i]

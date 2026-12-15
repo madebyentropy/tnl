@@ -25,7 +25,7 @@ func TestPublicPeerCarrierLoadCountsOnlyVisitorCapacity(t *testing.T) {
 	offer.Mode = tunnelv1.ServicePeerReserve
 	h.Peer, h.VisitorConnectionID = &offer, privateRelayID("vc_")
 	incoming, stream := decodeServicePeerCommand(t, f, h)
-	if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming); err != nil {
+	if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming, f.packets); err != nil {
 		t.Fatal(err)
 	}
 	assertServicePeerCommandReply(t, stream, "")
@@ -61,7 +61,7 @@ func TestPublicPeerEstablishedCarrierSurvivesDrainGrace(t *testing.T) {
 				offer.Mode = tunnelv1.ServicePeerReserve
 				h.Peer, h.VisitorConnectionID = &offer, privateRelayID("vc_")
 				incoming, response := decodeServicePeerCommand(t, f, h)
-				if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming); err != nil {
+				if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming, f.packets); err != nil {
 					t.Fatal(err)
 				}
 				assertServicePeerCommandReply(t, response, "")
@@ -98,7 +98,7 @@ func TestPublicPeerEstablishedCarrierSurvivesDrainGrace(t *testing.T) {
 				} {
 					offer.Mode = command.mode
 					incoming, response := decodeServicePeerCommand(t, f, h)
-					if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming); err != nil {
+					if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming, f.packets); err != nil {
 						t.Fatal(err)
 					}
 					assertServicePeerCommandReply(t, response, command.code)

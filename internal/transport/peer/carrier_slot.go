@@ -37,6 +37,15 @@ type installedCarrier struct {
 	work    sync.WaitGroup
 }
 
+// a relay can wrap a registration in additional source and admission checks.
+// its close interrupts reads. sends enter only the bounded scheduler and check
+// both the absolute deadline and retirement before transferring ownership.
+type forwardingDatagrams interface {
+	Carrier
+	SendBefore(context.Context, []byte, DatagramEnvelope, time.Time, context.Context) error
+	ReceiveOwned(context.Context) ([]byte, DatagramEnvelope, error)
+}
+
 // only the endpoint's single sender and receiver may borrow these buffers.
 // the physical connection is interrupted by endpoint cancellation and by
 // carrier close. independent slot callers still supply their own contexts.
@@ -53,6 +62,15 @@ func (c *installedCarrier) directFor(e *Endpoint) directPacketIO {
 		return nil
 	}
 	return c.direct
+}
+
+func (c *installedCarrier) stream() *registeredStreamCarrier {
+	carrier := c.carrier
+	if owned, ok := carrier.(*ownedCarrier); ok {
+		carrier = owned.Carrier
+	}
+	stream, _ := carrier.(*registeredStreamCarrier)
+	return stream
 }
 
 // carrierRevision is a local admission token, not a wire delivery generation.
@@ -112,7 +130,10 @@ func (c *installedCarrier) close() error {
 // CloseCarrier closes packet delivery and reports cleanup failures, not prior
 // remote termination. the caller still owns cancellation and joining entered work.
 func CloseCarrier(carrier Carrier) error {
-	err := carrier.Close()
+	return carrierCleanupError(carrier.Close())
+}
+
+func carrierCleanupError(err error) error {
 	if carrierClosePropagation(err) {
 		return nil
 	}
@@ -127,6 +148,8 @@ func carrierClosePropagation(err error) bool {
 		return true
 	}
 	switch cause := err.(type) {
+	case *yamux.GoAwayError:
+		return cause != nil && cause.ErrorCode == 0
 	case *yamux.StreamError:
 		return cause != nil && cause.Remote
 	case *quic.StreamError:
@@ -256,6 +279,10 @@ func (s *CarrierSlot) InstalledContext() (context.Context, bool) {
 func (s *CarrierSlot) enter(ctx context.Context, revision carrierRevision) (*installedCarrier, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.enterLocked(ctx, revision)
+}
+
+func (s *CarrierSlot) enterLocked(ctx context.Context, revision carrierRevision) (*installedCarrier, error) {
 	if revision.slot != s {
 		return nil, ErrConfiguration
 	}
@@ -302,8 +329,15 @@ func (s *CarrierSlot) sendRevisionBefore(ctx context.Context, b []byte, revision
 // a failed send retires only this revision. the slot stays usable, but the
 // endpoint must not count the failed call as a successful submission.
 func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier, until time.Time) bool {
-	if d, ok := c.carrier.(*SharedDatagramCarrier); ok {
-		return s.finishSend(revision, c, d.sendBefore(ctx, b, until, c.ctx))
+	return s.finishSend(revision, c, c.send(ctx, b, DatagramEnvelope{}, until))
+}
+
+func (c *installedCarrier) send(ctx context.Context, b []byte, envelope DatagramEnvelope, until time.Time) error {
+	if d, ok := c.carrier.(*SharedDatagramCarrier); ok && envelope.source == nil {
+		return d.sendBefore(ctx, b, until, c.ctx)
+	}
+	if d, ok := c.carrier.(forwardingDatagrams); ok {
+		return d.SendBefore(ctx, b, envelope, until, c.ctx)
 	}
 	var call context.Context
 	var cancel context.CancelFunc
@@ -316,7 +350,7 @@ func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrie
 	err := c.carrier.Send(call, b)
 	stop()
 	cancel()
-	return s.finishSend(revision, c, err)
+	return err
 }
 
 func (s *CarrierSlot) finishSend(revision carrierRevision, c *installedCarrier, err error) bool {
@@ -340,16 +374,21 @@ func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevis
 // a nominated reader returns an authenticated packet. all other carriers
 // return raw bytes for the endpoint to verify, including after replacement.
 type receivedFrame struct {
-	raw    []byte
-	direct tunnelv1.PeerPacket
+	raw      []byte
+	envelope DatagramEnvelope
+	direct   tunnelv1.PeerPacket
 }
 
 func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (receivedFrame, carrierRevision, error) {
+	return s.receiveCarrier(ctx, endpoint, false)
+}
+
+func (s *CarrierSlot) receiveCarrier(ctx context.Context, endpoint *Endpoint, fixed bool) (receivedFrame, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
+		c, err := s.enterLocked(ctx, revision)
 		s.mu.Unlock()
-		c, err := s.enter(ctx, revision)
 		if err != nil {
 			return receivedFrame{}, carrierRevision{}, err
 		}
@@ -364,9 +403,9 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		var frame receivedFrame
 		if direct := c.directFor(endpoint); direct != nil {
 			frame.direct, err = direct.receivePacket()
-		} else if d, ok := c.carrier.(*SharedDatagramCarrier); ok {
+		} else if d, ok := c.carrier.(forwardingDatagrams); ok {
 			// registration close wakes the read independently of the caller.
-			frame.raw, err = d.Receive(ctx)
+			frame.raw, frame.envelope, err = d.ReceiveOwned(ctx)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)
@@ -376,6 +415,9 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		}
 		c.work.Done()
 		if err != nil {
+			if fixed {
+				return receivedFrame{}, carrierRevision{}, err
+			}
 			s.retire(revision)
 			continue
 		}
@@ -385,6 +427,7 @@ func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (received
 		if current {
 			return frame, revision, nil
 		}
+		frame.envelope.Release()
 	}
 }
 

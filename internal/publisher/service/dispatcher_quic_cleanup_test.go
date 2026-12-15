@@ -54,12 +54,12 @@ func (s *dispatcherQUICCleanupTransport) Close() error {
 }
 
 type dispatcherQUICCleanupDialer struct {
-	muxsession.QUICDialer
+	*muxsession.QUICTransport
 	connection chan *quic.Conn
 }
 
 func (d dispatcherQUICCleanupDialer) DialQUIC(ctx context.Context, address net.Addr, trust *tls.Config, config *quic.Config) (*quic.Conn, error) {
-	conn, err := d.QUICDialer.DialQUIC(ctx, address, trust, config)
+	conn, err := d.QUICTransport.DialQUIC(ctx, address, trust, config)
 	if err == nil {
 		d.connection <- conn
 	}
@@ -153,7 +153,7 @@ func newDispatcherQUICCleanupFixture(t *testing.T, bound *Bound, idle time.Durat
 		})
 		remote <- accepted{connection, session, err}
 	}()
-	dialer := dispatcherQUICCleanupDialer{QUICDialer: transporttest.QUICTransport(t), connection: make(chan *quic.Conn, 1)}
+	dialer := dispatcherQUICCleanupDialer{QUICTransport: transporttest.QUICTransport(t), connection: make(chan *quic.Conn, 1)}
 	connector := muxsession.QUICConnector{TLSConfig: roots, Config: muxsession.QUICConfig{Config: config}, Dialer: dialer}
 	var observed *dispatcherQUICCleanupTransport
 	options := ConnectOptions{

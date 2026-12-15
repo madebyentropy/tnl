@@ -31,6 +31,8 @@ func connectorRebindRequest(signer Signer, run Run, pair controlv1.ConnectorPeer
 	return body, nil
 }
 
+const maxPendingBinding = 10 * time.Second
+
 // inspect supplies hints for the original owner, never a second run selection.
 // deadlines from observations may narrow a local fence, but cannot renew it.
 func validateConnectorRebindState(ctx context.Context, signer Signer, run Run, original controlv1.ConnectorPeerPair, request controlv1.ConnectorPeerPairRebindRequest, state controlv1.ConnectorPeerPairRebindState, started time.Time, highWater int64) (time.Time, error) {
@@ -119,10 +121,10 @@ func validateConnectorRebindState(ctx context.Context, signer Signer, run Run, o
 		return time.Time{}, nil
 	}
 	if state.Operation == nil || state.Operation.Status != "pending" || state.PendingUntil == nil ||
-		!state.PendingUntil.After(state.Pending.ObservedAt) || state.PendingUntil.Sub(state.Pending.ObservedAt) > 10*time.Second || state.Pending.ExpiresAt.After(*state.PendingUntil) {
+		!state.PendingUntil.After(state.Pending.ObservedAt) || state.PendingUntil.Sub(state.Pending.ObservedAt) > maxPendingBinding || state.Pending.ExpiresAt.After(*state.PendingUntil) {
 		return time.Time{}, ErrServiceConnection
 	}
-	until := started.Add(state.PendingUntil.Sub(state.Pending.ObservedAt))
+	until := started.Add(state.Pending.ExpiresAt.Sub(state.Pending.ObservedAt))
 	if !until.After(time.Now()) {
 		return time.Time{}, context.DeadlineExceeded
 	}

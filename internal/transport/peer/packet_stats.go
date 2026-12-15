@@ -38,10 +38,12 @@ func (s PacketStats) AppendLogFields(fields []slog.Attr) []slog.Attr {
 type SocketStats struct {
 	NonQUICQueueDrops uint64
 	ICEQueueDrops     uint64
+	RelayQueueDrops   uint64
 }
 
 func (s SocketStats) AppendLogFields(fields []slog.Attr) []slog.Attr {
 	return append(fields,
 		slog.Uint64("socket_non_quic_queue_drops", s.NonQUICQueueDrops),
-		slog.Uint64("socket_ice_queue_drops", s.ICEQueueDrops))
+		slog.Uint64("socket_ice_queue_drops", s.ICEQueueDrops),
+		slog.Uint64("socket_relay_queue_drops", s.RelayQueueDrops))
 }

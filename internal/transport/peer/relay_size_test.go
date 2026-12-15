@@ -104,7 +104,7 @@ func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
 				t.Fatal(n, err)
 			}
 		}
-		send(2, true)
+		send(3, true) // both fragments, then one full-size challenge
 		tick(time.Second)
 		send(2, true)
 		back.limit(false, nil)
@@ -157,16 +157,24 @@ func TestPeerRelaySizeFencesPendingReplies(t *testing.T) {
 		p.alive, p.ack = true, time.Now()
 	}
 	install()
-	write := func(want int) {
+	write := func(want int, discover bool) {
 		t.Helper()
 		if _, err := e.WriteTo(make([]byte, tunnelv1.MaxPeerPacketBytes), e.RemoteAddr()); err != nil {
 			t.Fatal(err)
 		}
-		if len(p.queue) != want {
-			t.Fatalf("queued %d frames, want %d", len(p.queue), want)
+		total := want
+		if discover {
+			total++
+		}
+		if len(p.queue) != total {
+			t.Fatalf("queued %d frames, want %d", len(p.queue), total)
 		}
 		for range want {
-			(<-p.queue).buffer.release()
+			f := <-p.queue
+			f.buffer.release()
+			if f.kind != tunnelv1.PeerData {
+				t.Fatal("size challenge displaced data")
+			}
 		}
 	}
 	challenge := func() tunnelv1.PeerPacket {
@@ -184,19 +192,20 @@ func TestPeerRelaySizeFencesPendingReplies(t *testing.T) {
 		packet.Kind, packet.Payload = tunnelv1.PeerProbeReply, bytes.Clone(packet.Payload)
 		return packet
 	}
-	write(2)
+	write(2, true)
 	reply := challenge()
 	p.size.relay.tooLarge.Add(1)
 	e.probeReplyLocked(RelayA, reply, p.revision, nil, time.Now())
-	write(2)
+	write(2, false)
 	e.probeReplyLocked(RelayA, challenge(), p.revision, nil, time.Now())
-	write(1)
+	write(1, false)
 	prior, late := p.revision, challenge()
 	install()
 	e.probeReplyLocked(RelayA, late, prior, nil, time.Now())
-	write(2)
+	write(2, true)
+	_ = challenge()
 	e.probeReplyLocked(RelayA, late, p.revision, nil, time.Now())
-	write(2)
+	write(2, false)
 }
 
 func TestPeerRelayReplayBindsBothShapesAndCarrierRevision(t *testing.T) {

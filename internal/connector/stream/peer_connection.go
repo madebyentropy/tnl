@@ -73,7 +73,7 @@ type connectorConnection struct {
 	ownedSocket     bool
 	connectivity    *peer.Connectivity
 	transport       *peer.SessionTransport
-	udpTransport    *muxsession.QUICTransport
+	udpTransport    *peer.Socket
 	connection      *quic.Conn
 	session         muxsession.Session
 	permissions     *tunnel.ConnectorPermissionWriter
@@ -468,7 +468,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	var starts sync.WaitGroup
 	stage = "relay legs"
 	if peer.HostUDP && config.RelayQUIC == nil {
-		transport, udpErr := muxsession.ListenQUICTransport("udp", ":0")
+		transport, udpErr := peer.ListenSocket(context.WithoutCancel(packetLife), "udp", ":0")
 		if udpErr == nil {
 			p.udpTransport = transport
 			config.RelayQUIC = muxsession.QUICConnector{TLSConfig: config.TransportTLS, Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}, Dialer: transport}
@@ -514,7 +514,7 @@ func prepareConnectorConnection(ctx, setup context.Context, config Config, signe
 	if peer.HostUDP && p.socket != nil {
 		direct = peer.NewCarrierSlot()
 	}
-	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding, PathSelection: config.PathSelection})
+	p.endpoint, result = peer.New(packetLife, peer.Config{Key: frameKey, Role: 0, Paths: [2]peer.Carrier{p.paths[0].carrier, p.paths[1].carrier}, Direct: direct, Binding: initialBinding, PathSelection: config.PathSelection, ObservePacket: config.Connectivity.ObservePacket})
 	if result != nil {
 		return nil, result
 	}

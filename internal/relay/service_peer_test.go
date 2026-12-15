@@ -48,7 +48,7 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 		go func() {
 			incoming, err := server.AcceptServiceForwardingStream(ctx)
 			if err == nil {
-				err = acceptor.forwardPeerCarrier(incoming.Context(), incoming)
+				err = acceptor.forwardPeerCarrier(incoming.Context(), incoming, nil)
 			}
 			done <- err
 		}()
@@ -175,7 +175,7 @@ func TestPublicPeerCarrierLateReserveAfterRetirementDoesNotRecharge(t *testing.T
 			}
 			serve := func(incoming *tunnel.IncomingServiceForwardingStream, stream *servicePeerCommandStream, want tunnelv1.ErrorCode) {
 				t.Helper()
-				if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming); err != nil {
+				if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming, f.packets); err != nil {
 					t.Fatal(err)
 				}
 				assertServicePeerCommandReply(t, stream, want)
@@ -194,7 +194,7 @@ func TestPublicPeerCarrierLateReserveAfterRetirementDoesNotRecharge(t *testing.T
 			lateDone := relayWorker(t, unblock, func() error {
 				// decoding has finished, but the relay has not applied the command.
 				<-gate
-				return f.acceptor.forwardPeerCarrier(t.Context(), delayed)
+				return f.acceptor.forwardPeerCarrier(t.Context(), delayed, f.packets)
 			})
 			// release can overtake the delayed reserve. retiring its exact carrier
 			// must prevent that old command from charging capacity afterward.
@@ -223,7 +223,7 @@ func TestPublicPeerCarrierLateReserveAfterRetirementDoesNotRecharge(t *testing.T
 				}
 				publisher := newServicePeerFaultStream(accepted.Bytes())
 				f.publisherTransport.outgoing = publisher
-				replacementDone := relayWorker(t, f.cancel, func() error { return f.acceptor.forwardPeerCarrier(f.ctx, request) })
+				replacementDone := relayWorker(t, f.cancel, func() error { return f.acceptor.forwardPeerCarrier(f.ctx, request, f.packets) })
 				relayAwait(t, nextStream.readStarted)
 				relayAwait(t, publisher.readStarted)
 				replacement := carrier(f)
@@ -268,6 +268,11 @@ func (s *servicePeerCommandStream) Write(p []byte) (int, error) { return s.respo
 
 func decodeServicePeerCommand(t *testing.T, fixture *servicePeerCleanupFixture, header tunnelv1.ServiceForwardingHeader) (*tunnel.IncomingServiceForwardingStream, *servicePeerCommandStream) {
 	t.Helper()
+	if header.Peer.Mode != tunnelv1.ServicePeerCarrier {
+		offer := *header.Peer
+		offer.DeliveryKey = nil
+		header.Peer = &offer
+	}
 	var opening bytes.Buffer
 	if _, err := tunnelv1.WriteServiceOpening(&opening, header); err != nil {
 		t.Fatal(err)

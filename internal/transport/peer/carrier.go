@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
-	quic "github.com/quic-go/quic-go"
 )
 
 // ErrFrameDropped means the carrier declined this frame without failing.
@@ -26,22 +25,21 @@ type Carrier interface {
 	Close() error
 }
 
-// DatagramCarrier owns a dedicated outer QUIC connection for the proof. shared
-// relay sessions need a demultiplexed carrier with the same bounded interface.
-type DatagramCarrier struct{ Conn *quic.Conn }
-
-func (c DatagramCarrier) Send(ctx context.Context, b []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
+// WithCarrierClose transfers retirement to the leg owner. keep the packet
+// registration visible for bounded bursts, size probes and observations.
+func WithCarrierClose(c Carrier, closeOwner func() error) Carrier {
+	if d, ok := c.(*SharedDatagramCarrier); ok {
+		return &SharedDatagramCarrier{owner: d.owner, peer: d.peer, closeOwner: closeOwner}
 	}
-	return c.Conn.SendDatagram(b)
+	return &ownedCarrier{Carrier: c, close: closeOwner}
 }
 
-func (c DatagramCarrier) Receive(ctx context.Context) ([]byte, error) {
-	return c.Conn.ReceiveDatagram(ctx)
+type ownedCarrier struct {
+	Carrier
+	close func() error
 }
 
-func (c DatagramCarrier) Close() error { return c.Conn.CloseWithError(0, "") }
+func (c *ownedCarrier) Close() error { return c.close() }
 
 // StreamCarrier preserves packet boundaries over a dedicated WSS/yamux stream.
 // only the endpoint's writer calls Send; Receive runs independently.

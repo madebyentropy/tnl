@@ -9,8 +9,8 @@ import (
 )
 
 // SharedSession owns packet registrations on a borrowed, authenticated relay
-// transport. role owners authorize registrations; this owner only selects QUIC
-// datagrams or framed TLS streams and joins their readers before retirement.
+// transport. role owners authorize registrations; this owner selects protected
+// UDP or framed WSS and joins their readers before retirement.
 type SharedSession struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -18,6 +18,7 @@ type SharedSession struct {
 	streams   *SharedStreams
 	done      chan struct{}
 	once      sync.Once
+	closeErr  error
 }
 
 // NewSharedSession takes exclusive acceptance of packet streams, not ownership
@@ -51,18 +52,28 @@ func newSharedSession(parent context.Context, outer muxsession.Session, dispatch
 		cancel()
 		return nil, err
 	}
+	var stopped <-chan struct{}
+	if s.datagrams != nil {
+		stopped = s.datagrams.ctx.Done()
+	} else {
+		stopped = s.streams.ctx.Done()
+	}
 	go func() {
 		defer close(s.done)
+		defer cancel()
 		select {
 		case <-outer.Done():
-			cancel()
-		case <-ctx.Done():
+		case <-stopped:
 		}
 	}()
 	return s, nil
 }
 
 func (s *SharedSession) Done() <-chan struct{} { return s.ctx.Done() }
+
+// Context ends when the packet reader or writer stops, even if management
+// is still connected. the session owner decides how to retire that connection.
+func (s *SharedSession) Context() context.Context { return s.ctx }
 
 func (s *SharedSession) Register(binding PairBinding, initiate bool) (Carrier, error) {
 	return s.register(binding, initiate, nil)
@@ -79,7 +90,7 @@ func (s *SharedSession) RegisterForwarding(binding PairBinding, initiate bool, d
 	if err != nil {
 		return nil, err
 	}
-	return &ForwardingRegistration{publisher: publisher, connector: destination}, nil
+	return &ForwardingRegistration{publisher: publisher, connector: destination, fixed: binding.service}, nil
 }
 
 func (s *SharedSession) register(binding PairBinding, initiate bool, destination *CarrierSlot) (forwardingCarrier, error) {
@@ -109,12 +120,12 @@ func (s *SharedSession) Close() error {
 	s.once.Do(func() {
 		s.cancel()
 		if s.datagrams != nil {
-			_ = s.datagrams.Close()
+			s.closeErr = s.datagrams.Close()
 		}
 		if s.streams != nil {
-			_ = s.streams.Close()
+			s.closeErr = s.streams.Close()
 		}
 		<-s.done
 	})
-	return nil
+	return s.closeErr
 }

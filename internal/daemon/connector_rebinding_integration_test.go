@@ -22,6 +22,7 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	quic "github.com/quic-go/quic-go"
 )
@@ -122,10 +123,7 @@ func (c *rebindingTransport) Connect(ctx context.Context, endpoint muxsession.En
 }
 
 func (c *rebindingTransport) connectQUIC(ctx context.Context, endpoint muxsession.Endpoint, local net.IP) (muxsession.Session, error) {
-	remote, err := net.ResolveUDPAddr("udp4", endpoint.Address)
-	if err != nil {
-		return nil, err
-	}
+	var err error
 	var socket net.PacketConn
 	if c.silent {
 		socket, err = newRebindingPacketConn(&c.source)
@@ -135,23 +133,22 @@ func (c *rebindingTransport) connectQUIC(ctx context.Context, endpoint muxsessio
 	if err != nil {
 		return nil, err
 	}
-	transport := &quic.Transport{Conn: socket}
-	trust := c.fixture.roots.Clone()
-	trust.ServerName, trust.NextProtos = endpoint.ServerName, []string{muxsession.ALPN}
-	connection, err := transport.Dial(ctx, remote, trust, &quic.Config{EnableDatagrams: true, MaxIncomingUniStreams: -1, KeepAlivePeriod: 30 * time.Second, InitialPacketSize: 1200})
+	transport, err := peer.ListenSocketPacket(context.WithoutCancel(ctx), socket)
 	if err != nil {
-		return nil, errors.Join(err, transport.Close(), socket.Close())
+		return nil, err
 	}
-	session, err := muxsession.AdoptQUIC(connection)
+	connector := muxsession.QUICConnector{TLSConfig: c.fixture.roots, Dialer: transport, Config: muxsession.QUICConfig{
+		Config: &quic.Config{EnableDatagrams: true, MaxIncomingUniStreams: -1, KeepAlivePeriod: 30 * time.Second, InitialPacketSize: 1200},
+	}}
+	session, err := connector.Connect(ctx, endpoint)
 	if err != nil {
-		return nil, errors.Join(err, transport.Close(), socket.Close())
+		return nil, errors.Join(err, transport.Close())
 	}
 	owned := &rebindingQUICSession{Session: session, DatagramSession: session.(muxsession.DatagramSession), closed: make(chan struct{})}
 	go func() {
 		defer close(owned.closed)
 		<-session.Done()
 		_ = transport.Close()
-		_ = socket.Close()
 	}()
 	return owned, nil
 }

@@ -70,9 +70,9 @@ func (r ResourceLimits) Resolve(lookup func(string) (string, bool)) (ResourceLim
 
 // RelayStreamCapacity includes live visitors, pending HTTP setups, connector
 // carriers, and two control streams on each publisher connection. each ingress
-// peer also needs its live carrier plus one serialized replacement through
-// authenticated bootstrap and predecessor retirement. other pending openings
-// share this finite transport ceiling. either relay can carry the whole run;
+// peer also needs its lifetime stream, its WSS packet stream, and one replacement
+// bootstrap. activation retires the old pair before opening new packet traffic.
+// other pending openings share this finite ceiling. either relay can carry the whole run;
 // the result must fit both QUIC and yamux on the current platform.
 func (r ResourceLimits) RelayStreamCapacity() (int, error) {
 	r, err := r.Resolve(nil)
@@ -81,7 +81,7 @@ func (r ResourceLimits) RelayStreamCapacity() (int, error) {
 	}
 	maximum := min(uint64(^uint(0)>>1), uint64(math.MaxUint32))
 	total := uint64(2)
-	for _, count := range []int{r.Streams, min(r.HTTPPending, r.HTTPPendingRelay), r.ConnectorPeers, r.IngressPeers, r.IngressPeers} {
+	for _, count := range []int{r.Streams, min(r.HTTPPending, r.HTTPPendingRelay), r.ConnectorPeers, r.IngressPeers, r.IngressPeers, r.IngressPeers} {
 		if uint64(count) > maximum-total {
 			return 0, fmt.Errorf("publisher resource counts exceed the relay transport's stream range")
 		}

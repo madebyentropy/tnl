@@ -566,6 +566,8 @@ func TestPeerCarrierCleanupRetainsIndependentJoinedCauses(t *testing.T) {
 		independent,
 		&muxsession.QUICTransportCloseError{Err: net.ErrClosed},
 		&quic.IdleTimeoutError{},
+		&yamux.GoAwayError{ErrorCode: 1},
+		errors.Join(&yamux.GoAwayError{}, independent),
 		&yamux.StreamError{Remote: false, ErrorCode: 7},
 		fmt.Errorf("unexpected physical EOF: %w", io.EOF),
 		fmt.Errorf("%w: unrelated close: %w", yamux.ErrStreamReset, io.EOF),

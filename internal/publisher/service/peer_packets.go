@@ -34,7 +34,7 @@ func requirePeerDatagrams(connector muxsession.Connector) muxsession.Connector {
 
 func (b *Bound) peerCarriers(binding PeerBinding) (paths [2]peer.Carrier, slots [2]*Claimed, err error) {
 	b.mu.Lock()
-	current := b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(binding)
+	current := b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(&binding.relays)
 	slots = b.packetSlots
 	for slot, claimed := range slots {
 		current = current && claimed != nil && claimed.ref.PublisherConnectionID == binding.relays[slot].PublisherConnectionId && claimed.ref.ConnectionAssignmentRevision == uint64(binding.relays[slot].AssignmentRevision)
@@ -49,7 +49,7 @@ func (b *Bound) peerCarriers(binding PeerBinding) (paths [2]peer.Carrier, slots 
 		}
 	}()
 	for slot, claimed := range slots {
-		paths[slot], err = claimed.packets.Register(peer.PairBinding{Delivery: tunnelv1.PeerDelivery{Pair: binding.delivery, Generation: uint64(binding.generation)}, Key: binding.key, Role: 1, Path: uint8(slot), AdmitPacket: func(packet tunnelv1.PeerPacket) bool {
+		paths[slot], err = claimed.packets.Register(peer.PairBinding{Delivery: tunnelv1.PeerDelivery{Pair: binding.delivery, Generation: uint64(binding.generation)}, Key: binding.key, Role: 1, Path: uint8(slot), ObservePacket: b.connectivityOptions.ObservePacket, AdmitPacket: func(packet tunnelv1.PeerPacket) bool {
 			return b.admitPeerPacket(binding.pairID, binding.generation, packet)
 		}}, false)
 		if err != nil {
@@ -57,7 +57,7 @@ func (b *Bound) peerCarriers(binding PeerBinding) (paths [2]peer.Carrier, slots 
 		}
 	}
 	b.mu.Lock()
-	current = b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(binding) && b.packetSlots == slots
+	current = b.peerCurrentLocked(binding) && b.peerRelaysCurrentLocked(&binding.relays) && b.packetSlots == slots
 	b.mu.Unlock()
 	if !current {
 		return paths, slots, ErrPrivateStream
@@ -71,11 +71,11 @@ func (b *Bound) admitPeerPacket(pairID string, generation int64, packet tunnelv1
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p := b.connectorPeers[pairID]
-	if p == nil || !p.currentLocked() || packet.BindingGeneration != uint64(generation) {
+	if p == nil || packet.BindingGeneration != uint64(generation) {
 		return false
 	}
 	if p.pending != nil {
-		return p.deliveryState != peerDeliveryRetired && p.pending.generation == generation && p.pending.until.After(time.Now()) &&
+		return p.currentLocked() && p.deliveryState != peerDeliveryRetired && p.pending.generation == generation && p.pending.until.After(time.Now()) &&
 			packet.Total <= 16 && (packet.Kind == tunnelv1.PeerProbe || packet.Kind == tunnelv1.PeerProbeReply)
 	}
 	return p.network.generation == generation && p.deliveryCurrentLocked()
@@ -110,7 +110,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	if peer.HostUDP && p.bound.peerSocket != nil {
 		direct = peer.NewCarrierSlot()
 	}
-	packets, err := peer.New(p.ctx, peer.Config{Key: binding.sessionKey, Role: 1, Binding: binding.revision(), Paths: [2]peer.Carrier{pathSlots[0], pathSlots[1]}, Direct: direct, PathSelection: p.bound.pathSelection})
+	packets, err := peer.New(p.ctx, peer.Config{Key: binding.sessionKey, Role: 1, Binding: binding.revision(), Paths: [2]peer.Carrier{pathSlots[0], pathSlots[1]}, Direct: direct, PathSelection: p.bound.pathSelection, ObservePacket: p.bound.connectivityOptions.ObservePacket})
 	if err != nil {
 		closePeerCarriers(paths)
 		return err
@@ -121,7 +121,7 @@ func (p *PeerSession) serveRelayPackets(ctx context.Context) error {
 	for slot, path := range pathSlots {
 		p.pathCarriers[slot].Carrier = path.Generation()
 	}
-	current := p.currentLocked() && p.bound.peerRelaysCurrentLocked(binding) && p.bound.packetSlots == slots
+	current := p.currentLocked() && p.bound.peerRelaysCurrentLocked(&binding.relays) && p.bound.packetSlots == slots
 	p.bound.mu.Unlock()
 	if !current {
 		return ErrPrivateStream

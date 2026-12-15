@@ -69,6 +69,11 @@ func (d *daemon) shutdown(timeout time.Duration) error {
 		if runtime.server != nil {
 			result = errors.Join(result, shutdownStep("ingress_visitors", func() error { return runtime.server.Drain(drainCtx) }))
 		}
+		// retire the peer streams while the relay and the shared UDP socket
+		// can still carry the lifetime FIN and its reply.
+		if runtime.forwarder != nil {
+			result = errors.Join(result, runtime.forwarder.Close())
+		}
 		if runtime.recovery != nil {
 			result = errors.Join(result, runtime.recovery.Close(drainCtx))
 		}
@@ -112,11 +117,6 @@ func (d *daemon) shutdown(timeout time.Duration) error {
 	// only then cancel component contexts and join their bounded cleanup.
 	if d.cancel != nil {
 		d.cancel()
-	}
-	for _, runtime := range d.ingresses {
-		if runtime.forwarder != nil {
-			result = errors.Join(result, runtime.forwarder.Close())
-		}
 	}
 	for _, runtime := range d.relays {
 		if runtime.serviceRegistry != nil {

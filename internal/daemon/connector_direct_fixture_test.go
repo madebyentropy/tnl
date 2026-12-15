@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -29,6 +28,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/pion/stun/v4"
 	quic "github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
 )
 
 func newConnectorDirectFixture(t *testing.T) *privateSeparatedFixture {
@@ -180,6 +180,7 @@ func waitConnectorDirectState(t *testing.T, observations [2]*connectorDirectObse
 // physical UDP remains real. faults neither supply source metadata nor replace
 // production relay connectors, signaling, ICE agents or packet authentication.
 type connectorDirectPacketConn struct {
+	smallRelayPath bool
 	net.PacketConn
 	relays         map[netip.AddrPort]bool
 	blockDirect    atomic.Bool
@@ -192,6 +193,8 @@ type connectorDirectPacketConn struct {
 	directDataRead atomic.Uint64
 	relaySent      atomic.Uint64
 	relayRead      atomic.Uint64
+	protectedSent  atomic.Uint64
+	protectedRead  atomic.Uint64
 	stunSent       atomic.Uint64
 	checksDropped  atomic.Uint64
 }
@@ -199,6 +202,9 @@ type connectorDirectPacketConn struct {
 func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (drop, data, relay bool) {
 	relay = p.relays[connectorUDPAddress(address)]
 	if relay {
+		if _, protected := tunnelv1.RelayUDPHandle(packet); protected && p.smallRelayPath && len(packet) > 1200 {
+			return true, false, true
+		}
 		return p.blockRelays.Load() && !stun.IsMessage(packet), false, true
 	}
 	drop = p.blockDirect.Load()
@@ -239,45 +245,147 @@ func (p *connectorDirectPacketConn) WriteTo(packet []byte, address net.Addr) (in
 		return len(packet), nil
 	}
 	n, err := p.PacketConn.WriteTo(packet, address)
-	if err == nil {
-		if data {
-			p.directDataSent.Add(1)
-		}
-		if relay && !stun.IsMessage(packet) {
-			p.relaySent.Add(1)
-		}
-		if stun.IsMessage(packet) {
-			p.stunSent.Add(1)
-		}
+	if n == len(packet) {
+		p.submitted(packet, data, relay)
 	}
 	return n, err
+}
+
+func (p *connectorDirectPacketConn) submitted(packet []byte, data, relay bool) {
+	if data {
+		p.directDataSent.Add(1)
+	}
+	if stun.IsMessage(packet) {
+		p.stunSent.Add(1)
+	} else if relay {
+		p.relaySent.Add(1)
+		if _, ok := tunnelv1.RelayUDPHandle(packet); ok {
+			p.protectedSent.Add(uint64(len(packet)))
+		}
+	}
 }
 
 func (p *connectorDirectPacketConn) ReadFrom(packet []byte) (int, net.Addr, error) {
 	for {
 		n, address, err := p.PacketConn.ReadFrom(packet)
-		if err != nil {
+		if err != nil || p.received(packet[:n], address) {
 			return n, address, err
 		}
-		drop, data, relay := p.inspect(packet[:n], address)
-		if drop {
-			continue
-		}
-		if data {
-			p.directDataRead.Add(1)
-		}
-		if relay && !stun.IsMessage(packet[:n]) {
-			p.relayRead.Add(1)
-		}
-		return n, address, nil
 	}
 }
 
-func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
-	return connectorSockets(t, f, source, false)
+func (p *connectorDirectPacketConn) received(packet []byte, address net.Addr) bool {
+	drop, data, relay := p.inspect(packet, address)
+	if drop {
+		return false
+	}
+	if data {
+		p.directDataRead.Add(1)
+	}
+	if relay && !stun.IsMessage(packet) {
+		p.relayRead.Add(1)
+		if _, ok := tunnelv1.RelayUDPHandle(packet); ok {
+			p.protectedRead.Add(uint64(len(packet)))
+		}
+	}
+	return true
 }
 
-func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, discoverMTU bool) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
+// the native throughput fixture observes the same bursts as the physical
+// socket. preserve fault policy and only count the submitted prefix.
+type connectorRelayBatch struct {
+	*net.UDPConn
+	policy      *connectorDirectPacketConn
+	read, write func([]ipv4.Message, int) (int, error)
+}
+
+func (p *connectorRelayBatch) ReadFrom(b []byte) (int, net.Addr, error) {
+	return p.policy.ReadFrom(b)
+}
+
+func (p *connectorRelayBatch) WriteTo(b []byte, addr net.Addr) (int, error) {
+	return p.policy.WriteTo(b, addr)
+}
+
+func (p *connectorRelayBatch) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {
+	drop, data, relay := p.policy.inspect(b, addr)
+	if drop {
+		return len(b), len(oob), nil
+	}
+	n, nn, err := p.UDPConn.WriteMsgUDP(b, oob, addr)
+	if n == len(b) {
+		p.policy.submitted(b, data, relay)
+	}
+	return n, nn, err
+}
+
+func (p *connectorRelayBatch) ReadMsgUDP(b, oob []byte) (int, int, int, *net.UDPAddr, error) {
+	for {
+		n, nn, flags, addr, err := p.UDPConn.ReadMsgUDP(b, oob)
+		if err != nil || p.policy.received(b[:n], addr) {
+			return n, nn, flags, addr, err
+		}
+	}
+}
+
+func (p *connectorRelayBatch) ReadBatch(messages []ipv4.Message, flags int) (int, error) {
+	if p.read == nil {
+		return 0, errors.ErrUnsupported
+	}
+	for {
+		n, err := p.read(messages, flags)
+		kept := 0
+		for i := range n {
+			m := &messages[i]
+			if !p.policy.received(m.Buffers[0][:m.N], m.Addr) {
+				continue
+			}
+			if kept != i {
+				out := &messages[kept]
+				out.N = copy(out.Buffers[0], m.Buffers[0][:m.N])
+				out.NN = copy(out.OOB, m.OOB[:m.NN])
+				out.Flags, out.Addr = m.Flags, m.Addr
+			}
+			kept++
+		}
+		if kept > 0 || err != nil {
+			return kept, err
+		}
+	}
+}
+
+func (p *connectorRelayBatch) WriteBatch(messages []ipv4.Message, flags int) (int, error) {
+	if p.write == nil {
+		return 0, errors.ErrUnsupported
+	}
+	for i, m := range messages {
+		if !p.policy.relays[connectorUDPAddress(m.Addr)] || p.policy.blockRelays.Load() || p.policy.smallRelayPath || stun.IsMessage(m.Buffers[0]) {
+			if i == 0 {
+				return 0, errors.ErrUnsupported
+			}
+			messages = messages[:i]
+			break
+		}
+	}
+	n, err := p.write(messages, flags)
+	if n > 0 {
+		p.policy.relaySent.Add(uint64(n))
+		var wire uint64
+		for _, m := range messages[:n] {
+			if _, ok := tunnelv1.RelayUDPHandle(m.Buffers[0]); ok && m.N == len(m.Buffers[0]) {
+				wire += uint64(m.N)
+			}
+		}
+		p.policy.protectedSent.Add(wire)
+	}
+	return n, err
+}
+
+func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
+	return connectorSockets(t, f, source, false, false)
+}
+
+func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, discoverMTU, smallRelayPath bool) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
 	t.Helper()
 	for side := range sockets {
 		var physical net.PacketConn
@@ -290,7 +398,7 @@ func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.U
 		if err != nil {
 			t.Fatal(err)
 		}
-		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool)}
+		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool), smallRelayPath: smallRelayPath}
 		for advertised, address := range f.quicAddresses {
 			resolved, err := net.ResolveUDPAddr("udp4", advertised)
 			if err != nil || resolved.String() != address {
@@ -302,10 +410,8 @@ func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.U
 		// sockets until both native owners have drained and joined their work.
 		var observed net.PacketConn = packet
 		if discoverMTU {
-			observed = struct {
-				*connectorDirectPacketConn
-				syscall.Conn
-			}{packet, physical.(syscall.Conn)}
+			udp := physical.(*net.UDPConn)
+			observed = &connectorRelayBatch{udp, packet, muxsession.UDPBatchReader(udp), muxsession.UDPBatchWriter(udp)}
 		}
 		socket, err := peer.ListenSocketPacket(context.WithoutCancel(t.Context()), observed)
 		if err != nil {
@@ -317,8 +423,8 @@ func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.U
 	}
 	t.Cleanup(func() {
 		for side, packet := range packets {
-			t.Logf("UDP side=%d relay sent/read=%d/%d direct data sent/read=%d/%d dropped=%d attempt=%d STUN=%d", side,
-				packet.relaySent.Load(), packet.relayRead.Load(), packet.directDataSent.Load(), packet.directDataRead.Load(), packet.directDropped.Load(), packet.latestAttempt.Load(), packet.stunSent.Load())
+			t.Logf("UDP side=%d relay sent/read=%d/%d direct data sent/read=%d/%d dropped=%d attempt=%d STUN=%d relay_queue_drops=%d", side,
+				packet.relaySent.Load(), packet.relayRead.Load(), packet.directDataSent.Load(), packet.directDataRead.Load(), packet.directDropped.Load(), packet.latestAttempt.Load(), packet.stunSent.Load(), sockets[side].Stats().RelayQueueDrops)
 		}
 	})
 	return sockets, packets

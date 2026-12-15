@@ -224,7 +224,7 @@ func (f *servicePeerBatchFixture) batch(ids ...string) tunnelv1.ServiceForwardin
 func (f *servicePeerBatchFixture) command(t *testing.T, h tunnelv1.ServiceForwardingHeader, want tunnelv1.ErrorCode) {
 	t.Helper()
 	incoming, stream := decodeServicePeerCommand(t, f.servicePeerCleanupFixture, h)
-	if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming); err != nil {
+	if err := f.acceptor.forwardPeerCarrier(t.Context(), incoming, f.packets); err != nil {
 		t.Fatal(err)
 	}
 	assertServicePeerCommandReply(t, stream, want)

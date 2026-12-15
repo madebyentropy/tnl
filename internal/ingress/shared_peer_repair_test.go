@@ -24,6 +24,46 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
+func TestSharedPeerPacketAuthorityFollowsOnlyItsRevision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &ingressPeer{ctx: t.Context()}
+		p.paths[0] = peer.NewCarrierSlot()
+		defer p.paths[0].Close()
+		c := &ingressPeerCarrier{until: new(atomic.Pointer[time.Time])}
+		p.carriers[0] = c
+		h := tunnelv1.ServiceForwardingHeader{ServingUntil: time.Now().Add(time.Second), ExpiresAt: time.Now().Add(3 * time.Second)}
+		c.renew(h)
+		snapshot := *c
+		packet := tunnelv1.PeerPacket{Kind: tunnelv1.PeerData}
+		if !snapshot.admit(packet) {
+			t.Fatal("live carrier refused data")
+		}
+		time.Sleep(time.Second)
+		if snapshot.admit(packet) {
+			t.Fatal("accepted at serving cutoff")
+		}
+		h.ServingUntil = time.Now().Add(time.Minute)
+		c.renew(h)
+		if !snapshot.admit(packet) {
+			t.Fatal("renewal did not reach the packet reader")
+		}
+		time.Sleep(2 * time.Second)
+		if snapshot.admit(packet) {
+			t.Fatal("accepted at expiry")
+		}
+		h.ExpiresAt = h.ServingUntil
+		c.renew(h)
+		if err := p.removeCarrierLocked(0); err != nil {
+			t.Fatal(err)
+		}
+		p.carriers[0] = &ingressPeerCarrier{until: new(atomic.Pointer[time.Time])}
+		p.carriers[0].renew(h)
+		if snapshot.admit(packet) || !p.carriers[0].admit(packet) {
+			t.Fatal("replacement revived retired admission")
+		}
+	})
+}
+
 func TestSharedPeerRepairBatchesVisitorsWithCommandLatency(t *testing.T) {
 	for _, count := range []int{96, 257} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
@@ -98,6 +138,9 @@ func TestSharedPeerRepairCapacityFailurePreservesSurvivor(t *testing.T) {
 		repair := f.start(t)
 		<-repair.done
 		<-f.retired
+		if !f.ended.Load() {
+			t.Fatal("failed reservation reset the reply before ReturnEnded")
+		}
 		if f.p.carriers[1] != nil || f.activations.Load() != 0 {
 			t.Fatal("partially reserved replacement became eligible")
 		}
@@ -429,6 +472,9 @@ func TestSharedPeerRepairRoutingChangesDuringActivationCannotInstall(t *testing.
 						t.Fatal("stale activation physically installed a carrier")
 					}
 					<-f.retired
+					if !f.ended.Load() {
+						t.Fatal("rejected activation reset the reply before ReturnEnded")
+					}
 				}
 				f.assertSurvivor(t)
 			})
@@ -747,6 +793,7 @@ type peerRepairFixture struct {
 	rejections                 [2]tunnelv1.ErrorCode
 	attempts                   [2]atomic.Int32
 	activationReject           bool
+	ended                      atomic.Bool
 	activated, activationHold  chan struct{}
 	renewAfterActivation       bool
 	stalledReservation         *uint8
@@ -829,7 +876,12 @@ func newPeerRepairFixture(t *testing.T, visitors int) *peerRepairFixture {
 			relayID: relay.RelayId, relayRunID: relay.RelayRunId, relayLeaseRevision: uint64(relay.RelayLeaseRevision)}
 		ready := make(chan struct{})
 		close(ready)
-		owner.sessions[target.key()] = &relaySession{session: session, ready: ready, transport: tunnel.TransportWSS}
+		packets, err := peer.NewDispatchedSharedSession(ctx, transport)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = packets.Close() })
+		owner.sessions[target.key()] = &relaySession{session: session, ready: ready, transport: tunnel.TransportWSS, packets: packets}
 		t.Cleanup(func() { cancel(); _ = session.Close() })
 	}
 	p.paths = [2]*peer.CarrierSlot{peer.NewCarrierSlot(), peer.NewCarrierSlot()}
@@ -972,7 +1024,16 @@ func readRepairFixtureHeader(stream net.Conn) (tunnelv1.ServiceForwardingHeader,
 }
 
 func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
-	h, err := readRepairFixtureHeader(stream)
+	var first [1]byte
+	if _, err := io.ReadFull(stream, first[:]); err != nil {
+		t.Error(err)
+		return
+	}
+	if first[0] == tunnelv1.Version {
+		_, _ = io.Copy(io.Discard, stream)
+		return
+	}
+	h, err := readRepairFixtureHeader(&repairPrefixedConn{stream, io.MultiReader(bytes.NewReader(first[:]), stream)})
 	if err != nil {
 		t.Error(err)
 		return
@@ -1036,6 +1097,9 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 		if err == nil {
 			_, _ = io.Copy(io.Discard, connection)
 		}
+		if err == nil || errors.Is(err, io.EOF) {
+			f.ended.Store(tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnEnded}) == nil)
+		}
 		return
 	}
 	reply := tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnAccepted}
@@ -1095,6 +1159,13 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 	_, _ = io.Copy(io.Discard, stream)
 }
 
+type repairPrefixedConn struct {
+	net.Conn
+	reader io.Reader
+}
+
+func (c *repairPrefixedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+
 // each scripted stream uses the real tunnel framing over a separate in-memory
 // connection. TLS bootstrap is real; virtual time makes network delay exact.
 type repairTestSession struct {
@@ -1118,10 +1189,15 @@ func (s *repairTestSession) OpenStream(ctx context.Context) (muxsession.Stream, 
 	if err := errors.Join(ctx.Err(), s.ctx.Err()); err != nil {
 		return nil, err
 	}
-	client, server := net.Pipe()
+	// a carrier FIN ends the request while the lifetime reader still needs
+	// the publisher's ReturnEnded. a single net.Pipe cannot half-close.
+	request, readRequest := net.Pipe()
+	reply, readReply := net.Pipe()
+	client := &repairDuplex{Conn: readReply, writer: request}
+	server := &repairDuplex{Conn: readRequest, writer: reply}
 	index := len(s.streams)
 	s.streams = append(s.streams, client)
-	stream := &repairTestStream{Conn: client}
+	stream := &repairTestStream{repairDuplex: client}
 	stream.close = sync.OnceValue(func() error {
 		err := client.Close()
 		if s.closeStream != nil {
@@ -1154,13 +1230,34 @@ func (s *repairTestSession) Done() <-chan struct{}     { return s.ctx.Done() }
 func (s *repairTestSession) Err() error                { return s.ctx.Err() }
 func (s *repairTestSession) RTT() muxsession.RTTSample { return muxsession.RTTSample{} }
 
-type repairTestStream struct {
+type repairDuplex struct {
 	net.Conn
+	writer net.Conn
+}
+
+func (c *repairDuplex) Write(p []byte) (int, error) { return c.writer.Write(p) }
+func (c *repairDuplex) CloseWrite() error           { return c.writer.Close() }
+func (c *repairDuplex) Close() error                { return errors.Join(c.CloseWrite(), c.Conn.Close()) }
+func (c *repairDuplex) SetWriteDeadline(at time.Time) error {
+	return c.writer.SetWriteDeadline(at)
+}
+func (c *repairDuplex) SetDeadline(at time.Time) error {
+	// ingress can send FIN just as the publisher clears its bootstrap
+	// deadline. net.Pipe has no read deadline left to clear after FIN,
+	// but the independent reply pipe must still carry ReturnEnded.
+	readErr := c.SetReadDeadline(at)
+	if at.IsZero() && readErr == io.ErrClosedPipe {
+		readErr = nil
+	}
+	return errors.Join(readErr, c.SetWriteDeadline(at))
+}
+
+type repairTestStream struct {
+	*repairDuplex
 	close func() error
 }
 
 func (s *repairTestStream) Close() error       { return s.close() }
-func (s *repairTestStream) CloseWrite() error  { return nil }
 func (s *repairTestStream) Reset(uint32) error { return s.close() }
 func (s *repairTestStream) Read(b []byte) (int, error) {
 	n, err := s.Conn.Read(b)

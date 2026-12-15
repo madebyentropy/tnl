@@ -122,7 +122,7 @@ func (l *QUICListener) NonQUICPackets(ctx context.Context) net.PacketConn {
 	if l.sources != nil {
 		l.nonQUIC = l.sources.nonQUICPackets(ctx)
 	} else {
-		l.nonQUIC = NonQUICPacketConn(ctx, l.transport, l.packetConn.LocalAddr())
+		l.nonQUIC = l.relay.borrow(ctx, l.transport)
 	}
 	return l.nonQUIC
 }

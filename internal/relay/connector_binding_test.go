@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -155,6 +156,90 @@ func TestConnectorBindingReplacesGenerationAfterJoiningOldBridge(t *testing.T) {
 	late, _ := f.candidate(t, 1, "192.0.2.1:12345")
 	if _, err := f.activate(t, late, tunnelv1.ConnectorHandoffID{}); err == nil {
 		t.Fatal("older generation restored its delivery")
+	}
+}
+
+type failedConnectorClose struct {
+	peer.Carrier
+	err error
+}
+
+func (c failedConnectorClose) Close() error {
+	return errors.Join(c.Carrier.Close(), context.Canceled, c.err)
+}
+
+func TestConnectorPacketSessionKeepsRetiredBridgeCleanupFailure(t *testing.T) {
+	f := newConnectorBindingFixture(t)
+	d, _ := f.candidate(t, 1, "192.0.2.1:12345")
+	failed := errors.New("connector physical close failed")
+	d.carrier.Carrier = failedConnectorClose{d.carrier.Carrier, failed}
+	b, err := f.activate(t, d, tunnelv1.ConnectorHandoffID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.cancel()
+	<-b.done
+	if _, ok := f.publisher.bridges[f.id]; ok {
+		t.Fatal("retired bridge still registered")
+	}
+	if err := f.publisher.Close(); !errors.Is(err, failed) {
+		t.Fatal("cancellation hid retired carrier cleanup failure", err)
+	}
+}
+
+type heldConnectorClose struct {
+	*connectorGateReadCarrier
+	started, release chan struct{}
+	failure          error
+}
+
+func (c *heldConnectorClose) Close() error {
+	close(c.started)
+	<-c.release
+	return errors.Join(context.Canceled, c.failure)
+}
+
+func TestConnectorPacketSessionJoinsFailedForwardAndConcurrentClose(t *testing.T) {
+	f := newConnectorBindingFixture(t)
+	d, _ := f.candidate(t, 2, "192.0.2.1:12345")
+	raw := &heldConnectorClose{
+		connectorGateReadCarrier: &connectorGateReadCarrier{connectorSourceTestCarrier: &connectorSourceTestCarrier{}, frames: make(chan []byte, 1)},
+		started:                  make(chan struct{}),
+		release:                  make(chan struct{}),
+		failure:                  errors.New("connector cleanup failed"),
+	}
+	release := sync.OnceFunc(func() { close(raw.release) })
+	defer release()
+	d.carrier.Carrier = raw
+	b, err := f.activate(t, d, tunnelv1.ConnectorHandoffID{9})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the borrowed publisher refuses the first stream open. hold the
+	// connector's physical cleanup after that forwarding failure.
+	raw.frames <- connectorBindingFrame(t, tunnelv1.PeerProbe)
+	relayAwait(t, raw.started)
+	done := make(chan error, 2)
+	for range 2 {
+		go func() { done <- f.publisher.Close() }()
+	}
+	relayAwait(t, f.publisher.Done())
+	select {
+	case <-done:
+		t.Error("owner returned while the bridge still owned the connector")
+	case <-b.done:
+		t.Error("bridge retired before physical cleanup")
+	default:
+	}
+	release()
+	for range 2 {
+		err := relayAwait(t, done)
+		if !errors.Is(err, errors.ErrUnsupported) || !errors.Is(err, raw.failure) {
+			t.Fatal("owner lost the publisher open or connector cleanup failure", err)
+		}
+	}
+	if !errors.Is(b.forwardErr, errors.ErrUnsupported) || !errors.Is(b.cleanupErr, raw.failure) {
+		t.Fatal("bridge conflated forwarding and cleanup", b.forwardErr, b.cleanupErr)
 	}
 }
 

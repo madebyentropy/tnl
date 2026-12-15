@@ -57,8 +57,10 @@ func TestPeerPacketGoldenAndBounds(t *testing.T) {
 	if b, err := large.MarshalBinary(); err != nil || len(b) != MaxPeerFrameBytes || len(b) > 1100 {
 		t.Fatal("fragment cannot fit a minimum-size outer QUIC packet", len(b), err)
 	}
-	if _, err := ReadPeerFrame(bytes.NewReader([]byte{0})); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatal("lost read cause", err)
+	for _, input := range [][]byte{{0}, {0, byte(len(b))}} {
+		if _, err := ReadPeerFrame(bytes.NewReader(input)); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatal("frame prefix mistaken for a clean FIN", err)
+		}
 	}
 }
 
@@ -82,6 +84,21 @@ func TestWritePeerFrameSubmitsLengthWithAuthenticatedBytes(t *testing.T) {
 			return WritePeerDeliveryFrame(w, b, PeerDeliveryStream, key)
 		}
 		checkPeerFrameWrite(t, wire, write)
+		auth := NewPeerDeliveryAuth(PeerDeliveryStream, key)
+		var original bytes.Buffer
+		if err := write(&original, wire); err != nil {
+			t.Fatal(err)
+		}
+		dst := make([]byte, original.Len())
+		if sealed, err := auth.SealFrameTo(dst, d, frame); err != nil || !bytes.Equal(original.Bytes(), sealed) {
+			t.Fatal("inline delivery changed the authenticated stream frame", err)
+		}
+		if sealed, err := auth.SealFrameTo(dst[:len(dst)-1], d, frame); err != io.ErrShortBuffer || sealed != nil {
+			t.Fatal("returned a partial delivery", err)
+		}
+		if sealed, err := auth.SealFrameTo(dst, d, frame[:len(frame)-1]); err != ErrPeerPacket || sealed != nil {
+			t.Fatal("sealed a malformed frame", err)
+		}
 		wire[len(wire)-1] ^= 1
 		w := &failingWriter{}
 		if err := write(w, wire); !errors.Is(err, ErrPeerPacket) || w.call != 0 {

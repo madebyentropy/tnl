@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	ServicePeerALPN   = "tnl-service-peer/1"
+	ServicePeerALPN   = "tnl-service-peer/2"
 	IngressPeerPrefix = "ipp_"
 )
 
@@ -22,6 +22,7 @@ type ServicePeerOffer struct {
 	Mode                 ServicePeerMode         `json:"mode,omitempty"`
 	PeerID               string                  `json:"peer_id,omitempty"`
 	Revision             uint64                  `json:"revision,omitempty"`
+	DeliveryKey          []byte                  `json:"delivery_key,omitempty"`
 	Authority            *VisitorSourceAuthority `json:"authority,omitempty"`
 	VisitorConnectionIDs []string                `json:"visitor_connection_ids,omitempty"`
 }
@@ -128,7 +129,8 @@ func ReadServicePeerInstalled(r io.Reader) (ServicePeerInstalled, error) {
 }
 
 func (h ServiceForwardingHeader) ServicePeerSigningBytes(key []byte) ([]byte, error) {
-	if h.Validate() != nil || h.Peer == nil || h.Peer.Authority == nil || len(key) != 32 {
+	if h.Validate() != nil || h.Peer == nil || h.Peer.Authority == nil || len(key) != 32 ||
+		h.Peer.Mode == ServicePeerCarrier && len(h.Peer.DeliveryKey) != 32 {
 		return nil, ErrVisitorSourceProof
 	}
 	return json.Marshal(struct {
@@ -144,8 +146,9 @@ func (h ServiceForwardingHeader) ServicePeerSigningBytes(key []byte) ([]byte, er
 		ExpiresAt    time.Time                     `json:"expires_at"`
 		ServingUntil time.Time                     `json:"serving_until"`
 		Authority    VisitorSourceAuthority        `json:"authority"`
+		DeliveryKey  []byte                        `json:"delivery_key,omitempty"`
 		Key          []byte                        `json:"key"`
-	}{h.Peer.PeerID, h.Peer.Revision, ServicePublisherConnectionRef{ServiceID: h.ServiceID, ServiceRunID: h.ServiceRunID, RunNumber: h.RunNumber, PublisherConnectionID: h.PublisherConnectionID, ConnectionSlot: h.ConnectionSlot, ConnectionAssignmentRevision: h.ConnectionAssignmentRevision, RelayServiceID: h.RelayServiceID}, h.RelayRunID, h.RelayID, h.RelayLeaseRevision, h.Peer.ServerName, h.Peer.Mode, h.Peer.Direct, h.ExpiresAt, h.ServingUntil, *h.Peer.Authority, key})
+	}{h.Peer.PeerID, h.Peer.Revision, ServicePublisherConnectionRef{ServiceID: h.ServiceID, ServiceRunID: h.ServiceRunID, RunNumber: h.RunNumber, PublisherConnectionID: h.PublisherConnectionID, ConnectionSlot: h.ConnectionSlot, ConnectionAssignmentRevision: h.ConnectionAssignmentRevision, RelayServiceID: h.RelayServiceID}, h.RelayRunID, h.RelayID, h.RelayLeaseRevision, h.Peer.ServerName, h.Peer.Mode, h.Peer.Direct, h.ExpiresAt, h.ServingUntil, *h.Peer.Authority, h.Peer.DeliveryKey, key})
 }
 
 type ServicePeerFinish struct {

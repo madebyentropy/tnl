@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
@@ -46,6 +47,45 @@ type recoveryPhaseControl struct {
 
 func (c recoveryPhaseControl) RebindConnectorPeerPair(_ context.Context, _, _ string, request controlv1.ConnectorPeerPairRebindRequest) (controlv1.ConnectorPeerPairRebindState, error) {
 	return c.call(request)
+}
+
+func TestConnectorRecoveryLostPrepareSpendsTransitOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		signer, run, original, request, state := rebindFixture(t)
+		start := time.Now()
+		phase := &connectorRebindPhase{request: request, started: start}
+		p := &connectorConnection{ctx: t.Context(), signer: signer, owner: request.IdempotencyKey, run: run, pair: original,
+			until: run.ValidUntil, permission: controlv1.VisitorTokenResponse{ExpiresAt: run.ValidUntil}, highWater: original.DeliveryGeneration}
+		calls := 0
+		p.config.Control = recoveryPhaseControl{call: func(req controlv1.ConnectorPeerPairRebindRequest) (controlv1.ConnectorPeerPairRebindState, error) {
+			if !reflect.DeepEqual(req, request) {
+				t.Fatal("changed signed operation after a lost reply")
+			}
+			calls++
+			if calls == 1 {
+				time.Sleep(2 * time.Second)
+				return controlv1.ConnectorPeerPairRebindState{}, context.DeadlineExceeded
+			}
+			// control observes the same pending expiry at the time of this call.
+			state.Active.ObservedAt, state.Pending.ObservedAt = time.Now(), time.Now()
+			time.Sleep(time.Second)
+			return state, nil
+		}}
+		if _, _, err := p.callRebind(phase); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("first reply was not lost", err)
+		}
+		_, until, err := p.callRebind(phase)
+		if err != nil || !until.Equal(start.Add(9*time.Second)) || time.Until(until) != 6*time.Second || !phase.started.Equal(start) {
+			t.Fatalf("pending budget after 2s lost and 1s in transit: %s, %v", time.Until(until), err)
+		}
+		// a late commit may report more time than the original local budget.
+		// the clock origin of the signed operation still sets the hard cap.
+		op := connectorRebindOperation{prepare: phase}
+		op.acceptPending(*state.Pending, time.Now().Add(9*time.Second))
+		if !op.until.Equal(start.Add(10 * time.Second)) {
+			t.Fatal("late prepare restarted the operation budget", op.until)
+		}
+	})
 }
 
 func TestConnectorRecoveryRejectedPrepareInspectsBeforeChoosingNewOperation(t *testing.T) {

@@ -56,6 +56,13 @@ func TestYamuxTerminalStreamCloseJoinsPhysicalCleanup(t *testing.T) {
 			if _, err := server.AcceptStream(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			lifetime, err := client.OpenStream(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := server.AcceptStream(t.Context()); err != nil {
+				t.Fatal(err)
+			}
 			// fail only the reader while the peer still drains writes. this
 			// makes yamux publish shutdown before entering gated socket close.
 			reader.end.Store(true)
@@ -82,6 +89,15 @@ func TestYamuxTerminalStreamCloseJoinsPhysicalCleanup(t *testing.T) {
 			}
 			if reason := client.Err(); !errors.Is(reason, io.EOF) && !errors.Is(reason, io.ErrClosedPipe) {
 				t.Fatal("cleanup changed the session's operation failure", reason)
+			}
+			_, writeErr := lifetime.Write([]byte("end"))
+			finErr := lifetime.CloseWrite()
+			end := errors.Join(writeErr, finErr)
+			if !SessionCloseCauseOnly(client, end) || SessionCloseCauseOnly(client, errors.Join(end, physical)) {
+				t.Fatal("failed end frame and FIN lost their exact session cause", end)
+			}
+			if err := lifetime.Close(); errors.Is(err, physical) != failed {
+				t.Fatal("lifetime cleanup changed the physical result", err)
 			}
 		})
 	}

@@ -40,7 +40,7 @@ func TestPublicPeerCarrierPropagatesOnlyCleanUnsupportedProbe(t *testing.T) {
 				f.publisher.closeErr = independent
 			}
 			incoming, response := decodeServicePeerCommand(t, f, f.request.Header)
-			err := f.acceptor.forwardPeerCarrier(f.ctx, incoming)
+			err := f.acceptor.forwardPeerCarrier(f.ctx, incoming, f.packets)
 			want := tunnelv1.Unavailable
 			if outcome == "unsupported" {
 				want = tunnelv1.ServicePeerUnsupported

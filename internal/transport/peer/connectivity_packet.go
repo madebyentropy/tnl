@@ -124,6 +124,8 @@ func (c *directICE) receivePacket() (tunnelv1.PeerPacket, error) {
 // authority check, physical result and buffer lifetime. never retry a prefix.
 func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, error) {
 	var writes [directBurst]*iceSocketWrite
+	var observations [directBurst]PacketEvent
+	observe := c.endpoint.config.ObservePacket
 	var failure error
 	count := 0
 	conn := c.socket.conn
@@ -142,12 +144,20 @@ func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, err
 		}
 		request.size = len(packet)
 		writes[count] = request
+		if observe != nil {
+			observations[count] = PacketEvent{DirectUDP, Attempted, inner.Kind, len(inner.Payload)}
+			observe(observations[count])
+		}
 		count++
 	}
 	if count != 0 {
 		if err := conn.submitWrites(writes[:count], until); err != nil {
-			for _, request := range writes[:count] {
+			for i, request := range writes[:count] {
 				conn.completeWrite(request, iceSocketWriteResult{})
+				if observe != nil {
+					observations[i].Stage = SendDropped
+					observe(observations[i])
+				}
 			}
 			return 0, err
 		}
@@ -159,6 +169,13 @@ func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, err
 		request := writes[i]
 		size := request.size
 		n, err := conn.waitWrite(request)
+		if observe != nil {
+			observations[i].Stage = SendDropped
+			if n == size && err == nil {
+				observations[i].Stage = Submitted
+			}
+			observe(observations[i])
+		}
 		if n == size {
 			sent++
 		}

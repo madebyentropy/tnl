@@ -89,7 +89,7 @@ func TestPublisherResourcesSelection(t *testing.T) {
 func TestPublisherResourcesRelayCapacityIncludesBothPeerOwners(t *testing.T) {
 	limits := ResourceLimits{Streams: 4096, HTTPPending: 1024, HTTPPendingRelay: 512, ConnectorPeers: 256, IngressPeers: 64}
 	capacity, err := limits.RelayStreamCapacity()
-	if err != nil || capacity != 4096+512+256+64+64+2 {
+	if err != nil || capacity != 4096+512+256+3*64+2 {
 		t.Fatal("relay capacity omitted independent peer carriers or ingress repair overlap", capacity, err)
 	}
 	limits.IngressPeers = int(^uint(0) >> 1)
@@ -101,8 +101,8 @@ func TestPublisherResourcesRelayCapacityIncludesBothPeerOwners(t *testing.T) {
 func TestPublisherResourcesRelayCapacityChecksReplacementAddition(t *testing.T) {
 	maximum := min(uint64(^uint(0)>>1), uint64(math.MaxUint32))
 	// five streams cover the smallest visitor, HTTP setup, connector, and control
-	// allowances. the remaining range holds live and replacement ingress carriers.
-	limits := ResourceLimits{Streams: 1, HTTPPending: 1, HTTPPendingRelay: 1, ConnectorPeers: 1, IngressPeers: int((maximum - 5) / 2)}
+	// allowances. assign any remainder after full ingress triples to visitors.
+	limits := ResourceLimits{Streams: 1 + int((maximum-5)%3), HTTPPending: 1, HTTPPendingRelay: 1, ConnectorPeers: 1, IngressPeers: int((maximum - 5) / 3)}
 	capacity, err := limits.RelayStreamCapacity()
 	if err != nil || uint64(capacity) != maximum {
 		t.Fatal("exact transport boundary rejected", capacity, err)

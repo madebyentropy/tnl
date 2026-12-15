@@ -115,7 +115,7 @@ func dialCandidate(ctx context.Context, candidate Candidate, hello tunnelv1.Mess
 		if errors.As(err, &cleanup) {
 			cleanupErr = err
 		}
-		return candidateResult{err: err, cleanupErr: cleanupErr}
+		return candidateResult{err: err, cleanupErr: cleanupErr, terminal: errors.Is(err, muxsession.ErrIncompatibleTunnel)}
 	}
 	if peer, ok := transport.(muxsession.AcceptedPeer); ok {
 		trace.SpanFromContext(ctx).SetAttributes(observability.TLSAttributes(peer.TLSConnectionState())...)
@@ -135,6 +135,9 @@ func boundedTransport(transport Transport) observability.TransportValue {
 // errors can use the other transport. this result does not allow a claimed
 // connection to reconnect.
 func IsTerminalHandshakeError(err error) bool {
+	if errors.Is(err, muxsession.ErrIncompatibleTunnel) {
+		return true
+	}
 	var protocolError *ProtocolError
 	return errors.As(err, &protocolError) && protocolError.Code != tunnelv1.Unavailable &&
 		protocolError.Code != tunnelv1.CapacityExceeded && protocolError.Code != tunnelv1.DrainingPublisherConnection &&

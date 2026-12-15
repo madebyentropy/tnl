@@ -25,6 +25,7 @@ import (
 	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -70,6 +71,7 @@ type PublisherConfig struct {
 	OnFailure                 func()
 	OnActivationFailure       func(index int)
 	ObserveTransport          func(int, TransportObservation) error
+	ObservePacket             peer.PacketObserver
 	Report                    func(index int, err error)
 }
 
@@ -280,6 +282,7 @@ func OpenPublishers(ctx context.Context, config PublisherConfig) (_ *Publishers,
 	}
 	groupCtx, cancel := context.WithCancel(ctx)
 	base := publisherservice.RunConfig{State: store, Target: target, DrainTime: config.DrainTime, TransportTLS: config.RelayTLS}
+	base.Connectivity.ObservePacket = config.ObservePacket
 	if diagnostic := benchmarkQUICConfig(config.QUICDisablePathMTUDiscovery, config.QUICQlog, config.QUICKeepAlive); diagnostic.Config != nil {
 		base.RelayQUIC = muxsession.OwnedQUICConnector{TLSConfig: config.RelayTLS, Config: diagnostic}
 	}

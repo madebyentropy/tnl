@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// peer packets fit inside a QUIC DATAGRAM even on a 1200-byte outer path.
+	// protected fragments fit even on a 1200-byte outer path.
 	// a 1200-byte inner packet takes at most two bounded fragments.
 	MaxPeerPacketBytes = 1200
 	PeerFragmentBytes  = 1000
@@ -24,7 +24,7 @@ const (
 	PeerDeliveryTagBytes    = sha256.Size
 	peerDeliveryOverhead    = PeerDeliveryHeaderBytes + PeerPacketOverhead + PeerDeliveryTagBytes
 	MaxPeerDeliveryBytes    = PeerDeliveryHeaderBytes + MaxPeerFrameBytes + PeerDeliveryTagBytes
-	// opt-in QUIC datagrams only. reliable streams retain the v1 bound.
+	// protected UDP only. reliable streams retain the fragment bound.
 	MaxWholeRelayBytes = peerDeliveryOverhead + MaxPeerPacketBytes
 )
 
@@ -105,6 +105,21 @@ func (d PeerDelivery) Seal(mode PeerDeliveryMode, key [32]byte, frame []byte) ([
 type PeerDeliveryAuth struct {
 	mac        peerMAC
 	wholeRelay bool
+	service    bool
+}
+
+// a public peer has one inner binding for its entire run. each carrier
+// revision is authenticated separately in the delivery header.
+func (a PeerDeliveryAuth) WithServiceBinding() PeerDeliveryAuth {
+	a.service = true
+	return a
+}
+
+func (a PeerDeliveryAuth) matches(p PeerPacket, d PeerDelivery) bool {
+	if a.service {
+		return p.BindingGeneration == 1
+	}
+	return p.BindingGeneration == d.Generation
 }
 
 func singlePeerDeliveryAuth(mode PeerDeliveryMode, key [32]byte) PeerDeliveryAuth {
@@ -147,7 +162,7 @@ func (a PeerDeliveryAuth) SealTo(dst []byte, d PeerDelivery, frame []byte) ([]by
 	if err != nil || a.mac == nil {
 		return nil, ErrPeerPacket
 	}
-	if p, err := a.parse(frame); err != nil || p.BindingGeneration != d.Generation {
+	if p, err := a.parse(frame); err != nil || !a.matches(p, d) {
 		return nil, ErrPeerPacket
 	}
 	size := len(header) + len(frame) + PeerDeliveryTagBytes
@@ -175,7 +190,7 @@ func (a PeerDeliveryAuth) Open(b []byte) (PeerDelivery, []byte, error) {
 		return PeerDelivery{}, nil, err
 	}
 	frameEnd := len(b) - PeerDeliveryTagBytes
-	if p, err := a.parse(b[PeerDeliveryHeaderBytes:frameEnd]); err != nil || p.BindingGeneration != d.Generation {
+	if p, err := a.parse(b[PeerDeliveryHeaderBytes:frameEnd]); err != nil || !a.matches(p, d) {
 		return PeerDelivery{}, nil, ErrPeerPacket
 	}
 	tag := a.mac(b[:frameEnd])
@@ -199,6 +214,24 @@ func (a PeerDeliveryAuth) WriteFrame(w io.Writer, b []byte) error {
 		return err
 	}
 	return writeReliablePeerFrame(w, b)
+}
+
+// SealFrameTo writes one length-prefixed delivery into the caller's stream
+// buffer. dst and frame must not overlap. no partial frame is returned.
+func (a PeerDeliveryAuth) SealFrameTo(dst []byte, d PeerDelivery, frame []byte) ([]byte, error) {
+	if len(frame) > MaxPeerFrameBytes {
+		return nil, ErrPeerPacket
+	}
+	size := 2 + PeerDeliveryHeaderBytes + len(frame) + PeerDeliveryTagBytes
+	if len(dst) < size {
+		return nil, io.ErrShortBuffer
+	}
+	wire, err := a.SealTo(dst[2:size:size], d, frame)
+	if err != nil {
+		return nil, err
+	}
+	binary.BigEndian.PutUint16(dst, uint16(len(wire)))
+	return dst[:size:size], nil
 }
 
 func ReadPeerDeliveryFrame(r io.Reader, mode PeerDeliveryMode, key [32]byte) (PeerDelivery, []byte, error) {
@@ -453,11 +486,11 @@ var peerFrameBuffers = sync.Pool{New: func() any { return new(peerFrameBuffer) }
 // the length and payload together for one call, even if it accepts only a prefix.
 func writeReliablePeerFrame(w io.Writer, b []byte) error {
 	buf := peerFrameBuffers.Get().(*peerFrameBuffer)
+	defer peerFrameBuffers.Put(buf)
 	size := 2 + len(b)
 	binary.BigEndian.PutUint16(buf[:2], uint16(len(b)))
 	copy(buf[2:], b)
 	n, err := w.Write(buf[:size:size])
-	peerFrameBuffers.Put(buf)
 	if err == nil && n != size {
 		return io.ErrShortWrite
 	}
@@ -475,6 +508,9 @@ func readReliablePeerFrame(r io.Reader, overhead, limit int) ([]byte, error) {
 	}
 	b := make([]byte, n)
 	if _, err := io.ReadFull(r, b); err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	return b, nil

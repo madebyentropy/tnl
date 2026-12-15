@@ -505,6 +505,19 @@ func (c *Claimed) Close() error {
 	return c.closeErr
 }
 
+// the slot can close a claim before or during Serve. filter only the serving
+// result; Close still owns the complete, stable cleanup error in either order.
+func servingCloseError(ctx context.Context, err error) error {
+	var physicalClose *muxsession.QUICTransportCloseError
+	if errors.As(err, &physicalClose) {
+		return err
+	}
+	if muxsession.NormalSessionCloseOnly(err) || failure.Only(err, context.Cause(ctx)) || failure.Only(err, ctx.Err()) {
+		return nil
+	}
+	return err
+}
+
 func (c *Claimed) Serve(ctx context.Context) (result error) {
 	if c == nil || c.bound == nil || c.session == nil {
 		return ErrPrivateStream
@@ -512,7 +525,7 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 	c.lifetimeMu.Lock()
 	if c.closing {
 		c.lifetimeMu.Unlock()
-		cleanup := c.Close()
+		cleanup := servingCloseError(ctx, c.Close())
 		return errors.Join(c.acceptError(), cleanup)
 	}
 	// once serving starts, only its joined result may consume the observation.
@@ -556,13 +569,7 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 		if c.dispatcher != nil {
 			err = errors.Join(err, c.dispatcher.Close())
 		}
-		// a physical cleanup marker remains a failure even when its cause is expected.
-		var physicalClose *muxsession.QUICTransportCloseError
-		if errors.As(err, &physicalClose) || !muxsession.NormalSessionCloseOnly(err) &&
-			!failure.Only(err, context.Cause(ctx)) && !failure.Only(err, ctx.Err()) {
-			result = errors.Join(result, err)
-		}
-		result = errors.Join(result, workerErr)
+		result = errors.Join(result, servingCloseError(ctx, err), workerErr)
 	}()
 	for {
 		incoming, err := c.session.AcceptDispatchedServiceForwardingStream(ctx, c.dispatcher)

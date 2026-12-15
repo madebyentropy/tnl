@@ -30,6 +30,9 @@ type daemon struct {
 	metricsServer            *observability.Server
 	controlServer            *http.Server
 	controlListener          net.Listener
+	publicControlTLS         *publicControlTLS
+	controlRedirectServer    *http.Server
+	controlRedirectListener  net.Listener
 	privateControlServer     *http.Server
 	privateControlListener   net.Listener
 	stopPublisherWatch       context.CancelFunc
@@ -64,6 +67,7 @@ func Serve(ctx context.Context, cfg daemonconfig.Config) error {
 
 type runtimeListeners struct {
 	control         net.Listener
+	controlHTTP     net.Listener
 	privateControl  net.Listener
 	metrics         net.Listener
 	ingress         net.Listener
@@ -220,6 +224,11 @@ func serveRuntime(ctx context.Context, cfg daemonconfig.Config, options runtimeO
 		privateSettings := privateControlSettingsFrom(cfg)
 		privateSettings.listener = options.listeners.privateControl
 		if err := d.startPrivateControlAPIs(lifetime, privateSettings, metrics); err != nil {
+			return err
+		}
+	}
+	if cfg.Role.RunsControl() && cfg.ControlHTTPListen != "" {
+		if err := d.startControlHTTP(lifetime, cfg, options.listeners.controlHTTP); err != nil {
 			return err
 		}
 	}

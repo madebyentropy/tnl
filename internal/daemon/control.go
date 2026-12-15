@@ -155,6 +155,15 @@ func (d *daemon) startControl(settings controlSettings, handler http.Handler) er
 		}
 	}
 	d.controlListener = listener
+	if settings.proxy.Mode.NativeTLS() {
+		secure, err := controlListener(listener, settings.proxy, false)
+		if err != nil {
+			return err
+		}
+		d.controlServer = controlHTTPServer(handler, d.publicControlTLS.config())
+		d.start("serve public control HTTPS", func() error { return serveTLS(d.controlServer, secure) })
+		return nil
+	}
 	d.controlServer = controlHTTPServer(handler, nil)
 	d.start("serve control API", func() error {
 		err := d.controlServer.Serve(listener)

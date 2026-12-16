@@ -37,6 +37,8 @@ func NewSocketSessionTransport(packets *Endpoint, socket *Socket) *SessionTransp
 		t.remote = packets.RemoteAddr()
 		if socket != nil {
 			t.useSocket(socket)
+		} else {
+			t.configureVirtualBatch()
 		}
 		t.configurePacketHandoff()
 	}

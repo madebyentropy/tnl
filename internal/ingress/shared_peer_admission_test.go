@@ -325,6 +325,58 @@ func TestSharedPeerRenewalWithoutSurvivorKeepsExistingDelivery(t *testing.T) {
 	})
 }
 
+func TestSharedPeerDrainingRelayDoesNotBlockSurvivor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newPeerRepairFixture(t, 1)
+		f.finReceived, f.returnEnd = make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(f.returnEnd) })
+		defer release()
+		f.closeErr = errors.New("retired relay close failed")
+		<-f.start(t).done
+		old := f.p.carriers[1]
+		h := f.visitorHeader(t, 0)
+		f.stalledRenewal[1] = true
+		refreshed := make(chan error, 1)
+		go func() { refreshed <- f.p.refreshCarriers(f.state) }()
+		<-f.finReceived
+		if old.life.Err() == nil || old.admit(tunnelv1.PeerPacket{}) {
+			t.Fatal("retiring relay still admits packets or commands")
+		}
+		start := time.Now()
+		ctx, cancel := context.WithTimeout(f.ctx, alternateAttemptTimeout)
+		defer cancel()
+		conn, err := f.p.openVisitor(ctx, h, nil)
+		if err != nil || time.Since(start) != 0 {
+			t.Fatal("survivor waited for the other relay's physical close", time.Since(start), err)
+		}
+		if err := <-refreshed; err != nil {
+			t.Fatal(err)
+		}
+		f.assertSurvivor(t)
+		f.p.visitors[h.VisitorConnectionID].cancel()
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.p.refreshCarriers(f.state); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if f.opens.Load() != 1 || f.p.carriers[1] != nil {
+			t.Fatal("repair overlapped physical retirement")
+		}
+		f.p.repairs[1].cancel()
+		<-f.p.repairs[1].done
+		release()
+		if err := f.p.packets.Close(); !errors.Is(err, f.closeErr) {
+			t.Fatal("shutdown lost the retired relay's close failure", err)
+		}
+		<-f.retired
+		if !f.ended.Load() {
+			t.Fatal("shutdown reset the retired relay before ReturnEnded")
+		}
+	})
+}
+
 func TestSharedPeerReservationRetirementWakesConcurrentAdmissions(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newPeerRepairFixture(t, 1)

@@ -179,14 +179,21 @@ func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connec
 	if !packets[0].smallRelayPath && min(want[0], want[1]) >= 512<<20 && whole == 0 {
 		t.Error("full-size relay comparison delivered only fragments")
 	}
-	for i := range relay.byPath {
-		t.Logf("relay path=%d upload=%d download=%d", i, relay.byPath[i].sent.Load()-sentPath[i], relay.byPath[i].received.Load()-readPath[i])
+	after := [2]map[string]referenceCarrierCounts{legs[0].snapshot(), legs[1].snapshot()}
+	var covered [2]uint64
+	for i, slot := range []string{"slot0", "slot1"} {
+		up, down := relay.byPath[i].sent.Load()-sentPath[i], relay.byPath[i].received.Load()-readPath[i]
+		upload := min(up, after[0][slot].Submitted-before[0][slot].Submitted, after[1][slot].Received-before[1][slot].Received)
+		download := min(down, after[1][slot].Submitted-before[1][slot].Submitted, after[0][slot].Received-before[0][slot].Received)
+		t.Logf("relay path=%d upload=%d download=%d covered_upload=%d covered_download=%d", i, up, down, upload, download)
+		covered[0] += upload
+		covered[1] += download
 	}
-	if tx < want[0] || rx < want[1] || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
+	if tx < want[0] || rx < want[1] || covered[0] < want[0] || covered[1] < want[1] || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
 		t.Error("expected two retained relay connections and valid data in both directions")
 	}
 	for i, p := range packets {
-		start, end := before[i]["udp"], legs[i].snapshot()["udp"]
+		start, end := before[i]["udp"], after[i]["udp"]
 		submitted, received := end.Submitted-start.Submitted, end.Received-start.Received
 		t.Logf("relay UDP side=%d attempted=%d submitted=%d received=%d send_dropped=%d receive_dropped=%d probes_sent=%d probes_received=%d",
 			i, end.Attempted-start.Attempted, submitted, received, end.SendDropped-start.SendDropped,

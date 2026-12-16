@@ -866,7 +866,7 @@ func (e *Endpoint) publishInput(index int, p *path, packets []queuedPacket) {
 			if carrier, ok := input.revision.packetCarrier(index); ok {
 				// the input queue rejected the complete inner packet, even
 				// when the last fragment was only a short tail.
-				observe(PacketEvent{carrier, ReceiveDropped, tunnelv1.PeerData, len(input.data)})
+				observe(PacketEvent{carrier, uint8(index), ReceiveDropped, tunnelv1.PeerData, len(input.data)})
 			}
 		}
 	}

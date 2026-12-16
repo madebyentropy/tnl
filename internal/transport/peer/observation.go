@@ -9,6 +9,7 @@ type PacketObserver func(PacketEvent)
 
 type PacketEvent struct {
 	Carrier PacketCarrier
+	Path    uint8 // RelayA, RelayB or Direct on the observed registration
 	Stage   PacketStage
 	Kind    tunnelv1.PeerPacketKind
 	Bytes   int // inner packet bytes, excluding authentication and framing
@@ -34,7 +35,7 @@ const (
 
 func (observe PacketObserver) packet(carrier PacketCarrier, stage PacketStage, p tunnelv1.PeerPacket) {
 	if observe != nil {
-		observe(PacketEvent{carrier, stage, p.Kind, len(p.Payload)})
+		observe(PacketEvent{carrier, p.Path, stage, p.Kind, len(p.Payload)})
 	}
 }
 

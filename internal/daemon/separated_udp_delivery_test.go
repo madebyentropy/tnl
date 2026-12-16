@@ -24,7 +24,7 @@ func referenceAdaptive() bool     { return strings.HasSuffix(*runtimeReference, 
 var referencePackets referencePacketCounts
 var referencePath connectorDirectObservation
 
-type referencePacketCounts [3][5]struct {
+type referencePacketCounts [3][3][5]struct {
 	data, probes atomic.Uint64
 }
 
@@ -41,7 +41,7 @@ func referencePacketObserver() peer.PacketObserver {
 }
 
 func (p *referencePacketCounts) observe(event peer.PacketEvent) {
-	counter := &p[event.Carrier][event.Stage]
+	counter := &p[event.Carrier][event.Path][event.Stage]
 	if event.Kind == tunnelv1.PeerData {
 		counter.data.Add(uint64(event.Bytes))
 	} else {
@@ -50,20 +50,42 @@ func (p *referencePacketCounts) observe(event peer.PacketEvent) {
 }
 
 func (p *referencePacketCounts) snapshot() map[string]referenceCarrierCounts {
-	out := make(map[string]referenceCarrierCounts, len(p))
-	for i, name := range []string{"direct", "udp", "wss"} {
-		c := &p[i]
+	// read each counter once. a packet completing during the snapshot must
+	// count towards both its carrier and its slot, or neither.
+	read := func(carrier peer.PacketCarrier, path int) referenceCarrierCounts {
+		c := &p[carrier][path]
 		// sample attempts last so a concurrent completion never gets
 		// ahead of its corresponding attempt in the same snapshot.
-		out[name] = referenceCarrierCounts{
-			Submitted: c[peer.Submitted].data.Load(),
-			Received:  c[peer.Received].data.Load(), SendDropped: c[peer.SendDropped].data.Load(),
+		return referenceCarrierCounts{
+			Submitted:      c[peer.Submitted].data.Load(),
+			Received:       c[peer.Received].data.Load(),
+			SendDropped:    c[peer.SendDropped].data.Load(),
 			Attempted:      c[peer.Attempted].data.Load(),
-			ReceiveDropped: c[peer.ReceiveDropped].data.Load(), ProbeSent: c[peer.Submitted].probes.Load(),
-			ProbeReceived: c[peer.Received].probes.Load(),
+			ReceiveDropped: c[peer.ReceiveDropped].data.Load(),
+			ProbeSent:      c[peer.Submitted].probes.Load(),
+			ProbeReceived:  c[peer.Received].probes.Load(),
 		}
 	}
-	return out
+	ua, ub := read(peer.RelayUDP, peer.RelayA), read(peer.RelayUDP, peer.RelayB)
+	wa, wb := read(peer.RelayWSS, peer.RelayA), read(peer.RelayWSS, peer.RelayB)
+	return map[string]referenceCarrierCounts{
+		"direct": read(peer.DirectUDP, peer.Direct),
+		"udp":    ua.add(ub),
+		"wss":    wa.add(wb),
+		"slot0":  ua.add(wa),
+		"slot1":  ub.add(wb),
+	}
+}
+
+func (c referenceCarrierCounts) add(d referenceCarrierCounts) referenceCarrierCounts {
+	c.Attempted += d.Attempted
+	c.Submitted += d.Submitted
+	c.Received += d.Received
+	c.SendDropped += d.SendDropped
+	c.ReceiveDropped += d.ReceiveDropped
+	c.ProbeSent += d.ProbeSent
+	c.ProbeReceived += d.ProbeReceived
+	return c
 }
 
 func referencePathOptions(t *testing.T, path *connectorDirectObservation) peer.ConnectivityOptions {

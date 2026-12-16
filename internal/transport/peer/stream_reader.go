@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 
 	yamux "github.com/libp2p/go-yamux/v5"
@@ -106,7 +107,16 @@ func (c *SharedStreamCarrier) receivePackets(ctx context.Context, dst []ForwardD
 	stop := interruptOnCancel(ctx, c.Close)
 	defer stop()
 	n := 0
-	for inspected := 0; n < len(dst) && (n == 0 || inspected < directBurst); inspected++ {
+	for inspected := 0; n < len(dst); inspected++ {
+		if inspected == directBurst {
+			if n != 0 {
+				break
+			}
+			// a run of denied records spends the same budget as data. give
+			// the other direction a turn before waiting for a valid frame.
+			runtime.Gosched()
+			inspected = 0
+		}
 		if err := context.Cause(ctx); err != nil {
 			releaseDatagrams(dst[:n])
 			return 0, err
@@ -155,6 +165,10 @@ func (c *SharedStreamCarrier) receivePackets(ctx context.Context, dst []ForwardD
 		}
 		dst[n] = frame
 		n++
+	}
+	if err := context.Cause(ctx); err != nil {
+		releaseDatagrams(dst[:n])
+		return 0, err
 	}
 	if !c.current() {
 		releaseDatagrams(dst[:n])

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -163,6 +164,99 @@ func TestSharedStreamBoundedReadsPreservePrefixAndTerminalFailure(t *testing.T) 
 			}
 			if n, err := c.receivePackets(t.Context(), frames[:]); n != 0 || err != want {
 				t.Fatal("lost malformed suffix or independent failure", n, err)
+			}
+		})
+	}
+}
+
+func TestSharedStreamReusesOnlyMatchingVerifiedDelivery(t *testing.T) {
+	input, read, wire := readyStreamPair(t, nil)
+	read.reads = [][]byte{bytes.Join([][]byte{wire(1), wire(2)}, nil)}
+	var frames [2]ForwardDatagram
+	n, err := input.receivePackets(t.Context(), frames[:])
+	if err != nil || n != len(frames) {
+		t.Fatal(n, err)
+	}
+	defer releaseDatagrams(frames[:])
+	dst := input.pair.binding
+	dst.Role = 1 - dst.Role
+	first := &frames[0]
+	if !first.matchesStream(dst, first.Data) || first.matches(dst, first.Data) ||
+		first.matchesStream(dst, bytes.Clone(first.Data)) || first.matchesStream(dst, first.Data[1:]) {
+		t.Fatal("delivery proof escaped its owned stream record")
+	}
+	for _, change := range []string{"pair", "generation", "mode", "key", "role", "slot"} {
+		other := dst
+		switch change {
+		case "pair":
+			other.Delivery.Pair[0]++
+		case "generation":
+			other.Delivery.Generation++
+		case "mode":
+			other.service = true
+		case "key":
+			other.Key[0] ^= 1
+		case "role":
+			other.Role = 1 - other.Role
+		case "slot":
+			other.Path = RelayB
+		}
+		if first.matchesStream(other, first.Data) {
+			t.Fatal("reused envelope across", change)
+		}
+		if change == "pair" || change == "key" {
+			p := StreamPair{binding: other, auth: tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, other.Key)}
+			var buf streamBurst
+			n, err := p.frameTo(buf[:], queuedFrame{data: first.Data, envelope: first})
+			d, data, verifyErr := p.auth.ReadFrame(bytes.NewReader(buf[:n]))
+			if err != nil || verifyErr != nil || d != other.Delivery || !bytes.Equal(data, first.Data) || bytes.Equal(buf[:n], first.wire) {
+				t.Fatal(change, "did not create the destination proof", err, verifyErr)
+			}
+		}
+	}
+	// no destination signer: success requires the verified envelope.
+	out, physical, _ := readyStreamPair(t, nil)
+	out.pair.binding = dst
+	out.pair.auth = tunnelv1.PeerDeliveryAuth{}
+	w := &recordedFrameWrites{Conn: physical}
+	out.Conn = w
+	carrier := out.pair.Carrier(false)
+	carrier.live = out
+	close(carrier.ready)
+	if err := carrier.SendPacketsBefore(t.Context(), frames[:], time.Time{}, nil); err != nil ||
+		len(w.writes) != 1 || !bytes.Equal(w.writes[0], bytes.Join([][]byte{wire(1), wire(2)}, nil)) {
+		t.Fatal("matching stream records were resealed, reordered or split", err)
+	}
+}
+
+func TestSharedStreamRechecksSourceAfterWriterWait(t *testing.T) {
+	for _, change := range []string{"remove", "replace", "revoke"} {
+		t.Run(change, func(t *testing.T) {
+			input, read, wire := readyStreamPair(t, nil)
+			read.reads = [][]byte{wire(1)}
+			var frames [1]ForwardDatagram
+			if n, err := input.receivePackets(t.Context(), frames[:]); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+			defer releaseDatagrams(frames[:])
+			out, physical, _ := readyStreamPair(t, nil)
+			out.pair.binding = input.pair.binding
+			out.pair.binding.Role = 0
+			w := &streamDeadlineHook{limitedStreamWrite: &limitedStreamWrite{Conn: physical, limit: 4096}}
+			out.Conn = w
+			w.installed = func() {
+				switch change {
+				case "remove":
+					input.pair.active = nil
+				case "replace":
+					input.pair.owner.pairs[input.pair.binding.Delivery.Pair] = &StreamPair{binding: input.pair.binding}
+				case "revoke":
+					input.pair.binding.AdmitPacket = func(tunnelv1.PeerPacket) bool { return false }
+				}
+			}
+			n, err := out.sendPackets(t.Context(), []queuedFrame{{data: frames[0].Data, envelope: &frames[0]}}, nil)
+			if err != ErrFrameDropped || n != 0 || w.calls != 0 {
+				t.Fatal("stale source reached the destination", n, err)
 			}
 		})
 	}

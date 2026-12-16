@@ -175,6 +175,37 @@ func (e *Endpoint) streamWriteCurrent(frame queuedFrame) bool {
 		(frame.kind != tunnelv1.PeerData || e.bindingActive)
 }
 
+func (c *SharedStreamCarrier) admitsSource(header tunnelv1.PeerPacket) bool {
+	return c.current() && c.pair.binding.admit(header)
+}
+
+func (f *ForwardDatagram) streamWriteAllowed(header tunnelv1.PeerPacket) bool {
+	switch {
+	case f == nil:
+		return true
+	case f.stream != nil:
+		return f.stream.source.admitsSource(header)
+	case f.source != nil:
+		return f.source.ctx.Err() == nil && f.source.binding.admit(header)
+	default:
+		return true
+	}
+}
+
+// these are registration bytes, never TLS ciphertext. a different mode,
+// key or delivery always needs the destination's own proof.
+func (p *StreamPair) frameTo(dst []byte, frame queuedFrame) (int, error) {
+	if frame.envelope.matchesStream(p.binding, frame.data) {
+		wire := frame.envelope.wire
+		if len(wire) > len(dst) {
+			return 0, io.ErrShortBuffer
+		}
+		return copy(dst, wire), nil
+	}
+	wire, err := p.auth.SealFrameTo(dst, p.binding.Delivery, frame.data)
+	return len(wire), err
+}
+
 func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
 	if len(frames) == 0 || len(frames) > directBurst {
 		return 0, tunnelv1.ErrPeerPacket
@@ -184,25 +215,27 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 	defer streamBursts.Put(b)
 	var events [directBurst]PacketEvent
 	var headers [directBurst]tunnelv1.PeerPacket
+	var sources [directBurst]*ForwardDatagram
 	var ends [directBurst]int
 	count, used := 0, 0
 	for _, frame := range frames {
-		packet, valid := p.binding.packet(frame.data, p.binding.Role)
-		if !valid || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
+		packet, valid := frame.envelope.parse(frame.data)
+		if !valid || !p.binding.matches(packet, p.binding.Role) || len(frames) > 1 && packet.Kind != tunnelv1.PeerData {
 			return 0, tunnelv1.ErrPeerPacket
 		}
 		if !p.binding.admit(packet) {
 			continue
 		}
-		wire, err := p.auth.SealFrameTo(b[used:], p.binding.Delivery, frame.data)
+		size, err := p.frameTo(b[used:], frame)
 		if err != nil {
 			return 0, err
 		}
-		used += len(wire)
+		used += size
 		ends[count] = used
 		events[count] = PacketEvent{RelayWSS, packet.Path, Attempted, packet.Kind, len(packet.Payload)}
 		packet.Payload = nil
 		headers[count] = packet
+		sources[count] = frame.envelope
 		count++
 	}
 	if count == 0 {
@@ -222,8 +255,8 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		if !c.current() {
 			return net.ErrClosed
 		}
-		for _, header := range headers[:count] {
-			if !p.binding.admit(header) {
+		for i, header := range headers[:count] {
+			if !sources[i].streamWriteAllowed(header) || !p.binding.admit(header) {
 				return ErrFrameDropped
 			}
 		}

@@ -120,13 +120,24 @@ func releaseDatagrams(frames []ForwardDatagram) {
 }
 
 func (e *ForwardDatagram) owns(frame []byte) bool {
-	return e != nil && e.source != nil && len(frame) != 0 &&
-		len(frame)+tunnelv1.PeerDeliveryHeaderBytes+tunnelv1.PeerDeliveryTagBytes == len(e.wire) &&
-		&frame[0] == &e.wire[tunnelv1.PeerDeliveryHeaderBytes]
+	if e == nil || len(frame) == 0 {
+		return false
+	}
+	start := tunnelv1.PeerDeliveryHeaderBytes
+	if e.stream != nil {
+		// stream records include the length prefix in their immutable bytes.
+		if e.source != nil || e.stream.source == nil || len(e.wire) == 0 || &e.wire[0] != &e.stream.bytes[0] {
+			return false
+		}
+		start += 2
+	} else if e.source == nil {
+		return false
+	}
+	return len(frame)+start+tunnelv1.PeerDeliveryTagBytes == len(e.wire) && &frame[0] == &e.wire[start]
 }
 
 // Header never exposes the payload to role admission. a standalone frame
-// or one from a stream has no delivery proof and needs its own parse.
+// has no delivery proof and needs its own parse.
 func (f *ForwardDatagram) Header() (tunnelv1.PeerPacket, bool) {
 	p, ok := f.parse(f.Data)
 	p.Payload = nil
@@ -142,10 +153,14 @@ func (e *ForwardDatagram) parse(frame []byte) (tunnelv1.PeerPacket, bool) {
 }
 
 func (e *ForwardDatagram) matches(dst PairBinding, frame []byte) bool {
-	if !e.owns(frame) {
-		return false
-	}
-	src := e.source.binding
+	return e != nil && e.source != nil && e.owns(frame) && e.source.binding.opposite(dst)
+}
+
+func (e *ForwardDatagram) matchesStream(dst PairBinding, frame []byte) bool {
+	return e != nil && e.stream != nil && e.owns(frame) && e.stream.source.pair.binding.opposite(dst)
+}
+
+func (src *PairBinding) opposite(dst PairBinding) bool {
 	return src.Delivery == dst.Delivery && src.service == dst.service && src.Role != dst.Role &&
 		src.Path == dst.Path && subtle.ConstantTimeCompare(src.Key[:], dst.Key[:]) == 1
 }
@@ -157,6 +172,7 @@ type deliveryDatagram struct {
 	// a relay can move a verified input record straight to its output
 	// scheduler. it still writes a fresh protected record on the other leg.
 	forwarded muxsession.OwnedDatagram
+	stream    *SharedStreamCarrier
 	peer      *sharedPeer
 	n         int
 	header    tunnelv1.PeerPacket
@@ -197,6 +213,7 @@ func (d *deliveryDatagram) release() {
 		d.fence = deliveryFence{}
 		d.retired = nil
 		d.peer = nil
+		d.stream = nil
 		deliveryDatagrams.Put(d)
 	}
 }
@@ -620,6 +637,11 @@ func (c *SharedDatagramCarrier) prepare(buf *deliveryDatagram, frame []byte, env
 	// header for fresh role checks without reparsing or lending the payload.
 	packet.Payload = nil
 	buf.header, buf.until, buf.peer = packet, until, c.peer
+	if envelope != nil && envelope.stream != nil {
+		// the mixed path needs a datagram proof, but keeps its stream
+		// installation through the last physical submission check.
+		buf.stream = envelope.stream.source
+	}
 	// the destination still checks its own authority, revision and deadline
 	// and seals a fresh AES-GCM record with its own key and packet number.
 	// a changed key or binding always needs a new delivery MAC.

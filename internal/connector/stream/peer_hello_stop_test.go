@@ -115,6 +115,75 @@ func TestConnectorHelloStopRetainsIndependentCandidateAndCleanup(t *testing.T) {
 	}
 }
 
+func TestConnectorStopBeforeFallbackAfterDisabledPrimary(t *testing.T) {
+	for _, kind := range []string{"binding stop", "owner stop", "independent failure", "call deadline"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p, op := pendingRetryOwner(t, t.Context())
+				binding, stop := context.WithCancel(p.ctx)
+				defer stop()
+				call, finish := context.WithTimeout(binding, 100*time.Millisecond)
+				defer finish()
+				independent := errors.New("primary failed before cancellation")
+				entered, release := make(chan struct{}), make(chan struct{})
+				config := Config{
+					RelayQUIC: muxsession.ConnectorFunc(func(ctx context.Context, endpoint muxsession.Endpoint) (muxsession.Session, error) {
+						_, err := muxsession.DisabledConnector{}.Connect(ctx, endpoint)
+						close(entered)
+						<-release
+						if kind == "independent failure" {
+							err = errors.Join(err, independent)
+						}
+						return nil, err
+					}),
+					RelayWebSocket: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
+						t.Error("fallback started after stop")
+						return nil, independent
+					}),
+				}
+				result := make(chan error, 1)
+				go func() {
+					_, err := dialConnectorLeg(call, p.packetCtx, config, p.signer, op.pair, [32]byte{1}, 0, nil, op.initial[0])
+					result <- err
+				}()
+				<-entered
+				// the disabled primary has its result, but the race has not
+				// received it yet. the fallback delay is 250 ms.
+				switch kind {
+				case "call deadline":
+					<-call.Done()
+				case "owner stop":
+					p.cancel(context.Canceled)
+				default:
+					stop()
+				}
+				synctest.Wait()
+				close(release)
+				err := <-result
+				if !errors.Is(err, muxsession.ErrConnectorDisabled) || !errors.Is(err, context.Cause(call)) {
+					t.Fatal("lost primary result or race stop", err)
+				}
+				stop()
+				p.recordLegRecoveryFailure(err, context.Cause(binding))
+				switch kind {
+				case "independent failure":
+					if !errors.Is(p.useErr, independent) {
+						t.Error("lost independent primary failure", p.useErr)
+					}
+				case "call deadline":
+					if !errors.Is(p.useErr, context.DeadlineExceeded) {
+						t.Error("later stop hid the dial deadline", p.useErr)
+					}
+				default:
+					if p.useErr != nil {
+						t.Error("unstarted fallback became failed cleanup", p.useErr)
+					}
+				}
+			})
+		})
+	}
+}
+
 func TestConnectorDisabledCandidatesCannotBorrowALaterOwnerStop(t *testing.T) {
 	p, _ := pendingRetryOwner(t, t.Context())
 	err := &connectorLegAttemptError{context: context.Canceled, count: 2,

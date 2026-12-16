@@ -790,6 +790,7 @@ type peerRepairFixture struct {
 	releases, activations      atomic.Int32
 	closeEntered, closeRelease chan struct{}
 	closeErr                   error
+	finReceived, returnEnd     chan struct{}
 	rejections                 [2]tunnelv1.ErrorCode
 	attempts                   [2]atomic.Int32
 	activationReject           bool
@@ -1098,6 +1099,10 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 			_, _ = io.Copy(io.Discard, connection)
 		}
 		if err == nil || errors.Is(err, io.EOF) {
+			if f.finReceived != nil {
+				close(f.finReceived)
+				<-f.returnEnd
+			}
 			f.ended.Store(tunnelv1.WriteReturnFrame(stream, tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnEnded}) == nil)
 		}
 		return

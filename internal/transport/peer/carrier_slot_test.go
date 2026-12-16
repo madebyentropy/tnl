@@ -10,6 +10,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	yamux "github.com/libp2p/go-yamux/v5"
@@ -369,6 +370,66 @@ func (c *carrierCleanupFault) Close() error {
 	err := c.Carrier.Close()
 	c.once.Do(func() { close(c.closed) })
 	return errors.Join(err, c.cleanup)
+}
+
+func TestPeerCarrierRetirementFencesNowAndJoinsBeforeReuse(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		t.Run(map[bool]string{false: "close", true: "replace"}[replace], func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				slot := NewCarrierSlot()
+				old, remote := memoryPair()
+				defer remote.Close()
+				fault := errors.New("retirement close")
+				carrier := &carrierCleanupFault{Carrier: old, cleanup: fault, closed: make(chan struct{})}
+				if err := slot.Install(carrier); err != nil {
+					t.Fatal(err)
+				}
+				revision := slot.Generation()
+				life, _ := slot.InstalledContext()
+				complete, err := slot.trackForward(t.Context(), revision)
+				if err != nil || complete == nil {
+					t.Fatal("could not enter carrier", err)
+				}
+				defer complete()
+				done, err := slot.Retire()
+				if err != nil || done == nil || life.Err() == nil || revision.available() {
+					t.Fatal("retirement did not immediately fence the carrier", err)
+				}
+				<-carrier.closed
+				if again, err := slot.Retire(); err != nil || again != done {
+					t.Fatal("lost outstanding retirement", err)
+				}
+				result := make(chan error, 1)
+				if replace {
+					next, other := memoryPair()
+					defer other.Close()
+					go func() { result <- slot.Install(next) }()
+				} else {
+					go func() { result <- slot.Close() }()
+				}
+				synctest.Wait()
+				select {
+				case <-done:
+					t.Fatal("retirement finished with entered work")
+				case <-result:
+					t.Fatal("slot reused or closed before retirement")
+				default:
+				}
+				complete()
+				<-done
+				err = <-result
+				if replace {
+					if err != nil || !slot.Generation().available() {
+						t.Fatal("successor was not installed", err)
+					}
+					err = slot.Close()
+				}
+				if !errors.Is(err, fault) {
+					t.Fatal("shutdown lost retired carrier failure", err)
+				}
+			})
+		})
+	}
 }
 
 func TestPeerCarrierReplacementRetainsCleanupWithoutRejectingSuccessor(t *testing.T) {

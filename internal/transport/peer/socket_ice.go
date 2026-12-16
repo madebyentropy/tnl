@@ -54,7 +54,9 @@ type socketICEMux struct {
 	discoveryWait  sync.WaitGroup
 	closed         bool
 	done           chan struct{}
-	writes         chan iceSocketWrite
+	writes         chan *iceSocketWrite
+	freeWrites     chan *iceSocketWrite
+	batch          *socketBatchWriter
 	writeDone      chan struct{}
 	once           sync.Once
 	err            error
@@ -73,16 +75,23 @@ type iceTransaction struct {
 }
 
 type iceDatagram struct {
-	data   []byte
+	data   [iceSocketPacketBytes]byte
+	size   int
 	remote netip.AddrPort
 }
 
+var iceDatagrams = sync.Pool{New: func() any { return new(iceDatagram) }}
+
 type iceSocketWrite struct {
 	conn    *icePacketConn
-	data    []byte
+	data    [iceSocketPacketBytes]byte
+	size    int
+	burst   int
 	remote  netip.AddrPort
+	addr    *net.UDPAddr
 	expires time.Time
 	result  chan iceSocketWriteResult
+	timer   *time.Timer
 }
 
 type iceSocketWriteResult struct {
@@ -98,6 +107,7 @@ type iceConnKey struct {
 type iceSession struct {
 	password        string
 	conns           map[iceConnKey]*icePacketConn
+	direct          *nominatedSocket
 	refs            int
 	remotes         map[netip.AddrPort]*icePacketConn
 	transactions    []iceTransactionKey
@@ -115,7 +125,8 @@ type icePacketConn struct {
 	key          iceConnKey
 	session      *iceSession
 	acceptPacket func([]byte) bool
-	queue        chan iceDatagram
+	consent      func() bool
+	queue        chan *iceDatagram
 	ready        chan struct{}
 	done         chan struct{}
 	// guarded by mux.mu, including logical references from host/srflx candidates.
@@ -127,7 +138,7 @@ type icePacketConn struct {
 }
 
 func newICEPacketConn(m *socketICEMux, ufrag string, accept func([]byte) bool) *icePacketConn {
-	c := &icePacketConn{mux: m, ufrag: ufrag, session: newICESession(), acceptPacket: accept, queue: make(chan iceDatagram, iceSocketQueue), ready: make(chan struct{}, 1), done: make(chan struct{})}
+	c := &icePacketConn{mux: m, ufrag: ufrag, session: newICESession(), acceptPacket: accept, queue: make(chan *iceDatagram, iceSocketQueue), ready: make(chan struct{}, 1), done: make(chan struct{})}
 	c.read.changed, c.write.changed = make(chan struct{}), make(chan struct{})
 	return c
 }
@@ -137,7 +148,7 @@ func newICESession() *iceSession {
 }
 
 func prepareSocketICEMux(packet net.PacketConn) *socketICEMux {
-	m := &socketICEMux{packet: packet, conns: make(map[string]*iceSession), transactions: make(map[iceTransactionKey]iceTransaction), servers: make(map[netip.AddrPort]struct{}), done: make(chan struct{}), writes: make(chan iceSocketWrite, iceSocketQueue), writeDone: make(chan struct{})}
+	m := &socketICEMux{packet: packet, conns: make(map[string]*iceSession), transactions: make(map[iceTransactionKey]iceTransaction), servers: make(map[netip.AddrPort]struct{}), done: make(chan struct{}), writes: make(chan *iceSocketWrite, iceSocketQueue), freeWrites: make(chan *iceSocketWrite, iceSocketQueue), writeDone: make(chan struct{})}
 	m.localAddresses = socketInterfaceAddresses
 	m.discoveryCtx, m.discoveryStop = context.WithCancel(context.Background())
 	m.discoveryConn = newICEPacketConn(m, "", nil)
@@ -314,6 +325,9 @@ func (m *socketICEMux) removeLocked(c *icePacketConn) {
 	if c.closed {
 		return
 	}
+	if d := c.session.direct; d != nil && c.session.remotes[d.remote] == c {
+		m.removeLocked(d.conn)
+	}
 	c.session.inputMu.Lock()
 	defer c.session.inputMu.Unlock()
 	c.closed = true
@@ -336,7 +350,8 @@ func (m *socketICEMux) removeLocked(c *icePacketConn) {
 	}
 	for {
 		select {
-		case <-c.queue:
+		case packet := <-c.queue:
+			iceDatagrams.Put(packet)
 			c.session.queued--
 		default:
 			return
@@ -422,57 +437,127 @@ func (m *socketICEMux) writeLoop() {
 		case <-m.done:
 			return
 		case request := <-m.writes:
-			m.mu.Lock()
-			closed := m.closed || request.conn.closed
-			m.mu.Unlock()
-			result := iceSocketWriteResult{}
-			switch {
-			case closed:
-				result.err = net.ErrClosed
-			case time.Now().After(request.expires) || request.conn.write.expired():
-				result.err = os.ErrDeadlineExceeded
-			default:
-				result.n, result.err = m.packet.WriteTo(request.data, net.UDPAddrFromAddrPort(request.remote))
+			if request.burst > 1 && m.batch != nil {
+				m.batch.write(m, request)
+			} else {
+				m.writeOne(request)
 			}
-			request.result <- result
 		}
 	}
 }
 
-func (c *icePacketConn) writePacket(b []byte, remote netip.AddrPort) (int, error) {
-	request := iceSocketWrite{conn: c, data: append([]byte(nil), b...), remote: remote, expires: time.Now().Add(iceSocketWriteWait), result: make(chan iceSocketWriteResult, 1)}
-	c.mux.mu.Lock()
-	if c.closed || c.mux.closed {
-		c.mux.mu.Unlock()
-		return 0, net.ErrClosed
-	}
+func (r *iceSocketWrite) check() error {
 	select {
-	case c.mux.writes <- request:
+	case <-r.conn.done:
+		return net.ErrClosed
 	default:
-		c.mux.mu.Unlock()
-		return 0, ErrConfiguration
 	}
-	c.mux.mu.Unlock()
-	budget := time.NewTimer(time.Until(request.expires))
-	defer budget.Stop()
+	if !time.Now().Before(r.expires) || r.conn.write.expired() {
+		return os.ErrDeadlineExceeded
+	}
+	if r.conn.consent != nil && !r.conn.consent() {
+		return ErrFrameDropped
+	}
+	return nil
+}
+
+func (m *socketICEMux) writeOne(request *iceSocketWrite) {
+	result := iceSocketWriteResult{err: request.check()}
+	if result.err == nil {
+		result.n, result.err = m.packet.WriteTo(request.data[:request.size:request.size], request.addr)
+	}
+	request.result <- result
+}
+
+func (c *icePacketConn) newWrite(remote netip.AddrPort) *iceSocketWrite {
+	var request *iceSocketWrite
+	select {
+	case request = <-c.mux.freeWrites:
+	default:
+		request = &iceSocketWrite{result: make(chan iceSocketWriteResult, 1)}
+	}
+	if request.remote != remote {
+		request.remote, request.addr = remote, net.UDPAddrFromAddrPort(remote)
+	}
+	request.conn, request.burst = c, 1
+	return request
+}
+
+func (c *icePacketConn) writeUntil(b []byte, remote netip.AddrPort, until time.Time) (int, error) {
+	request := c.newWrite(remote)
+	request.size = copy(request.data[:], b)
+	if err := c.submitWrites([]*iceSocketWrite{request}, until); err != nil {
+		return c.completeWrite(request, iceSocketWriteResult{err: err})
+	}
+	return c.waitWrite(request)
+}
+
+// producers hold mux.mu across admission of an entire burst. the sole reader
+// can consume its consecutive entries without waiting for another producer.
+func (c *icePacketConn) submitWrites(writes []*iceSocketWrite, until time.Time) error {
+	c.mux.mu.Lock()
+	defer c.mux.mu.Unlock()
+	if c.closed || c.mux.closed {
+		return net.ErrClosed
+	}
+	if len(writes) > cap(c.mux.writes)-len(c.mux.writes) {
+		if c.consent != nil {
+			return ErrFrameDropped
+		}
+		return ErrConfiguration
+	}
+	expires := time.Now().Add(iceSocketWriteWait)
+	if !until.IsZero() && until.Before(expires) {
+		expires = until
+	}
+	writes[0].burst = len(writes)
+	for _, request := range writes {
+		request.expires = expires
+		c.mux.writes <- request
+	}
+	return nil
+}
+
+func (c *icePacketConn) waitWrite(request *iceSocketWrite) (int, error) {
 	for {
-		timer, changed := c.write.wait()
+		select {
+		case result := <-request.result:
+			return c.completeWrite(request, result)
+		default:
+		}
+		at, changed := c.write.snapshot()
+		if at.IsZero() || request.expires.Before(at) {
+			at = request.expires
+		}
+		if request.timer == nil {
+			request.timer = time.NewTimer(time.Until(at))
+		} else {
+			request.timer.Reset(time.Until(at))
+		}
 		select {
 		case <-c.done:
-			timer.Stop()
+			request.timer.Stop()
 			return 0, net.ErrClosed
 		case result := <-request.result:
-			timer.Stop()
-			return result.n, result.err
+			request.timer.Stop()
+			return c.completeWrite(request, result)
 		case <-changed:
-			timer.Stop()
-		case <-timer.C:
-			return 0, os.ErrDeadlineExceeded
-		case <-budget.C:
-			timer.Stop()
+			request.timer.Stop()
+		case <-request.timer.C:
 			return 0, os.ErrDeadlineExceeded
 		}
 	}
+}
+
+// only the physical writer's result hands ownership back. on cancellation or
+// expiry the writer may still be using the copy.
+func (c *icePacketConn) completeWrite(request *iceSocketWrite, result iceSocketWriteResult) (int, error) {
+	request.conn = nil
+	select {
+	case c.mux.freeWrites <- request:
+	default:
+	}
+	return result.n, result.err
 }
 
 func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
@@ -534,22 +619,33 @@ func (m *socketICEMux) dispatch(b []byte, remote netip.AddrPort) {
 		}
 		return
 	}
-	// ICE application packets have no session identifier. the signaling owner
-	// supplies an attempt-specific authentication filter; pion still checks the
-	// selected remote. raw delivery is safe only when it has one recipient.
+	// require a unique recipient even for two agents using the same remote.
+	// nominated delivery also requires the exact source selected by pion.
 	var recipient *icePacketConn
+	var application []byte
 	for _, session := range m.conns {
 		c := session.remotes[remote]
-		if c == nil || c.closed || c.acceptPacket != nil && !c.acceptPacket(b) {
+		data := b
+		if d := session.direct; d != nil {
+			if d.remote != remote || d.conn.closed {
+				continue
+			}
+			var ok bool
+			data, ok = d.open(b)
+			if !ok {
+				continue
+			}
+			c = d.conn
+		} else if c == nil || c.closed || c.acceptPacket != nil && !c.acceptPacket(b) {
 			continue
 		}
 		if recipient != nil {
 			return
 		}
-		recipient = c
+		recipient, application = c, data
 	}
 	if recipient != nil {
-		depth = recipient.enqueueLocked(b, remote)
+		depth = recipient.enqueueLocked(application, remote)
 	}
 }
 
@@ -572,19 +668,17 @@ func (c *icePacketConn) enqueueLocked(b []byte, remote netip.AddrPort) int {
 	if c.closed {
 		return 0
 	}
-	if c.session.queued >= iceSocketQueue {
+	if c.session.queued >= iceSocketQueue || len(b) > iceSocketPacketBytes {
 		c.mux.queueDrops.Add(1)
 		return 0
 	}
-	select {
-	case c.queue <- iceDatagram{append([]byte(nil), b...), remote}:
-		c.session.queued++
-		c.notifyLocked()
-		return c.session.queued
-	default:
-		c.mux.queueDrops.Add(1)
-		return 0
-	}
+	packet := iceDatagrams.Get().(*iceDatagram)
+	packet.size, packet.remote = copy(packet.data[:], b), remote
+	// every candidate queue has room for the entire shared session budget.
+	c.queue <- packet
+	c.session.queued++
+	c.notifyLocked()
+	return c.session.queued
 }
 
 func (c *icePacketConn) notifyLocked() {
@@ -595,17 +689,28 @@ func (c *icePacketConn) notifyLocked() {
 }
 
 func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, addr, err := c.ReadFromAddrPort(b)
+	if err != nil {
+		return 0, nil, err
+	}
+	return n, net.UDPAddrFromAddrPort(addr), nil
+}
+
+// pion can pass candidate addresses by value on both sides of the shared mux.
+var _ ice.AddrPortReaderWriter = (*icePacketConn)(nil)
+
+func (c *icePacketConn) ReadFromAddrPort(b []byte) (int, netip.AddrPort, error) {
 	for {
 		// dequeue and account under one lock, including close. a blocked reader
 		// cannot leave an unaccounted packet behind while its sibling is closed.
 		c.session.inputMu.Lock()
 		if c.closed {
 			c.session.inputMu.Unlock()
-			return 0, nil, net.ErrClosed
+			return 0, netip.AddrPort{}, net.ErrClosed
 		}
 		if c.read.expired() {
 			c.session.inputMu.Unlock()
-			return 0, nil, os.ErrDeadlineExceeded
+			return 0, netip.AddrPort{}, os.ErrDeadlineExceeded
 		}
 		select {
 		case packet := <-c.queue:
@@ -614,10 +719,13 @@ func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 				c.notifyLocked()
 			}
 			c.session.inputMu.Unlock()
-			if len(b) < len(packet.data) {
-				return 0, nil, io.ErrShortBuffer
+			if len(b) < packet.size {
+				iceDatagrams.Put(packet)
+				return 0, netip.AddrPort{}, io.ErrShortBuffer
 			}
-			return copy(b, packet.data), net.UDPAddrFromAddrPort(packet.remote), nil
+			n, remote := copy(b, packet.data[:packet.size]), packet.remote
+			iceDatagrams.Put(packet)
+			return n, remote, nil
 		default:
 		}
 		timer, changed := c.read.wait()
@@ -633,6 +741,14 @@ func (c *icePacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 }
 
 func (c *icePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
+	remote, ok := iceRemote(addr)
+	if !ok {
+		return 0, ErrConfiguration
+	}
+	return c.WriteToAddrPort(b, remote)
+}
+
+func (c *icePacketConn) WriteToAddrPort(b []byte, remote netip.AddrPort) (int, error) {
 	originalSize := len(b)
 	if len(b) > iceSocketPacketBytes {
 		return 0, io.ErrShortBuffer
@@ -640,8 +756,8 @@ func (c *icePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 	if c.write.expired() {
 		return 0, os.ErrDeadlineExceeded
 	}
-	remote, ok := iceRemote(addr)
-	if !ok || remote.Addr().IsUnspecified() || remote.Addr().IsMulticast() {
+	remote = netip.AddrPortFrom(remote.Addr().Unmap(), remote.Port())
+	if !remote.IsValid() || remote.Port() == 0 || remote.Addr().IsUnspecified() || remote.Addr().IsMulticast() {
 		return 0, ErrConfiguration
 	}
 	m := c.mux
@@ -708,7 +824,7 @@ func (c *icePacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		}
 	}
 	m.mu.Unlock()
-	n, err := c.writePacket(b, remote)
+	n, err := c.writeUntil(b, remote, time.Time{})
 	if err == nil && n != len(b) {
 		return 0, io.ErrShortWrite
 	}

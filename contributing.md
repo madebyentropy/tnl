@@ -246,10 +246,15 @@ It measures 256-byte and 64-KiB echo exchanges on one and 16 connections under b
 path policies, then checks fallback and recovery on the original target sockets.
 Use `RUN='^TestLoadConnectorUDPDirectTCP$'` for the same target over plain TCP.
 Use `RUN='^TestLoadConnectorUDPStreaming$' STREAM_BYTES=8388608` for upload, download,
-and full-duplex streams through plain TCP and both connector policies.
+and full-duplex streams. Select `direct-tcp` for plain TCP, `quic-streams` for
+one shared QUIC connection, or `direct-quic` to include both local TCP legs.
+Compare those with `auto`, `prefer-direct`, and `relay-only`. For example,
+`RUN='^TestLoadConnectorUDPStreaming$/^direct-quic$/^direction=b$/^workers=16$'`
+selects the 16-stream duplex QUIC control with both TCP legs.
 Every stream checks exact byte counts, hashes, half-closes, and final bytes.
 Reports include process CPU and allocations for the entire in-process topology.
-The UDP windows block relay packets. Use identical workloads and toolchains,
+The direct UDP windows block relay packets. The relay-only window disables direct
+delivery at both ends and verifies relay data. Use identical workloads and toolchains,
 alternate comparisons without competing checks, and retain every raw result.
 `CPU_PROFILE`, `HEAP_PROFILE`, and `BLOCK_PROFILE` accept absolute output paths;
 profiled timings are diagnostic, not final performance qualification.

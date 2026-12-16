@@ -236,22 +236,9 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	if err != nil {
 		return err
 	}
-	var packetBinding atomic.Pointer[connectivityPacketBinding]
 	consent := new(connectivityConsent)
-	agent, err := c.socket.newICE(urls, c.options.IncludeLoopback, func(packet []byte) bool {
-		key := packetBinding.Load()
-		if key == nil || ctx.Err() != nil || !consent.valid() {
-			return false
-		}
-		frame, valid := key.open(packet)
-		// socket dispatch holds its mux lock. only cryptographic checks belong
-		// here; native authority is checked by the carrier outside shared locks.
-		if !valid {
-			return false
-		}
-		_, valid = authenticatePacket(frame, c.packets.config.Key, c.packets.config.Role, Direct)
-		return valid
-	})
+	// only STUN reaches pion. enable application delivery after nomination.
+	agent, err := c.socket.newICE(urls, c.options.IncludeLoopback, func([]byte) bool { return false })
 	if err != nil {
 		return err
 	}
@@ -299,8 +286,8 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	if !c.controlling {
 		first, second = remote, local
 	}
-	key := connectivityPacketBinding{key: connectivityPacketKey(c.packets.config.Key, binding, first, second), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
-	packetBinding.Store(&key)
+	attemptKey := connectivityPacketKey(c.packets.config.Key, binding, first, second)
+	key := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect(), generation: uint64(binding.Revision.Generation), attempt: attempt, role: c.packets.config.Role}
 	c.observe(ConnectivityChecking)
 	lost := make(chan struct{})
 	var once sync.Once
@@ -329,7 +316,27 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 		_ = direct.Close()
 		return &ConnectivityError{Code: tunnelv1.Unavailable, Cause: errors.New("direct UDP consent was not proved")}
 	}
-	if err := c.packets.InstallDirect(binding.Revision, connectivityCarrier{Carrier: ICECarrier{Conn: direct}, binding: key, admit: c.admitFrame, sendAdmit: c.admitOutboundFrame, consent: consent}, consent.valid); err != nil {
+	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
+	live := func() bool { return ctx.Err() == nil && consent.valid() }
+	open := func(packet []byte) ([]byte, bool) {
+		if !live() {
+			return nil, false
+		}
+		return key.open(packet, verify)
+	}
+	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), live, open)
+	if err != nil {
+		return err
+	}
+	carrier := &directICE{endpoint: c.packets, socket: physical, close: sync.OnceValue(func() error {
+		return errors.Join(physical.Close(), direct.Close())
+	})}
+	carrier.connectivityCarrier = connectivityCarrier{
+		Carrier: physical, binding: key, consent: consent, admit: c.admit, verify: verify,
+	}
+	stopIO := interruptOnCancel(c.packets.ctx, carrier.Close)
+	defer stopIO()
+	if err := c.packets.installDirect(binding.Revision, carrier, live, carrier); err != nil {
 		return err
 	}
 	defer func() { _ = c.packets.InstallDirect(binding.Revision, nil, nil) }()
@@ -421,16 +428,6 @@ func connectivitySTUNURLs(ctx context.Context, addresses [2]string) ([]*stun.URI
 		}
 	}
 	return urls, nil
-}
-
-func (c *Connectivity) admitFrame(frame []byte) bool {
-	packet, valid := authenticatePacket(frame, c.packets.config.Key, c.packets.config.Role, Direct)
-	return valid && (c.admit == nil || c.admit(packet))
-}
-
-func (c *Connectivity) admitOutboundFrame(frame []byte) bool {
-	packet, err := tunnelv1.VerifyPeerPacketFrame(frame, c.packets.config.Key)
-	return err == nil && packet.Path == Direct && packet.Sender == c.packets.config.Role && (c.admit == nil || c.admit(packet))
 }
 
 func gatherConnectivity(ctx context.Context, agent *ice.Agent, binding ConnectivityBinding, attempt uint64) (tunnelv1.ConnectorPeerConnectivity, error) {

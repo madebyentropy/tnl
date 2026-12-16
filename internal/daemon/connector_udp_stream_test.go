@@ -21,6 +21,11 @@ func startConnectorUDPStreamTargetAt(t *testing.T, owner *runtimeTopology, addre
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveConnectorStreamTarget(t, owner, listener.Accept, func() { _ = listener.Close() }, echo)
+	return listener.Addr().String()
+}
+
+func serveConnectorStreamTarget(t *testing.T, owner *runtimeTopology, accept func() (net.Conn, error), stop func(), echo bool) {
 	var workers sync.WaitGroup
 	var mu sync.Mutex
 	active := make(map[net.Conn]struct{})
@@ -28,7 +33,7 @@ func startConnectorUDPStreamTargetAt(t *testing.T, owner *runtimeTopology, addre
 	go func() {
 		defer close(accepted)
 		for {
-			connection, err := listener.Accept()
+			connection, err := accept()
 			if err != nil {
 				return
 			}
@@ -125,7 +130,7 @@ func startConnectorUDPStreamTargetAt(t *testing.T, owner *runtimeTopology, addre
 		}
 	}()
 	owner.cleanupResource(t, func() {
-		_ = listener.Close()
+		stop()
 		<-accepted
 		mu.Lock()
 		for connection := range active {
@@ -134,7 +139,6 @@ func startConnectorUDPStreamTargetAt(t *testing.T, owner *runtimeTopology, addre
 		mu.Unlock()
 		workers.Wait()
 	})
-	return listener.Addr().String()
 }
 
 // avoid io.Copy's TCP splice fast path so direct TCP includes the same userspace
@@ -150,6 +154,10 @@ func (s *connectorUDPStreamSource) Read(buffer []byte) (int, error) {
 }
 
 func connectorUDPStreamExchange(connection net.Conn, direction byte, count int64) (int64, error) {
+	writer, ok := connection.(interface{ CloseWrite() error })
+	if !ok {
+		return 0, errors.New("stream does not support a write half-close")
+	}
 	_ = connection.SetDeadline(time.Now().Add(2 * time.Minute))
 	var header [9]byte
 	header[0] = direction
@@ -164,7 +172,7 @@ func connectorUDPStreamExchange(connection net.Conn, direction byte, count int64
 		if direction != 'd' {
 			_, err = io.CopyN(io.MultiWriter(connection, sentDigest), &connectorUDPStreamSource{}, count)
 		}
-		written <- errors.Join(err, connection.(*net.TCPConn).CloseWrite())
+		written <- errors.Join(err, writer.CloseWrite())
 	}()
 	receivedDigest := sha256.New()
 	if direction != 'u' {

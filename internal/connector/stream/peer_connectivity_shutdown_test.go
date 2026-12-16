@@ -49,7 +49,7 @@ func directShutdownData(packet []byte) bool {
 	if len(packet) <= header+tag || stun.IsMessage(packet) || packet[0] != tunnelv1.Version {
 		return false
 	}
-	frame, err := tunnelv1.ParsePeerPacket(packet[header : len(packet)-tag])
+	frame, err := tunnelv1.ParseDirectPeerPacket(packet[header : len(packet)-tag])
 	return err == nil && frame.Path == peer.Direct && frame.Kind == tunnelv1.PeerData
 }
 

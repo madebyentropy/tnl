@@ -221,8 +221,8 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	local, remote := memoryPair()
 	defer remote.Close()
 	consent := new(connectivityConsent)
-	binding := connectivityPacketBinding{key: [32]byte{3}, generation: 1, attempt: 1, role: 1}
-	carrier := connectivityCarrier{Carrier: local, binding: binding, consent: consent}
+	binding := connectivityPacketBinding{auth: tunnelv1.NewConnectorPeerDirectAuth([32]byte{3}), generation: 1, attempt: 1, role: 1}
+	carrier := connectivityCarrier{Carrier: local, binding: binding, consent: consent, verify: tunnelv1.NewPeerPacketAuth([32]byte{9})}
 	slot := NewCarrierSlot()
 	defer slot.Close()
 	if err := slot.install(carrier, consent.valid); err != nil {
@@ -249,10 +249,16 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	if consent.valid() || endpoint.ActivePath() == Direct || endpoint.PathHealthy(Direct) {
 		t.Fatal("expired consent remained eligible until a watcher ran")
 	}
-	if err := carrier.Send(t.Context(), []byte("expired consent")); err != ErrFrameDropped || len(remote.in) != 0 {
+	data := tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData, Sender: 1, Path: Direct, Sequence: 1, Total: 3, Payload: []byte("old")}
+	outgoing, err := carrier.verify.Sign(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := carrier.Send(t.Context(), outgoing); err != ErrFrameDropped || len(remote.in) != 0 {
 		t.Fatalf("expired consent reached the physical carrier: %v", err)
 	}
-	frame, err := tunnelv1.SignPeerPacketFrame(tunnelv1.PeerPacket{BindingGeneration: 1, Kind: tunnelv1.PeerData, Sender: 0, Path: Direct, Sequence: 1, Total: 3, Payload: []byte("old")}, [32]byte{9})
+	data.Sender = 0
+	frame, err := carrier.verify.Sign(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +266,11 @@ func TestConnectorConnectivityRegressionConsentDeadlineFencesWithoutWatcher(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := remote.Send(t.Context(), packet); err != nil {
+	opened, ok := binding.open(packet, carrier.verify)
+	if !ok {
+		t.Fatal("expected an authenticated packet before the consent check")
+	}
+	if err := remote.Send(t.Context(), opened); err != nil {
 		t.Fatal(err)
 	}
 	read, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)

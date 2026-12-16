@@ -24,6 +24,7 @@ const (
 	pathCount         = relayPathCount
 	deliveryPathCount = 3
 	packetQueue       = 64
+	directBurst       = 8
 	// a fixed ring bounds incomplete fragments independently of sender input.
 	reassemblySlots = 64
 )
@@ -66,6 +67,8 @@ type path struct {
 	ack           time.Time
 	quality       pathQuality
 	proof         BindingPathProof
+	size          *directPacketSize
+	pacer         *directPacer
 	stats         PathStats
 	// reassembly and replay history survive binding changes under Endpoint.mu.
 	fragments [reassemblySlots]fragment
@@ -76,6 +79,7 @@ type path struct {
 type queuedFrame struct {
 	revision carrierRevision
 	data     []byte
+	buffer   *packetBuffer
 	epoch    uint64
 	kind     tunnelv1.PeerPacketKind
 	probe    uint64
@@ -84,10 +88,23 @@ type queuedFrame struct {
 
 type queuedPacket struct {
 	data     []byte
+	buffer   *packetBuffer
 	revision carrierRevision
 	endpoint *Endpoint
 	epoch    uint64
 	direct   bool
+}
+
+// one queue entry owns each buffer. senders return it after the carrier has
+// finished borrowing the frame; readers return it after the caller-buffer copy.
+type packetBuffer [tunnelv1.MaxPeerPacketBytes + tunnelv1.PeerPacketOverhead]byte
+
+var packetBuffers = sync.Pool{New: func() any { return new(packetBuffer) }}
+
+func (b *packetBuffer) release() {
+	if b != nil {
+		packetBuffers.Put(b)
+	}
 }
 
 // caller-buffer copy is the input commit. replacement either follows this
@@ -116,10 +133,13 @@ func (p *path) refreshRevisionLocked() {
 }
 
 func (p *path) resetHealthLocked() {
+	p.pacer.resumeLocked()
+	p.pacer = nil
 	p.alive = false
 	p.ack = time.Time{}
 	p.quality = pathQuality{}
 	p.proof = BindingPathProof{}
+	p.size = nil
 	p.stats.RTT = 0
 }
 
@@ -141,6 +161,7 @@ type PathStats struct {
 // key-bound round trips validate delivery, not target access.
 type Endpoint struct {
 	config          Config
+	signer          *tunnelv1.PeerPacketAuth
 	ctx             context.Context
 	cancel          context.CancelFunc
 	mu              sync.Mutex
@@ -329,12 +350,16 @@ func (e *Endpoint) ReadFrom(b []byte) (int, net.Addr, error) {
 		case packet := <-e.input:
 			timer.Stop()
 			if e.ctx.Err() != nil {
+				packet.buffer.release()
 				return 0, nil, net.ErrClosed
 			}
 			if e.read.expired() {
+				packet.buffer.release()
 				return 0, nil, os.ErrDeadlineExceeded
 			}
-			if n, current := packet.copyTo(b); current {
+			n, current := packet.copyTo(b)
+			packet.buffer.release()
+			if current {
 				return n, e.RemoteAddr(), nil
 			}
 		}
@@ -345,7 +370,8 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	if addr != e.RemoteAddr() || len(b) == 0 || len(b) > tunnelv1.MaxPeerPacketBytes {
 		return 0, tunnelv1.ErrPeerPacket
 	}
-	if e.write.expired() {
+	deadline, changed := e.write.snapshot()
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		return 0, os.ErrDeadlineExceeded
 	}
 	if e.ctx.Err() != nil {
@@ -358,14 +384,36 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	}
 	e.chooseLocked()
 	index := e.active
+	p := e.paths[index]
 	drainUntil := e.drainUntil
-	revision := e.paths[index].revision
+	revision := p.revision
 	generation := uint64(e.binding.Generation)
-	e.mu.Unlock()
+	stride := tunnelv1.PeerFragmentBytes
+	if size := p.size; index == Direct && size != nil && len(b) > stride {
+		size.needed = true
+		if time.Now().Before(size.until) {
+			stride = tunnelv1.MaxPeerPacketBytes
+		}
+	}
 	seq := e.seq.Add(1)
-	for offset := 0; offset < len(b); offset += tunnelv1.PeerFragmentBytes {
-		part := b[offset:min(offset+tunnelv1.PeerFragmentBytes, len(b))]
-		e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Fragment: uint8(offset / tunnelv1.PeerFragmentBytes), Total: uint16(len(b)), Payload: part}, revision)
+	packet := tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Total: uint16(len(b)), Payload: b[:min(stride, len(b))]}
+	queued := e.enqueueLocked(index, packet, revision)
+	depth := len(p.queue)
+	// pace only after a complete submission. a wakeup never retries the
+	// packet or changes its result. deadlines and close use their own bounds.
+	var pace *directPacer
+	if queued && depth >= directBurst && len(b) <= stride && drainUntil.IsZero() && deadline.IsZero() {
+		pace = p.pacer.startLocked()
+	}
+	e.mu.Unlock()
+	if pace != nil {
+		pace.wait(e, changed)
+	} else if queued {
+		yieldPacketBurst(depth, packetQueue)
+	}
+	if len(b) > stride {
+		packet.Fragment, packet.Payload = 1, b[stride:]
+		e.enqueue(index, packet, revision)
 	}
 	if !drainUntil.IsZero() {
 		// closing QUIC also stops connectivity and removes the direct carrier.
@@ -373,7 +421,7 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 		// owns that path. a blocked sibling must not consume the drain budget.
 		ctx, cancel := context.WithDeadline(e.ctx, drainUntil)
 		defer cancel()
-		if err := e.flush(ctx, e.paths[index]); err != nil {
+		if err := e.flush(ctx, p); err != nil {
 			return len(b), err
 		}
 	}
@@ -391,9 +439,7 @@ func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carri
 	yieldPacketBurst(depth, packetQueue)
 }
 
-// a physical read or inner QUIC burst can fill a queue in one scheduler
-// turn. let runnable consumers drain at half and full capacity, outside
-// all locks. a stalled consumer never makes the producer wait or retry.
+// give runnable consumers a turn at half and full capacity, outside all locks.
 func yieldPacketBurst(depth, capacity int) {
 	if depth == capacity/2 || depth == capacity {
 		runtime.Gosched()
@@ -408,9 +454,9 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	if packet.BindingGeneration != uint64(e.binding.Generation) || packet.Kind == tunnelv1.PeerData && !e.bindingActive {
 		return false
 	}
-	frame, err := tunnelv1.SignPeerPacketFrame(packet, e.config.Key)
-	if err != nil {
-		return false
+	if e.signer == nil {
+		signer := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeDirect()
+		e.signer = &signer
 	}
 	p := e.paths[index]
 	if p == nil || p.failed {
@@ -422,14 +468,21 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 		return false
 	}
 	var probe uint64
-	if packet.Kind == tunnelv1.PeerProbe {
+	if packet.Kind == tunnelv1.PeerProbe && len(packet.Payload) == 16 {
 		probe = packet.Sequence
 	}
+	buf := packetBuffers.Get().(*packetBuffer)
+	frame, err := e.signer.SignTo(buf[:], packet)
+	if err != nil {
+		buf.release()
+		return false
+	}
 	select {
-	case p.queue <- queuedFrame{revision: revision, data: frame, epoch: e.bindingEpoch, kind: packet.Kind, probe: probe}:
+	case p.queue <- queuedFrame{revision: revision, data: frame, buffer: buf, epoch: e.bindingEpoch, kind: packet.Kind, probe: probe}:
 		p.stats.PeakQueuedFrames = max(p.stats.PeakQueuedFrames, len(p.queue))
 		return true
 	default:
+		buf.release()
 		p.stats.DroppedFrames++
 		p.stats.QueueDrops++
 		p.quality.pressure.drop(time.Now(), cap(p.queue))
@@ -437,70 +490,139 @@ func (e *Endpoint) enqueueLocked(index int, packet tunnelv1.PeerPacket, revision
 	}
 }
 
+// the sender is the queue's only consumer. take ready data with the same
+// admission and size proof. keep the first different frame (including a flush)
+// for the next turn so probes and flushes stay in order.
+func (p *path) takeBurstLocked(burst []queuedFrame, first queuedFrame, whole bool) (int, queuedFrame) {
+	burst[0] = first
+	n := 1
+	for first.kind == tunnelv1.PeerData && n < len(burst) && len(p.queue) != 0 {
+		next := <-p.queue
+		if next.kind != first.kind || next.epoch != first.epoch || next.revision != first.revision || (len(next.data) > tunnelv1.MaxPeerFrameBytes) != whole {
+			return n, next
+		}
+		p.dequeueLocked()
+		burst[n] = next
+		n++
+	}
+	return n, queuedFrame{}
+}
+
+func (p *path) dequeueLocked() {
+	p.quality.pressure.dequeue()
+	if pace := p.pacer; pace != nil && pace.remaining > 0 {
+		if pace.remaining == 1 || len(p.queue) == 0 {
+			pace.resumeLocked()
+		} else {
+			pace.remaining--
+		}
+	}
+}
+
+func (p *path) recordSendLocked(frame queuedFrame, whole bool, count, sent int) {
+	p.stats.SentFrames += uint64(sent)
+	if sent == count {
+		return
+	}
+	p.stats.DroppedFrames += uint64(count - sent)
+	if whole && p.size != nil && frame.revision == p.revision {
+		// a reply already in flight predates this local rejection. require
+		// a new challenge before trying whole data again.
+		p.size.until, p.size.sent = time.Time{}, time.Time{}
+	}
+	if frame.probe != 0 {
+		// a locally declined probe cannot measure network loss.
+		for i := range p.quality.probes {
+			if p.quality.probes[i].sequence == frame.probe {
+				p.quality.probes[i] = pathProbe{}
+				break
+			}
+		}
+	}
+}
+
 func (e *Endpoint) sendLoop(index int, p *path) {
+	var pending queuedFrame
+	var burst [directBurst]queuedFrame
 	for {
-		select {
-		case <-e.ctx.Done():
-			return
-		case frame := <-p.queue:
-			if frame.flushed != nil {
-				e.mu.Lock()
-				p.quality.pressure.dequeue()
-				e.mu.Unlock()
-				close(frame.flushed)
-				continue
+		frame := pending
+		if frame.data == nil && frame.flushed == nil {
+			select {
+			case <-e.ctx.Done():
+				return
+			case frame = <-p.queue:
 			}
-			ctx, cancel := context.WithTimeout(e.ctx, e.config.PathTimeout)
-			var err error
-			var sent bool
+		}
+		pending = queuedFrame{}
+		if frame.flushed != nil {
 			e.mu.Lock()
-			p.refreshRevisionLocked()
-			p.quality.pressure.dequeue()
-			if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && (!e.bindingActive || frame.kind == tunnelv1.PeerData && !e.directHealthyLocked(time.Now())) {
-				p.stats.DroppedFrames++
-				e.mu.Unlock()
-				cancel()
-				continue
+			p.dequeueLocked()
+			e.mu.Unlock()
+			close(frame.flushed)
+			continue
+		}
+		until := time.Now().Add(e.config.PathTimeout)
+		var err error
+		count, sent := 1, 0
+		e.mu.Lock()
+		p.refreshRevisionLocked()
+		p.dequeueLocked()
+		whole := index == Direct && len(frame.data) > tunnelv1.MaxPeerFrameBytes
+		if frame.epoch != e.bindingEpoch || frame.revision != p.revision || index == Direct && !e.directSendAllowedLocked(p, frame, whole) {
+			p.stats.DroppedFrames++
+			e.mu.Unlock()
+			frame.buffer.release()
+			continue
+		}
+		if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
+			p.stats.DroppedFrames++
+			e.mu.Unlock()
+			frame.buffer.release()
+			continue
+		}
+		slot, replaceable := p.carrier.(*CarrierSlot)
+		var entered *installedCarrier
+		if replaceable {
+			entered, err = slot.enter(e.ctx, frame.revision)
+		}
+		var direct directPacketIO
+		if index == Direct {
+			direct = entered.directFor(e)
+		}
+		if direct != nil {
+			count, pending = p.takeBurstLocked(burst[:], frame, whole)
+		}
+		e.mu.Unlock()
+		switch {
+		case !replaceable:
+			ctx, cancel := context.WithDeadline(e.ctx, until)
+			err = p.carrier.Send(ctx, frame.data)
+			cancel()
+			if err == nil {
+				sent = 1
 			}
-			if frame.probe != 0 && !p.quality.start(frame.probe, time.Now()) {
-				p.stats.DroppedFrames++
-				e.mu.Unlock()
-				cancel()
-				continue
+		case direct != nil:
+			var writeErr error
+			sent, writeErr = direct.sendPackets(burst[:count], until)
+			slot.finishSend(frame.revision, entered, writeErr)
+			for i := 1; i < count; i++ {
+				burst[i].buffer.release()
 			}
-			if slot, ok := p.carrier.(*CarrierSlot); ok {
-				var entered *installedCarrier
-				entered, err = slot.enter(ctx, frame.revision)
-				e.mu.Unlock()
-				if entered != nil {
-					sent = slot.sendEntered(ctx, frame.data, frame.revision, entered)
-				}
-			} else {
-				e.mu.Unlock()
-				err = p.carrier.Send(ctx, frame.data)
-				sent = err == nil
+			clear(burst[:count])
+		case entered != nil:
+			ctx, cancel := context.WithDeadline(e.ctx, until)
+			if slot.sendEntered(ctx, frame.data, frame.revision, entered) {
+				sent = 1
 			}
 			cancel()
-			e.mu.Lock()
-			if sent {
-				p.stats.SentFrames++
-			} else {
-				p.stats.DroppedFrames++
-				if frame.probe != 0 {
-					// a locally declined probe cannot measure network loss.
-					for i := range p.quality.probes {
-						if p.quality.probes[i].sequence == frame.probe {
-							p.quality.probes[i] = pathProbe{}
-							break
-						}
-					}
-				}
-			}
-			e.mu.Unlock()
-			if err != nil && err != ErrFrameDropped {
-				e.fail(index)
-				return
-			}
+		}
+		frame.buffer.release()
+		e.mu.Lock()
+		p.recordSendLocked(frame, whole, count, sent)
+		e.mu.Unlock()
+		if err != nil && err != ErrFrameDropped {
+			e.fail(index)
+			return
 		}
 	}
 }
@@ -572,6 +694,9 @@ func (e *Endpoint) probeLoop() {
 				p.alive = false
 			}
 			e.probeLocked(index, now)
+			if index == Direct {
+				e.probeSizeLocked(p, now)
+			}
 			e.chooseLocked()
 			e.mu.Unlock()
 		}
@@ -584,21 +709,35 @@ func (e *Endpoint) probeLoop() {
 }
 
 func (e *Endpoint) receiveLoop(index int, p *path) {
+	verify := tunnelv1.NewPeerPacketAuth(e.config.Key)
+	var owner *Endpoint
+	if index == Direct {
+		verify = verify.WithWholeDirect()
+		owner = e
+	}
 	for {
-		var frame []byte
+		var frame receivedFrame
 		var revision carrierRevision
 		var err error
 		if slot, ok := p.carrier.(*CarrierSlot); ok {
-			frame, revision, err = slot.receiveRevision(e.ctx)
+			frame, revision, err = slot.receive(e.ctx, owner)
 		} else {
-			frame, err = p.carrier.Receive(e.ctx)
+			frame.raw, err = p.carrier.Receive(e.ctx)
 		}
 		if err != nil {
 			e.fail(index)
 			return
 		}
-		packet, ok := authenticatePacket(frame, e.config.Key, e.config.Role, index)
-		if !ok {
+		packet := frame.direct
+		if packet.Kind == 0 {
+			var ok bool
+			packet, ok = authenticatePacket(frame.raw, verify, e.config.Role, index)
+			if !ok {
+				continue
+			}
+		}
+		if packet.Kind == tunnelv1.PeerData {
+			e.assemble(p, packet, revision)
 			continue
 		}
 		e.mu.Lock()
@@ -608,23 +747,18 @@ func (e *Endpoint) receiveLoop(index int, p *path) {
 			continue
 		}
 		p.stats.ReceivedFrames++
+		if packet.Kind == tunnelv1.PeerProbeReply {
+			e.probeReplyLocked(index, packet, revision, frame.raw, time.Now())
+		}
 		e.mu.Unlock()
-		switch packet.Kind {
-		case tunnelv1.PeerProbe:
-			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: 16, Payload: packet.Payload}, revision)
-		case tunnelv1.PeerProbeReply:
-			e.mu.Lock()
-			p.refreshRevisionLocked()
-			e.probeReplyLocked(index, packet, revision, frame, time.Now())
-			e.mu.Unlock()
-		case tunnelv1.PeerData:
-			e.assemble(p, packet, revision)
+		if packet.Kind == tunnelv1.PeerProbe {
+			e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: packet.BindingGeneration, Kind: tunnelv1.PeerProbeReply, Sequence: e.seq.Add(1), Total: packet.Total, Payload: packet.Payload}, revision)
 		}
 	}
 }
 
-func authenticatePacket(frame []byte, key [32]byte, role uint8, index int) (tunnelv1.PeerPacket, bool) {
-	packet, err := tunnelv1.VerifyPeerPacketFrame(frame, key)
+func authenticatePacket(frame []byte, verify tunnelv1.PeerPacketAuth, role uint8, index int) (tunnelv1.PeerPacket, bool) {
+	packet, err := verify.Verify(frame)
 	if err != nil || packet.Sender == role || int(packet.Path) != index {
 		return packet, false
 	}
@@ -636,10 +770,11 @@ func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrie
 	defer e.mu.Unlock()
 	if e.ctx != nil {
 		p.refreshRevisionLocked()
-		if !e.bindingActive || packet.BindingGeneration != uint64(e.binding.Generation) || p.revision != revision {
+		if packet.BindingGeneration != uint64(e.binding.Generation) || p.revision != revision {
 			return
 		}
-		if p == e.paths[Direct] && !e.directHealthyLocked(time.Now()) {
+		p.stats.ReceivedFrames++
+		if !e.bindingActive || p == e.paths[Direct] && !e.directHealthyLocked(time.Now()) {
 			return
 		}
 	}
@@ -651,27 +786,30 @@ func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrie
 	if p.complete[slot] == packet.Sequence {
 		return
 	}
-	f := &p.fragments[slot]
-	if f.sequence != packet.Sequence || f.revision != revision {
-		*f = fragment{sequence: packet.Sequence, revision: revision, total: packet.Total}
-	}
-	if f.total != packet.Total {
-		return
-	}
-	copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], packet.Payload)
-	f.mask |= 1 << packet.Fragment
-	needed := uint8(1)
-	if packet.Total > tunnelv1.PeerFragmentBytes {
-		needed = 3
-	}
-	if f.mask != needed {
-		return
+	payload := packet.Payload
+	if len(payload) != int(packet.Total) {
+		f := &p.fragments[slot]
+		if f.sequence != packet.Sequence || f.revision != revision {
+			*f = fragment{sequence: packet.Sequence, revision: revision, total: packet.Total}
+		}
+		if f.total != packet.Total {
+			return
+		}
+		copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], payload)
+		f.mask |= 1 << packet.Fragment
+		if f.mask != 3 {
+			return
+		}
+		payload = f.data[:f.total]
 	}
 	p.complete[slot] = packet.Sequence
-	b := append([]byte(nil), f.data[:f.total]...)
+	buf := packetBuffers.Get().(*packetBuffer)
+	b := buf[:len(payload):len(payload)]
+	copy(b, payload)
 	select {
-	case e.input <- queuedPacket{data: b, revision: revision, endpoint: e, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}:
+	case e.input <- queuedPacket{data: b, buffer: buf, revision: revision, endpoint: e, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}:
 	default:
+		buf.release()
 		p.stats.DroppedFrames++
 	}
 }
@@ -712,12 +850,30 @@ func (d *deadline) expired() bool {
 	return !d.at.IsZero() && !time.Now().Before(d.at)
 }
 
-func (d *deadline) wait() (*time.Timer, <-chan struct{}) {
+func (d *deadline) snapshot() (time.Time, <-chan struct{}) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	wait := time.Duration(1<<63 - 1)
-	if !d.at.IsZero() {
-		wait = time.Until(d.at)
+	return d.at, d.changed
+}
+
+// a nil channel disables the timer case while an unset deadline can still
+// wake the caller through changed.
+type deadlineTimer struct {
+	C     <-chan time.Time
+	timer *time.Timer
+}
+
+func (t deadlineTimer) Stop() {
+	if t.timer != nil {
+		t.timer.Stop()
 	}
-	return time.NewTimer(wait), d.changed
+}
+
+func (d *deadline) wait() (deadlineTimer, <-chan struct{}) {
+	at, changed := d.snapshot()
+	if at.IsZero() {
+		return deadlineTimer{}, changed
+	}
+	timer := time.NewTimer(time.Until(at))
+	return deadlineTimer{timer.C, timer}, changed
 }

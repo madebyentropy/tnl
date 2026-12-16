@@ -51,7 +51,7 @@ func observeDirectPayload(wire []byte, bytes *atomic.Uint64) {
 	if len(wire) <= header+tag || wire[0] != tunnelv1.Version {
 		return
 	}
-	packet, err := tunnelv1.ParsePeerPacket(wire[header : len(wire)-tag])
+	packet, err := tunnelv1.ParseDirectPeerPacket(wire[header : len(wire)-tag])
 	if err == nil && packet.Path == peer.Direct && packet.Kind == tunnelv1.PeerData {
 		bytes.Add(uint64(len(packet.Payload)))
 	}

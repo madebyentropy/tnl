@@ -4,13 +4,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
-	"hash"
 )
 
 const (
 	ConnectorPeerDirectHeaderBytes = 17
 	ConnectorPeerDirectTagBytes    = sha256.Size
 	MaxConnectorPeerDirectBytes    = ConnectorPeerDirectHeaderBytes + MaxPeerFrameBytes + ConnectorPeerDirectTagBytes
+	MaxWholeDirectBytes            = ConnectorPeerDirectHeaderBytes + MaxPeerPacketBytes + PeerPacketOverhead + ConnectorPeerDirectTagBytes
+	connectorPeerDirectMACDomain   = "tnl connector direct packet v1\x00"
 )
 
 // ConnectorPeerDirect binds packet delivery to one ICE attempt and network
@@ -22,38 +23,68 @@ type ConnectorPeerDirect struct {
 }
 
 func (d ConnectorPeerDirect) Seal(frame []byte, key [32]byte) ([]byte, error) {
-	inner, err := ParsePeerPacket(frame)
-	if err != nil || key == [32]byte{} || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
+	return ConnectorPeerDirectAuth{mac: singlePeerMAC(key, connectorPeerDirectMACDomain)}.Seal(d, frame)
+}
+
+// ConnectorPeerDirectAuth authenticates envelopes for one ICE attempt.
+type ConnectorPeerDirectAuth struct {
+	mac         peerMAC
+	wholeDirect bool
+}
+
+func NewConnectorPeerDirectAuth(key [32]byte) ConnectorPeerDirectAuth {
+	return ConnectorPeerDirectAuth{mac: newPeerMAC(key, connectorPeerDirectMACDomain)}
+}
+
+// WithWholeDirect allows a 1306-byte datagram on an ICE path. send whole
+// data only after a full-size authenticated probe has made the round trip.
+func (a ConnectorPeerDirectAuth) WithWholeDirect() ConnectorPeerDirectAuth {
+	a.wholeDirect = true
+	return a
+}
+
+func (a ConnectorPeerDirectAuth) Seal(d ConnectorPeerDirect, frame []byte) ([]byte, error) {
+	return a.SealTo(nil, d, frame)
+}
+
+// SealTo borrows dst's capacity for one envelope. dst and frame must not
+// overlap. the caller owns the returned bytes.
+func (a ConnectorPeerDirectAuth) SealTo(dst []byte, d ConnectorPeerDirect, frame []byte) ([]byte, error) {
+	inner, err := parsePeerPacket(frame, a.wholeDirect)
+	if err != nil || a.mac == nil || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
 		return nil, ErrPeerPacket
 	}
-	packet := make([]byte, ConnectorPeerDirectHeaderBytes, ConnectorPeerDirectHeaderBytes+len(frame)+ConnectorPeerDirectTagBytes)
+	size := ConnectorPeerDirectHeaderBytes + len(frame) + ConnectorPeerDirectTagBytes
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	}
+	packet := dst[:ConnectorPeerDirectHeaderBytes:size]
 	packet[0] = Version
 	binary.BigEndian.PutUint64(packet[1:9], d.Generation)
 	binary.BigEndian.PutUint64(packet[9:17], d.Attempt)
 	packet = append(packet, frame...)
-	return connectorPeerDirectMAC(key, packet).Sum(packet), nil
+	tag := a.mac(packet)
+	return append(packet, tag[:]...), nil
 }
 
 func OpenConnectorPeerDirect(packet []byte, key [32]byte) (ConnectorPeerDirect, []byte, error) {
-	if len(packet) <= ConnectorPeerDirectHeaderBytes+ConnectorPeerDirectTagBytes+PeerPacketOverhead || len(packet) > MaxConnectorPeerDirectBytes || packet[0] != Version || key == [32]byte{} {
+	return ConnectorPeerDirectAuth{mac: singlePeerMAC(key, connectorPeerDirectMACDomain)}.Open(packet)
+}
+
+func (a ConnectorPeerDirectAuth) Open(packet []byte) (ConnectorPeerDirect, []byte, error) {
+	if len(packet) <= ConnectorPeerDirectHeaderBytes+ConnectorPeerDirectTagBytes+PeerPacketOverhead || len(packet) > MaxWholeDirectBytes || !a.wholeDirect && len(packet) > MaxConnectorPeerDirectBytes || packet[0] != Version || a.mac == nil {
 		return ConnectorPeerDirect{}, nil, ErrPeerPacket
 	}
 	end := len(packet) - ConnectorPeerDirectTagBytes
-	if !hmac.Equal(connectorPeerDirectMAC(key, packet[:end]).Sum(nil), packet[end:]) {
+	tag := a.mac(packet[:end])
+	if !hmac.Equal(tag[:], packet[end:]) {
 		return ConnectorPeerDirect{}, nil, ErrPeerPacket
 	}
 	d := ConnectorPeerDirect{Generation: binary.BigEndian.Uint64(packet[1:9]), Attempt: binary.BigEndian.Uint64(packet[9:17])}
 	frame := packet[ConnectorPeerDirectHeaderBytes:end]
-	inner, err := ParsePeerPacket(frame)
+	inner, err := parsePeerPacket(frame, a.wholeDirect)
 	if err != nil || d.Generation == 0 || d.Attempt == 0 || inner.BindingGeneration != d.Generation || inner.Path != 2 {
 		return ConnectorPeerDirect{}, nil, ErrPeerPacket
 	}
 	return d, frame, nil
-}
-
-func connectorPeerDirectMAC(key [32]byte, packet []byte) hash.Hash {
-	mac := hmac.New(sha256.New, key[:])
-	_, _ = mac.Write([]byte("tnl connector direct packet v1\x00"))
-	_, _ = mac.Write(packet)
-	return mac
 }

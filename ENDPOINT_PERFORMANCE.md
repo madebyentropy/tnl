@@ -98,6 +98,10 @@ socket policy. Neither the bytes on the wire nor their order change.
 
 ### Two ideas for independent review
 
+[The switch design](AUTHORIZED_SWITCH.md) measures where the current path
+still handles one packet at a time. [The record proposals](SWITCH_RECORDS.md)
+compare these ideas with equal-size records that preserve byte order.
+
 Neither proposal is enabled. Before grouping, a Linux ARM64 profile took
 24.5 CPU seconds per verified GiB through a relay. Registration checks and
 signing took 1.94 of those seconds. Even removing their entire cost would

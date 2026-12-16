@@ -43,8 +43,13 @@ func chooseFresh(e *Endpoint, now time.Time) {
 	e.chooseAtLocked(now)
 }
 
-func udpSelectionCarrier(t *testing.T, role uint8, index int) Carrier {
+func relaySelectionCarrier(t *testing.T, role uint8, index int, kind PacketCarrier) Carrier {
 	t.Helper()
+	if kind == RelayWSS {
+		pair := &StreamPair{owner: &SharedStreams{}, done: make(chan struct{}), pending: make(chan *SharedStreamCarrier, 1)}
+		c := pair.Carrier(role == 0)
+		return WithCarrierClose(c, c.Close)
+	}
 	owner, err := NewSharedDatagrams(t.Context(), &recordingDatagrams{sent: make(chan []byte, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -58,13 +63,13 @@ func udpSelectionCarrier(t *testing.T, role uint8, index int) Carrier {
 	return c
 }
 
-func udpSelectionEndpoint(t *testing.T, role uint8, now time.Time) *Endpoint {
+func relaySelectionEndpoint(t *testing.T, role uint8, now time.Time, kind PacketCarrier) *Endpoint {
 	t.Helper()
 	e := selectionEndpoint(t, pathselection.Auto, now)
 	e.config.Role = role
 	e.paths[Direct].alive = false
 	for i := range relayPathCount {
-		c := udpSelectionCarrier(t, role, i)
+		c := relaySelectionCarrier(t, role, i, kind)
 		slot := NewCarrierSlot()
 		t.Cleanup(func() { _ = slot.Close() })
 		if err := slot.Install(c); err != nil {
@@ -77,8 +82,17 @@ func udpSelectionEndpoint(t *testing.T, role uint8, now time.Time) *Endpoint {
 }
 
 func TestUDPRelayOpeningProbeRequiresPublisherRoundTrip(t *testing.T) {
+	testRelayOpeningProbe(t, RelayUDP)
+}
+
+func TestWSSRelayOpeningProbeRequiresPublisherRoundTrip(t *testing.T) {
+	testRelayOpeningProbe(t, RelayWSS)
+}
+
+func testRelayOpeningProbe(t *testing.T, carrier PacketCarrier) {
+	t.Helper()
 	now := time.Now()
-	e := udpSelectionEndpoint(t, 1, now)
+	e := relaySelectionEndpoint(t, 1, now, carrier)
 	p := e.paths[RelayB]
 	p.alive, p.ack = false, time.Time{}
 	auth := tunnelv1.NewPeerPacketAuth(e.config.Key)
@@ -111,12 +125,12 @@ func TestUDPRelayOpeningProbeRequiresPublisherRoundTrip(t *testing.T) {
 	}
 	receive(tunnelv1.PeerProbeReply, 3, packet.Payload)
 	if e.ActivePath() != RelayB || p.stats.ProbeReplies != 1 || p.queue.count != 0 {
-		t.Fatal("publisher did not select the newly proved UDP relay")
+		t.Fatal("publisher did not select the newly proved relay")
 	}
 	// a replacement needs its own proof. a delayed reply from the old
 	// registration cannot supply it or suppress the new opening challenge.
 	old := p.revision
-	if err := old.slot.Install(udpSelectionCarrier(t, 1, RelayB)); err != nil {
+	if err := old.slot.Install(relaySelectionCarrier(t, 1, RelayB, carrier)); err != nil {
 		t.Fatal(err)
 	}
 	p.refreshRevisionLocked()
@@ -140,7 +154,7 @@ func TestUDPRelayOpeningProbeRequiresPublisherRoundTrip(t *testing.T) {
 func TestUDPRelayPreferenceRequiresBothUDPPathsAndAuto(t *testing.T) {
 	for mixed := range relayPathCount {
 		now := time.Now()
-		e := udpSelectionEndpoint(t, 1, now)
+		e := relaySelectionEndpoint(t, 1, now, RelayUDP)
 		e.config.PathSelection = pathselection.PreferDirect
 		if e.ActivePath() != RelayA {
 			t.Fatal("prefer-direct changed relay preference")
@@ -152,8 +166,7 @@ func TestUDPRelayPreferenceRequiresBothUDPPathsAndAuto(t *testing.T) {
 		}
 		e.paths[Direct].alive = false
 		p := e.paths[mixed]
-		pair := &StreamPair{owner: &SharedStreams{}, done: make(chan struct{}), pending: make(chan *SharedStreamCarrier, 1)}
-		if err := p.revision.slot.Install(pair.Carrier(false)); err != nil {
+		if err := p.revision.slot.Install(relaySelectionCarrier(t, 1, mixed, RelayWSS)); err != nil {
 			t.Fatal(err)
 		}
 		p.refreshRevisionLocked()
@@ -165,9 +178,28 @@ func TestUDPRelayPreferenceRequiresBothUDPPathsAndAuto(t *testing.T) {
 }
 
 func TestAutoStartsUDPRelayDirectionsApartUntilQualityDecides(t *testing.T) {
+	testAutoStartsRelayDirectionsApart(t, RelayUDP)
+}
+
+func TestAutoStartsWSSRelayDirectionsApartUntilQualityDecides(t *testing.T) {
+	testAutoStartsRelayDirectionsApart(t, RelayWSS)
+}
+
+func testAutoStartsRelayDirectionsApart(t *testing.T, carrier PacketCarrier) {
+	t.Helper()
 	now := time.Now()
 	for role := range uint8(2) {
-		e := udpSelectionEndpoint(t, role, now)
+		e := relaySelectionEndpoint(t, role, now, carrier)
+		e.config.PathSelection = pathselection.PreferDirect
+		if e.ActivePath() != RelayA {
+			t.Fatal("prefer-direct changed relay preference")
+		}
+		e.config.PathSelection = pathselection.Auto
+		e.paths[Direct].alive = true
+		if e.ActivePath() != Direct {
+			t.Fatal("initial relay preference displaced healthy direct delivery")
+		}
+		e.paths[Direct].alive = false
 		e.chooseAtLocked(now)
 		if e.active != int(role) {
 			t.Fatalf("role %d chose relay %d", role, e.active)
@@ -195,9 +227,15 @@ func TestAutoStartsUDPRelayDirectionsApartUntilQualityDecides(t *testing.T) {
 }
 
 func TestRelaySelectionUsesFreshSiblingBeforeTimeout(t *testing.T) {
+	t.Run("udp", func(t *testing.T) { testFreshSiblingBeforeTimeout(t, RelayUDP) })
+	t.Run("wss", func(t *testing.T) { testFreshSiblingBeforeTimeout(t, RelayWSS) })
+}
+
+func testFreshSiblingBeforeTimeout(t *testing.T, carrier PacketCarrier) {
+	t.Helper()
 	for _, role := range []uint8{0, 1} {
 		start := time.Now()
-		e := udpSelectionEndpoint(t, role, start)
+		e := relaySelectionEndpoint(t, role, start, carrier)
 		e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
 		e.chooseAtLocked(start)
 		p, other := e.paths[role], e.paths[1-role]
@@ -253,8 +291,14 @@ func TestRelaySelectionUsesFreshSiblingBeforeTimeout(t *testing.T) {
 }
 
 func TestRelaySelectionNeedsCurrentSiblingProofDuringHoldDown(t *testing.T) {
+	t.Run("udp", func(t *testing.T) { testSiblingProofDuringHoldDown(t, RelayUDP) })
+	t.Run("wss", func(t *testing.T) { testSiblingProofDuringHoldDown(t, RelayWSS) })
+}
+
+func testSiblingProofDuringHoldDown(t *testing.T, carrier PacketCarrier) {
+	t.Helper()
 	start := time.Now()
-	e := udpSelectionEndpoint(t, 1, start)
+	e := relaySelectionEndpoint(t, 1, start, carrier)
 	e.config.ProbeInterval, e.config.PathTimeout = time.Second, 5*time.Second
 	p, other := e.paths[RelayB], e.paths[RelayA]
 	qualityRTT(p, start, time.Millisecond)
@@ -277,7 +321,7 @@ func TestRelaySelectionNeedsCurrentSiblingProofDuringHoldDown(t *testing.T) {
 	if e.active != RelayA {
 		t.Fatal("hold-down delayed delivery on the responding relay")
 	}
-	if err := other.revision.slot.Install(udpSelectionCarrier(t, 1, RelayA)); err != nil {
+	if err := other.revision.slot.Install(relaySelectionCarrier(t, 1, RelayA, carrier)); err != nil {
 		t.Fatal(err)
 	}
 	e.chooseAtLocked(now)

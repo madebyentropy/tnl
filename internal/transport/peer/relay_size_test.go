@@ -59,7 +59,7 @@ func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
 		out := &sizeDatagrams{admissionDatagrams: admissionDatagrams{recordingDatagrams{right}, left}}
 		back := &sizeDatagrams{admissionDatagrams: admissionDatagrams{recordingDatagrams{left}, right}, loseLarge: true}
 		a, b := sharedBinding(t, 1, RelayA)
-		connect := func(d *sizeDatagrams, binding PairBinding) (*Endpoint, *SharedDatagrams) {
+		register := func(d *sizeDatagrams, binding PairBinding) (*CarrierSlot, *SharedDatagrams) {
 			t.Helper()
 			owner, err := NewSharedDatagrams(t.Context(), d)
 			if err != nil {
@@ -74,15 +74,24 @@ func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
 			if err := slot.Install(carrier); err != nil {
 				t.Fatal(err)
 			}
-			e, err := New(t.Context(), Config{Key: [32]byte{8}, Role: binding.Role, Paths: [2]Carrier{slot, NewCarrierSlot()}})
+			return slot, owner
+		}
+		connect := func(slot *CarrierSlot, role uint8) *Endpoint {
+			t.Helper()
+			e, err := New(t.Context(), Config{Key: [32]byte{8}, Role: role, Paths: [2]Carrier{slot, NewCarrierSlot()}})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = e.Close() })
-			return e, owner
+			return e
 		}
-		sender, owner := connect(out, a)
-		receiver, _ := connect(back, b)
+		// both registrations must exist before the first ordinary probe.
+		// only the full-size echo should be lost in this test.
+		outgoing, owner := register(out, a)
+		returning, _ := register(back, b)
+		sender := connect(outgoing, a.Role)
+		synctest.Wait()
+		receiver := connect(returning, b.Role)
 		tick := func(duration time.Duration) {
 			time.Sleep(duration)
 			synctest.Wait()
@@ -100,7 +109,7 @@ func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
 				t.Fatalf("submitted %d frames, want %d", got, frames)
 			}
 			if !sender.PathHealthy(RelayA) || !receiver.PathHealthy(RelayA) || sender.Stats(RelayA).UnansweredProbes != 0 {
-				t.Fatal("size discovery affected relay health")
+				t.Fatal("size discovery affected relay health", sender.Stats(RelayA), receiver.Stats(RelayA))
 			}
 			if !delivered {
 				if receiver.input.Depth() != 0 {

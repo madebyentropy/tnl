@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
@@ -29,16 +30,27 @@ func (d *sizeDatagrams) limit(loseLarge bool, reject error) {
 	d.mu.Unlock()
 }
 
-func (d *sizeDatagrams) SendDatagram(ctx context.Context, b []byte) error {
-	if len(b) > tunnelv1.MaxPeerDeliveryBytes {
-		d.mu.Lock()
-		lose, err := d.loseLarge, d.reject
-		d.mu.Unlock()
-		if err != nil || lose {
-			return err
+func (d *sizeDatagrams) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
+	for i, b := range packets {
+		if check != nil && !check(i, i+1) {
+			return i, muxsession.ErrDatagramRefused
+		}
+		if len(b) > tunnelv1.MaxPeerDeliveryBytes {
+			d.mu.Lock()
+			lose, err := d.loseLarge, d.reject
+			d.mu.Unlock()
+			if err != nil {
+				return i, err
+			}
+			if lose {
+				continue
+			}
+		}
+		if _, err := d.admissionDatagrams.SendDatagrams(ctx, packets[i:i+1], nil); err != nil {
+			return i, err
 		}
 	}
-	return d.admissionDatagrams.SendDatagram(ctx, b)
+	return len(packets), nil
 }
 
 func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
@@ -91,12 +103,12 @@ func TestPeerRelaySizeRequiresRoundTripAndRecoversAfterRejection(t *testing.T) {
 				t.Fatal("size discovery affected relay health")
 			}
 			if !delivered {
-				if len(receiver.input) != 0 {
+				if receiver.input.Depth() != 0 {
 					t.Fatal("rejected packet was replayed")
 				}
 				return
 			}
-			if len(receiver.input) != 1 {
+			if receiver.input.Depth() != 1 {
 				t.Fatal("expected exactly one assembled packet")
 			}
 			var got [tunnelv1.MaxPeerPacketBytes]byte
@@ -166,11 +178,11 @@ func TestPeerRelaySizeFencesPendingReplies(t *testing.T) {
 		if discover {
 			total++
 		}
-		if len(p.queue) != total {
-			t.Fatalf("queued %d frames, want %d", len(p.queue), total)
+		if p.queue.count != total {
+			t.Fatalf("queued %d frames, want %d", p.queue.count, total)
 		}
 		for range want {
-			f := <-p.queue
+			f := p.queue.pop()
 			f.buffer.release()
 			if f.kind != tunnelv1.PeerData {
 				t.Fatal("size challenge displaced data")
@@ -180,10 +192,10 @@ func TestPeerRelaySizeFencesPendingReplies(t *testing.T) {
 	challenge := func() tunnelv1.PeerPacket {
 		t.Helper()
 		e.probeSizeLocked(RelayA, p, time.Now())
-		if len(p.queue) != 1 {
+		if p.queue.count != 1 {
 			t.Fatal("expected one size challenge")
 		}
-		frame := <-p.queue
+		frame := p.queue.pop()
 		defer frame.buffer.release()
 		packet, err := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeRelay().Verify(frame.data)
 		if err != nil || packet.Kind != tunnelv1.PeerProbe {

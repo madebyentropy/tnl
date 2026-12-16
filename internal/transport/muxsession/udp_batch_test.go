@@ -25,17 +25,22 @@ func TestUDPBatchSourcePortChangeAndEviction(t *testing.T) {
 	ip := [4]byte{192, 0, 2, 1}
 	first := sources.source(ip, 1234, wire)
 	before := first.AddrPort()
+	if got := sources.source(ip, 1234, []byte{tunnelv1.Version}); got != first {
+		t.Fatal("direct dispatch did not reuse the immutable source")
+	}
 	for i := range DatagramBurst + 1 {
 		port := 2000 + i
 		if got := sources.source(ip, port, wire).AddrPort(); got.Addr() != before.Addr() || int(got.Port()) != port {
 			t.Fatal("stale source after port change", got)
 		}
 	}
-	// addresses delivered outside the protected dispatcher are caller-owned.
-	other := sources.source(ip, 2001, nil)
-	other.Port, other.IP[15] = 1000, 9
-	if got := sources.source(ip, 2001, wire).AddrPort(); got.Addr() != before.Addr() || got.Port() != 2001 || first.AddrPort() != before {
-		t.Fatal("previous source mutated by reuse", got, first)
+	// addresses delivered outside the non-QUIC dispatcher are caller-owned.
+	for _, packet := range [][]byte{nil, {0x40}, {0x80}, {0xc0}} {
+		other := sources.source(ip, 2001, packet)
+		other.Port, other.IP[15] = 1000, 9
+		if got := sources.source(ip, 2001, wire).AddrPort(); got.Addr() != before.Addr() || got.Port() != 2001 || first.AddrPort() != before {
+			t.Fatal("previous source mutated by reuse", got, first)
+		}
 	}
 }
 

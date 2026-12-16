@@ -197,24 +197,30 @@ func (w *connectorPacketWire) SupportsDatagrams() bool { return true }
 func (w *connectorPacketWire) Done() <-chan struct{}   { return w.ctx.Done() }
 func (w *connectorPacketWire) Err() error              { return w.ctx.Err() }
 func (w *connectorPacketWire) Close() error            { w.cancel(); return nil }
-func (w *connectorPacketWire) SendDatagram(ctx context.Context, packet []byte) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-w.ctx.Done():
-		return net.ErrClosed
-	case w.out <- append([]byte(nil), packet...):
-		return nil
+func (w *connectorPacketWire) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
+	for i, packet := range packets {
+		if check != nil && !check(i, i+1) {
+			return i, muxsession.ErrDatagramRefused
+		}
+		select {
+		case <-ctx.Done():
+			return i, ctx.Err()
+		case <-w.ctx.Done():
+			return i, net.ErrClosed
+		case w.out <- append([]byte(nil), packet...):
+		}
 	}
+	return len(packets), nil
 }
-func (w *connectorPacketWire) ReceiveDatagram(ctx context.Context) ([]byte, error) {
+func (w *connectorPacketWire) ReceiveDatagrams(ctx context.Context, dst []muxsession.OwnedDatagram) (int, error) {
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return 0, ctx.Err()
 	case <-w.ctx.Done():
-		return nil, net.ErrClosed
+		return 0, net.ErrClosed
 	case packet := <-w.in:
-		return packet, nil
+		dst[0] = muxsession.OwnedDatagram{Data: packet}
+		return 1, nil
 	}
 }
 

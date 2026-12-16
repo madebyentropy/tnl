@@ -84,11 +84,11 @@ func TestQUICWildcardListenerReplySource(t *testing.T) {
 							// full segments and a short tail must arrive as separate
 							// authenticated records from the same wildcard address.
 							payloads := [][]byte{[]byte("protected"), []byte("different"), []byte("tail")}
-							if n, err := pair[1].(DatagramBatchSender).SendDatagrams(ctx, payloads); err != nil || n != len(payloads) {
+							if n, err := pair[1].(DatagramSession).SendDatagrams(ctx, payloads, nil); err != nil || n != len(payloads) {
 								t.Fatal(n, err)
 							}
 							for _, want := range payloads {
-								if got, err := pair[0].(DatagramSession).ReceiveDatagram(ctx); err != nil || string(got) != string(want) {
+								if got, err := receiveDatagram(ctx, pair[0].(DatagramSession)); err != nil || string(got) != string(want) {
 									t.Fatal("protected reply lost its source address or boundary", i, err)
 								}
 							}

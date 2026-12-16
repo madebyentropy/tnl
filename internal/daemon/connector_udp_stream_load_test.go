@@ -27,10 +27,8 @@ var connectorUDPStreamBytes = flag.Int64("tnl-connector-udp-stream-bytes", 8<<20
 // paths use the same target, bytes, digest checks, half-close and final reply.
 func TestLoadConnectorUDPStreaming(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierRuntimeLoad)
-	if *connectorUDPStreamBytes < 64<<10 || *connectorUDPStreamBytes > 1<<30 {
-		t.Fatal("connector UDP streaming requires 64 KiB–1 GiB per direction and connection")
-	}
-	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "relay-only", "relay-mtu"} {
+	checkConnectorStreamBytes(t)
+	for _, path := range []string{"direct-tcp", "quic-streams", "direct-quic", string(pathselection.Auto), string(pathselection.PreferDirect), "direct-batch", "relay-only", "relay-small-batch", "relay-mtu"} {
 		t.Run(path, func(t *testing.T) {
 			var address string
 			var legs [2]referencePacketCounts
@@ -57,12 +55,19 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				f := newConnectorDirectFixture(t)
 				target := startConnectorUDPStreamTargetAt(t, f.owner, "127.0.0.1:0", false)
 				observations := connectorDirectObservations(t)
-				sockets, packets := connectorSockets(t, f, nil, path == "relay-mtu", path == "relay-only")
+				small := path == "relay-only" || path == "relay-small-batch"
+				batch := path == "relay-mtu" || path == "relay-small-batch" || path == "direct-batch"
+				sockets, packets := connectorSockets(t, f, nil, batch, small)
 				options, mode := connectorDirectOptions(observations), pathselection.Mode(path)
-				relayOnly := path == "relay-only" || path == "relay-mtu"
+				if path == "direct-batch" {
+					mode = pathselection.PreferDirect
+				}
+				relayOnly := small || path == "relay-mtu"
 				if relayOnly {
 					mode = pathselection.Auto
 					options[0].DisableDirect, options[1].DisableDirect = true, true
+				}
+				if relayOnly || path == "direct-batch" {
 					for i := range options {
 						options[i].ObservePacket = legs[i].observe
 					}
@@ -78,23 +83,40 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 				if err = errors.Join(err, warm.Close()); err != nil {
 					t.Fatal("stream warmup", err)
 				}
-				if relayOnly {
-					measure = func(t *testing.T, direction byte, workers int, work func()) {
-						size := uint64(*connectorUDPStreamBytes) * uint64(workers)
-						want := [2]uint64{size, size}
-						if direction == 'u' {
-							want[1] = 1
-						} else if direction == 'd' {
-							want[0] = 1
-						}
-						connectorRelayOnly(t, prepared.relay, packets, &legs, want, work)
-					}
-				} else {
+				if !relayOnly {
 					waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
-					measure = func(t *testing.T, _ byte, _ int, work func()) { connectorDirectOnly(t, packets, work) }
 				}
 				before := readRebindingObservation(t, f, prepared.service.Id)
 				defer assertConnectorDirectOwner(t, f, prepared, before, false)
+				measure = func(t *testing.T, direction byte, workers int, work func()) {
+					size := uint64(*connectorUDPStreamBytes) * uint64(workers)
+					want := [2]uint64{size, size}
+					if direction == 'u' {
+						want[1] = 1
+					} else if direction == 'd' {
+						want[0] = 1
+					}
+					switch {
+					case relayOnly:
+						connectorRelayOnly(t, prepared.relay, packets, &legs, want, batch, work)
+						return
+					case path == "direct-batch":
+						connectorDirectBatch(t, packets, &legs, want, work)
+					default:
+						connectorDirectOnly(t, packets, work)
+					}
+					// the direct-only fault also drops management QUIC. prove both
+					// legs renewed on the same binding after the outage, outside the
+					// measurement, before another fault or owner shutdown.
+					restored := time.Now()
+					privateWait(t, 10*time.Second, func(ctx context.Context) (bool, error) {
+						var claims int
+						err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.connector_peer_pair_leg_claims
+							WHERE pair_id=$1 AND delivery_generation=$2 AND requested_at>$3 AND confirmed_until>now()`,
+							before.pairID, before.generation, restored).Scan(&claims)
+						return claims == 2, err
+					})
+				}
 			}
 			for _, direction := range []byte{'u', 'd', 'b'} {
 				for _, workers := range []int{1, connectorUDPWorkers} {
@@ -107,17 +129,59 @@ func TestLoadConnectorUDPStreaming(t *testing.T) {
 	}
 }
 
-func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, legs *[2]referencePacketCounts, want [2]uint64, work func()) {
+func checkConnectorStreamBytes(t *testing.T) {
+	t.Helper()
+	if *connectorUDPStreamBytes < 64<<10 || *connectorUDPStreamBytes > 1<<30 {
+		t.Fatal("connector UDP streaming requires 64 KiB–1 GiB per direction and connection")
+	}
+}
+
+func connectorDirectBatch(t *testing.T, packets [2]*connectorDirectPacketConn, legs *[2]referencePacketCounts, want [2]uint64, work func()) {
+	t.Helper()
+	before := [2]map[string]referenceCarrierCounts{legs[0].snapshot(), legs[1].snapshot()}
+	batches := [2]uint64{packets[0].directBatched.Load(), packets[1].directBatched.Load()}
+	connectorDirectOnly(t, packets, work)
+	for i, socket := range packets {
+		start, end := before[i]["direct"], legs[i].snapshot()["direct"]
+		submitted, received := end.Submitted-start.Submitted, end.Received-start.Received
+		batched := socket.directBatched.Load() - batches[i]
+		t.Logf("direct UDP side=%d attempted=%d submitted=%d received=%d send_dropped=%d receive_dropped=%d batched_packets=%d",
+			i, end.Attempted-start.Attempted, submitted, received, end.SendDropped-start.SendDropped,
+			end.ReceiveDropped-start.ReceiveDropped, batched)
+		if submitted < want[i] || received < want[1-i] || end.Submitted+end.SendDropped > end.Attempted || want[i] > 1 && batched == 0 {
+			t.Errorf("side %d lacks direct batch delivery: need at least %d sent and %d received", i, want[i], want[1-i])
+		}
+	}
+}
+
+func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connectorDirectPacketConn, legs *[2]referencePacketCounts, want [2]uint64, batch bool, work func()) {
 	t.Helper()
 	sent, read, whole := relay.payload.sent.Load(), relay.payload.received.Load(), relay.whole.Load()
+	var sentPath, readPath [2]uint64
+	for i := range relay.byPath {
+		sentPath[i], readPath[i] = relay.byPath[i].sent.Load(), relay.byPath[i].received.Load()
+	}
 	before := [2]map[string]referenceCarrierCounts{legs[0].snapshot(), legs[1].snapshot()}
-	var sentBefore, readBefore [2]uint64
+	var sentBefore, readBefore, batchedBefore [2]uint64
 	for i, p := range packets {
 		sentBefore[i], readBefore[i] = p.protectedSent.Load(), p.protectedRead.Load()
+		batchedBefore[i] = p.protectedBatch.Load()
 	}
 	work()
 	tx, rx := relay.payload.sent.Load()-sent, relay.payload.received.Load()-read
-	t.Logf("relay payload sent=%d received=%d sessions=%d whole=%d", tx, rx, relay.sessions.Load(), relay.whole.Load()-whole)
+	whole = relay.whole.Load() - whole
+	t.Logf("relay payload sent=%d received=%d sessions=%d whole=%d", tx, rx, relay.sessions.Load(), whole)
+	if packets[0].smallRelayPath && whole != 0 {
+		t.Error("whole data bypassed the small relay path")
+	}
+	// a short stream can finish during discovery. a full duplex comparison
+	// must exercise the selected packet size on the real sockets.
+	if !packets[0].smallRelayPath && min(want[0], want[1]) >= 512<<20 && whole == 0 {
+		t.Error("full-size relay comparison delivered only fragments")
+	}
+	for i := range relay.byPath {
+		t.Logf("relay path=%d upload=%d download=%d", i, relay.byPath[i].sent.Load()-sentPath[i], relay.byPath[i].received.Load()-readPath[i])
+	}
 	if tx < want[0] || rx < want[1] || relay.invalid.Load() != 0 || relay.sessions.Load() != 2 {
 		t.Error("expected two retained relay connections and valid data in both directions")
 	}
@@ -135,9 +199,16 @@ func connectorRelayOnly(t *testing.T, relay *udpRelayTraffic, packets [2]*connec
 		// the socket sees ciphertext, including framing and probes. require
 		// wire coverage independently of authenticated data above on both legs.
 		wireSent, wireRead := p.protectedSent.Load()-sentBefore[i], p.protectedRead.Load()-readBefore[i]
-		t.Logf("protected UDP socket side=%d sent=%d received=%d", i, wireSent, wireRead)
+		batched := p.protectedBatch.Load() - batchedBefore[i]
+		t.Logf("protected UDP socket side=%d sent=%d received=%d batched_bytes=%d total_oversize_drops=%d", i, wireSent, wireRead, batched, p.oversizeDrops.Load())
 		if wireSent < want[i] || wireRead < want[1-i] {
 			t.Errorf("side %d lacks physical UDP coverage", i)
+		}
+		if batch && want[i] > 1 && batched == 0 {
+			t.Errorf("side %d never submitted a protected UDP batch", i)
+		}
+		if p.smallRelayPath && want[i] >= 512<<20 && p.oversizeDrops.Load() == 0 {
+			t.Errorf("side %d never exercised the 1,200-byte relay limit", i)
 		}
 		if p.directDataSent.Load() != 0 || p.directDataRead.Load() != 0 || p.latestAttempt.Load() != 0 {
 			t.Errorf("side %d used direct UDP with direct delivery disabled", i)
@@ -177,6 +248,16 @@ func connectorQUICSessions(t *testing.T) (muxsession.Session, muxsession.Session
 func connectorQUICControl(t *testing.T, target string) string {
 	t.Helper()
 	client, server := connectorQUICSessions(t)
+	return connectorQUICBridge(t, target, client, server, false)
+}
+
+func connectorQUICBridge(t *testing.T, target string, client, server muxsession.Session, visitorTLS bool) string {
+	t.Helper()
+	openStream := func(ctx context.Context) (net.Conn, error) { return client.OpenStream(ctx) }
+	acceptStream := func(ctx context.Context) (net.Conn, error) { return server.AcceptStream(ctx) }
+	if visitorTLS {
+		openStream, acceptStream = pipelineVisitorTLS(t, client, server)
+	}
 	local, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -212,10 +293,10 @@ func connectorQUICControl(t *testing.T, target string) string {
 		}
 	}
 	workers.Go(func() {
-		bridge(local.Accept, func(ctx context.Context) (net.Conn, error) { return client.OpenStream(ctx) })
+		bridge(local.Accept, openStream)
 	})
 	workers.Go(func() {
-		bridge(func() (net.Conn, error) { return server.AcceptStream(life) }, func(ctx context.Context) (net.Conn, error) {
+		bridge(func() (net.Conn, error) { return acceptStream(life) }, func(ctx context.Context) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "tcp", target)
 		})
 	})

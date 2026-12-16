@@ -191,10 +191,13 @@ type connectorDirectPacketConn struct {
 	directDropped  atomic.Uint64
 	directDataSent atomic.Uint64
 	directDataRead atomic.Uint64
+	directBatched  atomic.Uint64
 	relaySent      atomic.Uint64
 	relayRead      atomic.Uint64
 	protectedSent  atomic.Uint64
 	protectedRead  atomic.Uint64
+	protectedBatch atomic.Uint64
+	oversizeDrops  atomic.Uint64
 	stunSent       atomic.Uint64
 	checksDropped  atomic.Uint64
 }
@@ -203,6 +206,7 @@ func (p *connectorDirectPacketConn) inspect(packet []byte, address net.Addr) (dr
 	relay = p.relays[connectorUDPAddress(address)]
 	if relay {
 		if _, protected := tunnelv1.RelayUDPHandle(packet); protected && p.smallRelayPath && len(packet) > 1200 {
+			p.oversizeDrops.Add(1)
 			return true, false, true
 		}
 		return p.blockRelays.Load() && !stun.IsMessage(packet), false, true
@@ -358,8 +362,38 @@ func (p *connectorRelayBatch) WriteBatch(messages []ipv4.Message, flags int) (in
 	if p.write == nil {
 		return 0, errors.ErrUnsupported
 	}
+	if len(messages) != 0 && !p.policy.relays[connectorUDPAddress(messages[0].Addr)] {
+		// let the single-write policy apply any per-packet fault.
+		if p.policy.blockDirect.Load() || p.policy.blockChecks.Load() || p.policy.rejectThrough.Load() != 0 {
+			return 0, errors.ErrUnsupported
+		}
+		var direct [muxsession.DatagramBurst]bool
+		for i, m := range messages {
+			drop, data, relay := p.policy.inspect(m.Buffers[0], m.Addr)
+			if relay || drop {
+				return 0, errors.New("unexpected direct batch destination or interruption")
+			}
+			direct[i] = data
+		}
+		n, err := p.write(messages, flags)
+		var batched uint64
+		for i := range n {
+			m := messages[i]
+			if m.N == len(m.Buffers[0]) {
+				p.policy.submitted(m.Buffers[0], direct[i], false)
+				if n > 1 && direct[i] {
+					batched++
+				}
+			}
+		}
+		p.policy.directBatched.Add(batched)
+		return n, err
+	}
 	for i, m := range messages {
-		if !p.policy.relays[connectorUDPAddress(m.Addr)] || p.policy.blockRelays.Load() || p.policy.smallRelayPath || stun.IsMessage(m.Buffers[0]) {
+		// hand the oversized probe back to the single-packet fault policy.
+		// the preceding fragments can still use the physical batch writer.
+		oversize := p.policy.smallRelayPath && len(m.Buffers[0]) > 1200
+		if !p.policy.relays[connectorUDPAddress(m.Addr)] || p.policy.blockRelays.Load() || oversize || stun.IsMessage(m.Buffers[0]) {
 			if i == 0 {
 				return 0, errors.ErrUnsupported
 			}
@@ -377,6 +411,9 @@ func (p *connectorRelayBatch) WriteBatch(messages []ipv4.Message, flags int) (in
 			}
 		}
 		p.policy.protectedSent.Add(wire)
+		if n > 1 {
+			p.policy.protectedBatch.Add(wire)
+		}
 	}
 	return n, err
 }
@@ -385,41 +422,11 @@ func connectorDirectSockets(t *testing.T, f *privateSeparatedFixture, source *at
 	return connectorSockets(t, f, source, false, false)
 }
 
-func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, discoverMTU, smallRelayPath bool) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
+func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, batch, smallRelayPath bool) (sockets [2]*peer.Socket, packets [2]*connectorDirectPacketConn) {
 	t.Helper()
 	for side := range sockets {
-		var physical net.PacketConn
-		var err error
-		if side == 0 && source != nil {
-			physical, err = newRebindingPacketConn(source)
-		} else {
-			physical, err = net.ListenPacket("udp4", "127.0.0.1:0")
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool), smallRelayPath: smallRelayPath}
-		for advertised, address := range f.quicAddresses {
-			resolved, err := net.ResolveUDPAddr("udp4", advertised)
-			if err != nil || resolved.String() != address {
-				t.Fatal("direct qualification requires real advertised relay UDP addresses")
-			}
-			packet.relays[connectorUDPAddress(resolved)] = true
-		}
-		// testing cancels t.Context before cleanup starts. this fixture owns the
-		// sockets until both native owners have drained and joined their work.
-		var observed net.PacketConn = packet
-		if discoverMTU {
-			udp := physical.(*net.UDPConn)
-			observed = &connectorRelayBatch{udp, packet, muxsession.UDPBatchReader(udp), muxsession.UDPBatchWriter(udp)}
-		}
-		socket, err := peer.ListenSocketPacket(context.WithoutCancel(t.Context()), observed)
-		if err != nil {
-			_ = physical.Close()
-			t.Fatal(err)
-		}
-		sockets[side], packets[side] = socket, packet
-		t.Cleanup(func() { _ = socket.Close() })
+		sockets[side], packets[side] = connectorSocket(t, f, source, batch, smallRelayPath)
+		source = nil // only the connector can rebind
 	}
 	t.Cleanup(func() {
 		for side, packet := range packets {
@@ -428,6 +435,42 @@ func connectorSockets(t *testing.T, f *privateSeparatedFixture, source *atomic.U
 		}
 	})
 	return sockets, packets
+}
+
+func connectorSocket(t *testing.T, f *privateSeparatedFixture, source *atomic.Uint32, batch, smallRelayPath bool) (*peer.Socket, *connectorDirectPacketConn) {
+	t.Helper()
+	var physical net.PacketConn
+	var err error
+	if source != nil {
+		physical, err = newRebindingPacketConn(source)
+	} else {
+		physical, err = net.ListenPacket("udp4", "127.0.0.1:0")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	packet := &connectorDirectPacketConn{PacketConn: physical, relays: make(map[netip.AddrPort]bool), smallRelayPath: smallRelayPath}
+	for advertised, address := range f.quicAddresses {
+		resolved, err := net.ResolveUDPAddr("udp4", advertised)
+		if err != nil || resolved.String() != address {
+			t.Fatal("direct qualification requires real advertised relay UDP addresses")
+		}
+		packet.relays[connectorUDPAddress(resolved)] = true
+	}
+	// testing cancels t.Context before cleanup starts. this fixture owns the
+	// sockets until both native owners have drained and joined their work.
+	var observed net.PacketConn = packet
+	if batch {
+		udp := physical.(*net.UDPConn)
+		observed = &connectorRelayBatch{udp, packet, muxsession.UDPBatchReader(udp), muxsession.UDPBatchWriter(udp)}
+	}
+	socket, err := peer.ListenSocketPacket(context.WithoutCancel(t.Context()), observed)
+	if err != nil {
+		_ = physical.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = socket.Close() })
+	return socket, packet
 }
 
 func startConnectorDirectPublisher(t *testing.T, f *privateSeparatedFixture, service controlv1.Service, target string, socket *peer.Socket, connectivity peer.ConnectivityOptions, mode pathselection.Mode) {
@@ -523,6 +566,11 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 		t.Fatal(err)
 	}
 	startConnectorDirectPublisher(t, f, service, target, sockets[1], options[1], mode)
+	return startConnectorForPublisher(t, f, service, sockets[0], options[0], mode)
+}
+
+func startConnectorForPublisher(t *testing.T, f *privateSeparatedFixture, service controlv1.Service, socket *peer.Socket, options peer.ConnectivityOptions, mode pathselection.Mode) connectorDirectRuntime {
+	t.Helper()
 	person, err := f.identity.authority.IdentityContext(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -532,14 +580,13 @@ func startConnectorDirectRuntime(t *testing.T, f *privateSeparatedFixture, targe
 		t.Fatal(err)
 	}
 	control := &rebindingControl{Control: production, t: t}
-	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: sockets[0], Connectivity: options[0], PathSelection: mode}
+	config := connectorstream.Config{Control: control, IdentityID: person.Identity.Id, PeerSocket: socket, Connectivity: options, PathSelection: mode}
 	var relay *udpRelayTraffic
-	if sockets[0] != nil {
+	if socket != nil {
 		config.RelayWebSocket = privateDisabledConnector()
-		if options[0].DisableDirect {
-			// without ICE, the default relay dialer owns a separate socket.
+		if options.DisableDirect {
 			relay = new(udpRelayTraffic)
-			config.RelayQUIC = relay.wrap(muxsession.QUICConnector{TLSConfig: f.roots, Dialer: sockets[0], Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}})
+			config.RelayQUIC = relay.wrap(muxsession.QUICConnector{TLSConfig: f.roots, Dialer: socket, Config: muxsession.QUICConfig{Config: &quic.Config{EnableDatagrams: true}}})
 		}
 	}
 	listener, stop := startRuntimeConnector(t, f, service, config)

@@ -19,10 +19,10 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		auth := tunnelv1.NewPeerPacketAuth(e.config.Key).WithWholeDirect()
 		next := func() tunnelv1.PeerPacket {
 			t.Helper()
-			if len(p.queue) == 0 {
+			if p.queue.count == 0 {
 				t.Fatal("missing direct packet")
 			}
-			packet, err := auth.Verify((<-p.queue).data)
+			packet, err := auth.Verify(p.queue.pop().data)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -36,7 +36,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 			}
 			first := next()
 			if whole {
-				if !bytes.Equal(first.Payload, data) || len(p.queue) != 0 {
+				if !bytes.Equal(first.Payload, data) || p.queue.count != 0 {
 					t.Fatal("proved path fragmented a packet")
 				}
 			} else {
@@ -57,7 +57,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 		e.probeReplyLocked(Direct, reply, p.revision, nil, now)
 		write(false)
 		e.probeSizeLocked(Direct, p, now.Add(e.config.ProbeInterval))
-		if len(p.queue) != 0 {
+		if p.queue.count != 0 {
 			t.Fatal("a probe tick replaced an outstanding challenge")
 		}
 		reply.Payload[0] ^= 1
@@ -108,7 +108,7 @@ func TestDirectPacketSizeNeedsFreshProofIndependentOfHealth(t *testing.T) {
 }
 
 func TestDirectWholeAndFragmentedPacketsShareReplayWindow(t *testing.T) {
-	e := &Endpoint{input: make(chan queuedPacket, packetQueue)}
+	e := &Endpoint{input: testInput(packetQueue)}
 	p := new(path)
 	e.paths[Direct] = p
 	data := bytes.Repeat([]byte{42}, tunnelv1.MaxPeerPacketBytes)
@@ -123,7 +123,7 @@ func TestDirectWholeAndFragmentedPacketsShareReplayWindow(t *testing.T) {
 		e.assemble(p, last, carrierRevision{})
 		e.assemble(p, first, carrierRevision{})
 		e.assemble(p, packet, carrierRevision{})
-		if len(e.input) != 1 || !bytes.Equal((<-e.input).data, data) {
+		if e.input.Depth() != 1 || !bytes.Equal(e.popInput().data, data) {
 			t.Fatal("mixed packet shapes lost or duplicated application data")
 		}
 	}

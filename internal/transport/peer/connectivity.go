@@ -318,11 +318,15 @@ func (c *Connectivity) runAttempt(ctx context.Context, binding ConnectivityBindi
 	}
 	verify := tunnelv1.NewPeerPacketAuth(c.packets.config.Key).WithWholeDirect()
 	live := func() bool { return ctx.Err() == nil && consent.valid() }
+	// the physical reader and the endpoint writer can authenticate a burst
+	// concurrently. each owns its digest for this nomination only.
+	receiveKey := key
+	receiveKey.auth = tunnelv1.NewConnectorPeerDirectAuth(attemptKey).WithWholeDirect()
 	open := func(packet []byte) ([]byte, bool) {
 		if !live() {
 			return nil, false
 		}
-		return key.open(packet, verify)
+		return receiveKey.open(packet, verify)
 	}
 	physical, err := c.socket.mux.nominate(local.UsernameFragment, direct.RemoteAddr(), live, open)
 	if err != nil {

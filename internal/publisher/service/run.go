@@ -154,7 +154,7 @@ type Bound struct {
 
 type boundState struct {
 	connections          [2]controlv1.ConnectionAssignment
-	mu                   sync.Mutex
+	mu                   sync.RWMutex
 	active               map[net.Conn]*boundVisitor
 	closed               bool
 	reservedStreams      int

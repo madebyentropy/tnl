@@ -137,12 +137,12 @@ type observedConnectorDatagrams struct {
 	muxsession.DatagramSession
 }
 
-func (s *observedConnectorDatagrams) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	b, err := s.DatagramSession.ReceiveDatagram(ctx)
-	if err == nil {
-		s.observe(b)
+func (s *observedConnectorDatagrams) ReceiveDatagrams(ctx context.Context, dst []muxsession.OwnedDatagram) (int, error) {
+	n, err := s.DatagramSession.ReceiveDatagrams(ctx, dst)
+	for _, record := range dst[:n] {
+		s.observe(record.Data)
 	}
-	return b, err
+	return n, err
 }
 
 type observedConnectorStream struct {

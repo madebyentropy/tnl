@@ -16,18 +16,22 @@ import (
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-// split the submitted frame at the wire boundary. pause only the body, after
-// the real stream has committed its length.
-// both cancellation and the original write deadline still interrupt this writer.
+// pause either before submission or after the real stream committed the
+// length. cancellation and the original deadline still interrupt the body.
 type pausedFrameConn struct {
 	net.Conn
-	armed           atomic.Bool
-	header, release chan struct{}
-	deadline        deadline
+	armed            atomic.Bool
+	before           bool
+	entered, release chan struct{}
+	deadline         deadline
 }
 
 func (c *pausedFrameConn) SetWriteDeadline(at time.Time) error {
 	c.deadline.set(at)
+	if c.before && c.armed.CompareAndSwap(true, false) {
+		close(c.entered)
+		<-c.release
+	}
 	return c.Conn.SetWriteDeadline(at)
 }
 
@@ -39,7 +43,7 @@ func (c *pausedFrameConn) Write(b []byte) (int, error) {
 	if err != nil || n != 2 {
 		return n, err
 	}
-	close(c.header)
+	close(c.entered)
 	for {
 		timer, changed := c.deadline.wait()
 		select {
@@ -89,7 +93,7 @@ func forwardPublisherPair(t *testing.T, ctx context.Context, tcp bool, connector
 }
 
 func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
-	for _, boundary := range []string{"complete", "deadline", "authority"} {
+	for _, boundary := range []string{"before", "complete", "deadline", "authority"} {
 		t.Run(boundary, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -106,7 +110,7 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 				t.Fatal(err)
 			}
 			live := output.publisher.(*registeredStreamCarrier).live
-			paused := &pausedFrameConn{Conn: live.Conn, header: make(chan struct{}), release: make(chan struct{}), deadline: deadline{changed: make(chan struct{})}}
+			paused := &pausedFrameConn{Conn: live.Conn, before: boundary == "before", entered: make(chan struct{}), release: make(chan struct{}), deadline: deadline{changed: make(chan struct{})}}
 			paused.armed.Store(true)
 			live.Conn = paused
 			release := sync.OnceFunc(func() { close(paused.release) })
@@ -123,7 +127,7 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 			if err := sender.Send(ctx, frame(42)); err != nil {
 				t.Fatal(err)
 			}
-			awaitEndpointSignal(t, ctx, paused.header)
+			awaitEndpointSignal(t, ctx, paused.entered)
 			next, successor := memoryPair()
 			defer successor.Close()
 			installed := make(chan error, 1)
@@ -132,7 +136,7 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 			if boundary == "authority" {
 				retire()
 			}
-			if boundary != "complete" {
+			if boundary == "deadline" || boundary == "authority" {
 				select {
 				case err := <-done:
 					if err == nil {
@@ -155,14 +159,16 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 			select {
 			case err := <-installed:
 				t.Fatal("handoff interrupted an entered publisher frame", err)
-			case <-time.After(30 * time.Millisecond):
+			default:
 			}
 			release()
 			if err := <-installed; err != nil {
 				t.Fatal(err)
 			}
-			if got, err := receiver.Receive(ctx); err != nil || !bytes.Equal(got, frame(42)) {
-				t.Fatal("committed frame did not finish", err)
+			if !paused.before {
+				if got, err := receiver.Receive(ctx); err != nil || !bytes.Equal(got, frame(42)) {
+					t.Fatal("committed frame did not finish", err)
+				}
 			}
 			if err := successor.Send(ctx, frame(42)); err != nil {
 				t.Fatal(err)
@@ -192,17 +198,18 @@ type heldForwardRead struct {
 	entered, release chan struct{}
 }
 
-func (c *heldForwardRead) receiveForward(ctx context.Context) (queuedFrame, error) {
-	b, err := c.forwardingCarrier.receiveForward(ctx)
+func (c *heldForwardRead) ReceivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
+	n, err := c.forwardingCarrier.ReceivePackets(ctx, dst[:1])
 	if err == nil && c.held.CompareAndSwap(false, true) {
 		close(c.entered)
 		select {
 		case <-c.release:
 		case <-ctx.Done():
-			return queuedFrame{}, ctx.Err()
+			dst[0].Release()
+			return 0, ctx.Err()
 		}
 	}
-	return b, err
+	return n, err
 }
 
 type heldForwardClose struct {
@@ -252,7 +259,7 @@ func TestPeerForwardFencesAllQueuedPublisherPackets(t *testing.T) {
 	sharedInput := input.publisher.(*SharedDatagramCarrier)
 	waitQueued := func(count int) {
 		t.Helper()
-		for len(sharedInput.peer.in) != count {
+		for sharedInput.peer.in.Depth() != count {
 			select {
 			case <-ctx.Done():
 				t.Fatal("input did not reach queue", ctx.Err())
@@ -338,7 +345,7 @@ func TestPeerForwardReplacementCannotCompleteOldFragments(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			endpoint := &Endpoint{input: make(chan queuedPacket, packetQueue)}
+			endpoint := &Endpoint{input: testInput(packetQueue)}
 			path := &path{carrier: receiver}
 			endpoint.assemble(path, packet, carrierRevision{})
 			next, successor := memoryPair()
@@ -362,14 +369,83 @@ func TestPeerForwardReplacementCannotCompleteOldFragments(t *testing.T) {
 				}
 				endpoint.assemble(path, packet, carrierRevision{})
 			}
-			if len(endpoint.input) != 1 {
+			if endpoint.input.Depth() != 1 {
 				t.Fatal("mixed fragments or lost fresh packet")
 			}
-			if got := <-endpoint.input; !bytes.Equal(got.data, data) {
+			if got := endpoint.popInput(); !bytes.Equal(got.data, data) {
 				t.Fatal("fresh fragments did not assemble")
 			}
 		})
 	}
+}
+
+func TestPeerForwardReplacementFencesQueuedPublisherDatagrams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		slot := NewCarrierSlot()
+		defer slot.Close()
+		left, right := sharedBinding(t, 1, RelayA)
+		in := admissionDatagrams{in: make(chan []byte, 2)}
+		source, err := NewSharedDatagrams(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		c, err := source.Register(right)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := slot.Install(c); err != nil {
+			t.Fatal(err)
+		}
+		wire := &splitBatch{entered: make(chan struct{}), resume: make(chan struct{})}
+		dest, err := NewSharedDatagrams(ctx, wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer dest.Close()
+		var submitted, dropped atomic.Int32
+		left.ObservePacket = func(e PacketEvent) {
+			switch e.Stage {
+			case Submitted:
+				submitted.Add(1)
+			case SendDropped:
+				dropped.Add(1)
+			}
+		}
+		publisher, err := dest.register(left, slot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bridge := ForwardingRegistration{connector: slot, publisher: publisher}
+		defer bridge.Close()
+		auth := tunnelv1.NewRelayDatagramAuth(left.Key)
+		for seq := range 2 {
+			raw := signedPacket(t, left, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(seq + 1), Total: 1, Payload: []byte{1}})
+			packet, err := auth.Seal(left.Delivery, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.in <- packet
+		}
+		synctest.Wait()
+		done := make(chan error, 1)
+		go func() { done <- bridge.ForwardToPublisher(ctx) }()
+		<-wire.entered
+		next, remote := memoryPair()
+		defer remote.Close()
+		if err := slot.Install(next); err != nil {
+			t.Fatal(err)
+		}
+		close(wire.resume)
+		synctest.Wait()
+		if submitted.Load() != 1 || dropped.Load() != 1 || len(done) != 0 || dest.ctx.Err() != nil {
+			t.Fatal("source replacement replayed work or retired the publisher", submitted.Load(), dropped.Load())
+		}
+		cancel()
+		<-done
+	})
 }
 
 func TestPeerForwardReadyPacketsKeepDirectionAndAuthority(t *testing.T) {

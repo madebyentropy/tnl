@@ -372,7 +372,7 @@ func (c *SharedStreamCarrier) current() bool {
 }
 
 func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
-	_, err := c.sendPackets(ctx, []queuedFrame{{data: b}})
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: b}}, nil)
 	return err
 }
 

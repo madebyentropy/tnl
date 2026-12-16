@@ -177,8 +177,14 @@ func (s *sourceQUICListener) receiveBatch(socket *net.UDPConn) bool {
 	}
 	for {
 		n, err := read(messages[:], 0)
-		for _, m := range messages[:max(n, 0)] {
+		for i := 0; i < n; {
+			if count := s.relay.DispatchReady(messages[i:n]); count != 0 {
+				i += count
+				continue
+			}
+			m := &messages[i]
 			s.dispatch(m.Buffers[0][:m.N], m.OOB[:m.NN], m.Flags, m.Addr)
+			i++
 		}
 		if err != nil {
 			if errors.Is(err, errors.ErrUnsupported) {

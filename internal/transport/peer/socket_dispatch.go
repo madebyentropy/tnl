@@ -9,6 +9,8 @@ import (
 	"syscall"
 
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
+	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	"github.com/pion/stun/v4"
 	quic "github.com/quic-go/quic-go"
 	"golang.org/x/net/ipv4"
 )
@@ -20,6 +22,8 @@ import (
 type socketPacketDispatch struct {
 	net.PacketConn
 	dispatch func([]byte, netip.AddrPort)
+	relay    *muxsession.RelaySocket
+	ice      *socketICEMux
 }
 
 func (p *socketPacketDispatch) consume(b []byte, addr net.Addr) bool {
@@ -128,7 +132,19 @@ func (p *socketPacketDispatchOOB) ReadBatch(messages []ipv4.Message, flags int) 
 			continue
 		}
 		kept := 0
-		for i := range n {
+		for i := 0; i < n; i++ {
+			if p.relay != nil {
+				if count := p.relay.DispatchReady(messages[i:n]); count != 0 {
+					i += count - 1
+					continue
+				}
+			}
+			if p.ice != nil && n-i > 1 {
+				if count := p.ice.dispatchReady(messages[i:n]); count != 0 {
+					i += count - 1
+					continue
+				}
+			}
 			message := &messages[i]
 			if p.consume(message.Buffers[0][:message.N], message.Addr) {
 				continue
@@ -145,6 +161,56 @@ func (p *socketPacketDispatchOOB) ReadBatch(messages []ipv4.Message, flags int) 
 			return kept, err
 		}
 	}
+}
+
+// authenticate a bounded prefix for the same remote. every packet must
+// resolve independently to exactly one agent. release candidate input locks
+// during authentication, and never consume a STUN, relay or QUIC packet here.
+func (m *socketICEMux) dispatchReady(messages []ipv4.Message) int {
+	remote, ok := iceRemote(messages[0].Addr)
+	if !ok {
+		return 0
+	}
+	var frames [directBurst][]byte
+	var owner *icePacketConn
+	count, consumed, depth, limit := 0, 0, 0, 0
+	m.mu.Lock()
+	if !m.closed {
+		for i := range min(len(messages), len(frames)) {
+			msg := &messages[i]
+			b := msg.Buffers[0][:msg.N]
+			if len(b) == 0 || len(b) > iceSocketPacketBytes || b[0]&0xc0 != 0 || stun.IsMessage(b) {
+				break
+			}
+			if i != 0 {
+				if next, valid := iceRemote(msg.Addr); !valid || next != remote {
+					break
+				}
+				if _, relay := tunnelv1.RelayUDPHandle(b); relay {
+					break
+				}
+			}
+			consumed++
+			c, data := m.recipientLocked(b, remote)
+			if c == nil {
+				continue
+			}
+			if owner != c && count != 0 {
+				owner.enqueuePacketsLocked(frames[:count], remote)
+				count = 0
+			}
+			owner, frames[count] = c, data
+			count++
+		}
+		if count > 0 {
+			depth, limit = owner.enqueuePacketsLocked(frames[:count], remote)
+		}
+	}
+	m.mu.Unlock()
+	if depth > 0 {
+		yieldPacketBurst(depth, limit)
+	}
+	return consumed
 }
 
 func (p *socketPacketDispatchOOB) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (int, int, error) {

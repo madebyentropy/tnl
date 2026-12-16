@@ -38,8 +38,8 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 		if stream == nil {
 			return ErrConfiguration
 		}
-		// each blocking publisher stream write enters the source separately.
-		limit = 1
+		// enter at most one ready stream burst under this source revision.
+		limit = directBurst
 	}
 	for {
 		n, revision, err := r.connector.receiveFrames(ctx, nil, r.fixed, input[:limit])
@@ -58,7 +58,7 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 					err = udp.SendPacketsBefore(ctx, ready, until, source.ctx)
 				} else {
 					call, cancel := context.WithDeadline(ctx, until)
-					err = stream.sendFrame(call, ready[0].Data, revision)
+					err = stream.forwardPackets(call, ready, revision)
 					cancel()
 				}
 				source.work.Done()

@@ -187,22 +187,22 @@ func (c *connectorBindingCarrier) admitRead(frame *peer.ForwardDatagram) bool {
 }
 
 // preserve the packet owner's buffer lifetime through the source fence.
-// stream delivery still needs per-call cancellation and write deadlines.
-type connectorDatagrams struct {
+// the destination accounts for each physically submitted record.
+type connectorPackets struct {
 	*connectorBindingCarrier
-	packets *peer.SharedDatagramCarrier
+	packets peer.BatchCarrier
 }
 
 func (c *connectorBindingCarrier) forwardingCarrier() peer.Carrier {
 	if source, ok := c.Carrier.(*connectorSourceCarrier); ok {
-		if packets, ok := source.Carrier.(*peer.SharedDatagramCarrier); ok {
-			return &connectorDatagrams{c, packets}
+		if packets, ok := source.Carrier.(peer.BatchCarrier); ok {
+			return &connectorPackets{c, packets}
 		}
 	}
 	return c
 }
 
-func (c *connectorDatagrams) SendPacketsBefore(ctx context.Context, frames []peer.ForwardDatagram, until time.Time, retired context.Context) error {
+func (c *connectorPackets) SendPacketsBefore(ctx context.Context, frames []peer.ForwardDatagram, until time.Time, retired context.Context) error {
 	if err := c.source.check(); err != nil {
 		return err
 	}
@@ -231,6 +231,11 @@ func (c *connectorDatagrams) SendPacketsBefore(ctx context.Context, frames []pee
 	// the shared writer accounts for each physical submission.
 	if err != nil && err != peer.ErrFrameDropped {
 		if c.observer != nil {
+			// a stream failure ends one physical write. complete frames in
+			// its prefix were already counted by the stream writer.
+			if _, udp := c.packets.(*peer.SharedDatagramCarrier); !udp {
+				n = 1
+			}
 			for _, size := range sizes[:n] {
 				c.observer.ObserveRelayConnectorPacket(true, size, err)
 			}
@@ -242,7 +247,7 @@ func (c *connectorDatagrams) SendPacketsBefore(ctx context.Context, frames []pee
 	return err
 }
 
-func (c *connectorDatagrams) ReceivePackets(ctx context.Context, dst []peer.ForwardDatagram) (int, error) {
+func (c *connectorPackets) ReceivePackets(ctx context.Context, dst []peer.ForwardDatagram) (int, error) {
 	for {
 		if err := c.source.check(); err != nil {
 			c.readFailed(err)

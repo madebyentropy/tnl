@@ -5,7 +5,9 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -65,10 +67,6 @@ func (c *registeredStreamCarrier) carrier(ctx context.Context, send bool) (*Shar
 }
 
 func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error {
-	return c.sendFrame(ctx, frame, carrierRevision{})
-}
-
-func (c *registeredStreamCarrier) sendFrame(ctx context.Context, frame []byte, source carrierRevision) error {
 	// a QUIC peer may be probing across a mixed bridge, or still have
 	// size evidence from before the other leg switched to a stream.
 	if len(frame) > tunnelv1.MaxPeerFrameBytes {
@@ -77,8 +75,72 @@ func (c *registeredStreamCarrier) sendFrame(ctx context.Context, frame []byte, s
 		}
 		return tunnelv1.ErrPeerPacket
 	}
-	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame, revision: source}}, nil)
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame}}, nil)
 	return err
+}
+
+// the connector stream is retired with its slot. interrupt an entered
+// write on removal; its partial prefix can never reach a successor.
+func (c *registeredStreamCarrier) SendPacketsBefore(ctx context.Context, frames []ForwardDatagram, until time.Time, retired context.Context) error {
+	if len(frames) == 0 || len(frames) > muxsession.DatagramBurst {
+		return ErrConfiguration
+	}
+	if until.IsZero() {
+		until = time.Now().Add(time.Second)
+	}
+	call, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	if retired != nil {
+		if retired.Err() != nil {
+			return ErrFrameDropped
+		}
+		stop := context.AfterFunc(retired, cancel)
+		defer stop()
+	}
+	return c.forwardPackets(call, frames, frames[0].revision)
+}
+
+// never combine a probe with data, or put a whole UDP packet on a stream.
+// the retained publisher stream finishes an entered write under its original
+// deadline. the next write checks the same source revision again.
+func (c *registeredStreamCarrier) forwardPackets(ctx context.Context, ready []ForwardDatagram, revision carrierRevision) error {
+	var frames [directBurst]queuedFrame
+	submitted := 0
+	for len(ready) != 0 {
+		n := 0
+		for n < min(len(ready), len(frames)) {
+			f := &ready[n]
+			if f.revision.slot != nil && f.revision != revision {
+				return ErrFrameDropped
+			}
+			packet, ok := f.Header()
+			if !ok {
+				return tunnelv1.ErrPeerPacket
+			}
+			if len(f.Data) > tunnelv1.MaxPeerFrameBytes || n != 0 && packet.Kind != tunnelv1.PeerData {
+				break
+			}
+			frames[n] = queuedFrame{data: f.Data, envelope: f, revision: revision, kind: packet.Kind}
+			n++
+			if packet.Kind != tunnelv1.PeerData {
+				break
+			}
+		}
+		if n == 0 {
+			ready = ready[1:]
+			continue
+		}
+		sent, err := c.sendPackets(ctx, frames[:n], nil)
+		if err != nil && err != ErrFrameDropped {
+			return err
+		}
+		submitted += sent
+		ready = ready[n:]
+	}
+	if submitted == 0 {
+		return ErrFrameDropped
+	}
+	return nil
 }
 
 // write only already queued fragments from one endpoint and one revision.

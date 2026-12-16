@@ -37,10 +37,10 @@ type installedCarrier struct {
 	work    sync.WaitGroup
 }
 
-// a relay can wrap a registration in additional source and admission checks.
-// its close interrupts reads. sends enter only the bounded scheduler and check
-// both the absolute deadline and retirement before transferring ownership.
-type forwardingDatagrams interface {
+// BatchCarrier preserves the registration's ready groups through role-owned
+// source and admission checks. close interrupts reads. the caller releases
+// every record left in the slice after submission, even on error.
+type BatchCarrier interface {
 	Carrier
 	SendPacketsBefore(context.Context, []ForwardDatagram, time.Time, context.Context) error
 	ReceivePackets(context.Context, []ForwardDatagram) (int, error)
@@ -345,7 +345,7 @@ func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrie
 }
 
 func (c *installedCarrier) send(ctx context.Context, frames []ForwardDatagram, until time.Time) error {
-	if d, ok := c.carrier.(forwardingDatagrams); ok {
+	if d, ok := c.carrier.(BatchCarrier); ok {
 		return d.SendPacketsBefore(ctx, frames, until, c.ctx)
 	}
 	var call context.Context
@@ -409,7 +409,7 @@ func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fix
 		frame := &frames[0]
 		if direct := c.directFor(endpoint); direct != nil {
 			n, err = direct.receivePackets(frames)
-		} else if d, ok := c.carrier.(forwardingDatagrams); ok {
+		} else if d, ok := c.carrier.(BatchCarrier); ok {
 			// registration close wakes the read independently of the caller.
 			n, err = d.ReceivePackets(ctx, frames)
 		} else if stream := c.stream(); stream != nil {

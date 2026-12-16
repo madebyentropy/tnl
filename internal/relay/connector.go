@@ -214,7 +214,7 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 	binding := peerBinding(claim, id, 1, d.admit)
 	if a.Observer != nil {
 		binding.ObservePacket = func(event peer.PacketEvent) {
-			if event.Carrier == peer.RelayUDP && event.Stage == peer.Submitted {
+			if event.Stage == peer.Submitted {
 				a.Observer.ObserveRelayConnectorPacket(true, event.Bytes+tunnelv1.PeerPacketOverhead, nil)
 			}
 		}

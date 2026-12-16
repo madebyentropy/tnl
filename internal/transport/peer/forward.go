@@ -66,7 +66,7 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 		limit = directBurst
 	}
 	for {
-		n, revision, err := d.source.receiveFrames(ctx, nil, r.fixed, input[:limit])
+		n, revision, err := d.source.receiveFrames(ctx, slotReader{fixed: r.fixed}, input[:limit])
 		if err != nil {
 			return err
 		}

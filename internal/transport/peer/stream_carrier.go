@@ -161,8 +161,17 @@ func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queu
 	return live.sendPackets(ctx, frames, endpointWrite{})
 }
 
-// the endpoint and the installed stream each have one lifetime. interrupt
-// a blocked write on either cancellation, even if physical close is stuck.
+// only the endpoint owns both directions for the installation's lifetime.
+// interrupt both on cancellation even if the leg owner is stuck in close.
+func (c *installedCarrier) watchStream(endpoint context.Context, live *SharedStreamCarrier) {
+	c.streamOnce.Do(func() {
+		interrupt := func() error { return live.Conn.SetDeadline(time.Now()) }
+		stopEndpoint := interruptOnCancel(endpoint, interrupt)
+		stopCarrier := interruptOnCancel(c.ctx, interrupt)
+		c.joinStream = func() { stopEndpoint(); stopCarrier() }
+	})
+}
+
 // each turn still installs its own deadline before the final admission.
 func (c *installedCarrier) sendStream(e *Endpoint, stream *registeredStreamCarrier, frames []queuedFrame, until time.Time) (int, error) {
 	if until.IsZero() {
@@ -188,12 +197,7 @@ func (c *installedCarrier) sendStream(e *Endpoint, stream *registeredStreamCarri
 	if live == nil {
 		return 0, ErrFrameDropped
 	}
-	c.writerOnce.Do(func() {
-		interrupt := func() error { return live.Conn.SetWriteDeadline(time.Now()) }
-		stopEndpoint := interruptOnCancel(e.ctx, interrupt)
-		stopCarrier := interruptOnCancel(c.ctx, interrupt)
-		c.joinWriter = func() { stopEndpoint(); stopCarrier() }
-	})
+	c.watchStream(e.ctx, live)
 	return live.sendPackets(e.ctx, frames, endpointWrite{endpoint: e, until: until})
 }
 
@@ -352,6 +356,25 @@ func (c *registeredStreamCarrier) ReceivePackets(ctx context.Context, dst []Forw
 		return 0, err
 	}
 	return live.receivePackets(ctx, dst)
+}
+
+func (c *installedCarrier) receiveStream(e *Endpoint, stream *registeredStreamCarrier, dst []ForwardDatagram) (int, error) {
+	ctx := e.ctx
+	select {
+	case <-stream.ready:
+	default:
+		// a passive read can be waiting for the introduction before the
+		// connection exists. retirement must interrupt that wait too.
+		setup, cancel := context.WithCancel(ctx)
+		stop := interruptOnCancel(c.ctx, func() error { cancel(); return nil })
+		defer func() { stop(); cancel() }()
+		ctx = setup
+	}
+	live, err := stream.carrier(ctx, false)
+	if err != nil {
+		return 0, err
+	}
+	return live.readPackets(e.ctx, dst, c)
 }
 
 func (c *registeredStreamCarrier) Close() error { return c.pair.Close() }

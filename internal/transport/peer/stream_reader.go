@@ -89,6 +89,10 @@ func (c *SharedStreamCarrier) readFrame(wait bool) (ForwardDatagram, error) {
 }
 
 func (c *SharedStreamCarrier) receivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
+	return c.readPackets(ctx, dst, nil)
+}
+
+func (c *SharedStreamCarrier) readPackets(ctx context.Context, dst []ForwardDatagram, installation *installedCarrier) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 	if err := c.reader.terminal; err != nil {
@@ -104,8 +108,13 @@ func (c *SharedStreamCarrier) receivePackets(ctx context.Context, dst []ForwardD
 	c.first = ForwardDatagram{}
 	p.owner.mu.Unlock()
 	defer first.Release()
-	stop := interruptOnCancel(ctx, c.Close)
-	defer stop()
+	if installation == nil {
+		// independent callers own one read, not the installed stream.
+		stop := interruptOnCancel(ctx, c.Close)
+		defer stop()
+	} else {
+		installation.watchStream(ctx, c)
+	}
 	n := 0
 	for inspected := 0; n < len(dst); inspected++ {
 		if inspected == directBurst {

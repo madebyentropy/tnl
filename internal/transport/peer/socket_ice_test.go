@@ -474,7 +474,7 @@ func TestNominatedReaderChecksBothKeysBeforeQueueAndAuthorityAfter(t *testing.T)
 		t.Fatal("another endpoint borrowed authenticated input", checks, err)
 	}
 	var frames [directBurst]ForwardDatagram
-	n, revision, err := slot.receiveFrames(ctx, owner, false, frames[:])
+	n, revision, err := slot.receiveFrames(ctx, slotReader{direct: owner}, frames[:])
 	if err != nil || n != 2 || revision != slot.Generation() || checks != 5 || d.conn.session.queued != 0 {
 		t.Fatal("reader did not transfer the remaining prefix", n, checks, err)
 	}

@@ -36,10 +36,10 @@ type installedCarrier struct {
 	cancel  context.CancelFunc
 	work    sync.WaitGroup
 
-	// only a registered endpoint stream installs write interrupts. the
-	// first entered write sets them up; drain joins them after the last.
-	writerOnce sync.Once
-	joinWriter func()
+	// the first endpoint reader or writer installs both interrupts.
+	// drain joins them after the last entered operation.
+	streamOnce sync.Once
+	joinStream func()
 }
 
 // BatchCarrier preserves the registration's ready groups through role-owned
@@ -270,8 +270,8 @@ func (s *CarrierSlot) drain(old *installedCarrier, done chan struct{}) {
 	}
 	err := CloseCarrier(old.carrier)
 	old.work.Wait()
-	if old.joinWriter != nil {
-		old.joinWriter()
+	if old.joinStream != nil {
+		old.joinStream()
 	}
 	s.mu.Lock()
 	if err != nil {
@@ -390,13 +390,21 @@ func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevis
 
 func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (ForwardDatagram, carrierRevision, error) {
 	var frames [1]ForwardDatagram
-	_, revision, err := s.receiveFrames(ctx, endpoint, false, frames[:])
+	_, revision, err := s.receiveFrames(ctx, slotReader{direct: endpoint}, frames[:])
 	return frames[0], revision, err
+}
+
+// only an endpoint's receive loop may borrow an installed reader. an
+// independent forwarder owns its own cancellation and replacement policy.
+type slotReader struct {
+	direct *Endpoint
+	relay  *Endpoint
+	fixed  bool
 }
 
 // wait for the first frame only. one entry protects the ready prefix from
 // retirement; each packet still has its own admission and final copy fence.
-func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fixed bool, frames []ForwardDatagram) (int, carrierRevision, error) {
+func (s *CarrierSlot) receiveFrames(ctx context.Context, reader slotReader, frames []ForwardDatagram) (int, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
@@ -415,13 +423,17 @@ func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fix
 		}
 		n := 1
 		frame := &frames[0]
-		if direct := c.directFor(endpoint); direct != nil {
+		if direct := c.directFor(reader.direct); direct != nil {
 			n, err = direct.receivePackets(frames)
+		} else if stream := c.stream(); stream != nil {
+			if reader.relay != nil {
+				n, err = c.receiveStream(reader.relay, stream, frames)
+			} else {
+				n, err = stream.ReceivePackets(ctx, frames)
+			}
 		} else if d, ok := c.carrier.(BatchCarrier); ok {
 			// registration close wakes the read independently of the caller.
 			n, err = d.ReceivePackets(ctx, frames)
-		} else if stream := c.stream(); stream != nil {
-			n, err = stream.ReceivePackets(ctx, frames)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)
@@ -432,7 +444,7 @@ func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fix
 		c.work.Done()
 		if err != nil {
 			frame.Release()
-			if fixed {
+			if reader.fixed {
 				return 0, carrierRevision{}, err
 			}
 			s.retire(revision)

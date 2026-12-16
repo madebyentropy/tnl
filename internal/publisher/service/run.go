@@ -569,7 +569,10 @@ func (c *Claimed) Serve(ctx context.Context) (result error) {
 		if c.dispatcher != nil {
 			err = errors.Join(err, c.dispatcher.Close())
 		}
-		result = errors.Join(result, servingCloseError(ctx, err), workerErr)
+		// packet shutdown can wake Serve before the accept loop reports
+		// the owner's deadline. our own cancel above hides that cause on
+		// the worker context, so use the owner after joining the dispatcher.
+		result = errors.Join(result, servingCloseError(owner, err), workerErr)
 	}()
 	for {
 		incoming, err := c.session.AcceptDispatchedServiceForwardingStream(ctx, c.dispatcher)

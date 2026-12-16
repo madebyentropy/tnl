@@ -29,7 +29,7 @@ var errSharedPeerRetiring = fmt.Errorf("%w: shared peer retiring", ErrServiceAdm
 type ingressPeerCarrier struct {
 	life context.Context
 	// snapshots share this revision's fence, never the replacement's. packet
-	// admission cannot take the repair gate: retirement joins the writer there.
+	// admission checks the cutoff independently of the repair gate.
 	until      *atomic.Pointer[time.Time]
 	relay      ingressv1.ServiceRelay
 	header     tunnelv1.ServiceForwardingHeader
@@ -83,6 +83,7 @@ type ingressPeer struct {
 	mu               sync.Mutex
 	visitors         map[string]*ingressPeerVisitor
 	carriers         [2]*ingressPeerCarrier
+	draining         [2]<-chan struct{}
 	repairs          [2]*ingressPeerRepair
 	revisions        [2]uint64
 	lastUsed         time.Time
@@ -595,7 +596,10 @@ func (p *ingressPeer) removeCarrierLocked(slot int) error {
 	if c := p.carriers[slot]; c != nil && c.until != nil {
 		c.until.Store(nil)
 	}
-	err := p.paths[slot].Install(nil)
+	// fence packets and borrowed commands under the gate. the other slot
+	// can admit visitors while this one waits for ReturnEnded.
+	done, err := p.paths[slot].Retire()
+	p.draining[slot] = done
 	p.cleanup.Record(p.ctx, err)
 	p.carriers[slot] = nil
 	return err

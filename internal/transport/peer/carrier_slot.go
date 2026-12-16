@@ -25,7 +25,8 @@ type CarrierSlot struct {
 	closed   bool
 	once     sync.Once
 	err      error
-	retired  error // protected by replace; reported by Close
+	draining chan struct{} // at most one predecessor, joined before installation
+	retired  error         // protected by mu; reported by Close
 }
 
 type installedCarrier struct {
@@ -117,16 +118,6 @@ func (r carrierRevision) copyTo(destination, source []byte) (int, bool) {
 	return copy(destination, source), true
 }
 
-func (c *installedCarrier) close() error {
-	if c == nil {
-		return nil
-	}
-	c.cancel()
-	err := CloseCarrier(c.carrier)
-	c.work.Wait()
-	return err
-}
-
 // CloseCarrier closes packet delivery and reports cleanup failures, not prior
 // remote termination. the caller still owns cancellation and joining entered work.
 func CloseCarrier(carrier Carrier) error {
@@ -207,13 +198,9 @@ func (s *CarrierSlot) installCarrier(next Carrier, consent func() bool, direct d
 		}
 		return net.ErrClosed
 	}
-	old := s.current
-	s.current = nil
-	s.notifyLocked()
+	old, done := s.detachLocked()
 	s.mu.Unlock()
-	if err := old.close(); err != nil {
-		s.retired = errors.Join(s.retired, err)
-	}
+	s.drain(old, done)
 	// do not publish the successor until every entered predecessor call joined.
 	// Close can fence this installation while physical cleanup is outstanding.
 	s.mu.Lock()
@@ -240,20 +227,61 @@ func (s *CarrierSlot) notifyLocked() {
 }
 
 func (s *CarrierSlot) retire(revision carrierRevision) {
-	s.replace.Lock()
-	defer s.replace.Unlock()
 	s.mu.Lock()
 	if s.closed || revision.slot != s || s.revision != revision.revision {
 		s.mu.Unlock()
 		return
 	}
+	old, done := s.detachLocked()
+	s.mu.Unlock()
+	s.drain(old, done)
+}
+
+// Retire fences the current carrier and cancels its borrowers before returning.
+// the caller serializes installation. a non-nil channel closes after physical
+// cleanup, even if a transport failure started it first. Install and Close join it.
+func (s *CarrierSlot) Retire() (<-chan struct{}, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, net.ErrClosed
+	}
+	old, done := s.detachLocked()
+	if old != nil {
+		go s.drain(old, done)
+	}
+	return done, nil
+}
+
+func (s *CarrierSlot) detachLocked() (*installedCarrier, chan struct{}) {
 	old := s.current
 	s.current = nil
 	s.notifyLocked()
-	s.mu.Unlock()
-	if err := old.close(); err != nil {
+	if old != nil {
+		old.cancel()
+		s.draining = make(chan struct{})
+	}
+	return old, s.draining
+}
+
+// only the caller that removed the carrier owns its close. later removals
+// see an empty slot and join that same close outside the dispatch lock.
+func (s *CarrierSlot) drain(old *installedCarrier, done chan struct{}) {
+	if old == nil {
+		if done != nil {
+			<-done
+		}
+		return
+	}
+	err := CloseCarrier(old.carrier)
+	old.work.Wait()
+	s.mu.Lock()
+	if err != nil {
 		s.retired = errors.Join(s.retired, err)
 	}
+	s.draining = nil
+	close(done)
+	s.mu.Unlock()
 }
 
 // Generation returns an opaque local revision for observation and admission.
@@ -435,13 +463,12 @@ func (s *CarrierSlot) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
-		old := s.current
-		s.current = nil
-		s.notifyLocked()
+		old, done := s.detachLocked()
 		s.mu.Unlock()
 		// fence dispatch before joining a concurrent replacement's cleanup.
 		s.replace.Lock()
-		s.err = errors.Join(s.retired, old.close())
+		s.drain(old, done)
+		s.err = s.retired
 		s.replace.Unlock()
 	})
 	return s.err

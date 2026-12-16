@@ -139,9 +139,19 @@ func (p *ingressPeer) refreshCarriers(state ServicePeerState) error {
 		call, cancel := context.WithDeadline(p.ctx, peerRepairUntil(state, *relay))
 		pending := &ingressPeerRepair{state: state, relay: *relay, ctx: call, cancel: cancel, done: make(chan struct{})}
 		p.repairs[slot] = pending
+		draining := p.draining[slot]
 		p.workers.Go(func() {
 			defer close(pending.done)
 			defer pending.cancel()
+			// spend the original repair deadline on this slot's predecessor.
+			// never wait for its physical close under the visitor gate.
+			if draining != nil {
+				select {
+				case <-draining:
+				case <-pending.ctx.Done():
+					return
+				}
+			}
 			// a failed attempt stays absent. the next routing observation may
 			// retry it; normal availability failures do not end survivor traffic.
 			_ = p.openCarrier(pending.ctx, pending.state, pending.relay, pending)

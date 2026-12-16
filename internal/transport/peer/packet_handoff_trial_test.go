@@ -5,7 +5,9 @@ package peer
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -150,5 +152,47 @@ func TestPacketHandoffRetainsOnlyCurrentOwners(t *testing.T) {
 		if storage[i].releases != 1 {
 			t.Fatal("wrong release count", i, storage[i].releases)
 		}
+	}
+}
+
+func TestPacketHandoffCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	slot := NewCarrierSlot()
+	defer slot.Close()
+	e := &Endpoint{ctx: ctx, input: testInput(3), bindingActive: true, bindingEpoch: 2,
+		config: Config{Direct: slot, PathTimeout: time.Minute}}
+	e.read.changed = make(chan struct{})
+	direct, remote := memoryPair()
+	defer remote.Close()
+	checks := 0
+	if err := slot.install(direct, func() bool {
+		checks++
+		if checks == 2 {
+			cancel()
+		}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rev := slot.Generation()
+	e.paths[Direct] = &path{carrier: slot, revision: rev, alive: true, ack: time.Now()}
+	tr := NewSessionTransport(e)
+	var storage [3]countedPacket
+	var input [3]queuedPacket
+	for i := range input {
+		storage[i].data = []byte{byte(i + 1)}
+		input[i] = queuedPacket{epoch: 2, direct: true, revision: rev, data: storage[i].data, buffer: &storage[i]}
+	}
+	e.input.Push(input[:])
+	var dst [3]quic.OwnedPacket
+	n, err := tr.readOwnedPackets(dst[:])
+	if n != 1 || err != nil || checks != 2 || e.input.Depth() != 0 || dst[0].Owner != &storage[0] || dst[0].Data[0] != 1 ||
+		dst[1].Owner != nil || dst[2].Owner != nil || storage[0].releases != 0 || storage[1].releases != 1 || storage[2].releases != 1 {
+		t.Fatal("wrong committed prefix or rejected suffix", n, err, checks, storage)
+	}
+	dst[0].Owner.Release()
+	if n, err := tr.readOwnedPackets(dst[:]); n != 0 || !errors.Is(err, net.ErrClosed) || storage[0].releases != 1 {
+		t.Fatal("lost cancellation after returning the prefix", n, err)
 	}
 }

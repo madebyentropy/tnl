@@ -652,16 +652,19 @@ func TestServicePoolRestorationUnexpectedCloseHasExactIdentityAndCause(t *testin
 	closed := make(chan closure, 2)
 	forwarder.onSessionClosed = func(service, relay, origin string, cause error) { closed <- closure{service, relay, origin, cause} }
 	relay, _ := restorationPoolTuple(t, server.address(), material.serverName)
-	if _, _, _, err := forwarder.session(ingressContext(t), restorationTarget(relay)); err != nil {
+	session, _, _, err := forwarder.session(ingressContext(t), restorationTarget(relay))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err := ingressAwait(t, peers).Close(); err != nil {
 		t.Fatal(err)
 	}
 	got := ingressAwait(t, closed)
+	terminal := session.Err()
 	if got.service != relay.RelayServiceId || got.relay != relay.RelayId || got.origin != "observed_close" ||
-		!errors.Is(got.cause, io.EOF) && !errors.Is(got.cause, syscall.ECONNRESET) {
-		t.Fatalf("unexpected-close callback = %+v", got)
+		!failure.Only(got.cause, terminal) || !failure.OnlyAny(terminal, io.EOF, syscall.ECONNRESET) {
+		t.Fatalf("unexpected-close callback: service=%q relay=%q origin=%q cause=%T %v; session=%T %v",
+			got.service, got.relay, got.origin, got.cause, got.cause, terminal, terminal)
 	}
 	if err := forwarder.Close(); err != nil && !muxsession.NormalSessionCloseOnly(err) && !failure.Only(err, io.EOF) && !failure.Only(err, syscall.ECONNRESET) {
 		t.Fatal(err)

@@ -11,11 +11,36 @@ import (
 // registration, destination admission fence, and replay windows survive connector
 // replacement. each direction has one worker, joined by the role owner.
 type ForwardingRegistration struct {
-	publisher   forwardingCarrier
-	connector   *CarrierSlot
+	toPublisher publisherDirection
+	toConnector connectorDirection
 	fixed       bool // ingress repairs replace the entire registration
-	toPublisher replayWindow
-	toConnector replayWindow
+}
+
+// the publisher registration is stable. resolve its writer once. the
+// connector side can be replaced, so bind its exact revision on each read.
+type publisherDirection struct {
+	source *CarrierSlot
+	udp    *SharedDatagramCarrier
+	stream *registeredStreamCarrier
+	replay replayWindow
+}
+
+type connectorDirection struct {
+	source       forwardingCarrier
+	destination  *CarrierSlot
+	streamReplay *replayWindow
+}
+
+func newForwardingRegistration(publisher forwardingCarrier, slot *CarrierSlot, fixed bool) *ForwardingRegistration {
+	r := &ForwardingRegistration{fixed: fixed}
+	r.toPublisher.source = slot
+	r.toPublisher.udp, _ = publisher.(*SharedDatagramCarrier)
+	r.toPublisher.stream, _ = publisher.(*registeredStreamCarrier)
+	r.toConnector.source, r.toConnector.destination = publisher, slot
+	if r.toPublisher.stream != nil {
+		r.toConnector.streamReplay = new(replayWindow)
+	}
+	return r
 }
 
 // forwarding carriers stamp the destination revision at transport admission,
@@ -31,34 +56,33 @@ type forwardingCarrier interface {
 // error ends this direction so that the role owner retires the registration.
 func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 	var input [muxsession.DatagramBurst]ForwardDatagram
-	udp, _ := r.publisher.(*SharedDatagramCarrier)
-	stream, _ := r.publisher.(*registeredStreamCarrier)
+	d := &r.toPublisher
 	limit := len(input)
-	if udp == nil {
-		if stream == nil {
+	if d.udp == nil {
+		if d.stream == nil {
 			return ErrConfiguration
 		}
 		// enter at most one ready stream burst under this source revision.
 		limit = directBurst
 	}
 	for {
-		n, revision, err := r.connector.receiveFrames(ctx, nil, r.fixed, input[:limit])
+		n, revision, err := d.source.receiveFrames(ctx, nil, r.fixed, input[:limit])
 		if err != nil {
 			return err
 		}
-		ready := r.toPublisher.filter(input[:n], revision)
+		ready := d.replay.filter(input[:n], revision)
 		if len(ready) > 0 {
 			var source *installedCarrier
 			until := time.Now().Add(time.Second)
-			source, err = r.connector.enter(ctx, revision)
+			source, err = d.source.enter(ctx, revision)
 			if source != nil {
-				if udp != nil {
+				if d.udp != nil {
 					// the publisher registration survives source replacement.
 					// queued UDP must not inherit the successor's authority.
-					err = udp.SendPacketsBefore(ctx, ready, until, source.ctx)
+					err = d.udp.SendPacketsBefore(ctx, ready, until, source.ctx)
 				} else {
 					call, cancel := context.WithDeadline(ctx, until)
-					err = stream.forwardPackets(call, ready, revision)
+					err = d.stream.forwardPackets(call, ready, revision)
 					cancel()
 				}
 				source.work.Done()
@@ -76,8 +100,9 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 // and never reused after replacement.
 func (r *ForwardingRegistration) ForwardToConnector(ctx context.Context) error {
 	var input [muxsession.DatagramBurst]ForwardDatagram
+	d := &r.toConnector
 	for {
-		n, err := r.publisher.ReceivePackets(ctx, input[:])
+		n, err := d.source.ReceivePackets(ctx, input[:])
 		if err != nil {
 			return err
 		}
@@ -89,7 +114,14 @@ func (r *ForwardingRegistration) ForwardToConnector(ctx context.Context) error {
 			for i < n && input[i].revision == revision {
 				i++
 			}
-			if ready := r.toConnector.filter(input[start:i], revision); len(ready) > 0 {
+			ready := input[start:i]
+			// the stable UDP reader consumes replay positions under this
+			// exact destination revision before queueing. a stream also
+			// distinguishes a crossed handoff from a fatal wire replay.
+			if d.streamReplay != nil {
+				ready = d.streamReplay.filter(ready, revision)
+			}
+			if len(ready) > 0 {
 				err = r.sendForward(ctx, revision, ready, time.Now().Add(time.Second))
 			}
 		}
@@ -117,7 +149,7 @@ func (w *replayWindow) filter(frames []ForwardDatagram, revision carrierRevision
 }
 
 func (r *ForwardingRegistration) sendForward(ctx context.Context, revision carrierRevision, frames []ForwardDatagram, until time.Time) error {
-	s := r.connector
+	s := r.toConnector.destination
 	c, err := s.enter(ctx, revision)
 	if c == nil {
 		return err
@@ -152,4 +184,4 @@ func sendStreamFrames(ctx context.Context, c Carrier, frames []ForwardDatagram) 
 }
 
 // Close retires the publisher registration, not the slot or borrowed transport.
-func (r *ForwardingRegistration) Close() error { return r.publisher.Close() }
+func (r *ForwardingRegistration) Close() error { return r.toConnector.source.Close() }

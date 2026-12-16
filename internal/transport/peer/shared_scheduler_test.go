@@ -751,7 +751,7 @@ func (b *interruptedTurn) SendDatagrams(ctx context.Context, packets [][]byte, c
 }
 
 func TestPeerMixedTurnKeepsOnlyLiveUnsentRecords(t *testing.T) {
-	for _, cut := range []string{"retire", "revoke", "size"} {
+	for _, cut := range []string{"retire", "revoke", "source", "size"} {
 		t.Run(cut, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(t.Context())
@@ -763,9 +763,10 @@ func TestPeerMixedTurnKeepsOnlyLiveUnsentRecords(t *testing.T) {
 				defer s.Close()
 				var peers [2]*SharedDatagramCarrier
 				var denied atomic.Bool
+				var sourceDenied atomic.Bool
 				var submitted, dropped [2]atomic.Int32
 				for i := range peers {
-					b, _ := sharedBinding(t, byte(i+1), RelayA)
+					b, other := sharedBinding(t, byte(i+1), RelayA)
 					b.AdmitPacket = func(tunnelv1.PeerPacket) bool { return i == 0 || !denied.Load() }
 					b.ObservePacket = func(event PacketEvent) {
 						switch event.Stage {
@@ -780,6 +781,15 @@ func TestPeerMixedTurnKeepsOnlyLiveUnsentRecords(t *testing.T) {
 						t.Fatal(err)
 					}
 					peers[i] = c.(*SharedDatagramCarrier)
+					if cut == "source" && i == 1 {
+						other.AdmitPacket = func(tunnelv1.PeerPacket) bool { return !sourceDenied.Load() }
+						_, frames := verifiedForwardPair(t, b, other)
+						defer releaseDatagrams(frames[:])
+						if err := peers[i].SendPacketsBefore(ctx, frames[:], time.Now().Add(time.Second), nil); err != nil {
+							t.Fatal(err)
+						}
+						continue
+					}
 					for seq := range 2 {
 						raw := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(seq + 1), Total: 1, Payload: []byte{byte(seq)}})
 						if err := c.Send(ctx, raw); err != nil {
@@ -800,6 +810,7 @@ func TestPeerMixedTurnKeepsOnlyLiveUnsentRecords(t *testing.T) {
 					}
 				} else {
 					denied.Store(cut == "revoke")
+					sourceDenied.Store(cut == "source")
 					close(wire.resume)
 				}
 				synctest.Wait()

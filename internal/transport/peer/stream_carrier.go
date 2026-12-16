@@ -175,20 +175,14 @@ func (e *Endpoint) streamWriteCurrent(frame queuedFrame) bool {
 		(frame.kind != tunnelv1.PeerData || e.bindingActive)
 }
 
-func (c *SharedStreamCarrier) admitsSource(header tunnelv1.PeerPacket) bool {
-	return c.current() && c.pair.binding.admit(header)
-}
-
-func (f *ForwardDatagram) streamWriteAllowed(header tunnelv1.PeerPacket) bool {
+func (f *ForwardDatagram) streamWriteAllowed(header tunnelv1.PeerPacket, dst *PairBinding) bool {
 	switch {
 	case f == nil:
-		return true
+		return dst.admit(header)
 	case f.stream != nil:
-		return f.stream.source.admitsSource(header)
-	case f.source != nil:
-		return f.source.ctx.Err() == nil && f.source.binding.admit(header)
+		return dst.admitsFrom(header, nil, f.stream.source)
 	default:
-		return true
+		return dst.admitsFrom(header, f.source, nil)
 	}
 }
 
@@ -256,7 +250,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 			return net.ErrClosed
 		}
 		for i, header := range headers[:count] {
-			if !sources[i].streamWriteAllowed(header) || !p.binding.admit(header) {
+			if !sources[i].streamWriteAllowed(header, &p.binding) {
 				return ErrFrameDropped
 			}
 		}

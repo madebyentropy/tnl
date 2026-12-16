@@ -28,6 +28,7 @@ type PairBinding struct {
 	Role     uint8
 	Path     uint8
 	service  bool
+	grant    *servicePacketGrant
 	// AdmitPacket is an optional role-owned admission fence. it runs before
 	// queueing with only the header (nil payload). callbacks must be nonblocking,
 	// concurrency-safe, and never call back into this session.
@@ -44,11 +45,37 @@ func (b PairBinding) authentic(frame []byte, sender uint8) bool {
 	return valid && b.admit(p)
 }
 
-func (b PairBinding) admit(p tunnelv1.PeerPacket) bool {
+func (b *PairBinding) admit(p tunnelv1.PeerPacket) bool {
+	return b.admitExcept(p, nil)
+}
+
+func (b *PairBinding) admitExcept(p tunnelv1.PeerPacket, shared *servicePacketGrant) bool {
 	// admission needs only the authenticated header. a callback must not
 	// change bytes that another owner has already signed or verified.
 	p.Payload = nil
-	return b.AdmitPacket == nil || b.AdmitPacket(p)
+	return (b.AdmitPacket == nil || b.AdmitPacket(p)) && (b.grant == nil || b.grant == shared || b.grant.admit(p))
+}
+
+// check both installations before each physical submission. when the
+// relay installed one grant on both legs, check it once for this packet.
+// independent registration checks still apply on both sides.
+func (b *PairBinding) admitsFrom(p tunnelv1.PeerPacket, udp *sharedPeer, stream *SharedStreamCarrier) bool {
+	var src *PairBinding
+	switch {
+	case udp != nil:
+		if udp.ctx.Err() != nil {
+			return false
+		}
+		src = &udp.binding
+	case stream != nil:
+		if !stream.current() {
+			return false
+		}
+		src = &stream.pair.binding
+	default:
+		return b.admit(p)
+	}
+	return src.admitExcept(p, b.grant) && b.admit(p)
 }
 
 func (b PairBinding) packet(frame []byte, sender uint8) (tunnelv1.PeerPacket, bool) {
@@ -173,6 +200,7 @@ type deliveryDatagram struct {
 	// scheduler. it still writes a fresh protected record on the other leg.
 	forwarded muxsession.OwnedDatagram
 	stream    *SharedStreamCarrier
+	source    *sharedPeer
 	peer      *sharedPeer
 	n         int
 	header    tunnelv1.PeerPacket
@@ -214,6 +242,7 @@ func (d *deliveryDatagram) release() {
 		d.retired = nil
 		d.peer = nil
 		d.stream = nil
+		d.source = nil
 		deliveryDatagrams.Put(d)
 	}
 }
@@ -472,7 +501,7 @@ func (s *SharedDatagrams) admitRecords(records []muxsession.OwnedDatagram) int {
 			revision = p.destination.Generation()
 		}
 		_, frame, packet, err := p.receiveAuth.OpenPacket(data)
-		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, carrierRevision{}) {
+		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, revision) {
 			frames[count] = ForwardDatagram{Data: frame, revision: revision,
 				source: p, wire: data, record: record, packet: packet}
 			events[count] = PacketEvent{RelayUDP, packet.Path, Received, packet.Kind, len(packet.Payload)}
@@ -637,6 +666,9 @@ func (c *SharedDatagramCarrier) prepare(buf *deliveryDatagram, frame []byte, env
 	// header for fresh role checks without reparsing or lending the payload.
 	packet.Payload = nil
 	buf.header, buf.until, buf.peer = packet, until, c.peer
+	if envelope != nil {
+		buf.source = envelope.source
+	}
 	if envelope != nil && envelope.stream != nil {
 		// the mixed path needs a datagram proof, but keeps its stream
 		// installation through the last physical submission check.

@@ -104,13 +104,13 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 				return signedPacket(t, binding, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: seq, Total: 1, Payload: []byte{byte(seq)}})
 			}
 			// introduce and retain the exact publisher registration and stream.
-			if err := output.publisher.Send(ctx, frame(1)); err != nil {
+			if err := output.toPublisher.stream.Send(ctx, frame(1)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := receiver.Receive(ctx); err != nil {
 				t.Fatal(err)
 			}
-			live := output.publisher.(*registeredStreamCarrier).live
+			live := output.toPublisher.stream.live
 			paused := &pausedFrameConn{Conn: live.Conn, before: boundary == "before", entered: make(chan struct{}), release: make(chan struct{}), deadline: deadline{changed: make(chan struct{})}}
 			paused.armed.Store(true)
 			live.Conn = paused
@@ -180,7 +180,7 @@ func TestPeerForwardReplacementFinishesEnteredPublisherFrame(t *testing.T) {
 			if got, err := receiver.Receive(ctx); err != nil || !bytes.Equal(got, frame(43)) {
 				t.Fatal("retained stream lost framing or replay history", err)
 			}
-			if output.publisher.(*registeredStreamCarrier).live != live {
+			if output.toPublisher.stream.live != live {
 				t.Fatal("reopened publisher stream")
 			}
 			retire()
@@ -245,7 +245,7 @@ func TestPeerForwardUDPToWSSKeepsReadyOrderAndSource(t *testing.T) {
 				carrier := pair.Carrier(false)
 				carrier.live = pair.active
 				close(carrier.ready)
-				bridge := &ForwardingRegistration{connector: slot, publisher: carrier}
+				bridge := newForwardingRegistration(carrier, slot, false)
 				udp := tunnelv1.NewRelayDatagramAuth(left.Key)
 				var want [][]byte
 				sign := tunnelv1.NewPeerPacketAuth(left.Key).WithWholeRelay()
@@ -397,7 +397,7 @@ func TestPeerForwardFencesAllQueuedPublisherPackets(t *testing.T) {
 	frame := func(seq uint64) []byte {
 		return signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sender: 1, Sequence: seq, Total: 1, Payload: []byte{byte(seq)}})
 	}
-	sharedInput := input.publisher.(*SharedDatagramCarrier)
+	sharedInput := input.toPublisher.udp
 	waitQueued := func(count int) {
 		t.Helper()
 		for sharedInput.peer.in.Depth() != count {
@@ -414,11 +414,11 @@ func TestPeerForwardFencesAllQueuedPublisherPackets(t *testing.T) {
 		}
 	}
 	waitQueued(2)
-	held := &heldForwardRead{forwardingCarrier: input.publisher, entered: make(chan struct{}), release: make(chan struct{})}
+	held := &heldForwardRead{forwardingCarrier: input.toConnector.source, entered: make(chan struct{}), release: make(chan struct{})}
 	release := sync.OnceFunc(func() { close(held.release) })
 	defer release()
 	done := make(chan error, 1)
-	input.publisher = held
+	input.toConnector.source = held
 	go func() { done <- input.ForwardToConnector(ctx) }()
 	defer func() { release(); releaseClose(); cancel(); <-done }()
 	awaitEndpointSignal(t, ctx, held.entered)
@@ -449,6 +449,64 @@ func TestPeerForwardFencesAllQueuedPublisherPackets(t *testing.T) {
 	if _, err := successor.Receive(quiet); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("extra queued packet escaped", err)
 	}
+}
+
+func TestPeerForwardPublisherReplaySpansDestinationReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slot := NewCarrierSlot()
+		defer slot.Close()
+		a, b := sharedBinding(t, 1, RelayB)
+		input := admissionDatagrams{in: make(chan []byte, 4)}
+		reader, err := NewSharedDatagrams(t.Context(), input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		src, err := reader.register(a, slot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth := tunnelv1.NewRelayDatagramAuth(b.Key)
+		data := make([]byte, tunnelv1.MaxPeerPacketBytes)
+		push := func(seq uint64, fragment uint8) {
+			t.Helper()
+			payload := data[:tunnelv1.PeerFragmentBytes]
+			if fragment == 1 {
+				payload = data[tunnelv1.PeerFragmentBytes:]
+			}
+			raw := signedPacket(t, b, tunnelv1.PeerPacket{Sender: b.Role, Path: b.Path, Kind: tunnelv1.PeerData,
+				Sequence: seq, Total: uint16(len(data)), Fragment: fragment, Payload: payload})
+			frame, err := auth.Seal(b.Delivery, raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			input.in <- frame
+		}
+		install := func() carrierRevision {
+			local, remote := memoryPair()
+			t.Cleanup(func() { _ = remote.Close() })
+			if err := slot.Install(local); err != nil {
+				t.Fatal(err)
+			}
+			return slot.Generation()
+		}
+		first := install()
+		push(1, 0)
+		synctest.Wait()
+		next := install()
+		push(1, 1)
+		push(1, 0)
+		push(2, 1)
+		push(2, 0)
+		synctest.Wait()
+		var frames [5]ForwardDatagram
+		n, err := src.ReceivePackets(t.Context(), frames[:])
+		defer releaseDatagrams(frames[:n])
+		if err != nil || n != 3 || frames[0].revision != first || frames[0].packet.Sequence != 1 ||
+			frames[1].revision != next || frames[2].revision != next || frames[1].packet.Sequence != 2 || frames[2].packet.Sequence != 2 {
+			t.Fatal("destination replacement admitted a previous sequence or changed an admission stamp", n, err)
+		}
+	})
 }
 
 func TestPeerForwardReplacementCannotCompleteOldFragments(t *testing.T) {
@@ -559,7 +617,7 @@ func TestPeerForwardReplacementFencesQueuedPublisherDatagrams(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		bridge := ForwardingRegistration{connector: slot, publisher: publisher}
+		bridge := newForwardingRegistration(publisher, slot, false)
 		defer bridge.Close()
 		auth := tunnelv1.NewRelayDatagramAuth(left.Key)
 		for seq := range 2 {
@@ -589,6 +647,98 @@ func TestPeerForwardReplacementFencesQueuedPublisherDatagrams(t *testing.T) {
 	})
 }
 
+func verifiedForwardPair(t *testing.T, sender, receiver PairBinding) (Carrier, [2]ForwardDatagram) {
+	t.Helper()
+	in := admissionDatagrams{in: make(chan []byte, 2)}
+	reader, err := NewSharedDatagrams(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reader.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	src, err := reader.register(receiver, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := tunnelv1.NewRelayDatagramAuth(sender.Key)
+	for seq := range 2 {
+		raw := signedPacket(t, sender, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sender: sender.Role, Path: sender.Path,
+			Sequence: uint64(seq + 1), Total: 1, Payload: []byte{byte(seq)}})
+		record, err := auth.Seal(sender.Delivery, raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.in <- record
+	}
+	synctest.Wait()
+	var frames [2]ForwardDatagram
+	if n, err := src.ReceivePackets(t.Context(), frames[:]); n != 2 || err != nil {
+		t.Fatal("missing verified input", n, err)
+	}
+	return src, frames
+}
+
+func TestPeerForwardUDPRechecksSourceAfterPhysicalPrefix(t *testing.T) {
+	for _, cut := range []string{"revoke", "remove", "shared grant", "distinct grants", "live"} {
+		t.Run(cut, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				left, right := sharedBinding(t, 1, RelayA)
+				var revoked atomic.Bool
+				admit := func(tunnelv1.PeerPacket) bool { return !revoked.Load() }
+				switch cut {
+				case "shared grant":
+					right.grant = &servicePacketGrant{admit}
+					left.grant = right.grant
+				case "distinct grants":
+					right.grant = &servicePacketGrant{admit}
+					left.grant = &servicePacketGrant{func(tunnelv1.PeerPacket) bool { return true }}
+				default:
+					right.AdmitPacket = admit
+				}
+				src, frames := verifiedForwardPair(t, left, right)
+				defer releaseDatagrams(frames[:])
+				wire := &splitBatch{entered: make(chan struct{}), resume: make(chan struct{})}
+				writer, err := NewSharedDatagrams(ctx, wire)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer writer.Close()
+				var counts [SendDropped + 1]atomic.Int32
+				left.ObservePacket = func(e PacketEvent) { counts[e.Stage].Add(1) }
+				out, err := writer.Register(left)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dest := out.(*SharedDatagramCarrier)
+				if err := dest.SendPacketsBefore(ctx, frames[:], time.Now().Add(time.Second), nil); err != nil {
+					t.Fatal(err)
+				}
+				<-wire.entered
+				switch cut {
+				case "revoke", "shared grant", "distinct grants":
+					revoked.Store(true)
+				case "remove":
+					if err := src.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				close(wire.resume)
+				want := int32(1)
+				if cut == "live" {
+					want = 2
+				}
+				if err := dest.flush(ctx); err != nil || counts[Attempted].Load() != 2 || counts[Submitted].Load() != want || counts[SendDropped].Load() != 2-want {
+					t.Fatal("source change escaped or replayed a physical prefix", err, counts[Submitted].Load(), counts[SendDropped].Load())
+				}
+			})
+		})
+	}
+}
+
 func TestPeerForwardReadyPacketsKeepDirectionAndAuthority(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -597,8 +747,7 @@ func TestPeerForwardReadyPacketsKeepDirectionAndAuthority(t *testing.T) {
 		defer slot.Close()
 		left, right := sharedBinding(t, 1, RelayA)
 		var wires [2]admissionDatagrams
-		var bridge ForwardingRegistration
-		bridge.connector = slot
+		var bridge *ForwardingRegistration
 		for side, binding := range []PairBinding{right, left} {
 			wires[side] = admissionDatagrams{recordingDatagrams{make(chan []byte, 8)}, make(chan []byte, 8)}
 			s, err := NewSharedDatagrams(ctx, wires[side])
@@ -618,10 +767,11 @@ func TestPeerForwardReadyPacketsKeepDirectionAndAuthority(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				bridge.publisher, err = s.register(binding, slot)
+				publisher, err := s.register(binding, slot)
 				if err != nil {
 					t.Fatal(err)
 				}
+				bridge = newForwardingRegistration(publisher, slot, false)
 				defer bridge.Close()
 			}
 		}

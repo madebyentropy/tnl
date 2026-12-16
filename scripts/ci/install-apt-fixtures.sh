@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# hosted runners often already have the fixtures, including openssh-server.
+fixtures_installed() {
+  local package
+  for package in "$@"; do
+    [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) == "install ok installed" ]] || return 1
+  done
+}
+if fixtures_installed "$@"; then
+  echo "Already installed: $*"
+  exit 0
+fi
+
 # use an independent source list: the runner's file can change during boot.
 # keep signature checks and exclude unrelated third-party repositories.
 # shellcheck source=/dev/null
@@ -23,6 +35,7 @@ EOF
 apt_options=(
   -o "Dir::Etc::sourcelist=$sources"
   -o Dir::Etc::sourceparts=-
+  -o Acquire::Languages=none
   -o Acquire::Retries=2
   -o Acquire::http::Timeout=15
   -o Acquire::https::Timeout=15

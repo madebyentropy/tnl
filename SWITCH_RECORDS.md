@@ -1,6 +1,6 @@
 # Protected records for the packet switch
 
-**Proposal for independent review.** These are three separate decisions.
+**Proposal for independent review.** These are four separate decisions.
 The [switch](AUTHORIZED_SWITCH.md) can run with today's records. The
 measurements below use fixed-size buffers and a trace of real packet
 lengths and group sizes. They do not exercise a new protocol on the wire.
@@ -199,6 +199,35 @@ model took 2.36 µs. No variant allocated per iteration. Charging the cost
 of a cryptographic operation does not show that a secure replacement
 exists. The combined cell and whole-leg models are close enough to treat
 their cost as similar.
+
+## 4. WSS: carry a whole packet in one frame
+
+Today a 1,200-byte packet takes two frames. Each pays two bytes for
+length, 57 for the endpoint and 57 for delivery. Before yamux, WebSocket
+and TLS, that is 1,116 + 316 = 1,432 bytes on each leg. A whole frame
+would cost 1,316 bytes: 8.1% fewer bytes and one less frame to verify
+and assemble. This is a size calculation, not measured throughput.
+
+Review a distinct, authenticated whole-packet capability. Keep the
+two-byte length, stream delivery domain and independent endpoint proof.
+Allow a body up to 1,314 bytes only for a complete data packet of at
+most 1,200 bytes. Bound allocation before reading the body. Keep the
+existing limits on introductions, challenges and probes. Reject an
+oversized first frame, a partial whole packet or a second representation
+of a sequence already consumed as fragments.
+
+Both endpoints and both legs must agree for the exact slot and delivery
+revision. A WSS leg proves nothing about a UDP leg. A mixed path also
+needs authenticated size evidence for its UDP leg in that direction.
+Retire the evidence with the installation. A relay cannot split an
+endpoint-authenticated packet or move an unsent suffix to another path.
+Review how the endpoints learn of a one-leg replacement before sending
+another whole packet. Until then, keep the existing stream limit.
+
+Test one-way and simultaneous replacements, disagreement, short writes
+at each frame boundary, reordered old fragments and concurrent probes.
+Compare completed packets, stall time, CPU and allocation by role with
+the [batched implementation](PACKET_SWITCH_PLAN.md) using today's frames.
 
 ## Required before adoption
 

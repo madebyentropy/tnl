@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -177,7 +178,15 @@ func TestSharedSessionRegistersAndJoinsWithoutClosingTransport(t *testing.T) {
 					}
 				}
 			}()
-			outgoing, incoming := sharedBinding(t, 1, RelayA)
+			outgoing, incoming := sharedBinding(t, 1, RelayB)
+			var stages [ReceiveDropped + 1]atomic.Int32
+			outgoing.ObservePacket = func(e PacketEvent) {
+				if e.Path != RelayB || tcp && e.Carrier != RelayWSS || !tcp && e.Carrier != RelayUDP {
+					t.Error("wrong registration observed", e)
+				}
+				stages[e.Stage].Add(1)
+			}
+			incoming.ObservePacket = outgoing.ObservePacket
 			sender, err := a.Register(outgoing, true)
 			if err != nil {
 				t.Fatal(err)
@@ -196,6 +205,11 @@ func TestSharedSessionRegistersAndJoinsWithoutClosingTransport(t *testing.T) {
 			<-accepted
 			_ = a.Close()
 			_ = b.Close()
+			for stage, want := range [ReceiveDropped + 1]int32{Attempted: 1, Submitted: 1, Received: 1} {
+				if got := stages[stage].Load(); got != want {
+					t.Errorf("stage %d: got %d observations, want %d", stage, got, want)
+				}
+			}
 			if left.Err() != nil || right.Err() != nil {
 				t.Fatal("packet cleanup closed its borrowed transport")
 			}

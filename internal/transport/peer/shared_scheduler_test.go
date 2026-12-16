@@ -211,11 +211,11 @@ func TestPeerEndpointOverflowObservesOnlyCurrentCarrier(t *testing.T) {
 	packet.Sequence = 2
 	e.enqueueLocked(RelayA, packet, slot.Generation())
 	want := []PacketEvent{
-		{RelayWSS, Attempted, packet.Kind, 1000},
-		{RelayWSS, SendDropped, packet.Kind, 1000},
-		{RelayWSS, ReceiveDropped, packet.Kind, 1200},
-		{RelayUDP, Attempted, packet.Kind, 200},
-		{RelayUDP, SendDropped, packet.Kind, 200},
+		{RelayWSS, RelayA, Attempted, packet.Kind, 1000},
+		{RelayWSS, RelayA, SendDropped, packet.Kind, 1000},
+		{RelayWSS, RelayA, ReceiveDropped, packet.Kind, 1200},
+		{RelayUDP, RelayA, Attempted, packet.Kind, 200},
+		{RelayUDP, RelayA, SendDropped, packet.Kind, 200},
 	}
 	if !slices.Equal(events, want) {
 		t.Fatalf("endpoint overflow: got %v, want %v", events, want)

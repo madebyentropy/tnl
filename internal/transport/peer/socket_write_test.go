@@ -475,7 +475,7 @@ func checkDirectWriteTimeout(t *testing.T, prefix int) {
 	readICEPacket(t, remote)
 	select {
 	case got := <-events:
-		if got != (PacketEvent{DirectUDP, Submitted, tunnelv1.PeerData, 3}) {
+		if got != (PacketEvent{DirectUDP, Direct, Submitted, tunnelv1.PeerData, 3}) {
 			t.Fatal("lost physical submission after logical timeout", got)
 		}
 	case <-time.After(time.Second):

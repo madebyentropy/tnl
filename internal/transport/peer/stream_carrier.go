@@ -138,7 +138,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		}
 		used += len(wire)
 		ends[count] = used
-		events[count] = PacketEvent{RelayWSS, Attempted, packet.Kind, len(packet.Payload)}
+		events[count] = PacketEvent{RelayWSS, packet.Path, Attempted, packet.Kind, len(packet.Payload)}
 		packet.Payload = nil
 		headers[count] = packet
 		count++

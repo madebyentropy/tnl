@@ -178,7 +178,7 @@ func (d *deliveryDatagram) wire() []byte {
 
 func (d *deliveryDatagram) observe(p *sharedPeer, stage PacketStage) {
 	if observe := p.binding.ObservePacket; observe != nil {
-		observe(PacketEvent{RelayUDP, stage, d.header.Kind, d.n - tunnelv1.PeerDeliveryHeaderBytes - tunnelv1.PeerDeliveryTagBytes - tunnelv1.PeerPacketOverhead})
+		observe(PacketEvent{RelayUDP, p.binding.Path, stage, d.header.Kind, d.n - tunnelv1.PeerDeliveryHeaderBytes - tunnelv1.PeerDeliveryTagBytes - tunnelv1.PeerPacketOverhead})
 	}
 }
 
@@ -458,7 +458,7 @@ func (s *SharedDatagrams) admitRecords(records []muxsession.OwnedDatagram) int {
 		if err == nil && p.binding.matches(packet, 1-p.binding.Role) && p.binding.admit(packet) && p.replay.acceptPacket(packet, carrierRevision{}) {
 			frames[count] = ForwardDatagram{Data: frame, revision: revision,
 				source: p, wire: data, record: record, packet: packet}
-			events[count] = PacketEvent{RelayUDP, Received, packet.Kind, len(packet.Payload)}
+			events[count] = PacketEvent{RelayUDP, packet.Path, Received, packet.Kind, len(packet.Payload)}
 			count++
 		} else {
 			record.Release()

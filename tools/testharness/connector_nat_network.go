@@ -380,14 +380,23 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 			} else {
 				peer := fmt.Sprintf("%s.0.%d/32", h.prefix, 3-side)
 				shape := "delay 120ms 10ms"
+				band := 3
 				if action == "quality-loss" {
 					shape = "delay 40ms 15ms loss 5%"
 				}
 				if action == "quality-recover" {
 					shape = "delay 100ms"
+					band = 2
 				}
-				// replace through a different handle to discard old filters.
-				script += fmt.Sprintf("tc qdisc replace dev \"$dev\" root handle 99: pfifo\ntc qdisc replace dev \"$dev\" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\ntc qdisc replace dev \"$dev\" parent 1:3 handle 30: netem %s\n", shape)
+				if action == "quality-recover" && h.peerShaped {
+					// replacing the root drops delayed probes and STUN replies.
+					// stop classifying new peer packets, let band 3 drain and
+					// put the relay delay on the unused band.
+					script += "tc filter del dev \"$dev\" parent 1:\n"
+				} else {
+					script += "tc qdisc replace dev \"$dev\" root handle 99: pfifo\ntc qdisc replace dev \"$dev\" root handle 1: prio bands 3 priomap 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n"
+				}
+				script += fmt.Sprintf("tc qdisc replace dev \"$dev\" parent 1:%d handle %d0: netem %s\n", band, band, shape)
 				destinations := []string{peer}
 				priority := 1
 				if action == "quality-loss" {
@@ -400,13 +409,14 @@ func (h *connectorNATLab) action(ctx context.Context, action string) error {
 					destinations = []string{h.prefix + ".0.10/32", h.prefix + ".0.11/32"}
 				}
 				for index, destination := range destinations {
-					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio %d u32 match ip protocol 17 0xff match ip dst %s flowid 1:3\n", index+priority, destination)
+					script += fmt.Sprintf("tc filter replace dev \"$dev\" protocol ip parent 1: prio %d u32 match ip protocol 17 0xff match ip dst %s flowid 1:%d\n", index+priority, destination, band)
 				}
 			}
 			if err := h.script(ctx, router, script); err != nil {
 				return err
 			}
 		}
+		h.peerShaped = action == "quality-delay" || action == "quality-loss"
 		return nil
 	case "evidence":
 		return h.evidence(ctx)

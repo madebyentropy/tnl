@@ -1063,7 +1063,11 @@ func (p *connectorConnection) maintainLeg(slot int) {
 		disposition, err := p.maintainConnectorLeg(binding, slot, leg, changed)
 		p.legUses.Done()
 		if cause := context.Cause(p.ctx); cause != nil {
-			p.recordLegRecoveryFailure(err, cause)
+			p.recordLegRecoveryFailure(p.legResultAfterStop(slot, leg.session, err), cause)
+			return
+		}
+		if IsRelayRenewalDenial(err) {
+			p.stopServing(err)
 			return
 		}
 		if binding.Err() != nil {
@@ -1151,7 +1155,7 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 			if leg.session.ConnectorLegRenewalDenied(err) {
 				p.denyTerminalAuthority(err)
 				if leg.session.ConnectorLegRenewalDeniedOnly(err) {
-					return terminateConnection, &connectorReceivedLegDenial{owner: p, err: err}
+					return terminateConnection, &connectorReceivedLegDenial{owner: p, slot: slot, err: err}
 				}
 				// carrier loss after denial cannot replace an entered physical
 				// failure with reconnect's later state decision.
@@ -1164,6 +1168,9 @@ func (p *connectorConnection) maintainConnectorLeg(binding context.Context, slot
 		// stops serving. the joined local close adds no independent failure.
 		if leg.session.ConnectorLegRenewalClosedLocally(err) {
 			return retirePath, nil
+		}
+		if leg.session.ConnectorLegRenewalRetryOnly(err) {
+			return retirePath, err
 		}
 		return retirePath, errors.Join(err, cause)
 	}

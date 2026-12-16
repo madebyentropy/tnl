@@ -3,7 +3,6 @@ package stream
 import (
 	"context"
 	"errors"
-	"net"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,6 +30,80 @@ type renewalDenialAcknowledgment struct {
 
 func (s renewalDenialAcknowledgment) CloseWrite() error { return s.acknowledge() }
 
+func TestConnectorLegDenialWhileSiblingRenewalIsUnavailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		budget, finish := context.WithTimeout(t.Context(), 5*time.Second)
+		defer finish()
+		p, _ := pendingRetryOwner(t, budget)
+		p.rebind, p.recoveryState, p.bindingCtx = nil, connectorBindingReady, budget
+		p.endpoint = &peer.Endpoint{}
+		var gates [2]*fixtureTLSGate
+		for slot, code := range []tunnelv1.ErrorCode{tunnelv1.Unavailable, tunnelv1.Unauthenticated} {
+			gates[slot] = &fixtureTLSGate{entered: make(chan struct{}), release: make(chan struct{})}
+			raw := newLegRetrySession(t, budget, p.pair, slot, legRetryScript{
+				response: tunnelv1.HelloAccepted, renewalGate: gates[slot], renewalCode: code,
+			})
+			leg, err := dialConnectorLeg(budget, budget, Config{
+				RelayQUIC:      muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) { return raw, nil }),
+				RelayWebSocket: muxsession.DisabledConnector{},
+			}, p.signer, p.pair, [32]byte{1}, slot, nil, tunnelv1.ConnectorHandoffID{byte(slot + 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer leg.Close()
+			p.paths[slot].leg = leg
+			p.paths[slot].probeAfter = time.Now().Add(time.Minute)
+		}
+		for slot := range gates {
+			p.servingWorkers.Go(func() { p.maintainLeg(slot) })
+		}
+		for _, gate := range gates {
+			select {
+			case <-gate.entered:
+			case <-budget.Done():
+				t.Fatal("both renewals must enter before revocation")
+			}
+		}
+		close(gates[1].release)
+		<-p.ctx.Done()
+		var denial *tunnel.ProtocolError
+		if !errors.As(context.Cause(p.ctx), &denial) || denial.Code != tunnelv1.Unauthenticated {
+			t.Fatal("denial did not immediately stop serving", context.Cause(p.ctx))
+		}
+		close(gates[0].release)
+		p.servingWorkers.Wait()
+		if p.useErr != nil || !errors.Is(p.servingErr, denial) {
+			t.Fatal("relay replies became failed cleanup or lost the denial", p.servingErr, p.useErr)
+		}
+		session := p.paths[0].leg.session
+		var retry error
+		var visit func(error)
+		visit = func(err error) {
+			if session.ConnectorLegRenewalRetryOnly(err) {
+				retry = err
+				return
+			}
+			switch wrapped := err.(type) {
+			case interface{ Unwrap() []error }:
+				for _, child := range wrapped.Unwrap() {
+					visit(child)
+				}
+			case interface{ Unwrap() error }:
+				visit(wrapped.Unwrap())
+			}
+		}
+		visit(p.servingErr)
+		if retry == nil || !IsRelayRenewalDenial(p.legResultAfterStop(0, session, retry)) {
+			t.Fatal("lost the sibling's synchronized retry reply", p.servingErr)
+		}
+		physical := errors.Join(retry, &tunnel.SessionCleanupError{Err: context.Canceled})
+		if p.legResultAfterStop(1, session, retry) != retry || p.legResultAfterStop(0, p.paths[1].leg.session, retry) != retry ||
+			p.legResultAfterStop(0, session, physical) != physical || IsRelayRenewalDenial(errors.Join(p.servingErr, physical)) {
+			t.Fatal("same-slot, foreign or mixed result acquired clean denial provenance")
+		}
+	})
+}
+
 func TestConnectorRenewalDenialKeepsAcknowledgmentFailureAfterCarrierClosure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		budget, finish := context.WithTimeout(t.Context(), 5*time.Second)
@@ -41,9 +114,9 @@ func TestConnectorRenewalDenialKeepsAcknowledgmentFailureAfterCarrierClosure(t *
 		p.paths[0].probeAfter = time.Now().Add(time.Minute)
 		p.paths[0].carrier = peer.NewCarrierSlot()
 		defer p.paths[0].carrier.Close()
-		local, remote := net.Pipe()
-		raw := &legRetrySession{ctx: budget, local: local, peer: remote, done: make(chan struct{})}
-		defer raw.Close()
+		raw := newLegRetrySession(t, budget, p.pair, 0, legRetryScript{
+			response: tunnelv1.HelloAccepted, renewalCode: tunnelv1.Unauthenticated,
+		})
 		physical := errors.New("independent acknowledgment close failure")
 		transport := renewalDenialTransport{legRetrySession: raw, acknowledge: func() error {
 			// the received denial and physical failure precede the next guard.
@@ -51,27 +124,6 @@ func TestConnectorRenewalDenialKeepsAcknowledgmentFailureAfterCarrierClosure(t *
 			p.run.ValidUntil = time.Now()
 			return errors.Join(raw.Close(), physical)
 		}}
-		served := make(chan error, 1)
-		go func() {
-			hello, err := tunnelv1.ReadControl(remote)
-			if err == nil {
-				err = tunnelv1.WriteControl(remote, tunnelv1.Message{Type: tunnelv1.HelloAccepted, ProtocolVersion: tunnelv1.Version,
-					ConnectorPairLegAccepted: &tunnelv1.ConnectorPairLegAccepted{PairID: p.pair.PairId, DeliveryID: p.pair.DeliveryId,
-						DeliveryGeneration: p.pair.DeliveryGeneration, BindingState: tunnelv1.ConnectorPeerLegBindingPrepared,
-						ConnectionSlot: hello.ConnectorPairLegProof.ConnectionSlot, SourceIP: "192.0.2.1",
-						ObservedAt: time.Now(), ExpiresAt: p.pair.ExpiresAt}})
-			}
-			if err == nil {
-				var request tunnelv1.Message
-				request, err = tunnelv1.ReadControl(remote)
-				if err == nil {
-					err = tunnelv1.WriteControl(remote, tunnelv1.Message{Type: tunnelv1.Error,
-						ProtocolVersion: tunnelv1.Version, RequestID: request.RequestID, Code: tunnelv1.Unauthenticated})
-				}
-			}
-			served <- err
-		}()
-		defer func() { _ = raw.Close(); <-served }()
 		leg, err := dialConnectorLeg(budget, budget, Config{
 			RelayQUIC:      muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) { return transport, nil }),
 			RelayWebSocket: muxsession.DisabledConnector{},

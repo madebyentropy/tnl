@@ -75,7 +75,7 @@ func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error 
 		}
 		return tunnelv1.ErrPeerPacket
 	}
-	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame}}, nil)
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: frame}})
 	return err
 }
 
@@ -130,7 +130,7 @@ func (c *registeredStreamCarrier) forwardPackets(ctx context.Context, ready []Fo
 			ready = ready[1:]
 			continue
 		}
-		sent, err := c.sendPackets(ctx, frames[:n], nil)
+		sent, err := c.sendPackets(ctx, frames[:n])
 		if err != nil && err != ErrFrameDropped {
 			return err
 		}
@@ -150,7 +150,7 @@ type streamBurst [directBurst * (2 + tunnelv1.MaxPeerDeliveryBytes)]byte
 
 var streamBursts = sync.Pool{New: func() any { return new(streamBurst) }}
 
-func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
+func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame) (int, error) {
 	live, err := c.carrier(ctx, true)
 	if err != nil {
 		return 0, err
@@ -158,7 +158,58 @@ func (c *registeredStreamCarrier) sendPackets(ctx context.Context, frames []queu
 	if live == nil {
 		return 0, ErrFrameDropped
 	}
-	return live.sendPackets(ctx, frames, endpoint)
+	return live.sendPackets(ctx, frames, endpointWrite{})
+}
+
+// the endpoint and the installed stream each have one lifetime. interrupt
+// a blocked write on either cancellation, even if physical close is stuck.
+// each turn still installs its own deadline before the final admission.
+func (c *installedCarrier) sendStream(e *Endpoint, stream *registeredStreamCarrier, frames []queuedFrame, until time.Time) (int, error) {
+	if until.IsZero() {
+		return 0, ErrConfiguration
+	}
+	if deadline, ok := e.ctx.Deadline(); ok && deadline.Before(until) {
+		until = deadline
+	}
+	ctx := e.ctx
+	select {
+	case <-stream.ready:
+	default:
+		// opening the stream can block before there is a connection to interrupt.
+		open, cancel := context.WithDeadline(ctx, until)
+		stop := interruptOnCancel(c.ctx, func() error { cancel(); return nil })
+		defer func() { stop(); cancel() }()
+		ctx = open
+	}
+	live, err := stream.carrier(ctx, true)
+	if err != nil {
+		return 0, err
+	}
+	if live == nil {
+		return 0, ErrFrameDropped
+	}
+	c.writerOnce.Do(func() {
+		interrupt := func() error { return live.Conn.SetWriteDeadline(time.Now()) }
+		stopEndpoint := interruptOnCancel(e.ctx, interrupt)
+		stopCarrier := interruptOnCancel(c.ctx, interrupt)
+		c.joinWriter = func() { stopEndpoint(); stopCarrier() }
+	})
+	return live.sendPackets(e.ctx, frames, endpointWrite{endpoint: e, until: until})
+}
+
+type endpointWrite struct {
+	endpoint *Endpoint
+	until    time.Time
+}
+
+func (w endpointWrite) submit(ctx context.Context, stream *StreamCarrier, write func() error) error {
+	if w.endpoint == nil {
+		return stream.sendFramed(ctx, write)
+	}
+	if err := stream.Conn.SetWriteDeadline(w.until); err != nil {
+		return err
+	}
+	return write()
 }
 
 // a turn never crosses a change of epoch, revision or packet kind. setup and
@@ -200,7 +251,7 @@ func (p *StreamPair) frameTo(dst []byte, frame queuedFrame) (int, error) {
 	return len(wire), err
 }
 
-func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, endpoint *Endpoint) (int, error) {
+func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFrame, turn endpointWrite) (int, error) {
 	if len(frames) == 0 || len(frames) > directBurst {
 		return 0, tunnelv1.ErrPeerPacket
 	}
@@ -245,7 +296,7 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 		}
 	}
 	written := 0
-	err := c.sendFramed(ctx, func() error {
+	err := turn.submit(ctx, c.StreamCarrier, func() error {
 		if !c.current() {
 			return net.ErrClosed
 		}
@@ -254,11 +305,14 @@ func (c *SharedStreamCarrier) sendPackets(ctx context.Context, frames []queuedFr
 				return ErrFrameDropped
 			}
 		}
-		if !endpoint.streamWriteCurrent(frames[0]) {
+		if !turn.endpoint.streamWriteCurrent(frames[0]) {
 			return ErrFrameDropped
 		}
 		if err := context.Cause(ctx); err != nil {
 			return err
+		}
+		if !turn.until.IsZero() && !time.Now().Before(turn.until) {
+			return context.DeadlineExceeded
 		}
 		n, err := c.Conn.Write(b[:used:used])
 		written = n

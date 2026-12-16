@@ -35,6 +35,11 @@ type installedCarrier struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	work    sync.WaitGroup
+
+	// only a registered endpoint stream installs write interrupts. the
+	// first entered write sets them up; drain joins them after the last.
+	writerOnce sync.Once
+	joinWriter func()
 }
 
 // BatchCarrier preserves the registration's ready groups through role-owned
@@ -265,6 +270,9 @@ func (s *CarrierSlot) drain(old *installedCarrier, done chan struct{}) {
 	}
 	err := CloseCarrier(old.carrier)
 	old.work.Wait()
+	if old.joinWriter != nil {
+		old.joinWriter()
+	}
 	s.mu.Lock()
 	if err != nil {
 		s.retired = errors.Join(s.retired, err)

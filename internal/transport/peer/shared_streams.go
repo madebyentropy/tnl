@@ -376,7 +376,7 @@ func (c *SharedStreamCarrier) currentLocked() bool {
 }
 
 func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
-	_, err := c.sendPackets(ctx, []queuedFrame{{data: b}}, nil)
+	_, err := c.sendPackets(ctx, []queuedFrame{{data: b}}, endpointWrite{})
 	return err
 }
 

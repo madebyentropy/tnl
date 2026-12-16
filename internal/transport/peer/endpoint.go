@@ -531,11 +531,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			sent = n
 			slot.finishSend(frame.revision, entered, writeErr)
 		case stream != nil:
-			ctx, cancel := context.WithDeadline(e.ctx, until)
-			stop := context.AfterFunc(entered.ctx, cancel)
-			n, writeErr := stream.sendPackets(ctx, frames, e)
-			stop()
-			cancel()
+			n, writeErr := entered.sendStream(e, stream, frames, until)
 			sent = n
 			slot.finishSend(frame.revision, entered, writeErr)
 		case entered != nil:

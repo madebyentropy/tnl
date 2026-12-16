@@ -38,11 +38,9 @@ func (p *Server) AcceptPublic(ctx context.Context, connection net.Conn, source, 
 		return errors.Join(ErrServiceAdmission, connection.Close())
 	}
 	defer p.active.Done()
-	diagnostic := &visitorDiagnostic{VisitorError: VisitorError{phase: "inspection"}}
-	started := time.Now()
+	diagnostic := newVisitorDiagnostic()
 	ctx = context.WithValue(ctx, visitorDiagnosticKey{}, diagnostic)
 	defer func() {
-		diagnostic.elapsed = time.Since(started)
 		retErr = diagnostic.finish(retErr, p.release(connection))
 	}()
 	finishInspection := sync.OnceFunc(p.finishInspection)
@@ -492,12 +490,18 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 			if result == nil && ctx.Err() == nil && selected.access == httpRequestAccess && diagnostic.sent > 0 &&
 				(diagnostic.returned == 0 || observability.ForwardingDiagnosticSample(selected.visitorID)) && p.config.ObserveVisitorClose != nil {
 				diagnostic.peerPackets = diagnostic.samplePeerPackets()
+				diagnostic.elapsed = time.Since(diagnostic.started)
 				p.config.ObserveVisitorClose(&diagnostic.VisitorError)
 			}
 		}
 		outcome = observability.VisitorForwarded
 		if result != nil {
 			outcome = observability.VisitorCommittedFailed
+			if selected.access == httpRequestAccess && guardErr == nil && ctx.Err() == nil &&
+				(diagnostic == nil || !diagnostic.routingStopped.Load()) &&
+				uploadStoppedAfterResponse(leftDoneFirst, copied.RightToLeft, err) {
+				outcome = observability.VisitorUploadStoppedAfterResponse
+			}
 		}
 		return result
 	}

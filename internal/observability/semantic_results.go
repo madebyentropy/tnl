@@ -41,9 +41,10 @@ const (
 	ReasonInvalidResponse
 	ReasonOther
 	ReasonExpired
+	ReasonUploadStoppedAfterResponse
 )
 
-var domainReasonNames = []string{"", "forwarded", "committed", "placed", "served", "not_modified", "claimed", "empty", "progress", "pending", "busy", "policy_denied", "not_admitted", "capacity_denied", "capacity", "bandwidth", "draining", "invalid", "invalid_projection", "insufficient_services", "client_error", "stale", "lookup_missing", "lookup_unavailable", "open_failed", "setup_failed", "committed_failed", "unavailable", "retry", "terminal", "save_failed", "http_error", "server_error", "transport_error", "invalid_response", "other", "expired"}
+var domainReasonNames = []string{"", "forwarded", "committed", "placed", "served", "not_modified", "claimed", "empty", "progress", "pending", "busy", "policy_denied", "not_admitted", "capacity_denied", "capacity", "bandwidth", "draining", "invalid", "invalid_projection", "insufficient_services", "client_error", "stale", "lookup_missing", "lookup_unavailable", "open_failed", "setup_failed", "committed_failed", "unavailable", "retry", "terminal", "save_failed", "http_error", "server_error", "transport_error", "invalid_response", "other", "expired", "upload_stopped_after_response"}
 
 func (v DomainReason) String() string { return enumString(domainReasonNames, int(v)) }
 
@@ -72,6 +73,8 @@ func (v VisitorOutcome) result() semanticResult {
 		return semanticResult{Error, ReasonOpenFailed}
 	case VisitorCommittedFailed:
 		return semanticResult{Error, ReasonCommittedFailed}
+	case VisitorUploadStoppedAfterResponse:
+		return semanticResult{Error, ReasonUploadStoppedAfterResponse}
 	default:
 		return semanticResult{Error, ReasonOther}
 	}

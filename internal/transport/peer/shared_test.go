@@ -299,7 +299,7 @@ func TestPeerSharedDatagramsFenceUnknownStaleAndBackpressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range 3000 {
-		if err := ca.Send(ctx, frame); err != nil {
+		if err := ca.Send(ctx, frame); err != nil && err != ErrFrameDropped {
 			t.Fatal(err)
 		}
 	}

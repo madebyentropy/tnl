@@ -42,7 +42,7 @@ func (m *Metrics) ObserveVisitor(outcome VisitorOutcome) {
 	}
 	switch outcome {
 	case VisitorLookupMissing, VisitorLookupUnavailable, VisitorInvalidProjection, VisitorPolicyDenied, VisitorCapacityDenied,
-		VisitorOpenFailed, VisitorCommittedFailed, VisitorForwarded, VisitorDraining:
+		VisitorOpenFailed, VisitorCommittedFailed, VisitorUploadStoppedAfterResponse, VisitorForwarded, VisitorDraining:
 	default:
 		outcome = VisitorOther
 	}
@@ -102,6 +102,23 @@ func (m *Metrics) observeRelayBytes(toPublisher, toVisitor int64) {
 	if toVisitor >= 0 {
 		m.relayBytes.With(Direction.Dimension("publisher_to_visitor")).Add(float64(toVisitor))
 	}
+}
+
+// bind the two counters once per copy. long-lived peers can carry many
+// visitors between scrapes without ever closing their relay streams.
+func (m *Metrics) RelayByteObservers() (toPublisher, toVisitor func(int64)) {
+	if m == nil {
+		return nil, nil
+	}
+	observe := func(direction string) func(int64) {
+		bytes := m.relayCopiedBytes.With(Direction.Dimension(direction))
+		return func(n int64) {
+			if n > 0 {
+				bytes.Add(float64(n))
+			}
+		}
+	}
+	return observe("visitor_to_publisher"), observe("publisher_to_visitor")
 }
 
 func (m *Metrics) ObserveRelayStreamRejection(reason string) {

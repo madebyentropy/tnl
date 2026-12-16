@@ -63,8 +63,11 @@ func (c *registeredStreamCarrier) carrier(ctx context.Context, send bool) (*Shar
 
 func (c *registeredStreamCarrier) Send(ctx context.Context, frame []byte) error {
 	live, err := c.carrier(ctx, true)
-	if err != nil || live == nil {
+	if err != nil {
 		return err
+	}
+	if live == nil {
+		return ErrFrameDropped
 	}
 	return live.Send(ctx, frame)
 }

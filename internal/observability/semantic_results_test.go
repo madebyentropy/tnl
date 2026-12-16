@@ -27,6 +27,7 @@ func TestSemanticResultsKeepOutcomeAndDomainReasonSeparate(t *testing.T) {
 		{"visitor unavailable", VisitorLookupUnavailable.result(), Error, "lookup_unavailable"},
 		{"visitor open", VisitorOpenFailed.result(), Error, "open_failed"},
 		{"visitor committed failure", VisitorCommittedFailed.result(), Error, "committed_failed"},
+		{"visitor upload stopped after response", VisitorUploadStoppedAfterResponse.result(), Error, "upload_stopped_after_response"},
 		{"visitor unknown", VisitorOutcome("secret").result(), Error, "other"},
 		{"relay committed", RelayAttemptCommitted.result(), Success, "committed"},
 		{"relay open", RelayAttemptOpenFailed.result(), Error, "open_failed"},
@@ -92,7 +93,7 @@ func TestSemanticResultsKeepOutcomeAndDomainReasonSeparate(t *testing.T) {
 }
 
 func TestDomainReasonVocabularyRemainsExact(t *testing.T) {
-	want := []string{"bandwidth", "busy", "capacity", "capacity_denied", "claimed", "client_error", "committed", "committed_failed", "draining", "empty", "expired", "forwarded", "http_error", "insufficient_services", "invalid", "invalid_projection", "invalid_response", "lookup_missing", "lookup_unavailable", "not_admitted", "not_modified", "open_failed", "other", "pending", "placed", "policy_denied", "progress", "retry", "save_failed", "served", "server_error", "setup_failed", "stale", "terminal", "transport_error", "unavailable"}
+	want := []string{"bandwidth", "busy", "capacity", "capacity_denied", "claimed", "client_error", "committed", "committed_failed", "draining", "empty", "expired", "forwarded", "http_error", "insufficient_services", "invalid", "invalid_projection", "invalid_response", "lookup_missing", "lookup_unavailable", "not_admitted", "not_modified", "open_failed", "other", "pending", "placed", "policy_denied", "progress", "retry", "save_failed", "served", "server_error", "setup_failed", "stale", "terminal", "transport_error", "unavailable", "upload_stopped_after_response"}
 	if got := domainReasons(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("reasons=%v", got)
 	}

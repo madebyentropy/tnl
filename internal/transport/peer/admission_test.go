@@ -40,7 +40,7 @@ func TestPeerAdmissionRejectsDataBeforeSharedDatagramQueues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := carrier.Send(ctx, signedFrame(t, b)); err != nil {
+	if err := carrier.Send(ctx, signedFrame(t, b)); err != ErrFrameDropped {
 		t.Fatal("prepared data entered the egress queue", err)
 	}
 	if queued, _, _ := owner.QueueStats(); queued != 0 || len(transport.sent) != 0 {
@@ -126,7 +126,7 @@ func TestPeerStreamAuthorityPauseDropsPacketsWithoutRetiringFraming(t *testing.T
 		t.Fatal(err)
 	}
 	check(out, in, frame(a, 3, true))
-	if err := in.Send(ctx, frame(b, 1, false)); err != nil {
+	if err := in.Send(ctx, frame(b, 1, false)); err != ErrFrameDropped {
 		t.Fatal("paused egress retired its stream", err)
 	}
 	check(in, out, frame(b, 2, true))

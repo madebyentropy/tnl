@@ -315,7 +315,7 @@ func (c *SharedDatagramCarrier) Send(ctx context.Context, frame []byte) error {
 		return tunnelv1.ErrPeerPacket
 	}
 	if admit := c.peer.binding.AdmitPacket; admit != nil && !admit(packet) {
-		return nil // packet authority can pause without retiring this registration.
+		return ErrFrameDropped
 	}
 	b, err := c.peer.binding.Delivery.Seal(tunnelv1.PeerDeliveryDatagram, c.peer.binding.Key, frame)
 	if err != nil {
@@ -330,7 +330,7 @@ func (c *SharedDatagramCarrier) Send(ctx context.Context, frame []byte) error {
 	if len(c.peer.out) == sharedQueuePerPeer || s.queued == sharedGlobalQueue {
 		c.peer.drops++
 		s.drops++
-		return nil
+		return ErrFrameDropped
 	}
 	c.peer.out = append(c.peer.out, b)
 	s.queued++

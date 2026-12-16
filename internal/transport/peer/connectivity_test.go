@@ -408,7 +408,7 @@ func TestConnectorConnectivityConsentAndAuthorityFenceBeforeWorkerCleanup(t *tes
 	if e.ActivePath() != Direct {
 		t.Fatal("fresh direct path was not eligible")
 	}
-	if err := carrier.Send(t.Context(), []byte("expired authority")); err != nil || len(remote.in) != 0 {
+	if err := carrier.Send(t.Context(), []byte("expired authority")); err != ErrFrameDropped || len(remote.in) != 0 {
 		t.Fatal("direct sender ignored the owner's authority fence", err)
 	}
 	consent.lost.Store(true)

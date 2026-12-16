@@ -225,6 +225,63 @@ func (c *failedFlushCarrier) Send(context.Context, []byte) error {
 	return net.ErrClosed
 }
 
+func TestPeerFailedSlotSendIsNotSubmission(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	left, right := memoryPair()
+	defer right.Close()
+	carrier := &failedFlushCarrier{Carrier: left, entered: make(chan struct{}), release: make(chan struct{})}
+	slot := NewCarrierSlot()
+	if err := slot.Install(carrier); err != nil {
+		t.Fatal(err)
+	}
+	e, err := New(ctx, Config{Key: [32]byte{1}, Paths: [pathCount]Carrier{slot, NewCarrierSlot()},
+		ProbeInterval: time.Hour, PathTimeout: 3 * time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	release := sync.OnceFunc(func() { close(carrier.release) })
+	defer release()
+	awaitEndpointSignal(t, ctx, carrier.entered)
+	release()
+	if err := e.flush(ctx, e.paths[RelayA]); err != nil {
+		t.Fatal(err)
+	}
+	if stats := e.Stats(RelayA); stats.SentFrames != 0 || stats.DroppedFrames != 1 || stats.QueueDrops != 0 {
+		t.Fatal("failed probe was counted as sent or as a queue drop", stats)
+	}
+}
+
+func TestPeerDeclinedProbeIsNotNetworkLoss(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	slot := NewCarrierSlot()
+	pair := &StreamPair{owner: &SharedStreams{}, done: make(chan struct{}), pending: make(chan *SharedStreamCarrier, 1)}
+	if err := slot.Install(pair.Carrier(false)); err != nil {
+		t.Fatal(err)
+	}
+	revision := slot.Generation()
+	e := &Endpoint{ctx: ctx, config: Config{Key: [32]byte{1}, PathTimeout: time.Second}, binding: testBinding(1), bindingActive: true}
+	p := &path{carrier: slot, revision: revision, queue: make(chan queuedFrame, 2)}
+	e.paths[RelayA] = p
+	now := time.Now()
+	e.probeLocked(RelayA, now)
+	e.wait.Go(func() { e.sendLoop(RelayA, p) })
+	defer func() {
+		cancel()
+		e.wait.Wait()
+		_ = slot.Close()
+	}()
+	if err := e.flush(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	p.quality.expire(now.Add(2*time.Second), time.Second, &p.stats)
+	if p.stats.SentFrames != 0 || p.stats.DroppedFrames != 1 || p.stats.UnansweredProbes != 0 || slot.Generation() != revision {
+		t.Fatal("passive stream reported a send, network loss, or retirement", p.stats)
+	}
+}
+
 func TestPeerFlushObservesSenderFailureAfterQueuingItsMarker(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

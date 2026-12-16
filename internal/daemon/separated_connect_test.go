@@ -219,12 +219,17 @@ func runSeparatedConnectPublishers(t *testing.T, ctx context.Context, count, sha
 		separatedWrite(t, "udp.publisher-restored", true)
 	}
 	if diagnostics != nil {
-		var phase connectLoadPhase
-		if !separatedRead(t, ctx, "connect.phase-1", &phase) {
-			return
+		for sequence := range 2 {
+			var phase connectLoadPhase
+			if !separatedRead(t, ctx, fmt.Sprintf("connect.phase-%d", sequence), &phase) {
+				return
+			}
+			if !phase.Direct {
+				diagnostics.Capture(t, ctx, phase.Name, phase.Start, phase.Duration)
+				separatedWrite(t, phase.Name+".publisher-diagnostics-done", true)
+				break
+			}
 		}
-		diagnostics.Capture(t, ctx, phase.Name, phase.Start, phase.Duration)
-		separatedWrite(t, phase.Name+".publisher-diagnostics-done", true)
 	}
 	if !separatedRead(t, ctx, "connect.publishers.stop", nil) {
 		return
@@ -291,6 +296,9 @@ func runConnectPhases(t *testing.T, database *sql.DB, services []connectLoadServ
 	names := []string{"direct-fresh", "connect-fresh", "direct-reused", "connect-reused"}
 	if *runtimeLoadWorkload == "postgres" {
 		names = []string{"direct-postgres-warm", "connect-postgres-warm"}
+		if *referenceReverse {
+			slices.Reverse(names)
+		}
 		var runs int
 		var runID, publisherID string
 		if err := database.QueryRowContext(t.Context(), `SELECT count(*),min(id),min(publisher_identity_id) FROM control.service_runs WHERE closed_at IS NULL`).Scan(&runs, &runID, &publisherID); err != nil || runs != 1 {
@@ -582,6 +590,9 @@ func runSeparatedConnectVisitor(t *testing.T, ctx context.Context, component str
 		var err error
 		result.Summary, err = visitor.Run(ctx, benchworkload.VisitorConfig{Rate: benchworkload.Assignment(rate, sources, index-1), Workers: workers,
 			QueueSlots: benchworkload.Assignment(*runtimeLoadQueue, sources, index-1), Start: phase.Start.Add(time.Duration(index-1) * time.Second / time.Duration(rate)), Duration: phase.Duration,
+			OnMissed: func(address string, count int) {
+				recordMissedOffers(result.Cohorts, cohortByAddress[address], count)
+			},
 			OnResult: func(row benchworkload.RequestResult) {
 				result.Requests = append(result.Requests, row)
 				cohort := result.Cohorts[cohortByAddress[row.URL]]

@@ -15,10 +15,34 @@ import (
 func TestRelayPeerTransferSeparatesCompletionsAndPreservesRawBytes(t *testing.T) {
 	metrics := New("standalone")
 	defer metrics.Shutdown(t.Context())
+	send, receive := metrics.RelayByteObservers()
+	send(5)
+	send(8)
+	receive(17)
+	checkProgress := func() {
+		t.Helper()
+		points := metricFamily(t, metrics, "tnl_relay_copied_bytes_total").Metric
+		if len(points) != 2 {
+			t.Fatal("missing live forwarding directions", len(points))
+		}
+		for _, point := range points {
+			want := float64(13)
+			for _, label := range point.Label {
+				if label.GetName() == "tnl_direction" && label.GetValue() == "publisher_to_visitor" {
+					want = 17
+				}
+			}
+			if got := point.GetCounter().GetValue(); got != want {
+				t.Fatalf("live bytes=%g want=%g", got, want)
+			}
+		}
+	}
+	checkProgress()
 	metrics.ObserveRelayTransfer(7, 11, nil)
 	metrics.ObserveRelayPeerTransfer(13, 17, nil)
 	metrics.ObserveRelayPeerTransfer(19, 23, context.Canceled)
 	metrics.ObserveRelayPeerTransfer(-1, -1, context.DeadlineExceeded)
+	checkProgress()
 	for name, want := range map[string]float64{
 		"tnl_relay_visitor_stream_completions_total":         1,
 		"tnl_relay_shared_peer_connection_completions_total": 3,

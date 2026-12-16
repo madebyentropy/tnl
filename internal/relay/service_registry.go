@@ -516,7 +516,7 @@ func (a *ForwardingAcceptor) forwardService(ctx context.Context, incoming *tunne
 	// ingress alone creates PROXY v2. relay copies it and every following
 	// visitor byte unchanged, once, through this exact publisher stream.
 	_, finishForward := observability.Start(ctx, "relay.forward_connector_visitor")
-	err = diagnostic.copyStreams(ctx, incoming.Stream(), publisher, "ingress_session_stopped")
+	err = diagnostic.copyStreams(ctx, incoming.Stream(), publisher, "ingress_session_stopped", a.observer)
 	finishForward(err)
 	if a.observer != nil {
 		a.observer.ObserveRelayTransfer(diagnostic.sent, diagnostic.returned, err)

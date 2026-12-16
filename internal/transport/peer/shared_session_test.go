@@ -158,7 +158,7 @@ func TestSharedStreamPassiveProbeDoesNotSpendConnectorStartup(t *testing.T) {
 			write, stop := context.WithTimeout(ctx, 30*time.Millisecond)
 			err = receiver.Send(write, probe)
 			stop()
-			if err != nil || slot.Generation() != revision {
+			if replaceable && err != nil || !replaceable && err != ErrFrameDropped || slot.Generation() != revision {
 				t.Fatal("an early probe retired the passive path", err)
 			}
 			connector, err := NewSharedSession(ctx, left)
@@ -239,7 +239,7 @@ func TestSharedStreamPassiveProbeDoesNotWaitForAcceptingReader(t *testing.T) {
 		synctest.Wait()
 		select {
 		case err := <-writeDone:
-			if err != nil {
+			if err != ErrFrameDropped {
 				t.Error("probe spent its deadline waiting for an introduction", err)
 			}
 		default:

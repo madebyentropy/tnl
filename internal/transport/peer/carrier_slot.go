@@ -253,20 +253,23 @@ func (s *CarrierSlot) sendRevision(ctx context.Context, b []byte, revision carri
 	if c == nil {
 		return err
 	}
-	return s.sendEntered(ctx, b, revision, c)
+	s.sendEntered(ctx, b, revision, c)
+	return nil
 }
 
-func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier) error {
+// a failed send retires only this revision. the slot stays usable, but the
+// endpoint must not count the failed call as a successful submission.
+func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier) bool {
 	call, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(c.ctx, cancel)
 	err := c.carrier.Send(call, b)
 	stop()
 	cancel()
 	c.work.Done()
-	if err != nil {
+	if err != nil && err != ErrFrameDropped {
 		s.retire(revision)
 	}
-	return nil
+	return err == nil
 }
 
 func (s *CarrierSlot) Receive(ctx context.Context) ([]byte, error) {

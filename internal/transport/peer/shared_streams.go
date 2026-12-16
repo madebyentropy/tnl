@@ -336,7 +336,7 @@ func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
 		return tunnelv1.ErrPeerPacket
 	}
 	if admit := c.pair.binding.AdmitPacket; admit != nil && !admit(packet) {
-		return nil
+		return ErrFrameDropped
 	}
 	s := c.pair.owner
 	s.mu.Lock()

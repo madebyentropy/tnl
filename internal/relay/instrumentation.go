@@ -13,6 +13,7 @@ type OperationObserver interface {
 
 type ForwardingObserver interface {
 	OperationObserver
+	RelayByteObservers() (toPublisher, toVisitor func(int64))
 	ObserveRelayTransfer(int64, int64, error)
 	ObserveRelayPeerTransfer(int64, int64, error)
 }

@@ -56,7 +56,7 @@ type connectivityCarrier struct {
 
 func (c connectivityCarrier) Send(ctx context.Context, frame []byte) error {
 	if !c.consent.valid() || c.sendAdmit != nil && !c.sendAdmit(frame) {
-		return nil
+		return ErrFrameDropped
 	}
 	packet, err := c.binding.seal(frame)
 	if err != nil {

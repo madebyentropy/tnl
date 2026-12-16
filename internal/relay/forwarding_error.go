@@ -180,12 +180,16 @@ type copyResetter interface{ Reset(uint32) error }
 // only the references passed to Copy are adapted. its abort closes are therefore
 // distinct from the owner's deferred closes of the original objects. unknown
 // method sets, including future ReaderFrom/WriterTo paths, keep both originals.
-func (e *ForwardingError) copyStreams(ctx context.Context, ingress, publisher net.Conn, stopped string) error {
+func (e *ForwardingError) copyStreams(ctx context.Context, ingress, publisher net.Conn, stopped string, observer ForwardingObserver) error {
 	e.phase, e.step = "copy", "copy"
 	left, right, observed := copyDiagnosticArguments(ingress, publisher)
 	e.copyMethodsObserved = observed
 	var leftDoneFirst bool
-	copied, err := streamcopy.CopyWithProgress(left, right, nil, nil, func(left bool) { leftDoneFirst = left })
+	var upload, download func(int64)
+	if observer != nil {
+		upload, download = observer.RelayByteObservers()
+	}
+	copied, err := streamcopy.CopyWithProgress(left, right, upload, download, func(left bool) { leftDoneFirst = left })
 	e.copyResult = err
 	e.sent, e.returned = copied.LeftToRight, copied.RightToLeft
 	switch {

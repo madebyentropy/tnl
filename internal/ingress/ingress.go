@@ -212,7 +212,7 @@ func (s *Server) Serve() error {
 		go func() {
 			defer s.active.Done()
 			finishInspection := sync.OnceFunc(s.finishInspection)
-			diagnostic := &visitorDiagnostic{VisitorError: VisitorError{phase: "inspection"}}
+			diagnostic := newVisitorDiagnostic()
 			ctx := context.WithValue(s.openContext, visitorDiagnosticKey{}, diagnostic)
 			err := func() (retErr error) {
 				defer func() { retErr = diagnostic.finish(retErr, s.release(connection)) }()

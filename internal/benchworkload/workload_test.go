@@ -21,16 +21,28 @@ import (
 func TestPacedOffersDoNotBackpressureOrExtendWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		result, err := runVisitors(t.Context(), VisitorConfig{Rate: 20, Workers: 1, QueueSlots: 1, Start: start, Duration: time.Second}, []string{"route"}, func(_ context.Context, _ string, at time.Time) RequestResult {
+		offered := make(map[string]int)
+		var missed int
+		cfg := VisitorConfig{Rate: 20, Workers: 1, QueueSlots: 1, Start: start, Duration: time.Second,
+			OnResult: func(row RequestResult) { offered[row.URL]++ },
+			OnMissed: func(url string, count int) {
+				offered[url] += count
+				missed += count
+			},
+		}
+		result, err := runVisitors(t.Context(), cfg, []string{"a", "b", "c"}, func(_ context.Context, url string, at time.Time) RequestResult {
 			began := time.Now()
 			time.Sleep(300 * time.Millisecond)
-			return RequestResult{Scheduled: at, Started: began, FirstByte: time.Now(), Duration: time.Since(at)}
+			return RequestResult{URL: url, Scheduled: at, Started: began, FirstByte: time.Now(), Duration: time.Since(at)}
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if result.Scheduled != 20 || result.Missed == 0 || result.Scheduled != result.Missed+result.Started+result.QueueExpired {
 			t.Fatalf("lost offers: %+v", result)
+		}
+		if missed != result.Missed || offered["a"] != 7 || offered["b"] != 7 || offered["c"] != 6 {
+			t.Fatalf("wrong destination for missed offers: %v, missed=%d", offered, missed)
 		}
 		if result.OfferDuration != time.Second || result.DrainDuration <= 0 || result.Err() == nil {
 			t.Fatalf("incorrect window/drain outcome: %+v", result)

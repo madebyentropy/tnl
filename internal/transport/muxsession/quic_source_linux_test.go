@@ -8,7 +8,30 @@ import (
 	"time"
 
 	quic "github.com/quic-go/quic-go"
+	"golang.org/x/net/ipv4"
+	"golang.org/x/sys/unix"
 )
+
+func TestRelayUDPTruncatedRecordDoesNotConsumeReplayPosition(t *testing.T) {
+	config := &quic.Config{EnableDatagrams: true}
+	left, right := newQUICPairWithConfig(t, config, config)
+	client, server := left.(*quicSession).relay, right.(*quicSession).relay
+	var ready [3]ipv4.Message
+	for i, flags := range []int{unix.MSG_TRUNC, unix.MSG_CTRUNC, 0} {
+		wire, err := client.writer.Seal(make([]byte, 1500), []byte{byte(i)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ready[i] = ipv4.Message{Buffers: [][]byte{wire}, N: len(wire), Flags: flags, Addr: server.conn.RemoteAddr()}
+	}
+	if server.socket.DispatchReady(ready[:]) != 3 || server.in.Depth() != 1 {
+		t.Fatal("truncated input crossed the dispatcher or hid a valid suffix")
+	}
+	ready[0].Flags, ready[1].Flags = 0, 0
+	if server.socket.DispatchReady(ready[:]) != 3 || server.in.Depth() != 3 {
+		t.Fatal("a truncation consumed replay state or a duplicate was accepted")
+	}
+}
 
 func TestQUICWildcardListenerReplySource(t *testing.T) {
 	// linux routes all of 127/8 locally, so this needs neither interface aliases

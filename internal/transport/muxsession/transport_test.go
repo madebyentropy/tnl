@@ -261,9 +261,12 @@ func testQUICListenerSocket(t *testing.T, config QUICConfig, reserved bool) {
 	}
 	t.Cleanup(func() { _ = wrapped.Close() })
 	address := wrapped.Addr().String()
-	_, ordinaryUDP := wrapped.transport.Conn.(*net.UDPConn)
+	_, ordinaryUDP := wrapped.packetConn.(*net.UDPConn)
 	if !ordinaryUDP {
 		t.Fatal("listener hid ordinary UDP capabilities")
+	}
+	if wrapped.sources == nil || wrapped.sources.shared == nil || wrapped.sources.oob != wrapped.packetConn {
+		t.Fatal("protected UDP did not keep its physical reader and shared management socket")
 	}
 	if wrapped.packetConn.LocalAddr().(*net.UDPAddr).IP.To4() == nil {
 		t.Fatal("listener did not bind IPv4")
@@ -303,6 +306,9 @@ func testQUICListenerSocket(t *testing.T, config QUICConfig, reserved bool) {
 	server := muxAwait(t, accepted)
 	if server.err != nil {
 		t.Fatalf("accept QUIC: %v", server.err)
+	}
+	if server.session.(*quicSession).RemoteIPBound() {
+		t.Fatal("a shared connection table cannot attest source isolation")
 	}
 	state := client.(AcceptedPeer).TLSConnectionState()
 	if len(state.VerifiedChains) == 0 || state.ServerName != "relay.test" || state.NegotiatedProtocol != ALPN || state.Version != tls.VersionTLS13 {

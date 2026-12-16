@@ -750,6 +750,9 @@ type peerRepairFixture struct {
 	activated, activationHold  chan struct{}
 	renewAfterActivation       bool
 	stalledReservation         *uint8
+	reservationFull            [2]bool
+	stalledRenewal             [2]bool
+	stalledCommands            atomic.Int32
 }
 
 func repairVisitorID(i int) string { return fmt.Sprintf("vc_%022d", i) }
@@ -842,7 +845,11 @@ func newPeerRepairFixture(t *testing.T, visitors int) *peerRepairFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.carriers[0] = &ingressPeerCarrier{relay: relay, header: p.header(f.state, relay, tunnelv1.ServicePeerCarrier, 1, "")}
+	life, ok := p.paths[0].InstalledContext()
+	if !ok {
+		t.Fatal("missing survivor")
+	}
+	p.carriers[0] = &ingressPeerCarrier{life: life, relay: relay, header: p.header(f.state, relay, tunnelv1.ServicePeerCarrier, 1, "")}
 	p.revisions[0] = 1
 	for i := range visitors {
 		life, stop := context.WithCancel(ctx)
@@ -1035,7 +1042,9 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 	if h.Peer.Mode == tunnelv1.ServicePeerRenew && f.renewAfterActivation {
 		<-f.activated
 	}
-	if h.Peer.Mode == tunnelv1.ServicePeerReserve && f.stalledReservation != nil && h.ConnectionSlot == *f.stalledReservation {
+	if h.Peer.Mode == tunnelv1.ServicePeerReserve && f.stalledReservation != nil && h.ConnectionSlot == *f.stalledReservation ||
+		h.Peer.Mode == tunnelv1.ServicePeerRenew && f.stalledRenewal[h.ConnectionSlot] {
+		f.stalledCommands.Add(1)
 		_, _ = io.Copy(io.Discard, stream)
 		return
 	}
@@ -1072,7 +1081,11 @@ func (f *peerRepairFixture) command(t *testing.T, stream net.Conn) {
 		}
 	case tunnelv1.ServicePeerReserve:
 		f.singles.Add(1)
-		charged[h.VisitorConnectionID] = struct{}{}
+		if f.reservationFull[h.ConnectionSlot] {
+			reply = tunnelv1.ReturnFrame{Kind: tunnelv1.ReturnRejected, Code: tunnelv1.CapacityExceeded}
+		} else {
+			charged[h.VisitorConnectionID] = struct{}{}
+		}
 	case tunnelv1.ServicePeerRelease:
 		f.releases.Add(1)
 		delete(charged, h.VisitorConnectionID)

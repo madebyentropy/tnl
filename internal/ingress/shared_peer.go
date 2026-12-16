@@ -24,6 +24,7 @@ type servicePeerKey struct{ ingressRun, run string }
 var errSharedPeerUnsupported = errors.New("ingress: shared peer unavailable before visitor bytes")
 
 type ingressPeerCarrier struct {
+	life       context.Context
 	relay      ingressv1.ServiceRelay
 	header     tunnelv1.ServiceForwardingHeader
 	probeUntil time.Time
@@ -165,16 +166,34 @@ func (p *ingressPeer) command(ctx context.Context, h tunnelv1.ServiceForwardingH
 	return nil
 }
 
+// a reservation or release belongs to the exact physical carrier that was
+// borrowed under the gate. once it retires, wake all its outstanding commands.
+func (p *ingressPeer) visitorCommand(ctx context.Context, cancel context.CancelFunc, carrier ingressPeerCarrier, h tunnelv1.ServiceForwardingHeader) error {
+	defer cancel()
+	if err := context.Cause(carrier.life); err != nil {
+		return err
+	}
+	done := make(chan struct{})
+	stop := context.AfterFunc(carrier.life, func() { cancel(); close(done) })
+	err := p.command(ctx, h, carrier.relay)
+	if !stop() {
+		<-done
+	}
+	p.recordRepairCleanup(err)
+	return err
+}
+
 func (p *ingressPeer) serve() {
 	defer p.owner.workers.Done()
 	defer close(p.done)
 	ready := false
+	idle := false
 	defer func() {
 		p.cancel()
 		p.mu.Lock()
 		p.closed = true
 		p.mu.Unlock()
-		if p.session != nil {
+		if p.session != nil && !idle {
 			p.cleanup.Record(p.ctx, p.session.Close())
 		}
 		if p.control != nil {
@@ -312,10 +331,10 @@ func (p *ingressPeer) serve() {
 			return
 		case <-ticker.C:
 		}
-		p.mu.Lock()
-		idle := len(p.visitors) == 0 && time.Since(p.lastUsed) >= 10*time.Second
-		p.mu.Unlock()
+		idle = p.beginIdleClose()
 		if idle {
+			until := privateMinTime(state.Until, time.Now().Add(p.packets.ProbeInterval()))
+			p.cleanup.Record(p.ctx, p.transport.CloseIdleSession(p.session, until))
 			return
 		}
 		refresh, stopRefresh := context.WithDeadline(p.ctx, state.Until)
@@ -353,6 +372,17 @@ func (p *ingressPeer) serve() {
 			cancel()
 		}
 	}
+}
+
+func (p *ingressPeer) beginIdleClose() bool {
+	// exclude new visitors in the same critical section as the idle check.
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.visitors) != 0 || time.Since(p.lastUsed) < 10*time.Second {
+		return false
+	}
+	p.closed = true
+	return true
 }
 
 func (p *ingressPeer) controlRequest(ctx context.Context, m tunnelv1.PeerControlMessage) error {
@@ -448,9 +478,7 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		// bound each reservation so the selected relay cannot consume the
 		// survivor's budget. unrelated visitors do not wait for this exchange.
 		call, finish := backendAttemptContext(ctx, 2)
-		err = p.command(call, command, snapshots[slot].relay)
-		finish()
-		p.recordRepairCleanup(err)
+		err = p.visitorCommand(call, finish, snapshots[slot], command)
 		if err != nil {
 			// an absent carrier cannot admit this visitor or remain eligible
 			// for its packets. keep the surviving carrier; repair reserves all
@@ -505,6 +533,10 @@ func (p *ingressPeer) retireCarrier(slot int, carrier *ingressPeerCarrier) error
 	if p.carriers[slot] != carrier {
 		return nil
 	}
+	return p.removeCarrierLocked(slot)
+}
+
+func (p *ingressPeer) removeCarrierLocked(slot int) error {
 	err := p.paths[slot].Install(nil)
 	p.cleanup.Record(p.ctx, err)
 	p.carriers[slot] = nil
@@ -547,9 +579,7 @@ func (p *ingressPeer) releaseVisitor(id string, v *ingressPeerVisitor) (result e
 		h.Peer = &offer
 		h.VisitorConnectionID = id
 		call, finish := context.WithTimeout(p.ctx, time.Second)
-		err := p.command(call, h, snapshots[slot].relay)
-		finish()
-		p.recordRepairCleanup(err)
+		err := p.visitorCommand(call, finish, snapshots[slot], h)
 		// only independent cleanup failures propagate out of retirement;
 		// ordinary loss is handled by fencing the exact carrier below.
 		result = errors.Join(result, peerCommandCleanup(err))

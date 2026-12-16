@@ -150,6 +150,7 @@ type Endpoint struct {
 	bindingPending  bool
 	paths           [deliveryPathCount]*path
 	active          int
+	drainUntil      time.Time
 	selectedAt      time.Time
 	challenger      int
 	challengerSince time.Time
@@ -356,6 +357,7 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	}
 	e.chooseLocked()
 	index := e.active
+	drainUntil := e.drainUntil
 	revision := e.paths[index].revision
 	generation := uint64(e.binding.Generation)
 	e.mu.Unlock()
@@ -363,6 +365,16 @@ func (e *Endpoint) WriteTo(b []byte, addr net.Addr) (int, error) {
 	for offset := 0; offset < len(b); offset += tunnelv1.PeerFragmentBytes {
 		part := b[offset:min(offset+tunnelv1.PeerFragmentBytes, len(b))]
 		e.enqueue(index, tunnelv1.PeerPacket{BindingGeneration: generation, Kind: tunnelv1.PeerData, Sequence: seq, Fragment: uint8(offset / tunnelv1.PeerFragmentBytes), Total: uint16(len(b)), Payload: part}, revision)
+	}
+	if !drainUntil.IsZero() {
+		// closing QUIC also stops connectivity and removes the direct carrier.
+		// hand off the close packet before returning to QUIC, while it still
+		// owns that path. a blocked sibling must not consume the drain budget.
+		ctx, cancel := context.WithDeadline(e.ctx, drainUntil)
+		defer cancel()
+		if err := e.flush(ctx, e.paths[index]); err != nil {
+			return len(b), err
+		}
 	}
 	// bounded queues intentionally drop packets; inner QUIC performs recovery.
 	return len(b), nil
@@ -477,37 +489,25 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 
 // flush hands already-queued frames to their carriers before their owner closes
 // the packet transport. it proves local submission, not remote packet delivery.
-func (e *Endpoint) flush(ctx context.Context) error {
-	for _, p := range e.paths {
-		if p == nil {
-			continue
-		}
-		e.mu.Lock()
-		failed := p.failed
-		e.mu.Unlock()
-		if failed {
-			continue
-		}
-		done := make(chan struct{})
-		select {
-		case p.queue <- queuedFrame{flushed: done}:
-		case <-p.failedDone:
-			continue
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-e.ctx.Done():
-			return net.ErrClosed
-		}
-		select {
-		case <-done:
-		case <-p.failedDone:
-			// a failed sender cannot consume its queued flush marker.
-			// it is no more flushable than a path already failed above.
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-e.ctx.Done():
-			return net.ErrClosed
-		}
+func (e *Endpoint) flush(ctx context.Context, p *path) error {
+	done := make(chan struct{})
+	select {
+	case p.queue <- queuedFrame{flushed: done}:
+	case <-p.failedDone:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-e.ctx.Done():
+		return net.ErrClosed
+	}
+	select {
+	case <-done:
+	case <-p.failedDone:
+		// a failed sender cannot consume its queued flush marker.
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-e.ctx.Done():
+		return net.ErrClosed
 	}
 	return nil
 }

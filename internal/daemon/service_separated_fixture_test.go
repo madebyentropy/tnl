@@ -71,6 +71,7 @@ type privateSeparatedFixture struct {
 	publisherReadiness          func(publisherservice.RunStatus)
 	publisherExitCheck          func(error)
 	publisherTCPOnly            bool
+	publisherIngressPeers       int
 	plannedRelays               map[string]relayProcessSettings
 	relayProcesses              map[string]*privateRelayFixture
 	ingressAddresses            map[int]string

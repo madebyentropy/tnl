@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -14,6 +17,58 @@ import (
 
 func peerCapacityRequest(id int) tunnelv1.PeerControlMessage {
 	return tunnelv1.PeerControlMessage{Kind: tunnelv1.PeerControlCapacity, VisitorConnectionID: fmt.Sprintf("vc_%022d", id)}
+}
+
+func TestPeerControlReplyDeadlineAtFrameBoundary(t *testing.T) {
+	for _, prefix := range []int{0, 1, 4} {
+		t.Run(fmt.Sprintf("bytes=%d", prefix), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx := tunnelContext(t)
+				left, right := newMemoryPair(t)
+				local, err := left.OpenStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				remote, err := right.AcceptStream(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// leave the reply unread until its own deadline. a complete length
+				// prefix still makes a zero-byte payload write a partial frame.
+				control, err := NewPeerControl(ctx, remote, 2, func(context.Context, tunnelv1.PeerControlMessage) error { return nil })
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer control.Close()
+				deadline := time.Now().Add(time.Second)
+				control.queueReply(tunnelv1.PeerControlMessage{Number: 1, Kind: tunnelv1.PeerControlRenew, Reply: true, Deadline: deadline})
+				if _, err := io.ReadFull(local, make([]byte, prefix)); err != nil {
+					t.Fatal(err)
+				}
+				synctest.Wait()
+				time.Sleep(time.Until(deadline))
+				synctest.Wait()
+				if prefix > 0 {
+					if !errors.Is(control.Err(), os.ErrDeadlineExceeded) {
+						t.Fatal("partial reply left shared framing reusable", control.Err())
+					}
+					return
+				}
+				if control.Err() != nil {
+					t.Fatal("expired unsent reply stopped the peer", control.Err())
+				}
+				request := peerCapacityRequest(2)
+				request.Number, request.Deadline = 2, deadline.Add(time.Second)
+				if err := tunnelv1.WritePeerControl(local, request); err != nil {
+					t.Fatal(err)
+				}
+				reply, err := tunnelv1.ReadPeerControl(local)
+				if err != nil || !reply.Reply || reply.Number != 2 || reply.Kind != request.Kind || reply.Code != "" {
+					t.Fatal("sibling lost its reply or received a replay", reply, err)
+				}
+			})
+		})
+	}
 }
 
 func TestPeerControlConcurrentDirections(t *testing.T) {

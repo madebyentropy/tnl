@@ -203,6 +203,17 @@ func (s *CarrierSlot) Generation() carrierRevision {
 	return carrierRevision{slot: s, revision: s.revision}
 }
 
+// InstalledContext ends when this physical carrier retires, including on a
+// send or receive failure. a replacement always has a separate lifetime.
+func (s *CarrierSlot) InstalledContext() (context.Context, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.current == nil {
+		return nil, false
+	}
+	return s.current.ctx, true
+}
+
 // enter and retirement share the lock; work cannot be added after removal.
 func (s *CarrierSlot) enter(ctx context.Context, revision carrierRevision) (*installedCarrier, error) {
 	s.mu.Lock()

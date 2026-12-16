@@ -125,3 +125,12 @@ func sessionQUICConfig(config *quic.Config) *quic.Config {
 
 func (l *SessionListener) Close() error  { return l.listener.Close() }
 func (t *SessionTransport) Close() error { return t.transport.Close() }
+
+// CloseIdleSession is for the last session on a retiring endpoint. the owner
+// has stopped admissions but keeps packet delivery alive through the close.
+func (t *SessionTransport) CloseIdleSession(session muxsession.Session, until time.Time) error {
+	t.packets.mu.Lock()
+	t.packets.drainUntil = until
+	t.packets.mu.Unlock()
+	return session.Close()
+}

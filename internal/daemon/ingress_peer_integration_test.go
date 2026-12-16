@@ -80,6 +80,40 @@ func recoverIngressPeerUDP(t *testing.T, packets [2]*connectorDirectPacketConn, 
 	})
 }
 
+func TestIntegrationIngressPeerIdleCloseReleasesPublisherCapacity(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	target := newPublicUpgradeTarget(t)
+	f, service, runtime, packets, observations := ingressPeerFixture(t, pathselection.PreferDirect, controlv1.ServiceProtocolHTTP, target.address(), func(f *privateSeparatedFixture) {
+		f.publisherIngressPeers = 1
+	})
+	packets[0].blockDirect.Store(false)
+	dial := workloadPublicEndpointDialer(t, runtime.server, 443)
+	for index, path := range []string{"/0", "/1"} {
+		visitor, err := openPublicUpgrade(t.Context(), dial, f.visitorRoots, service.Endpoint.Hostname, path)
+		if err != nil {
+			t.Fatal("open with one publisher peer slot", path, err)
+		}
+		defer visitor.connection.Close()
+		if index == 0 {
+			waitConnectorDirectState(t, observations, peer.ConnectivityDirect)
+		}
+		if err := visitor.echo(path + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		_ = visitor.connection.Close()
+		if index == 0 {
+			// ingress retires after ten idle seconds. the publisher must
+			// release the slot before its much longer QUIC idle timeout.
+			privateWait(t, 15*time.Second, func(context.Context) (bool, error) {
+				return runtime.forwarder.PeerSnapshot().Peers == 0 && observations[1].state() == peer.ConnectivityRelay, nil
+			})
+		}
+	}
+	if target.requests.Load() != 2 {
+		t.Fatal("unexpected number of upgrade requests", target.requests.Load())
+	}
+}
+
 func TestIntegrationIngressPeerRetainsHTTPUpgrade(t *testing.T) {
 	testutil.RequireTestTier(t, testutil.TestTierIntegration)
 	for _, mode := range []pathselection.Mode{"", pathselection.PreferDirect} {

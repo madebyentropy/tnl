@@ -42,6 +42,17 @@ func connectivityWasInterrupted(err error) bool {
 func readConnectivitySignals(ctx context.Context, connection *quic.Conn, output chan<- connectivitySignal) {
 	for {
 		message, err := readConnectivitySignal(ctx, connection)
+		// quic-go wakes stream readers before writing CONNECTION_CLOSE. an
+		// early local close report would uninstall the direct path underneath
+		// that write. join the connection's own shutdown or the caller's stop.
+		var closing *quic.ApplicationError
+		if errors.As(err, &closing) && !closing.Remote && closing.ErrorCode == 0 {
+			select {
+			case <-ctx.Done():
+				return
+			case <-connection.Context().Done():
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

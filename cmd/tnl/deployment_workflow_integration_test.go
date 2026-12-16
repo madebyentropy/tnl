@@ -1076,7 +1076,7 @@ func (f *cliWorkflow) relay(t *testing.T, database *controlstate.Database, id st
 	workflowWait(t, 5*time.Second, func() bool { return controller.Lease().RelayLeaseRevision > 0 })
 	registry := relay.NewServiceRegistry()
 	t.Cleanup(func() { _ = registry.Close() })
-	native := &relay.ConnectorAcceptor{CurrentLease: controller.Lease, SigningKey: signingKey, Claim: client, Publishers: registry}
+	native := &relay.ConnectorAcceptor{CurrentLease: controller.Snapshot, SigningKey: signingKey, Claim: client, Publishers: registry}
 	acceptor, err := relay.NewPublisherAcceptor(relay.PublisherAcceptorConfig{Select: func(service string) (relay.ServicePublisherTarget, bool) {
 		return relay.ServicePublisherTarget{Control: controller, Registry: registry}, service == id
 	}, Connector: func(service string) (*relay.ConnectorAcceptor, bool) { return native, service == id }})
@@ -1088,7 +1088,7 @@ func (f *cliWorkflow) relay(t *testing.T, database *controlstate.Database, id st
 		t.Fatal(err)
 	}
 	forward, err := relay.NewForwardingAcceptor(relay.ForwardingAcceptorConfig{
-		ServiceRegistry: registry, CurrentLease: controller.Lease, ClusterSecrets: secrets, StreamCapacity: 128,
+		ServiceRegistry: registry, CurrentLease: controller.Snapshot, ClusterSecrets: secrets, StreamCapacity: 128,
 		Report: func(err error) { t.Logf("workflow relay forwarding: %v", err) },
 	})
 	if err != nil {

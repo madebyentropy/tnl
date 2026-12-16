@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net"
+	"reflect"
 	"sync"
 	"time"
 
@@ -413,6 +414,25 @@ func (p *PreparedConnector) suspendPermission() error {
 	return nil
 }
 
+// a queued proof can win the select against shutdown. until the worker
+// enters renewal, an owner stop has the same provenance as in the idle wait.
+func (p *PreparedConnector) idlePermissionStopLocked(cause error, timer *preparedPermissionExpiry) error {
+	if timer != nil && cause == timer {
+		// a shorter fence may have raced this same idle timer.
+		return &preparedPermissionExpiry{owner: p, until: p.permissionUntil}
+	}
+	// parent cancellation may not have reached the worker yet. a different
+	// worker cause, including a join containing the parent, remains its own.
+	owner := context.Cause(p.ctx)
+	if owner == nil || cause != nil && (!reflect.ValueOf(cause).Comparable() || cause != owner) {
+		return cause
+	}
+	if expiry, ok := owner.(*connectorAuthorityExpiry); ok {
+		return &preparedPermissionExpiry{owner: p, until: p.permissionUntil, cause: expiry}
+	}
+	return &preparedPermissionOwnerStop{owner: p, lifetime: p.ctx}
+}
+
 func (p *PreparedConnector) renewPermissions(ctx context.Context, updates <-chan preparedPermissionRenewal) {
 	defer p.work.Done()
 	for {
@@ -432,22 +452,7 @@ func (p *PreparedConnector) renewPermissions(ctx context.Context, updates <-chan
 		case <-wait.Done():
 			if cause := context.Cause(wait); !failure.Only(cause, p.permissionStop) {
 				p.mu.Lock()
-				switch authority := cause.(type) {
-				case *connectorAuthorityExpiry:
-					// only an idle wait borrows the owning watcher's stop. an
-					// entered renewal below retains its entire operation result.
-					cause = &preparedPermissionExpiry{owner: p, until: p.permissionUntil, cause: authority}
-				case *preparedPermissionExpiry:
-					if authority == idle {
-						// a shorter fence may have raced this same idle timer.
-						cause = &preparedPermissionExpiry{owner: p, until: p.permissionUntil}
-					}
-				default:
-					if p.ctx.Err() != nil {
-						cause = &preparedPermissionOwnerStop{owner: p, lifetime: p.ctx}
-					}
-				}
-				p.permissionErr = cause
+				p.permissionErr = p.idlePermissionStopLocked(cause, idle)
 				p.mu.Unlock()
 			}
 			stopWait()
@@ -494,11 +499,11 @@ func (p *PreparedConnector) Close() error {
 // renewal. denial leaves a permanent fence before any waiting write is released.
 func (p *PreparedConnector) renewPermission(ctx context.Context, renewal preparedPermissionRenewal) error {
 	p.mu.Lock()
-	if cause := context.Cause(ctx); cause != nil {
+	if cause := p.idlePermissionStopLocked(context.Cause(ctx), nil); cause != nil {
 		p.mu.Unlock()
 		return cause
 	}
-	if p.closedLocked() || p.ctx.Err() != nil || p.permissionDeniedLocked() {
+	if p.closedLocked() || p.permissionDeniedLocked() {
 		p.mu.Unlock()
 		return ErrServiceConnection
 	}
@@ -520,11 +525,17 @@ func (p *PreparedConnector) renewPermission(ctx context.Context, renewal prepare
 	p.mu.Unlock()
 	call, cancel := context.WithDeadline(ctx, bound)
 	err := context.Cause(call)
-	if err == nil {
+	entered := err == nil
+	if entered {
 		err = renewal.writer.Renew(call, renewal.update)
 	}
 	cancel()
 	p.mu.Lock()
+	if !entered && err != context.DeadlineExceeded {
+		// cancellation can also reach the call during deadline setup.
+		// keep the call's own deadline even if the owner expires too.
+		err = p.idlePermissionStopLocked(err, nil)
+	}
 	if err == nil && !p.permissionUntil.IsZero() && !p.permissionUntil.After(time.Now()) {
 		err = context.DeadlineExceeded
 	}

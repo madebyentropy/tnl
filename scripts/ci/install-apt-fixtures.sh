@@ -5,6 +5,11 @@ set -euo pipefail
 fixtures_installed() {
   local package
   for package in "$@"; do
+    # a versioned client can satisfy the deployment test without the metapackage.
+    if [[ $package == postgresql-client ]]; then
+      psql --version 2>/dev/null | awk '{split($3, version, "."); exit !(version[1] >= 16)}' || return 1
+      continue
+    fi
     [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) == "install ok installed" ]] || return 1
   done
 }

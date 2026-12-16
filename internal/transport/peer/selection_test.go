@@ -194,6 +194,104 @@ func TestAutoStartsUDPRelayDirectionsApartUntilQualityDecides(t *testing.T) {
 	}
 }
 
+func TestRelaySelectionUsesFreshSiblingBeforeTimeout(t *testing.T) {
+	for _, role := range []uint8{0, 1} {
+		start := time.Now()
+		e := udpSelectionEndpoint(t, role, start)
+		e.config.ProbeInterval, e.config.PathTimeout = time.Second, 3*time.Second
+		e.chooseAtLocked(start)
+		p, other := e.paths[role], e.paths[1-role]
+		at := start.Add(2400 * time.Millisecond)
+		p.stats.RTT = time.Millisecond
+		p.quality.probes[0] = pathProbe{sequence: 1, challenge: [16]byte{1}, sent: start.Add(time.Second)}
+		p.quality.probes[1] = pathProbe{sequence: 2, challenge: [16]byte{2}, queued: start.Add(2 * time.Second)}
+		other.ack = start.Add(2 * time.Second)
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a queued probe or one missing reply displaced the preferred relay")
+		}
+		p.quality.probes[1].sent = at.Add(-10 * time.Millisecond)
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("the second probe had no time to return")
+		}
+		p.quality.probes[1].sent = p.quality.probes[1].queued
+		p.stats.RTT = 300 * time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a slow path lost preference within two round trips")
+		}
+		p.stats.RTT = time.Millisecond
+		other.stats.RTT = 1500 * time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("a delayed sibling reply counted as fresh proof")
+		}
+		other.stats.RTT = time.Millisecond
+		e.chooseAtLocked(at)
+		if e.active != 1-int(role) || !e.healthyLocked(int(role), at) || p.stats.UnansweredProbes != 0 {
+			t.Fatal("expected provisional failover without expiring the path or its probes")
+		}
+		e.chooseAtLocked(at.Add(time.Millisecond))
+		if e.active != 1-int(role) {
+			t.Fatal("initial preference undid failover before a new reply")
+		}
+		other.alive = false
+		e.chooseAtLocked(at)
+		if e.active != int(role) {
+			t.Fatal("unavailable sibling displaced the last usable path")
+		}
+		other.alive = true
+		e.chooseAtLocked(at)
+		challenge := p.quality.probes[0].challenge
+		reply := tunnelv1.PeerPacket{BindingGeneration: 1, Payload: challenge[:]}
+		e.probeReplyLocked(int(role), reply, p.revision, []byte("late reply"), at.Add(time.Millisecond))
+		if e.active != int(role) || p.stats.ProbeReplies != 1 || p.stats.UnansweredProbes != 0 {
+			t.Fatal("a late reply did not restore eligibility")
+		}
+	}
+}
+
+func TestRelaySelectionNeedsCurrentSiblingProofDuringHoldDown(t *testing.T) {
+	start := time.Now()
+	e := udpSelectionEndpoint(t, 1, start)
+	e.config.ProbeInterval, e.config.PathTimeout = time.Second, 5*time.Second
+	p, other := e.paths[RelayB], e.paths[RelayA]
+	qualityRTT(p, start, time.Millisecond)
+	qualityRTT(other, start, 20*time.Millisecond)
+	e.active, e.selectedAt = RelayB, start
+	p.quality.probes[0] = pathProbe{sequence: 1, sent: start.Add(time.Second)}
+	p.quality.probes[1] = pathProbe{sequence: 2, sent: start.Add(2 * time.Second)}
+	other.ack = start.Add(3 * time.Second)
+	e.chooseAtLocked(other.ack)
+	if e.active != RelayB {
+		t.Fatal("left a mature path before its final probe period")
+	}
+	now := start.Add(4500 * time.Millisecond)
+	e.chooseAtLocked(now)
+	if e.active != RelayB {
+		t.Fatal("both relays stopped replying, but the old sibling proof won")
+	}
+	other.ack = now
+	e.chooseAtLocked(now)
+	if e.active != RelayA {
+		t.Fatal("hold-down delayed delivery on the responding relay")
+	}
+	if err := other.revision.slot.Install(udpSelectionCarrier(t, 1, RelayA)); err != nil {
+		t.Fatal(err)
+	}
+	e.chooseAtLocked(now)
+	if e.active != RelayB || other.alive {
+		t.Fatal("replacement inherited a sibling's round trip")
+	}
+	e.paths[Direct].alive, e.paths[Direct].ack = true, now
+	e.config.PathSelection = pathselection.PreferDirect
+	e.chooseAtLocked(now)
+	if e.active != Direct {
+		t.Fatal("provisional selection displaced preferred direct delivery")
+	}
+}
+
 func TestLastSelectedPathDoesNotRunSelection(t *testing.T) {
 	e := selectionEndpoint(t, pathselection.Auto, time.Now())
 	e.paths[Direct].failed = true

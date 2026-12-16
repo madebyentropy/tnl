@@ -24,7 +24,7 @@ import (
 )
 
 // this transport script serves a framed hello and optionally loses one activation
-// reply. it models neither recovery, publisher authorization, nor packet forwarding.
+// reply or answers one renewal. it models no recovery or packet forwarding.
 type legRetryScript struct {
 	response       tunnelv1.MessageType
 	code           tunnelv1.ErrorCode
@@ -37,6 +37,8 @@ type legRetryScript struct {
 	helloGate      *fixtureTLSGate
 	activation     bool
 	activationGate *fixtureTLSGate
+	renewalGate    *fixtureTLSGate
+	renewalCode    tunnelv1.ErrorCode
 }
 
 type legRetrySession struct {
@@ -98,6 +100,23 @@ func newLegRetrySession(t *testing.T, ctx context.Context, pair controlv1.Connec
 				ConnectionSlot: slot, SourceIP: "192.0.2.1", ObservedAt: time.Now().UTC().Truncate(time.Microsecond), ExpiresAt: pair.ExpiresAt}
 		}
 		s.serveErr = tunnelv1.WriteControl(remote, response)
+		if s.serveErr == nil && script.renewalCode != "" {
+			request, err := tunnelv1.ReadControl(remote)
+			if err != nil || request.Type != tunnelv1.ConnectorLegRenew {
+				s.serveErr = errors.Join(errors.New("fixture expected one renewal"), err)
+				return
+			}
+			if gate := script.renewalGate; gate != nil {
+				close(gate.entered)
+				select {
+				case <-gate.release:
+				case <-ctx.Done():
+					return
+				}
+			}
+			s.serveErr = tunnelv1.WriteControl(remote, tunnelv1.Message{Type: tunnelv1.Error, ProtocolVersion: tunnelv1.Version,
+				RequestID: request.RequestID, Code: script.renewalCode})
+		}
 		if s.serveErr == nil && script.activation {
 			request, err := tunnelv1.ReadControl(remote)
 			if err != nil {

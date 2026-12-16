@@ -270,6 +270,12 @@ func connectorOwnedCancellationOnly(err, cause error) bool {
 				return false
 			}
 			if candidate.stage == connectorAttemptConnect && candidate.cause == muxsession.ErrConnectorDisabled {
+				// a disabled primary would immediately start the fallback.
+				// one result and a stopped race mean it never started.
+				// two disabled candidates are a configuration failure.
+				if attempt.count == 1 && cause != nil && failure.Only(attempt.context, cause) {
+					stopped = true
+				}
 				continue
 			}
 			observed := candidate.stage == connectorAttemptHello && tunnel.ConnectorHelloStopped(candidate.cause, cause) ||

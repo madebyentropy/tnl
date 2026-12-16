@@ -61,8 +61,10 @@ Use one matched target and verified payloads. Local native diagnostics use
 16 streams with 32 MiB per direction each (1 GiB duplex). Compare TCP, bare
 QUIC, QUIC with both local TCP legs, direct tnl and relayed tnl. Previous local
 results were 1,333 Mbit/s for matched QUIC, 1,364 for direct tnl and 671 for the
-optimized nested relay. Aim for 1,000 first, then 1,300+ and at least 90% of
-matched QUIC. These are goals, not release measurements.
+optimized nested relay. Direct and relayed tnl must each reach 100% of
+matched QUIC and at least 1,300 Mbit/s of verified aggregate duplex traffic.
+Compare one shared QUIC connection per path, including the fastest paired
+control. These are goals, not release measurements.
 
 Run the following matrix for both connector and ingress:
 

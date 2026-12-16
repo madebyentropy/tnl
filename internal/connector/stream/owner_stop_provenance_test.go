@@ -142,6 +142,72 @@ func TestConnectorOwnerStopIdlePreparedDoesNotBecomeCleanup(t *testing.T) {
 	})
 }
 
+func TestConnectorOwnerStopBeforePermissionSubmission(t *testing.T) {
+	for _, phase := range []string{"parent stopped", "worker notified", "owner expiry", "independent worker stop", "prepared close"} {
+		t.Run(phase, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newOwnerStopFixture(t)
+				p := f.p
+				conn := &actionExpiryConn{}
+				prepared := &PreparedConnector{ctx: p.ctx, conn: conn, stream: streamForwarding{},
+					permission: permissionQueued{wait: make(chan struct{})}, permissionUntil: p.until, stop: func() bool { return true }}
+				use := &connectorUse{prepared: prepared}
+				parent := p.ctx
+				if phase == "parent stopped" {
+					// pause propagation between the owner and its worker.
+					parent = context.WithoutCancel(parent)
+				}
+				worker, cancel := context.WithCancelCause(parent)
+				prepared.permissionCancel = cancel
+				prepared.permissionStop = &preparedPermissionStop{owner: prepared}
+				updates := make(chan preparedPermissionRenewal)
+				prepared.work.Add(1)
+				go prepared.renewPermissions(worker, updates)
+				synctest.Wait()
+				// the worker has taken the proof but cannot enter renewal yet.
+				prepared.mu.Lock()
+				updates <- permissionDecision(func() error {
+					t.Error("submitted a renewal after owner shutdown")
+					return nil
+				})
+				independent := errors.New("independent worker failure")
+				switch phase {
+				case "owner expiry":
+					p.until = time.Now()
+					f.cause = &connectorAuthorityExpiry{owner: p, until: p.until}
+				case "independent worker stop":
+					cancel(errors.Join(f.cause, independent))
+				case "prepared close":
+					cancel(prepared.permissionStop)
+				}
+				p.cancel(f.cause)
+				prepared.mu.Unlock()
+				prepared.work.Wait()
+				p.recordUseCleanup(p.closePreparedForRetirement(prepared))
+				result := p.terminalUse(use, f.cause)
+				err := p.Close(p.cleanup.context())
+				if phase == "independent worker stop" {
+					if !errors.Is(err, independent) || !errors.Is(result, independent) {
+						t.Error("owner stop hid an independent failure", err, result)
+					}
+				} else if err != nil {
+					t.Error("unsubmitted renewal became failed cleanup", err)
+				}
+				if phase == "prepared close" {
+					if err := prepared.Close(); err != nil {
+						t.Error("worker replaced its own stop with a later owner failure", err)
+					}
+				} else if !errors.Is(prepared.Close(), f.cause) {
+					t.Error("direct prepared caller lost owner stop")
+				}
+				if !errors.Is(result, f.cause) || conn.closes != 1 || f.retirements != 1 {
+					t.Error("lost owner cause or changed physical retirement", result, conn.closes, f.retirements)
+				}
+			})
+		})
+	}
+}
+
 type ownerStopRenewal struct {
 	entered chan struct{}
 	release chan struct{}

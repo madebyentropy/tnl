@@ -44,7 +44,7 @@ func NewDeliveryConn(parent context.Context, data, finish muxsession.Stream, pub
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &DeliveryConn{ctx: ctx, cancel: cancel, data: data, finish: finish, publisher: publisher, drainTimeout: max(time.Second, drainTimeout), delivered: make(chan struct{}), ackDone: make(chan struct{}), stopped: make(chan struct{})}
-	c.stop = context.AfterFunc(ctx, func() { defer close(c.stopped); c.interruptErr = errors.Join(data.Reset(0), finish.Reset(0)) })
+	c.stop = context.AfterFunc(ctx, c.interrupt)
 	if !publisher {
 		go func() { defer close(c.ackDone); c.ackErr = c.acknowledge() }()
 	} else {
@@ -138,26 +138,12 @@ func (c *DeliveryConn) acknowledge() error {
 	}
 }
 
-// interruptDelivery bounds lock acquisition as well as stream i/o. stopping it
-// joins any reset already in progress and retains its independent failures.
-func interruptDelivery(ctx context.Context, data, finish muxsession.Stream) func() error {
-	done := make(chan struct{})
-	var err error
-	stop := context.AfterFunc(ctx, func() {
-		defer close(done)
-		err = errors.Join(data.Reset(0), finish.Reset(0))
-	})
-	return func() error {
-		if !stop() {
-			<-done
-		}
-		return errors.Join(context.Cause(ctx), err)
-	}
+func (c *DeliveryConn) interrupt() {
+	defer close(c.stopped)
+	c.interruptErr = errors.Join(c.data.Reset(0), c.finish.Reset(0))
 }
 
-func (c *DeliveryConn) complete(ctx context.Context) (result error) {
-	join := interruptDelivery(ctx, c.data, c.finish)
-	defer func() { result = errors.Join(result, join()) }()
+func (c *DeliveryConn) complete(ctx context.Context) error {
 	if err := c.data.SetWriteDeadline(time.Now()); err != nil {
 		return err
 	}
@@ -198,19 +184,26 @@ func (c *DeliveryConn) Close() error {
 		c.mu.Lock()
 		c.closed = true
 		c.mu.Unlock()
-		if c.ctx.Err() == nil {
+		// hand interruption to the drain, which inherits the visitor's
+		// authority. two callbacks could reset a stream before the drain
+		// observed why it was canceled. only one may own the resets.
+		stopped := c.stop()
+		if stopped {
 			drain, finish := context.WithTimeout(c.ctx, c.drainTimeout)
+			stop := context.AfterFunc(drain, c.interrupt)
 			c.err = c.complete(drain)
+			stopped = stop()
+			c.err = errors.Join(c.err, context.Cause(drain))
 			finish()
 		}
-		if !c.stop() {
+		if !stopped {
 			<-c.stopped
 		}
 		c.cancel()
 		c.err = errors.Join(c.err, c.interruptErr)
 		if c.err == nil {
 			c.err = errors.Join(c.data.Close(), c.finish.Close())
-		} else {
+		} else if stopped {
 			c.err = errors.Join(c.err, c.data.Reset(0), c.finish.Reset(0))
 		}
 		c.readMu.Lock()

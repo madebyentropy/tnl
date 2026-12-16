@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -217,6 +218,7 @@ type deliveryCleanupStream struct {
 	resetEntered, readEntered   chan struct{}
 	resetRelease, readRelease   <-chan struct{}
 	resetOnce                   sync.Once
+	resets                      atomic.Int32
 }
 
 func (s *deliveryCleanupStream) CloseWrite() error { return nil }
@@ -226,6 +228,7 @@ func (s *deliveryCleanupStream) Close() error      { return errors.Join(s.Conn.C
 func (s *deliveryCleanupStream) SetReadDeadline(time.Time) error { return nil }
 
 func (s *deliveryCleanupStream) Reset(uint32) error {
+	s.resets.Add(1)
 	err := s.Conn.Close()
 	s.resetOnce.Do(func() {
 		if s.resetEntered != nil {
@@ -381,9 +384,9 @@ func TestPeerDeliveryRecoveryDrainCannotExtendAuthority(t *testing.T) {
 		finish, otherFinish := net.Pipe()
 		defer otherFinish.Close()
 		failure := errors.New("delivery reset cleanup failed")
-		connection, err := NewDeliveryConn(ctx,
-			&deliveryCleanupStream{Conn: data, resetErr: failure},
-			&deliveryCleanupStream{Conn: finish}, true, 7*time.Second)
+		payload := &deliveryCleanupStream{Conn: data, resetErr: failure}
+		ack := &deliveryCleanupStream{Conn: finish}
+		connection, err := NewDeliveryConn(ctx, payload, ack, true, 7*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -391,6 +394,9 @@ func TestPeerDeliveryRecoveryDrainCannotExtendAuthority(t *testing.T) {
 		err = connection.Close()
 		if time.Since(started) != 200*time.Millisecond || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, failure) {
 			t.Fatal("recovery extended authority or discarded reset cleanup", time.Since(started), err)
+		}
+		if payload.resets.Load() != 1 || ack.resets.Load() != 1 {
+			t.Fatal("authority and drain competed to reset the same streams", payload.resets.Load(), ack.resets.Load())
 		}
 	})
 }

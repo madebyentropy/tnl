@@ -8,6 +8,7 @@ import (
 )
 
 type packetDestination struct {
+	packetHandoff
 	data []byte
 	n    int
 }
@@ -26,9 +27,9 @@ func (e *Endpoint) readInto(dst []packetDestination) (int, error) {
 			for end < n && packets[end].direct == first.direct && packets[end].revision == first.revision {
 				end++
 			}
-			var copied int
-			copied, err = e.commitInput(dst[count:], packets[i:end])
-			count += copied
+			var committed int
+			committed, err = e.commitInput(dst[count:], packets[i:end])
+			count += committed
 			i = end
 		}
 		for _, packet := range packets[:n] {
@@ -50,9 +51,9 @@ func (e *Endpoint) inputLock(direct bool) *sync.Mutex {
 	return &e.relayInput
 }
 
-// the caller-buffer copy commits input. lock one bounded run with the same
+// the copy or transfer commits input. lock one bounded run with the same
 // carrier, in endpoint then slot order. suspension and replacement cannot
-// split the copy, but check time, consent and each packet's own epoch inside.
+// split the run, but check time, consent and each packet's own epoch inside.
 func (e *Endpoint) commitInput(dst []packetDestination, packets []queuedPacket) (int, error) {
 	first := &packets[0]
 	mu := e.inputLock(first.direct)
@@ -66,7 +67,8 @@ func (e *Endpoint) commitInput(dst []packetDestination, packets []queuedPacket) 
 		return 0, nil
 	}
 	count := 0
-	for _, packet := range packets {
+	for i := range packets {
+		packet := &packets[i]
 		if e.bindingEpoch != packet.epoch || packet.direct && !e.directLiveLocked(time.Now(), packet.revision) {
 			continue
 		}
@@ -76,7 +78,9 @@ func (e *Endpoint) commitInput(dst []packetDestination, packets []queuedPacket) 
 		if e.read.expired() {
 			return count, os.ErrDeadlineExceeded
 		}
-		dst[count].n = copy(dst[count].data, packet.data)
+		if !dst[count].take(packet) {
+			dst[count].n = copy(dst[count].data, packet.data)
+		}
 		count++
 	}
 	return count, nil

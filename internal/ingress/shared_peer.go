@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -23,6 +24,7 @@ import (
 type servicePeerKey struct{ ingressRun, run string }
 
 var errSharedPeerUnsupported = errors.New("ingress: shared peer unavailable before visitor bytes")
+var errSharedPeerRetiring = fmt.Errorf("%w: shared peer retiring", ErrServiceAdmission)
 
 type ingressPeerCarrier struct {
 	life context.Context
@@ -129,10 +131,36 @@ func (f *Forwarder) peerSnapshot(runID string) observability.PeerSnapshot {
 
 func (f *Forwarder) openSharedServicePeer(ctx context.Context, relay ingressv1.ServiceRelay, h tunnelv1.ServiceForwardingHeader, reserve func(context.Context) error) (net.Conn, error) {
 	key := servicePeerKey{h.PublicService.IngressRunID, h.ServiceRunID}
+	for {
+		p, err := f.sharedServicePeer(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		conn, err := p.openVisitor(ctx, h, reserve)
+		if err != errSharedPeerRetiring {
+			return conn, err
+		}
+		// no visitor or reservation entered this peer. it still owns its
+		// pool slot until physical cleanup joins. keep the original budget.
+		select {
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		case <-f.context.Done():
+			return nil, net.ErrClosed
+		case <-p.done:
+		}
+	}
+}
+
+func (f *Forwarder) sharedServicePeer(ctx context.Context, key servicePeerKey) (*ingressPeer, error) {
 	f.mu.Lock()
-	if f.closed {
+	if f.closed || f.context.Err() != nil {
 		f.mu.Unlock()
 		return nil, net.ErrClosed
+	}
+	if err := context.Cause(ctx); err != nil {
+		f.mu.Unlock()
+		return nil, err
 	}
 	p := f.sharedPeers[key]
 	if p == nil {
@@ -161,7 +189,7 @@ func (f *Forwarder) openSharedServicePeer(ctx context.Context, relay ingressv1.S
 		}
 		return nil, &tunnel.OpeningError{Step: "open_publisher_peer", Err: p.setupErr}
 	}
-	return p.openVisitor(ctx, h, reserve)
+	return p, nil
 }
 
 func (p *ingressPeer) header(state ServicePeerState, relay ingressv1.ServiceRelay, mode tunnelv1.ServicePeerMode, revision uint64, visitor string) tunnelv1.ServiceForwardingHeader {
@@ -440,6 +468,9 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		}
 	}()
 	if err := p.peerGate(ctx); err != nil {
+		if p.ctx.Err() != nil && ctx.Err() == nil {
+			return nil, errSharedPeerRetiring
+		}
 		return nil, errors.Join(ErrServiceAdmission, err)
 	}
 	gated = time.Now()
@@ -454,7 +485,13 @@ func (p *ingressPeer) openVisitor(ctx context.Context, h tunnelv1.ServiceForward
 		v.capacity = tunnel.NewRetainedCapacity(life, reserve)
 	}
 	p.mu.Lock()
-	if p.closed || p.ctx.Err() != nil || p.visitors[h.VisitorConnectionID] != nil {
+	if p.closed || p.ctx.Err() != nil {
+		p.mu.Unlock()
+		<-p.gate
+		cancel()
+		return nil, errSharedPeerRetiring
+	}
+	if p.visitors[h.VisitorConnectionID] != nil {
 		p.mu.Unlock()
 		<-p.gate
 		cancel()

@@ -58,7 +58,14 @@ type fragment struct {
 	revision carrierRevision
 	total    uint16
 	mask     uint8
-	data     [tunnelv1.MaxPeerPacketBytes]byte
+	data     *packetBuffer
+}
+
+func (f *fragment) release() {
+	if f.data != nil {
+		f.data.Release()
+		*f = fragment{}
+	}
 }
 
 type path struct {
@@ -800,36 +807,42 @@ func (e *Endpoint) assembleLocked(p *path, packet tunnelv1.PeerPacket, revision 
 	if p.complete[slot] == packet.Sequence {
 		return
 	}
-	payload := packet.Payload
-	if len(payload) != int(packet.Total) {
-		f := &p.fragments[slot]
+	input := queuedPacket{data: packet.Payload, revision: revision, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}
+	f := &p.fragments[slot]
+	switch {
+	case len(packet.Payload) != int(packet.Total):
+		// only incomplete packets need storage in the ring. either piece
+		// can arrive first; reuse the slot's bytes, never its presence bits.
 		if f.sequence != packet.Sequence || f.revision != revision {
-			*f = fragment{sequence: packet.Sequence, revision: revision, total: packet.Total}
+			if f.data == nil {
+				f.data = packetBuffers.Get().(*packetBuffer)
+			}
+			f.sequence, f.revision, f.total, f.mask = packet.Sequence, revision, packet.Total, 0
 		}
 		if f.total != packet.Total {
 			return
 		}
-		copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], payload)
+		copy(f.data[int(packet.Fragment)*tunnelv1.PeerFragmentBytes:], packet.Payload)
 		f.mask |= 1 << packet.Fragment
 		if f.mask != 3 {
 			return
 		}
-		payload = f.data[:f.total]
-	}
-	p.complete[slot] = packet.Sequence
-	// only whole packets can move directly from the carrier to the input
-	// queue. the reassembly ring and borrowed stream frames must be copied.
-	input := queuedPacket{data: payload, revision: revision, epoch: e.bindingEpoch, direct: p == e.paths[Direct]}
-	switch {
-	case len(packet.Payload) == int(packet.Total) && frame.nominated != nil:
+		// the queue can hold this packet across multiple turns of the ring.
+		input.buffer, input.data = f.data, f.data[:f.total:f.total]
+		*f = fragment{}
+	case frame.nominated != nil:
 		input.buffer, frame.nominated = frame.nominated, nil
-	case len(packet.Payload) == int(packet.Total) && frame.record != nil:
+	case frame.record != nil:
 		input.buffer, frame.record = frame.record, nil
 	default:
+		// stream frames are borrowed until the next read.
 		buf := packetBuffers.Get().(*packetBuffer)
-		input.buffer, input.data = buf, buf[:len(payload):len(payload)]
-		copy(input.data, payload)
+		input.buffer, input.data = buf, buf[:len(packet.Payload):len(packet.Payload)]
+		copy(input.data, packet.Payload)
 	}
+	// a whole packet can supersede an incomplete one in this slot.
+	f.release()
+	p.complete[slot] = packet.Sequence
 	*dst = input
 }
 
@@ -870,6 +883,9 @@ func (e *Endpoint) Close() error {
 			if p != nil {
 				releaseFrames(p.queue.frames)
 				p.queue.count = 0
+				for i := range p.fragments {
+					p.fragments[i].release()
+				}
 			}
 		}
 	})

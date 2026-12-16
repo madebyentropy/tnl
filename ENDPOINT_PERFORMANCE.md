@@ -91,14 +91,53 @@ that frame and its registration, and each UDP leg seals a separate record. A
 relay can verify delivery but cannot make an inner frame. A replacement
 registration can change the delivery key while the inner session stays live.
 
-One design question for independent review: can the UDP record authenticate
-both the leg and the registration in one pass? A session-wide record key alone
-would lose the separate proof of registration. A proposal would need to bind
-the keys to the exact pair, revision, role, path, direction and transport, and
-show how to reject cross-registration traffic, stale records and replay across
-repairs. It would also need key-use bounds, downgrade protection, mixed UDP/WSS
-behavior, wire fixtures, a rollout plan and a measured saving. The current
-engine keeps all three checks and the existing wire format.
+Linux can send and receive several datagrams together. This saves work in
+the operating system, but each datagram still travels separately and gets
+all three checks. The receiver restores packet boundaries before applying
+socket policy. Neither the bytes on the wire nor their order change.
+
+### Two ideas for independent review
+
+Neither proposal is enabled. Before grouping, a Linux ARM64 profile took
+24.5 CPU seconds per verified GiB through a relay. Registration checks and
+signing took 1.94 of those seconds. Even removing their entire cost would
+save only 8%. On small paths each 1,200-byte packet travels in two pieces
+on both legs. Grouping reduced the cost of sending and receiving them, but
+the peers and relay still authenticate twice as many packets.
+
+1. **Prove the registration while encrypting each UDP leg.** Could a new
+   record require both the hybrid TLS connection secret and the current
+   registration secret? Neither secret alone should suffice. A lookup
+   identifier would select one registration on one connection, never
+   authorize it. Bind the version, connection, registration, generation,
+   roles, path, direction and transport to the proof. Keep the independent
+   endpoint signature. A relay must verify the incoming record and current
+   source before forwarding, then check the destination and encrypt again
+   under its separate authority. No registration decision survives a wait.
+   A reviewer must establish whether the recipient loses any evidence of
+   the original sender when the relay replaces the incoming proof. If so,
+   keep the current separate registration signature.
+2. **Carry several short pieces in one datagram.** Four large packets need
+   eight datagrams per leg on a small path. The four 1,000-byte pieces
+   still need separate datagrams. Four 200-byte tails, each with its 57-byte
+   signed header and tag, take 1,028 bytes. With today's 101 bytes of
+   outer protection that leaves 71 bytes for framing under a 1,200-byte
+   ceiling. Could they travel together in a fifth datagram? Only consider
+   already-ready pieces for one registration and revision. Never wait for
+   more, combine visitors' authority, or count a group as one scheduling
+   credit. Grouping changes wire order and makes a lost group affect
+   several packets. Define the submission order and the result of a partial
+   send before testing it. Account for every piece exactly once, including
+   during repair. Measure loss, interactive delay and recovery as well as
+   throughput.
+
+Require authenticated version and capability agreement on each leg. A
+missing capability uses the existing format; a failed proof never triggers
+a retry with a weaker format. Define key derivation, nonce ownership, key-use
+limits and replay windows across rotation, restart and replacement. Keep
+WSS framing and prove both mixed directions. Require independent review,
+positive and negative wire fixtures, old/new interoperability and measured
+benefit before adopting either idea.
 
 ## What must hold at every step
 

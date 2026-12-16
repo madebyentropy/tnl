@@ -7,7 +7,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	relayv1 "github.com/madebyentropy/tnl/pkg/api/control/private/relay/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -50,9 +49,9 @@ func TestPublicPeerEstablishedCarrierSurvivesDrainGrace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := newServicePeerCleanupFixture(t)
-				var current atomic.Pointer[relayv1.RelayLease]
-				current.Store(new(f.acceptor.currentLease()))
-				f.acceptor.currentLease = func() relayv1.RelayLease { return *current.Load() }
+				var current atomic.Pointer[LeaseSnapshot]
+				current.Store(f.acceptor.snapshot())
+				f.acceptor.snapshot = current.Load
 				done := f.start(t)
 				relayAwait(t, f.incoming.readStarted)
 				relayAwait(t, f.publisher.readStarted)
@@ -69,7 +68,7 @@ func TestPublicPeerEstablishedCarrierSurvivesDrainGrace(t *testing.T) {
 					lease := f.acceptor.currentLease()
 					lease.Draining = true
 					lease.DrainDeadline = new(time.Now().Add(30 * time.Second))
-					current.Store(&lease)
+					current.Store(current.Load().renewed(lease))
 				}
 				drain, stop := context.WithTimeout(t.Context(), 30*time.Second)
 				defer stop()
@@ -109,7 +108,7 @@ func TestPublicPeerEstablishedCarrierSurvivesDrainGrace(t *testing.T) {
 				if drainingLease {
 					lease := f.acceptor.currentLease()
 					lease.DrainDeadline = new(time.Now())
-					current.Store(&lease)
+					current.Store(current.Load().renewed(lease))
 					if _, valid := f.acceptor.registry.establishedCarrier(f.request.Header, lease, time.Now()); valid {
 						t.Fatal("drain deadline permitted established delivery")
 					}

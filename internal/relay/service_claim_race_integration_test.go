@@ -351,10 +351,10 @@ type privateClaimCandidate struct {
 }
 
 func newPrivateClaimCandidateController(client ControlClient, lease controlstate.RelayLease) *Controller {
-	return &Controller{client: client, now: time.Now, lease: relayv1.RelayLease{
+	return controllerWithLease(client, relayv1.RelayLease{
 		RelayServiceId: lease.RelayServiceID, RelayId: lease.RelayID, RelayRunId: lease.RelayRunID,
 		RelayLeaseRevision: int64(lease.RelayLeaseRevision), LeaseExpiresAt: lease.LeaseExpiresAt,
-		ServingUntil: lease.ServingUntil, ConnectionCapacity: 1}}
+		ServingUntil: lease.ServingUntil, ConnectionCapacity: 1})
 }
 
 func TestPrivateClaimCandidateServingAuthority(t *testing.T) {

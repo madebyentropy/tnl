@@ -79,7 +79,7 @@ func TestPrivateClaimReservesOwnerBeforeControl(t *testing.T) {
 	t.Cleanup(unblock)
 	source := netip.MustParseAddr("192.0.2.1")
 	client := &privateClaimControlStub{claim: func() { close(entered); <-release }, source: source}
-	controller := &Controller{client: client, now: time.Now, lease: relayv1.RelayLease{RelayServiceId: "relay-a", RelayId: "relay-a-1", RelayRunId: "process", RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)}}
+	controller := controllerWithLease(client, relayv1.RelayLease{RelayServiceId: "relay-a", RelayId: "relay-a-1", RelayRunId: "process", RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)})
 	registry := NewServiceRegistry()
 	acceptor := &PublisherAcceptor{selectTarget: func(string) (ServicePublisherTarget, bool) {
 		return ServicePublisherTarget{Control: controller, Registry: registry}, true
@@ -141,8 +141,8 @@ func TestPrivateClaimReservesOwnerBeforeControl(t *testing.T) {
 
 func TestServicePublisherClaimRequiresObservedSource(t *testing.T) {
 	client := &privateClaimControlStub{source: netip.MustParseAddr("192.0.2.1")}
-	controller := &Controller{client: client, now: time.Now, lease: relayv1.RelayLease{RelayServiceId: "relay-a",
-		RelayId: "relay-a-1", RelayRunId: "process", RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)}}
+	controller := controllerWithLease(client, relayv1.RelayLease{RelayServiceId: "relay-a",
+		RelayId: "relay-a-1", RelayRunId: "process", RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)})
 	ref := tunnelv1.ServicePublisherConnectionRef{ServiceID: privateRelayID(opaqueid.ServicePrefix), ServiceRunID: privateRelayID(opaqueid.ServiceRunPrefix), RunNumber: 1,
 		PublisherConnectionID: privateRelayID(opaqueid.PublisherConnectionPrefix), ConnectionAssignmentRevision: 1, RelayServiceID: "relay-a"}
 	for _, source := range []netip.Addr{{}, netip.IPv4Unspecified(), netip.IPv6Unspecified(), netip.MustParseAddr("fe80::1%en0")} {
@@ -170,9 +170,9 @@ func TestServicePublisherAcceptRequiresPinnedSourceAndRechecksAfterClaim(t *test
 			client := &privateClaimControlStub{source: netip.MustParseAddr("192.0.2.1"),
 				claim:      func() { peer.move("192.0.2.2:443") },
 				disconnect: func(context.Context, string, relayv1.ServicePublisherConnectionTransition) { disconnected.Add(1) }}
-			controller := &Controller{client: client, now: time.Now, lease: relayv1.RelayLease{
+			controller := controllerWithLease(client, relayv1.RelayLease{
 				RelayServiceId: "relay-a", RelayId: "relay-a-1", RelayRunId: "process",
-				RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)}}
+				RelayLeaseRevision: 1, ServingUntil: time.Now().Add(time.Minute)})
 			registry := NewServiceRegistry()
 			selectTarget := func(string) (ServicePublisherTarget, bool) {
 				return ServicePublisherTarget{Control: controller, Registry: registry}, true
@@ -303,7 +303,7 @@ func TestPrivateRelayPreservesOriginalProxyAndRejectsStaleAssignment(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	forwarder, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 2, Observer: metrics, StreamsDelta: metrics.AddRelayStreams, StreamRejected: metrics.ObserveRelayStreamRejection})
+	forwarder, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: fixedLease(lease), ClusterSecrets: secrets, StreamCapacity: 2, Observer: metrics, StreamsDelta: metrics.AddRelayStreams, StreamRejected: metrics.ObserveRelayStreamRejection})
 	if err != nil {
 		t.Fatal(err)
 	}

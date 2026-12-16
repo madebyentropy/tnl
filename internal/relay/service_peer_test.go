@@ -35,11 +35,11 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 1, Now: func() time.Time { return now }, Observer: metrics})
+	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: registry, CurrentLease: fixedLease(lease), ClusterSecrets: secrets, StreamCapacity: 1, Now: func() time.Time { return now }, Observer: metrics})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rc := &servicePeerCarrier{header: h, connection: connection, visitors: make(map[string]struct{}), changed: make(chan struct{}), revision: 1}
+	rc := newServicePeerCarrier(ctx, cancel, h, connection.packetAuthority(acceptor.snapshot, acceptor.snapshot()), acceptor.now)
 	key := servicePeerCarrierKey{server, h.Peer.PeerID, 0}
 	acceptor.peers = map[servicePeerCarrierKey]*servicePeerCarrier{key: rc}
 	command := func(header tunnelv1.ServiceForwardingHeader) tunnelv1.ErrorCode {
@@ -117,6 +117,9 @@ func TestPublicPeerCarrierReservationsAreExactBoundedAndIdempotent(t *testing.T)
 	renew.ExpiresAt = now.Add(time.Minute)
 	renew.ServingUntil = now.Add(time.Minute)
 	lease.ServingUntil = renew.ServingUntil
+	next := acceptor.snapshot().renewed(lease)
+	acceptor.snapshot = func() *LeaseSnapshot { return next }
+	rc.grant.authority.snapshot = acceptor.snapshot
 	if code := command(renew); code != tunnelv1.StaleConnectionAssignment {
 		t.Fatal("late renewal resurrected expired bridge", code)
 	}

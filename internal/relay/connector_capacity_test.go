@@ -13,7 +13,7 @@ import (
 
 func TestConnectorRunCannotExhaustRelayCapacity(t *testing.T) {
 	a := &ConnectorAcceptor{
-		CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
+		CurrentLease: fixedLease(relayv1.RelayLease{}),
 		SigningKey:   ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize)),
 		Claim:        &HTTPControlClient{}, Publishers: &ServiceRegistry{},
 	}

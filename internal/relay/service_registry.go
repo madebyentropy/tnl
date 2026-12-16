@@ -21,6 +21,7 @@ import (
 type serviceConnection struct {
 	ref          tunnelv1.ServicePublisherConnectionRef
 	lease        relayv1.RelayLease
+	installed    atomic.Pointer[publisherInstallation]
 	paths        *streamLifetime
 	packets      *connectorPacketSession
 	peerReserved atomic.Int64
@@ -46,8 +47,8 @@ type ServiceRegistry struct {
 	mu          sync.Mutex
 	connections map[string]*serviceConnection
 	claims      map[string]*publisherClaim
-	draining    bool
-	closed      bool
+	draining    atomic.Bool
+	closed      atomic.Bool
 	closeOnce   sync.Once
 	closeErr    error
 }
@@ -65,7 +66,7 @@ func (r *ServiceRegistry) Instrument(observer RegistryObserver) { r.observer = o
 func (r *ServiceRegistry) reserve(c *publisherClaim) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.draining {
+	if r.closed.Load() || r.draining.Load() {
 		return &tunnel.ProtocolError{Code: tunnelv1.DrainingPublisherConnection}
 	}
 	if r.claims[c.ref.PublisherConnectionID] != nil || r.connections[c.ref.PublisherConnectionID] != nil {
@@ -93,11 +94,11 @@ func (r *ServiceRegistry) release(c *publisherClaim) {
 
 func (r *ServiceRegistry) insert(c *serviceConnection) error {
 	r.mu.Lock()
-	if r.closed {
+	if r.closed.Load() {
 		r.mu.Unlock()
 		return net.ErrClosed
 	}
-	if r.draining {
+	if r.draining.Load() {
 		r.mu.Unlock()
 		return ErrDraining
 	}
@@ -118,9 +119,11 @@ func (r *ServiceRegistry) insert(c *serviceConnection) error {
 	}
 	// control checks process capacity under its lease lock.
 	if replaced != nil {
+		replaced.installed.Store(nil)
 		delete(r.connections, replaced.ref.PublisherConnectionID)
 	}
 	r.connections[c.ref.PublisherConnectionID] = c
+	c.installed.Store(&publisherInstallation{registry: r})
 	if replaced == nil {
 		if r.observer != nil {
 			r.observer.AddRegisteredPublisherConnections(1)
@@ -139,6 +142,7 @@ func (r *ServiceRegistry) insert(c *serviceConnection) error {
 func (r *ServiceRegistry) remove(c *serviceConnection) error {
 	r.mu.Lock()
 	if r.connections[c.ref.PublisherConnectionID] == c {
+		c.installed.Store(nil)
 		delete(r.connections, c.ref.PublisherConnectionID)
 		if r.observer != nil {
 			r.observer.AddRegisteredPublisherConnections(-1)
@@ -162,26 +166,15 @@ func (r *ServiceRegistry) establishedCarrier(h tunnelv1.ServiceForwardingHeader,
 }
 
 func (r *ServiceRegistry) findCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
-	if h.Validate() != nil {
-		return nil, false
-	}
-	return r.validatedCandidate(h, lease, now, established)
-}
-
-// packet admission reuses an already validated opening or renewal, but never
-// caches the current lease, registration, drain state or clock.
-func (r *ServiceRegistry) validatedCandidate(h tunnelv1.ServiceForwardingHeader, lease relayv1.RelayLease, now time.Time, established bool) (*serviceConnection, bool) {
-	if !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) ||
-		lease.Draining && (!established || lease.DrainDeadline == nil || !lease.DrainDeadline.After(now)) || !lease.ServingUntil.After(now) ||
+	if h.Validate() != nil || !h.ExpiresAt.After(now) || !h.ServingUntil.After(now) || !leasePermits(&lease, now, established) ||
 		h.RelayServiceID != lease.RelayServiceId || h.RelayID != lease.RelayId || h.RelayRunID != lease.RelayRunId || h.RelayLeaseRevision != uint64(lease.RelayLeaseRevision) {
 		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.connections[h.PublisherConnectionID]
-	if c == nil || r.closed || r.draining && !established || tunnel.ServiceForwardingRef(h) != c.ref ||
-		c.lease.RelayServiceId != lease.RelayServiceId || c.lease.RelayId != lease.RelayId ||
-		c.lease.RelayRunId != lease.RelayRunId || c.lease.RelayLeaseRevision != lease.RelayLeaseRevision {
+	if c == nil || r.closed.Load() || r.draining.Load() && !established || tunnel.ServiceForwardingRef(h) != c.ref ||
+		leaseID(&c.lease) != leaseID(&lease) {
 		return nil, false
 	}
 	return c, true
@@ -220,8 +213,12 @@ func (r *ServiceRegistry) Load() (connections, streams int64) {
 func (r *ServiceRegistry) Close() error {
 	r.closeOnce.Do(func() {
 		r.mu.Lock()
-		r.closed, r.draining = true, true
+		r.closed.Store(true)
+		r.draining.Store(true)
 		connections := r.snapshotLocked()
+		for _, c := range connections {
+			c.installed.Store(nil)
+		}
 		clear(r.connections)
 		if r.observer != nil {
 			r.observer.AddRegisteredPublisherConnections(-len(connections))
@@ -242,7 +239,7 @@ func (r *ServiceRegistry) Drain(ctx context.Context) error {
 	var result error
 	defer func() { finish(result) }()
 	r.mu.Lock()
-	r.draining = true
+	r.draining.Store(true)
 	r.mu.Unlock()
 	var group sync.WaitGroup
 	var mu sync.Mutex
@@ -382,7 +379,7 @@ func (c *publisherClaim) serve(ctx context.Context, session *tunnel.Session, out
 	// drain is an explicit lifecycle fact, not an error classification. failed
 	// cleanup must remain visible without turning a planned drain into recovery.
 	paths.mu.Lock()
-	draining := paths.draining
+	draining := paths.draining.Load()
 	active, pending := len(paths.streams), paths.opening
 	paths.mu.Unlock()
 	unexpected = err != nil && ctx.Err() == nil && !draining

@@ -56,8 +56,10 @@ func newConnectorBindingFixture(t *testing.T) *connectorBindingFixture {
 	t.Cleanup(func() { packets.Close(); _ = outer.Close() })
 	connection := &serviceConnection{ref: ref, lease: lease, paths: newStreamLifetime(nil), packets: packets}
 	registry := NewServiceRegistry()
-	registry.connections[ref.PublisherConnectionID] = connection
-	f := &connectorBindingFixture{acceptor: &ConnectorAcceptor{CurrentLease: func() relayv1.RelayLease { return lease }, SigningKey: key, Publishers: registry}, publisher: packets, publisherTransport: outer, connection: connection, proof: proof, id: [16]byte{1}}
+	if err := registry.insert(connection); err != nil {
+		t.Fatal(err)
+	}
+	f := &connectorBindingFixture{acceptor: &ConnectorAcceptor{CurrentLease: fixedLease(lease), SigningKey: key, Publishers: registry}, publisher: packets, publisherTransport: outer, connection: connection, proof: proof, id: [16]byte{1}}
 	f.acceptor.Claim = connectorClaimFunc(func(_ context.Context, _ relayv1.RelayLease, source netip.Addr, proof tunnelv1.ConnectorPairLegProof, signature []byte) (relayv1.ConnectorPeerPairLegClaim, error) {
 		message, err := proof.RelayClaimMessage(source)
 		if err != nil || !ed25519.Verify(key.Public().(ed25519.PublicKey), message, signature) {
@@ -92,7 +94,9 @@ func (f *connectorBindingFixture) candidate(t *testing.T, generation int64, ip s
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := newConnectorDelivery(t.Context(), f.publisher.Done(), proof, claim)
+	opening := f.acceptor.CurrentLease()
+	grant := connectorPacketGrant{f.connection.packetAuthority(f.acceptor.CurrentLease, opening), claim.signer}
+	d := newConnectorDelivery(t.Context(), f.publisher.Done(), proof, claim, grant)
 	raw := newReconnectCarrier()
 	d.carrier = newConnectorBindingCarrier(raw, claim.source, d.admit, d.cancel)
 	t.Cleanup(func() { d.close(); _ = raw.Close() })
@@ -120,7 +124,7 @@ func isolatedConnectorBridge(t *testing.T, d *connectorDelivery, ctx context.Con
 	t.Helper()
 	slot := peer.NewCarrierSlot()
 	t.Cleanup(func() { _ = slot.Close() })
-	b := &connectorBridge{ctx: ctx, active: d, connector: slot, until: d.claim.receipt.ExpiresAt, state: d.claim.receipt.BindingState}
+	b := &connectorBridge{ctx: ctx, active: d, connector: slot, grant: d.grant, until: d.claim.receipt.ExpiresAt, state: d.claim.receipt.BindingState}
 	d.stopPreparation()
 	d.bridge.Store(b)
 	return b

@@ -150,7 +150,7 @@ func TestWireTraceSeparatedInfrastructureExport(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: serviceRegistry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets, StreamCapacity: 4})
+			acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{ServiceRegistry: serviceRegistry, CurrentLease: fixedLease(lease), ClusterSecrets: secrets, StreamCapacity: 4})
 			if err != nil {
 				t.Fatal(err)
 			}

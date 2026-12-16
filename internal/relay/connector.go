@@ -21,7 +21,7 @@ import (
 // bounded native relay candidates. no opening supplies source
 // authority. activation alone selects a candidate for packet delivery.
 type ConnectorAcceptor struct {
-	CurrentLease func() relayv1.RelayLease
+	CurrentLease func() *LeaseSnapshot
 	SigningKey   ed25519.PrivateKey
 	Claim        ConnectorPeerLegClaimClient
 	Publishers   *ServiceRegistry
@@ -98,13 +98,18 @@ type connectorClaim struct {
 	ref     tunnelv1.ServicePublisherConnectionRef
 	key     [32]byte
 	source  *connectorSocketSource
+	signer  *string
 }
 
 func (connectorClaim) String() string   { return "connector claim" }
 func (connectorClaim) GoString() string { return "connector claim" }
 
 func (a *ConnectorAcceptor) currentLease(proof tunnelv1.ConnectorPairLegProof) (relayv1.RelayLease, bool) {
-	lease := a.CurrentLease()
+	return a.validateLease(a.CurrentLease(), proof)
+}
+
+func (a *ConnectorAcceptor) validateLease(snapshot *LeaseSnapshot, proof tunnelv1.ConnectorPairLegProof) (relayv1.RelayLease, bool) {
+	lease := snapshot.Lease()
 	valid := lease.RelayServiceId == proof.RelayServiceID && lease.RelayId == proof.RelayID && lease.RelayRunId == proof.RelayRunID && lease.RelayLeaseRevision > 0 && uint64(lease.RelayLeaseRevision) == proof.RelayLeaseRevision &&
 		!lease.Draining && lease.ServingUntil.After(time.Now()) && lease.PeerSigningPublicKey != nil && *lease.PeerSigningPublicKey == base64.RawURLEncoding.EncodeToString(a.SigningKey.Public().(ed25519.PublicKey))
 	return lease, valid
@@ -138,7 +143,8 @@ func (a *ConnectorAcceptor) claimFromControl(ctx context.Context, outer muxsessi
 		return connectorClaim{}, denied
 	}
 	source := observed.ip
-	lease, valid := a.currentLease(proof)
+	opening := a.CurrentLease()
+	lease, valid := a.validateLease(opening, proof)
 	if !valid {
 		// a restarted relay can receive a proof for its predecessor before the
 		// connector observes replacement assignments. reject this path without
@@ -166,13 +172,14 @@ func (a *ConnectorAcceptor) claimFromControl(ctx context.Context, outer muxsessi
 		keyErr != nil || len(key) != 32 || idErr != nil || claim.ObservedAt.IsZero() || duration <= 0 || duration > 5*time.Minute || !until.After(time.Now()) {
 		return connectorClaim{}, denied
 	}
-	if _, current := a.currentLease(proof); !current {
+	current := a.CurrentLease()
+	if _, valid := a.validateLease(current, proof); !valid || current.lease.PeerSigningPublicKey != opening.lease.PeerSigningPublicKey {
 		return connectorClaim{}, &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
 	if err := observed.check(); err != nil {
 		return connectorClaim{}, err
 	}
-	r := connectorClaim{source: observed, receipt: tunnelv1.ConnectorPairLegAccepted{PairID: claim.PairId, DeliveryID: claim.DeliveryId, DeliveryGeneration: claim.DeliveryGeneration, BindingState: state, ConnectionSlot: claim.ConnectionSlot, SourceIP: claim.SourceIp, ObservedAt: time.Now(), ExpiresAt: until},
+	r := connectorClaim{source: observed, signer: opening.lease.PeerSigningPublicKey, receipt: tunnelv1.ConnectorPairLegAccepted{PairID: claim.PairId, DeliveryID: claim.DeliveryId, DeliveryGeneration: claim.DeliveryGeneration, BindingState: state, ConnectionSlot: claim.ConnectionSlot, SourceIP: claim.SourceIp, ObservedAt: time.Now(), ExpiresAt: until},
 		ref: tunnelv1.ServicePublisherConnectionRef{ServiceID: proof.ServiceID, ServiceRunID: proof.ServiceRunID, RunNumber: uint64(proof.RunNumber), PublisherConnectionID: proof.PublisherConnectionID, ConnectionSlot: uint8(proof.ConnectionSlot), ConnectionAssignmentRevision: uint64(proof.AssignmentRevision), RelayServiceID: proof.RelayServiceID}}
 	copy(r.key[:], key)
 	if r.key == [32]byte{} {
@@ -188,11 +195,13 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 			a.Observer.ObserveRelayConnectorOperation(observability.ConnectorDeliverySession, retErr, time.Since(started))
 		}
 	}()
-	lease, valid := a.currentLease(proof)
+	opening := a.CurrentLease()
+	lease, valid := a.validateLease(opening, proof)
 	connection, present := a.Publishers.connectorCandidate(claim.ref, lease)
-	if !valid || !present {
+	if !valid || !present || opening.lease.PeerSigningPublicKey != claim.signer {
 		return &tunnel.ProtocolError{Code: tunnelv1.StaleConnectionAssignment}
 	}
+	grant := connectorPacketGrant{connection.packetAuthority(a.CurrentLease, opening), claim.signer}
 	packets, err := newConnectorPacketSession(ctx, outer, packetStreamReader)
 	if err != nil {
 		return err
@@ -203,7 +212,7 @@ func (a *ConnectorAcceptor) serve(ctx context.Context, outer muxsession.Session,
 	}
 	// before activation there is no forwarding worker to observe that this
 	// leg lost its packet reader. interrupt the control read in either phase.
-	d := newConnectorDelivery(packets.Context(), connection.packets.Done(), proof, claim)
+	d := newConnectorDelivery(packets.Context(), connection.packets.Done(), proof, claim, grant)
 	defer d.close()
 	active := claim.receipt.BindingState == tunnelv1.ConnectorPeerLegBindingActive
 	if a.Observer != nil {

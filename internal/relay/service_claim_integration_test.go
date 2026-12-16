@@ -245,8 +245,8 @@ func TestIntegrationPrivateClaimCommittedResponseLoss(t *testing.T) {
 				t.Fatalf("exact owner changed: %s %s %s %d %v", state, owner, ownerRun, revision, err)
 			}
 		}
-		controller := &Controller{client: claimClient(t, server, lease.RelayID), now: time.Now, lease: relayv1.RelayLease{RelayServiceId: lease.RelayServiceID, RelayId: lease.RelayID, RelayRunId: lease.RelayRunID,
-			RelayLeaseRevision: int64(lease.RelayLeaseRevision), LeaseExpiresAt: lease.LeaseExpiresAt, ServingUntil: lease.ServingUntil, ConnectionCapacity: 1}}
+		controller := controllerWithLease(claimClient(t, server, lease.RelayID), relayv1.RelayLease{RelayServiceId: lease.RelayServiceID, RelayId: lease.RelayID, RelayRunId: lease.RelayRunID,
+			RelayLeaseRevision: int64(lease.RelayLeaseRevision), LeaseExpiresAt: lease.LeaseExpiresAt, ServingUntil: lease.ServingUntil, ConnectionCapacity: 1})
 		registry := NewServiceRegistry()
 		acceptor, err := NewPublisherAcceptor(PublisherAcceptorConfig{Select: func(string) (ServicePublisherTarget, bool) {
 			return ServicePublisherTarget{Control: controller, Registry: registry}, true

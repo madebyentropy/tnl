@@ -68,7 +68,8 @@ func TestPublisherOpenKindPreservesDrainingRejection(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			for _, closed := range []bool{false, true} {
 				paths := newStreamLifetime(nil)
-				paths.draining, paths.closed = true, closed
+				paths.draining.Store(true)
+				paths.closed = closed
 				connection := &serviceConnection{paths: paths}
 				stream, accepted, code, err := connection.openForwarding(t.Context(), tunnelv1.ServiceForwardingHeader{}, test.kind)
 				if stream != nil || accepted || code != test.code || err != nil || paths.opening != 0 || len(paths.streams) != 0 {

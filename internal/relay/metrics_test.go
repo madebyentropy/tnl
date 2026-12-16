@@ -76,7 +76,7 @@ func TestForwardingAcceptorReportsStreamCapacity(t *testing.T) {
 	var deltas []int
 	rejections := 0
 	acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
-		ServiceRegistry: NewServiceRegistry(), CurrentLease: func() relayv1.RelayLease { return relayv1.RelayLease{} },
+		ServiceRegistry: NewServiceRegistry(), CurrentLease: fixedLease(relayv1.RelayLease{}),
 		ClusterSecrets: secrets, StreamCapacity: 1,
 		StreamsDelta:     func(delta int) { deltas = append(deltas, delta) },
 		CapacityRejected: func() { rejections++ },

@@ -222,7 +222,7 @@ func TestRelayForwardingDiagnosticRetainsQUICHalfCloseOrigin(t *testing.T) {
 			observer := &forwardingDiagnosticObserver{transfers: transfers, progress: make(chan struct{})}
 			lease := privateDiagnosticLease(header, leaseExpiresAt)
 			acceptor, err := NewForwardingAcceptor(ForwardingAcceptorConfig{
-				ServiceRegistry: registry, CurrentLease: func() relayv1.RelayLease { return lease }, ClusterSecrets: secrets,
+				ServiceRegistry: registry, CurrentLease: fixedLease(lease), ClusterSecrets: secrets,
 				StreamCapacity: 1, Report: func(err error) { reports <- err }, Observer: observer,
 			})
 			if err != nil {

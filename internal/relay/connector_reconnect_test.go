@@ -36,6 +36,9 @@ func (c *reconnectCarrier) Close() error { c.once.Do(func() { close(c.closed) })
 func reconnectBridgeFixture(t *testing.T) (*connectorBridge, func(uint64) (*connectorDelivery, tunnelv1.ConnectorLegBinding)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
+	f := newConnectorBindingFixture(t)
+	opening := f.acceptor.CurrentLease()
+	grant := connectorPacketGrant{f.connection.packetAuthority(f.acceptor.CurrentLease, opening), opening.lease.PeerSigningPublicKey}
 	nonce := bytes.Repeat([]byte{1}, 32)
 	proof := tunnelv1.ConnectorPairLegProof{PairID: "pair", ServiceRunID: "run", RequestedAt: time.Now(), Nonce: nonce}
 	claim := connectorClaim{key: [32]byte{1}, receipt: tunnelv1.ConnectorPairLegAccepted{BindingState: tunnelv1.ConnectorPeerLegBindingActive, SourceIP: "192.0.2.1"}}
@@ -53,7 +56,7 @@ func reconnectBridgeFixture(t *testing.T) (*connectorBridge, func(uint64) (*conn
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &connectorBridge{ctx: ctx, cancel: cancel, connector: connector, publisher: publisher, proof: proof, claim: claim, handoff: initialHandoff(activation, proof.RequestedAt), until: time.Now().Add(time.Minute)}
+	b := &connectorBridge{ctx: ctx, cancel: cancel, connector: connector, publisher: publisher, grant: grant, proof: proof, claim: claim, handoff: initialHandoff(activation, proof.RequestedAt), until: time.Now().Add(time.Minute)}
 	t.Cleanup(func() {
 		cancel()
 		_ = b.connector.Close()
@@ -68,7 +71,7 @@ func reconnectBridgeFixture(t *testing.T) (*connectorBridge, func(uint64) (*conn
 		binary.BigEndian.PutUint64(next.Nonce[24:], n)
 		candidate := claim
 		candidate.receipt.ExpiresAt = b.until.Add(time.Minute)
-		d := newConnectorDelivery(ctx, ctx.Done(), next, candidate)
+		d := newConnectorDelivery(ctx, ctx.Done(), next, candidate, grant)
 		d.carrier = newConnectorBindingCarrier(newReconnectCarrier(), nil, d.admit, d.cancel)
 		t.Cleanup(func() { d.close(); _ = d.carrier.Close() })
 		return d, tunnelv1.ConnectorLegBinding{Nonce: next.Nonce, PreviousNonce: nonce, ReplacementNonce: bytes.Repeat([]byte{9}, 32), HandoffRevision: 1}

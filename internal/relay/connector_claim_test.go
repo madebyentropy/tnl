@@ -25,18 +25,19 @@ func TestConnectorClaimStaleRelayRequiresRebindingWithoutDelivery(t *testing.T) 
 		for _, stage := range []string{"before claim", "during claim"} {
 			t.Run(change.name+"/"+stage, func(t *testing.T) {
 				f := newConnectorBindingFixture(t)
-				lease := f.acceptor.CurrentLease()
-				f.acceptor.CurrentLease = func() relayv1.RelayLease { return lease }
+				lease := f.acceptor.CurrentLease().Lease()
 				prior, calls := f.acceptor.Claim, 0
 				f.acceptor.Claim = connectorClaimFunc(func(ctx context.Context, current relayv1.RelayLease, source netip.Addr, proof tunnelv1.ConnectorPairLegProof, signature []byte) (relayv1.ConnectorPeerPairLegClaim, error) {
 					calls++
 					claim, err := prior.ClaimConnectorPeerPairLegFromAcceptedSocket(ctx, current, source, proof, signature)
 					change.apply(&lease)
+					f.acceptor.CurrentLease = fixedLease(lease)
 					return claim, err
 				})
 				wantCalls := 1
 				if stage == "before claim" {
 					change.apply(&lease)
+					f.acceptor.CurrentLease = fixedLease(lease)
 					wantCalls = 0
 				}
 				accepted := &connectorSourcePeer{}
@@ -56,13 +57,33 @@ func TestConnectorClaimStaleRelayRequiresRebindingWithoutDelivery(t *testing.T) 
 	}
 }
 
+func TestConnectorClaimCannotCrossALeaseGap(t *testing.T) {
+	f := newConnectorBindingFixture(t)
+	d, outer := f.candidate(t, 1, "192.0.2.1:12345")
+	prior := f.acceptor.Claim
+	f.acceptor.Claim = connectorClaimFunc(func(ctx context.Context, lease relayv1.RelayLease, source netip.Addr, proof tunnelv1.ConnectorPairLegProof, signature []byte) (relayv1.ConnectorPeerPairLegClaim, error) {
+		result, err := prior.ClaimConnectorPeerPairLegFromAcceptedSocket(ctx, lease, source, proof, signature)
+		f.acceptor.CurrentLease = fixedLease(lease)
+		return result, err
+	})
+	claim, err := f.acceptor.claim(t.Context(), outer, d.proof)
+	var stale *tunnel.ProtocolError
+	if claim != (connectorClaim{}) || !errors.As(err, &stale) || stale.Code != tunnelv1.StaleConnectionAssignment {
+		t.Fatal("in-flight claim acquired the replacement lease", err)
+	}
+	err = f.acceptor.serve(t.Context(), outer, nil, d.proof, d.claim)
+	if !errors.As(err, &stale) || stale.Code != tunnelv1.StaleConnectionAssignment {
+		t.Fatal("previous claim opened a session under the replacement lease", err)
+	}
+}
+
 func TestConnectorClaimDenialPrecedesConcurrentLeaseChange(t *testing.T) {
 	f := newConnectorBindingFixture(t)
-	lease := f.acceptor.CurrentLease()
-	f.acceptor.CurrentLease = func() relayv1.RelayLease { return lease }
+	lease := f.acceptor.CurrentLease().Lease()
 	denied := &tunnel.ProtocolError{Code: tunnelv1.Unauthenticated}
 	f.acceptor.Claim = connectorClaimFunc(func(context.Context, relayv1.RelayLease, netip.Addr, tunnelv1.ConnectorPairLegProof, []byte) (relayv1.ConnectorPeerPairLegClaim, error) {
 		lease.RelayRunId = "replacement-run"
+		f.acceptor.CurrentLease = fixedLease(lease)
 		return relayv1.ConnectorPeerPairLegClaim{}, denied
 	})
 	accepted := &connectorSourcePeer{}

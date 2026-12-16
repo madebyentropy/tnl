@@ -89,19 +89,23 @@ type sharedPeer struct {
 
 // ForwardDatagram moves one packet from the reader through admission to
 // the endpoint or forwarding writer. Data is immutable until Release.
-// only the shared reader can supply a verified delivery envelope. a stream
-// supplies standalone data; a nominated reader supplies a verified packet.
+// only a shared reader can supply a verified delivery envelope. only a
+// nominated reader can supply an endpoint-authenticated direct packet.
 type ForwardDatagram struct {
 	Data      []byte
 	source    *sharedPeer
 	wire      []byte
 	record    *muxsession.DatagramBuffer
+	stream    *streamRecord
 	packet    tunnelv1.PeerPacket
 	nominated packetStorage
 	revision  carrierRevision
 }
 
 func (f *ForwardDatagram) Release() {
+	if f.stream != nil {
+		f.stream.Release()
+	}
 	if f.nominated != nil {
 		f.nominated.Release()
 	}
@@ -215,10 +219,6 @@ type replayWindow struct {
 	sequence  [64]uint64
 	fragments [64]uint8
 	revision  [64]carrierRevision
-}
-
-func (w *replayWindow) accept(frame []byte) bool {
-	return w.acceptRevision(frame, carrierRevision{})
 }
 
 // the first fragment binds its sequence to one local carrier revision.
@@ -719,7 +719,7 @@ func (c *SharedDatagramCarrier) Receive(ctx context.Context) ([]byte, error) {
 
 // Carrier.Receive transfers a standalone slice; it has no release callback.
 func (e *ForwardDatagram) detach() []byte {
-	if e.record == nil && e.nominated == nil {
+	if e.record == nil && e.nominated == nil && e.stream == nil {
 		return e.Data
 	}
 	data := bytes.Clone(e.Data)

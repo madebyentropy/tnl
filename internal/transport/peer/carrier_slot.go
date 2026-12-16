@@ -412,6 +412,8 @@ func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fix
 		} else if d, ok := c.carrier.(forwardingDatagrams); ok {
 			// registration close wakes the read independently of the caller.
 			n, err = d.ReceivePackets(ctx, frames)
+		} else if stream := c.stream(); stream != nil {
+			n, err = stream.ReceivePackets(ctx, frames)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)

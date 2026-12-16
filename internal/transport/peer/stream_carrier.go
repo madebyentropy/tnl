@@ -201,16 +201,14 @@ func (c *registeredStreamCarrier) Receive(ctx context.Context) ([]byte, error) {
 }
 
 func (c *registeredStreamCarrier) ReceivePackets(ctx context.Context, dst []ForwardDatagram) (int, error) {
+	if len(dst) == 0 {
+		return 0, nil
+	}
 	live, err := c.carrier(ctx, false)
 	if err != nil {
 		return 0, err
 	}
-	frame, err := live.receive(ctx)
-	if err != nil {
-		return 0, err
-	}
-	dst[0] = ForwardDatagram{Data: frame.data, revision: frame.revision}
-	return 1, nil
+	return live.receivePackets(ctx, dst)
 }
 
 func (c *registeredStreamCarrier) Close() error { return c.pair.Close() }

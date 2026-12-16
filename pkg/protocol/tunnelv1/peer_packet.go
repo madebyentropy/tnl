@@ -510,16 +510,33 @@ func writeReliablePeerFrame(w io.Writer, b []byte) error {
 	return err
 }
 
+// PeerDeliveryFrameSize bounds a stream record before reading its body.
+// the returned size includes the two-byte length prefix.
+func PeerDeliveryFrameSize(header []byte) (int, error) {
+	return reliablePeerFrameSize(header, peerDeliveryOverhead, MaxPeerDeliveryBytes)
+}
+
+func reliablePeerFrameSize(header []byte, overhead, limit int) (int, error) {
+	if len(header) < 2 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n := int(binary.BigEndian.Uint16(header[:]))
+	if n <= overhead || n > limit {
+		return 0, ErrPeerPacket
+	}
+	return 2 + n, nil
+}
+
 func readReliablePeerFrame(r io.Reader, overhead, limit int) ([]byte, error) {
 	var header [2]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
 		return nil, err
 	}
-	n := int(binary.BigEndian.Uint16(header[:]))
-	if n <= overhead || n > limit {
-		return nil, ErrPeerPacket
+	size, err := reliablePeerFrameSize(header[:], overhead, limit)
+	if err != nil {
+		return nil, err
 	}
-	b := make([]byte, n)
+	b := make([]byte, size-2)
 	if _, err := io.ReadFull(r, b); err != nil {
 		if err == io.EOF {
 			err = io.ErrUnexpectedEOF

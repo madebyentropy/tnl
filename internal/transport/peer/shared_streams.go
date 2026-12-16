@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -162,6 +161,7 @@ func (s *SharedStreams) removeLocked(p *StreamPair) *StreamCarrier {
 	p.cancel()
 	close(p.done)
 	if p.active != nil && p.active.StreamCarrier != nil {
+		p.active.first.Release()
 		return p.active.StreamCarrier
 	}
 	return nil
@@ -224,14 +224,15 @@ func (s *SharedStreams) acceptIntroduction(ctx context.Context, stream muxsessio
 	if !allowed {
 		return
 	}
-	revision := known.forwardRevision()
-	sealed, frame, err := known.auth.ReadFrame(stream)
-	if err != nil || sealed != d {
+	c := &SharedStreamCarrier{StreamCarrier: &StreamCarrier{Conn: stream}, pair: known}
+	first, err := c.readFrame(true)
+	if err != nil {
 		return
 	}
+	defer first.Release()
 	s.mu.Lock()
 	p := s.pairs[d.Pair]
-	if introCtx.Err() != nil || p == nil || p.binding.Delivery != d || p.active != nil || len(p.pending) != 0 || !p.binding.authentic(frame, 1-p.binding.Role) {
+	if introCtx.Err() != nil || p != known || p.active != nil || len(p.pending) != 0 || !p.binding.admit(first.packet) {
 		s.mu.Unlock()
 		return
 	}
@@ -239,15 +240,13 @@ func (s *SharedStreams) acceptIntroduction(ctx context.Context, stream muxsessio
 		s.mu.Unlock()
 		return
 	}
-	if !p.replay.accept(frame) {
+	if !p.replay.acceptPacket(first.packet, carrierRevision{}) {
 		s.mu.Unlock()
 		return
 	}
-	if p.binding.ObservePacket != nil {
-		packet, _ := p.binding.packet(frame, 1-p.binding.Role)
-		p.binding.ObservePacket.packet(RelayWSS, Received, packet)
-	}
-	c := &SharedStreamCarrier{StreamCarrier: &StreamCarrier{Conn: stream}, pair: p, first: frame, firstRevision: revision}
+	p.binding.ObservePacket.packet(RelayWSS, Received, first.packet)
+	c.first = first
+	first = ForwardDatagram{}
 	p.pending <- c // the admission slot was checked under the same lock.
 	p.active = c
 	keep = true
@@ -356,18 +355,23 @@ func (s *SharedStreams) Close() error {
 // closing it removes only the pair's stream, not the outer session.
 type SharedStreamCarrier struct {
 	*StreamCarrier
-	pair          *StreamPair
-	first         []byte
-	firstRevision carrierRevision
-	readMu        sync.Mutex
-	once          sync.Once
-	closeErr      error
+	pair     *StreamPair
+	first    ForwardDatagram
+	reader   streamReader
+	readMu   sync.Mutex
+	once     sync.Once
+	closeErr error
 }
 
 func (c *SharedStreamCarrier) current() bool {
 	s := c.pair.owner
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return c.currentLocked()
+}
+
+func (c *SharedStreamCarrier) currentLocked() bool {
+	s := c.pair.owner
 	return s.ctx.Err() == nil && s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.StreamCarrier != nil
 }
 
@@ -377,8 +381,11 @@ func (c *SharedStreamCarrier) Send(ctx context.Context, b []byte) error {
 }
 
 func (c *SharedStreamCarrier) Receive(ctx context.Context) ([]byte, error) {
-	b, err := c.receive(ctx)
-	return b.data, err
+	var frame [1]ForwardDatagram
+	if _, err := c.receivePackets(ctx, frame[:]); err != nil {
+		return nil, err
+	}
+	return frame[0].detach(), nil
 }
 
 func (p *StreamPair) forwardRevision() carrierRevision {
@@ -388,63 +395,12 @@ func (p *StreamPair) forwardRevision() carrierRevision {
 	return carrierRevision{}
 }
 
-func (c *SharedStreamCarrier) receive(ctx context.Context) (queuedFrame, error) {
-	c.readMu.Lock()
-	defer c.readMu.Unlock()
-	s := c.pair.owner
-	if !c.current() {
-		return queuedFrame{}, net.ErrClosed
-	}
-	if c.first != nil {
-		b := c.first
-		c.first = nil
-		return queuedFrame{data: b, revision: c.firstRevision}, nil
-	}
-	stop := interruptOnCancel(ctx, c.Close)
-	defer stop()
-	for {
-		revision := c.pair.forwardRevision()
-		d, b, err := c.pair.auth.ReadFrame(c.StreamCarrier.Conn)
-		if err != nil {
-			// yamux CloseRead wakes a blocked read with this exact sentinel.
-			// a live pair's reset, a typed remote reset and joined errors
-			// still belong to the forwarding operation.
-			if err == yamux.ErrStreamReset && (ctx.Err() != nil || c.pair.ctx.Err() != nil) {
-				return queuedFrame{}, net.ErrClosed
-			}
-			return queuedFrame{}, err
-		}
-		if d != c.pair.binding.Delivery {
-			return queuedFrame{}, tunnelv1.ErrPeerPacket
-		}
-		if !c.current() {
-			return queuedFrame{}, net.ErrClosed
-		}
-		packet, authentic := c.pair.binding.packet(b, 1-c.pair.binding.Role)
-		if !authentic {
-			return queuedFrame{}, tunnelv1.ErrPeerPacket
-		}
-		s.mu.Lock()
-		accepted := s.pairs[c.pair.binding.Delivery.Pair] == c.pair && c.pair.active == c && c.pair.replay.acceptPacket(packet, carrierRevision{})
-		s.mu.Unlock()
-		if !accepted {
-			return queuedFrame{}, tunnelv1.ErrPeerPacket
-		}
-		// a complete, authenticated frame can arrive during a packet-authority
-		// pause. drop it without poisoning the retained stream's framing.
-		if !c.pair.binding.admit(packet) {
-			continue
-		}
-		c.pair.binding.ObservePacket.packet(RelayWSS, Received, packet)
-		return queuedFrame{data: b, revision: revision}, nil
-	}
-}
-
 func (c *SharedStreamCarrier) Close() error {
 	c.once.Do(func() {
 		s := c.pair.owner
 		s.mu.Lock()
 		if c.pair.active == c {
+			c.first.Release()
 			c.pair.active = nil
 			select {
 			case pending := <-c.pair.pending:

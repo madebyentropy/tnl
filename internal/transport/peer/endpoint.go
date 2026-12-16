@@ -837,8 +837,10 @@ func (e *Endpoint) assembleLocked(p *path, packet tunnelv1.PeerPacket, revision 
 		input.buffer, frame.nominated = frame.nominated, nil
 	case frame.record != nil:
 		input.buffer, frame.record = frame.record, nil
+	case frame.stream != nil:
+		input.buffer, frame.stream = frame.stream, nil
 	default:
-		// stream frames are borrowed until the next read.
+		// an unowned frame is borrowed until the next read.
 		buf := packetBuffers.Get().(*packetBuffer)
 		input.buffer, input.data = buf, buf[:len(packet.Payload):len(packet.Payload)]
 		copy(input.data, packet.Payload)

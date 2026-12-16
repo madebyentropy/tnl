@@ -29,10 +29,11 @@ type qualitySample struct {
 }
 
 type pathQuality struct {
-	probes   [qualityWindow]pathProbe
-	samples  [qualityWindow]qualitySample
-	next     int
-	pressure queuePressure
+	probes     [qualityWindow]pathProbe
+	samples    [qualityWindow]qualitySample
+	next       int
+	pressure   queuePressure
+	peerProbed bool
 }
 
 // on overflow, time one queue's worth of departures. later drops must not
@@ -191,12 +192,24 @@ func (e *Endpoint) chooseAtLocked(now time.Time) {
 		}
 	}
 	if preferred >= 0 {
-		if e.config.PathSelection == pathselection.PreferDirect || !e.healthyLocked(e.active, now) {
+		if e.config.PathSelection == pathselection.PreferDirect {
 			e.selectLocked(preferred, now)
 			return
 		}
-		current, mature := e.paths[e.active].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
+		var current qualityScore
+		var mature bool
+		if e.healthyLocked(e.active, now) {
+			current, mature = e.paths[e.active].quality.score(now, e.config.ProbeInterval, e.config.PathTimeout)
+		}
 		if !mature {
+			// before quality can decide, send the two directions through
+			// different healthy UDP relays. each direction still uses just
+			// one path. direct, mixed carriers and failure recovery keep
+			// their existing preference order.
+			if preferred == RelayA && e.config.Role == 1 && e.healthyLocked(RelayB, now) &&
+				e.paths[RelayA].revision.datagrams() != nil && e.paths[RelayB].revision.datagrams() != nil {
+				preferred = RelayB
+			}
 			e.selectLocked(preferred, now)
 			return
 		}

@@ -16,6 +16,59 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
+func TestConnectorConcurrentUseRetainsShortenedDeadlineAfterRevocation(t *testing.T) {
+	b, p, _, opening, control := connectorPeerFixture(t, "127.0.0.1:1")
+	entry := opening("U")
+	view, _, _ := b.prepared.policy.Current()
+	permission, err := visitortoken.VerifyConnectorPeerSession(entry, nil, p.bindingSnapshot().expected(), view, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	guard, err := b.prepared.policy.BindConnector(permission, netip.MustParseAddr(entry.SourceIP), int64(entry.MetadataRevision), func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guard.Close()
+	a := &connectorAdmission{peer: p, ctx: t.Context(), caller: t.Context(), guard: guard, state: readyConnectorAdmission{}}
+	before, err := a.CheckUse(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := control.policy
+	policy.ObservedAt = time.Now()
+	policy.ValidUntil = policy.ObservedAt.Add(3 * time.Second)
+	update, err := visitorlease.Decode(controlv1.VisitorPolicyUpdate{Policy: policy, SnapshotRequired: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.prepared.policy.Apply(b.prepared.policy.Begin(), update); err != nil {
+		t.Fatal(err)
+	}
+	until, err := guard.Current()
+	if err != nil || !until.Before(before) {
+		t.Fatal("fixture did not shorten authority", until, before, err)
+	}
+	var readers sync.WaitGroup
+	for range 16 {
+		readers.Go(func() {
+			if got, err := a.CheckUse(t.Context()); err != nil || !got.Equal(until) {
+				t.Error("use crossed policy deadline", got, err)
+			}
+		})
+	}
+	readers.Wait()
+	guard.Revoke()
+	if _, err := a.CheckUse(t.Context()); err == nil {
+		t.Fatal("revoked guard still allowed use")
+	}
+	b.mu.Lock()
+	terminal := a.terminalBudgetLocked()
+	b.mu.Unlock()
+	if !terminal.Equal(until) {
+		t.Fatal("terminal delivery lost the last authorized deadline", terminal, until)
+	}
+}
+
 func TestConnectorCurrentPolicyRefusalBeforeStopRemainsAdmissionLocal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

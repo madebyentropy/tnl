@@ -40,6 +40,9 @@ func (m *socketICEMux) nominate(ufrag string, addr net.Addr, consent func() bool
 		return nil, ErrConfiguration
 	}
 	reader := newICEPacketConn(m, ufrag, nil)
+	// only a nominated reader can hold a full QUIC input window. candidate
+	// checks still count against that same budget and retain their smaller cap.
+	reader.queue = make([]*iceDatagram, 0, packetInput)
 	reader.session, reader.consent = s, consent
 	s.direct = &nominatedSocket{conn: reader, remote: remote, open: open}
 	return s.direct, nil

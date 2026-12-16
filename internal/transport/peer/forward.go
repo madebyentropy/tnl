@@ -3,6 +3,8 @@ package peer
 import (
 	"context"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
 // ForwardingRegistration owns both directions of one relay bridge. the publisher
@@ -20,43 +22,49 @@ type ForwardingRegistration struct {
 // before any shared input queue. a dequeue cannot give old work a new carrier.
 type forwardingCarrier interface {
 	Carrier
-	receiveForward(context.Context) (queuedFrame, error)
+	ReceivePackets(context.Context, []ForwardDatagram) (int, error)
 }
 
-// ForwardToPublisher fences reads from removed connector carriers, but joins
-// entered publisher sends within their original one-second timeout and authority.
+// ForwardToPublisher fences removed connectors up to physical submission, then
+// joins entered stream writes within their original timeout and authority.
 // interrupting a retained publisher stream could leave a partial frame; any send
 // error ends this direction so that the role owner retires the registration.
 func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
-	var previous DatagramEnvelope
-	defer func() { previous.Release() }()
+	var input [muxsession.DatagramBurst]ForwardDatagram
+	udp, _ := r.publisher.(*SharedDatagramCarrier)
+	stream, _ := r.publisher.(*registeredStreamCarrier)
+	limit := len(input)
+	if udp == nil {
+		if stream == nil {
+			return ErrConfiguration
+		}
+		// each blocking publisher stream write enters the source separately.
+		limit = 1
+	}
 	for {
-		previous.Release()
-		input, revision, err := r.connector.receiveCarrier(ctx, nil, r.fixed)
-		frame := input.raw
-		previous = input.envelope
+		n, revision, err := r.connector.receiveFrames(ctx, nil, r.fixed, input[:limit])
 		if err != nil {
 			return err
 		}
-		if !r.toPublisher.acceptRevision(frame, revision) {
-			continue
-		}
-		until := time.Now().Add(time.Second)
-		source, err := r.connector.enter(ctx, revision)
-		if source == nil {
-			if err != nil {
-				return err
+		ready := r.toPublisher.filter(input[:n], revision)
+		if len(ready) > 0 {
+			var source *installedCarrier
+			until := time.Now().Add(time.Second)
+			source, err = r.connector.enter(ctx, revision)
+			if source != nil {
+				if udp != nil {
+					// the publisher registration survives source replacement.
+					// queued UDP must not inherit the successor's authority.
+					err = udp.SendPacketsBefore(ctx, ready, until, source.ctx)
+				} else {
+					call, cancel := context.WithDeadline(ctx, until)
+					err = stream.sendFrame(call, ready[0].Data, revision)
+					cancel()
+				}
+				source.work.Done()
 			}
-			continue
 		}
-		if d, ok := r.publisher.(*SharedDatagramCarrier); ok {
-			err = d.SendBefore(ctx, frame, input.envelope, until, nil)
-		} else {
-			call, cancel := context.WithDeadline(ctx, until)
-			err = r.publisher.Send(call, frame)
-			cancel()
-		}
-		source.work.Done()
+		releaseDatagrams(input[:n])
 		if err != nil && err != ErrFrameDropped {
 			return err
 		}
@@ -67,33 +75,56 @@ func (r *ForwardingRegistration) ForwardToPublisher(ctx context.Context) error {
 // carrier. unlike the retained publisher registration, that carrier is closed
 // and never reused after replacement.
 func (r *ForwardingRegistration) ForwardToConnector(ctx context.Context) error {
+	var input [muxsession.DatagramBurst]ForwardDatagram
 	for {
-		frame, err := r.publisher.receiveForward(ctx)
+		n, err := r.publisher.ReceivePackets(ctx, input[:])
 		if err != nil {
 			return err
 		}
-		if !r.toConnector.acceptRevision(frame.data, frame.revision) {
-			frame.envelope.Release()
-			continue
+		// a replacement can split a physical burst. never let an adjacent
+		// packet borrow the destination revision of the first packet.
+		for i := 0; i < n && err == nil; {
+			revision := input[i].revision
+			start := i
+			for i < n && input[i].revision == revision {
+				i++
+			}
+			if ready := r.toConnector.filter(input[start:i], revision); len(ready) > 0 {
+				err = r.sendForward(ctx, revision, ready, time.Now().Add(time.Second))
+			}
 		}
-		until := time.Now().Add(time.Second)
-		err = r.sendForward(ctx, frame, until)
-		frame.envelope.Release()
+		releaseDatagrams(input[:n])
 		if err != nil {
 			return err
 		}
 	}
 }
 
-func (r *ForwardingRegistration) sendForward(ctx context.Context, frame queuedFrame, until time.Time) error {
+// keep the accepted prefix in order. the caller still owns the entire
+// slice, including the rejected suffix, until the destination takes a record.
+func (w *replayWindow) filter(frames []ForwardDatagram, revision carrierRevision) []ForwardDatagram {
+	n := 0
+	for i := range frames {
+		f := &frames[i]
+		if packet, ok := f.parse(f.Data); ok && w.acceptPacket(packet, revision) {
+			if i != n {
+				frames[n], frames[i] = frames[i], frames[n]
+			}
+			n++
+		}
+	}
+	return frames[:n]
+}
+
+func (r *ForwardingRegistration) sendForward(ctx context.Context, revision carrierRevision, frames []ForwardDatagram, until time.Time) error {
 	s := r.connector
-	c, err := s.enter(ctx, frame.revision)
+	c, err := s.enter(ctx, revision)
 	if c == nil {
 		return err
 	}
-	err = c.send(ctx, frame.data, frame.envelope, until)
+	err = c.send(ctx, frames, until)
 	if !r.fixed {
-		s.finishSend(frame.revision, c, err)
+		s.finishSend(revision, c, err)
 		return nil
 	}
 	// a service bridge cannot replace just its ingress leg.
@@ -102,6 +133,22 @@ func (r *ForwardingRegistration) sendForward(ctx context.Context, frame queuedFr
 		return nil
 	}
 	return err
+}
+
+func sendStreamFrames(ctx context.Context, c Carrier, frames []ForwardDatagram) error {
+	var result error
+	for _, frame := range frames {
+		if err := context.Cause(ctx); err != nil {
+			return err
+		}
+		if err := c.Send(ctx, frame.Data); err != nil {
+			if err != ErrFrameDropped {
+				return err
+			}
+			result = err
+		}
+	}
+	return result
 }
 
 // Close retires the publisher registration, not the slot or borrowed transport.

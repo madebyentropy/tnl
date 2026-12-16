@@ -370,7 +370,7 @@ func (p *ingressPeer) openCarrier(ctx context.Context, state ServicePeerState, r
 		if err != nil {
 			return err
 		}
-		p.transport = peer.NewSessionTransport(p.packets)
+		p.transport = peer.NewSocketSessionTransport(p.packets, p.owner.peerSocket)
 		p.session, p.connection, err = p.transport.Dial(ctx, trust, config)
 		if err != nil {
 			return err

@@ -77,12 +77,69 @@ func TestSharedStreamBurstChecksEachFrameAndCountsOnlyCompleteWrites(t *testing.
 			carrier := pair.Carrier(false)
 			carrier.live = pair.active
 			close(carrier.ready)
-			n, err := carrier.sendPackets(t.Context(), frames[:])
+			n, err := carrier.sendPackets(t.Context(), frames[:], nil)
 			if !errors.Is(err, tc.wantErr) || n != 2-tc.short || writer.calls != 1 || !bytes.Equal(writer.got, wire.Bytes()[:writer.limit]) {
 				t.Fatal("wrong authenticated prefix or replayed write", n, writer.calls, err)
 			}
 			if counts[Attempted] != 4 || counts[Submitted] != tc.sent || counts[SendDropped] != tc.lost {
 				t.Fatal("partial write charged the wrong frames", counts)
+			}
+		})
+	}
+}
+
+type streamDeadlineHook struct {
+	*limitedStreamWrite
+	installed func()
+}
+
+func (w *streamDeadlineHook) SetWriteDeadline(until time.Time) error {
+	err := w.Conn.SetWriteDeadline(until)
+	w.installed()
+	return err
+}
+
+func TestSharedStreamRechecksPreparedWrite(t *testing.T) {
+	for _, change := range []string{"suspend", "revoke", "replace"} {
+		t.Run(change, func(t *testing.T) {
+			local, remote := net.Pipe()
+			defer local.Close()
+			defer remote.Close()
+			b, _ := sharedBinding(t, 1, RelayA)
+			denied := false
+			b.AdmitPacket = func(p tunnelv1.PeerPacket) bool { return !denied || p.Sequence != 2 }
+			var counts [SendDropped + 1]int
+			b.ObservePacket = func(e PacketEvent) { counts[e.Stage]++ }
+			e := &Endpoint{ctx: t.Context(), bindingActive: true}
+			slot := NewCarrierSlot()
+			if err := slot.Install(&StreamCarrier{Conn: local}); err != nil {
+				t.Fatal(err)
+			}
+			defer slot.Close()
+			write := &streamDeadlineHook{limitedStreamWrite: &limitedStreamWrite{Conn: local, limit: 4096}}
+			write.installed = func() {
+				switch change {
+				case "suspend":
+					e.SuspendBinding()
+				case "revoke":
+					denied = true
+				case "replace":
+					if err := slot.Install(nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			p := &StreamPair{binding: b, auth: tunnelv1.NewPeerDeliveryAuth(tunnelv1.PeerDeliveryStream, b.Key)}
+			p.owner = &SharedStreams{ctx: t.Context(), pairs: map[[16]byte]*StreamPair{b.Delivery.Pair: p}}
+			p.active = &SharedStreamCarrier{StreamCarrier: &StreamCarrier{Conn: write}, pair: p}
+			var frames [2]queuedFrame
+			for i := range frames {
+				data := signedPacket(t, b, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: uint64(i + 1), Total: 1, Payload: []byte{1}})
+				frames[i] = queuedFrame{data: data, kind: tunnelv1.PeerData, revision: slot.Generation()}
+			}
+			n, err := p.active.sendPackets(t.Context(), frames[:], e)
+			if err != ErrFrameDropped || n != 0 || write.calls != 0 || counts[Attempted] != 2 || counts[Submitted] != 0 || counts[SendDropped] != 2 {
+				t.Fatal("prepared frames escaped a late refusal", n, err, write.calls, counts)
 			}
 		})
 	}

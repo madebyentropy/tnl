@@ -105,8 +105,12 @@ func ListenSocketPacket(parent context.Context, packet net.PacketConn) (*Socket,
 	dispatch := &socketPacketDispatch{PacketConn: packet}
 	transport := &quic.Transport{Conn: dispatch.packetConn(), Tracer: &s.drops}
 	mux := prepareSocketICEMux(muxsession.NonQUICPacketConn(ctx, transport, packet.LocalAddr()))
-	mux.batch = newSocketBatchWriter(packet)
+	if write := muxsession.PacketBatchWriter(packet); write != nil {
+		mux.batch = &socketBatchWriter{send: write}
+	}
 	s.relay = muxsession.NewRelaySocket(packet, transport.WriteTo)
+	dispatch.relay = s.relay
+	dispatch.ice = mux
 	dispatch.dispatch = func(b []byte, remote netip.AddrPort) {
 		if !s.relay.Dispatch(b, remote) {
 			mux.dispatch(b, remote)

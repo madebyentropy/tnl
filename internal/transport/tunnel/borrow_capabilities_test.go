@@ -42,11 +42,12 @@ func (s *setupCapabilityFixture) ConfirmAuthentication(ctx context.Context) erro
 type datagramSetupCapabilityFixture struct{ *setupCapabilityFixture }
 
 func (*datagramSetupCapabilityFixture) SupportsDatagrams() bool { return true }
-func (*datagramSetupCapabilityFixture) SendDatagram(ctx context.Context, _ []byte) error {
-	return context.Cause(ctx)
+func (*datagramSetupCapabilityFixture) SendDatagrams(ctx context.Context, packets [][]byte, _ muxsession.DatagramCheck) (int, error) {
+	return len(packets), context.Cause(ctx)
 }
-func (*datagramSetupCapabilityFixture) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	return []byte("fixture packet"), context.Cause(ctx)
+func (*datagramSetupCapabilityFixture) ReceiveDatagrams(ctx context.Context, dst []muxsession.OwnedDatagram) (int, error) {
+	dst[0] = muxsession.OwnedDatagram{Data: []byte("fixture packet")}
+	return 1, context.Cause(ctx)
 }
 
 var (
@@ -97,10 +98,11 @@ func TestServicePublisherTransportRetainsWholeOptionalCapabilitiesWithoutPromoti
 				t.Fatal("borrowing changed conditional datagram capability")
 			}
 			if supports {
-				if !packets.SupportsDatagrams() || packets.SendDatagram(t.Context(), []byte("packet")) != nil {
+				if n, err := packets.SendDatagrams(t.Context(), [][]byte{[]byte("packet")}, nil); !packets.SupportsDatagrams() || n != 1 || err != nil {
 					t.Fatal("borrowing lost complete datagram send capability")
 				}
-				if packet, err := packets.ReceiveDatagram(t.Context()); err != nil || string(packet) != "fixture packet" {
+				var dst [1]muxsession.OwnedDatagram
+				if n, err := packets.ReceiveDatagrams(t.Context(), dst[:]); err != nil || n != 1 || string(dst[0].Data) != "fixture packet" {
 					t.Fatal("borrowing lost complete datagram receive capability", err)
 				}
 			}

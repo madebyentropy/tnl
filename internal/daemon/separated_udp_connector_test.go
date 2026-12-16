@@ -36,6 +36,7 @@ func referenceLocalPaths() bool {
 type udpRelayTraffic struct {
 	sessions, sent, received, probes atomic.Uint64
 	payload                          udpPayload
+	byPath                           [2]udpPayload
 	invalid                          atomic.Uint64
 	whole                            atomic.Uint64
 }
@@ -78,6 +79,11 @@ func (f *udpRelayTraffic) observe(wire []byte, data, payload *atomic.Uint64) {
 				}
 				data.Add(1)
 				payload.Add(uint64(len(packet.Payload)))
+				if payload == &f.payload.sent {
+					f.byPath[packet.Path].sent.Add(uint64(len(packet.Payload)))
+				} else {
+					f.byPath[packet.Path].received.Add(uint64(len(packet.Payload)))
+				}
 				return
 			}
 		}
@@ -130,41 +136,20 @@ func TestReferenceUDPRelayEvidence(t *testing.T) {
 	}
 }
 
-func (s *observedUDPRelay) SendDatagram(ctx context.Context, packet []byte) error {
-	if err := s.DatagramSession.SendDatagram(ctx, packet); err != nil {
-		return err
+func (s *observedUDPRelay) SendDatagrams(ctx context.Context, packets [][]byte, check muxsession.DatagramCheck) (int, error) {
+	n, err := s.DatagramSession.SendDatagrams(ctx, packets, check)
+	for _, packet := range packets[:n] {
+		s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
 	}
-	s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
-	return nil
+	return n, err
 }
 
-func (s *observedUDPRelay) SendDatagrams(ctx context.Context, packets [][]byte) (int, error) {
-	if batch, ok := s.DatagramSession.(muxsession.DatagramBatchSender); ok {
-		n, err := batch.SendDatagrams(ctx, packets)
-		for _, packet := range packets[:n] {
-			s.traffic.observe(packet, &s.traffic.sent, &s.traffic.payload.sent)
-		}
-		return n, err
+func (s *observedUDPRelay) ReceiveDatagrams(ctx context.Context, dst []muxsession.OwnedDatagram) (int, error) {
+	n, err := s.DatagramSession.ReceiveDatagrams(ctx, dst)
+	for _, record := range dst[:n] {
+		s.traffic.observe(record.Data, &s.traffic.received, &s.traffic.payload.received)
 	}
-	for i, packet := range packets {
-		if err := s.SendDatagram(ctx, packet); err != nil {
-			return i, err
-		}
-	}
-	return len(packets), nil
-}
-
-func (s *observedUDPRelay) ReceiveDatagram(ctx context.Context) ([]byte, error) {
-	packet, _, err := s.ReceiveOwnedDatagram(ctx)
-	return packet, err
-}
-
-func (s *observedUDPRelay) ReceiveOwnedDatagram(ctx context.Context) ([]byte, *muxsession.DatagramBuffer, error) {
-	packet, buf, err := muxsession.ReceiveOwnedDatagram(ctx, s.DatagramSession)
-	if err == nil {
-		s.traffic.observe(packet, &s.traffic.received, &s.traffic.payload.received)
-	}
-	return packet, buf, err
+	return n, err
 }
 
 // lose direct UDP in both directions only during the retained-connection probe.
@@ -172,8 +157,7 @@ func (s *observedUDPRelay) ReceiveOwnedDatagram(ctx context.Context) ([]byte, *m
 type referenceUDPSocket struct {
 	*net.UDPConn
 	readBatch   func([]ipv4.Message, int) (int, error)
-	directBatch func([]ipv4.Message, int) (int, error)
-	relayBatch  func([]ipv4.Message, int) (int, error)
+	writeBatch  func([]ipv4.Message, int) (int, error)
 	directPeers map[netip.Addr]bool
 	measure     bool
 	payload     udpPayload
@@ -188,9 +172,11 @@ func newReferenceUDPSocket(conn *net.UDPConn, peers map[netip.Addr]bool) *refere
 	if read == nil {
 		read = single.ReadBatch
 	}
-	return &referenceUDPSocket{UDPConn: conn, directPeers: peers,
-		readBatch: read, directBatch: single.WriteBatch,
-		relayBatch: muxsession.UDPBatchWriter(conn)}
+	write := muxsession.UDPBatchWriter(conn)
+	if write == nil {
+		write = single.WriteBatch
+	}
+	return &referenceUDPSocket{UDPConn: conn, directPeers: peers, readBatch: read, writeBatch: write}
 }
 
 func (s *referenceUDPSocket) ReadBatch(messages []ipv4.Message, flags int) (int, error) {
@@ -260,10 +246,7 @@ func (s *referenceUDPSocket) WriteBatch(messages []ipv4.Message, flags int) (int
 		}
 		return len(messages), nil
 	}
-	if !direct && s.relayBatch != nil {
-		return s.relayBatch(messages, flags)
-	}
-	n, err := s.directBatch(messages, flags)
+	n, err := s.writeBatch(messages, flags)
 	if direct && s.measure {
 		for i := range n {
 			observeDirectPayload(messages[i].Buffers[0][:messages[i].N], &s.payload.sent)

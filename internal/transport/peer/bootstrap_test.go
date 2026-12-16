@@ -182,9 +182,9 @@ type terminatingRelay struct {
 
 func (r *terminatingRelay) Done() <-chan struct{} { return r.done }
 func (r *terminatingRelay) Err() error            { return r.end }
-func (r *terminatingRelay) SendDatagram(context.Context, []byte) error {
+func (r *terminatingRelay) SendDatagrams(context.Context, [][]byte, muxsession.DatagramCheck) (int, error) {
 	close(r.done)
-	return r.send
+	return 0, r.send
 }
 
 type failedLifetimeEnd struct {

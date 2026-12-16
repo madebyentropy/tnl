@@ -134,13 +134,18 @@ func (p *PeerSession) Renew(binding PeerBinding) error {
 }
 
 func (p *PeerSession) currentLocked() bool {
-	return !p.unbound && !p.ownerRetired && !p.controlFailed && !p.terminalSealed && p.replayUntil.IsZero() && p.ctx.Err() == nil && p.owner.until.After(time.Now()) &&
+	return p.currentAtLocked(time.Now())
+}
+
+func (p *PeerSession) currentAtLocked(now time.Time) bool {
+	return !p.unbound && !p.ownerRetired && !p.controlFailed && !p.terminalSealed && p.replayUntil.IsZero() && p.ctx.Err() == nil && p.owner.until.After(now) &&
 		p.bound.connectorPeers[p.identity.pairID] == p && p.bound.peerIdentityCurrentLocked(&p.identity)
 }
 
 func (p *PeerSession) deliveryCurrentLocked() bool {
-	return p.currentLocked() && p.deliveryState == peerDeliveryActive && p.pending == nil && p.lease.until.After(time.Now()) &&
-		(p.installedUntil.IsZero() || p.installedUntil.After(time.Now())) && p.bound.peerRelaysCurrentLocked(&p.network.relays)
+	now := time.Now()
+	return p.currentAtLocked(now) && p.deliveryState == peerDeliveryActive && p.pending == nil && p.lease.until.After(now) &&
+		(p.installedUntil.IsZero() || p.installedUntil.After(now)) && p.bound.peerRelaysCurrentLocked(&p.network.relays)
 }
 
 func (p *PeerSession) watch() {
@@ -508,12 +513,29 @@ func (a *connectorAdmission) TargetAborting() bool {
 
 func (a *connectorAdmission) CheckUse(ctx context.Context) (time.Time, error) {
 	b := a.peer.bound
+	b.mu.RLock()
+	until, err := a.useDeadlineLocked(ctx)
+	current := a.authorityUntil == until
+	b.mu.RUnlock()
+	if current || err != nil {
+		return until, err
+	}
+	// terminal delivery needs the last authorized deadline. recheck under
+	// the write lock: renewal or revocation can win between the two locks.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return a.checkUseLocked(ctx)
 }
 
 func (a *connectorAdmission) checkUseLocked(ctx context.Context) (time.Time, error) {
+	until, err := a.useDeadlineLocked(ctx)
+	if err == nil {
+		a.authorityUntil = until
+	}
+	return until, err
+}
+
+func (a *connectorAdmission) useDeadlineLocked(ctx context.Context) (time.Time, error) {
 	if a.abortOwnsStop && a.retiringLocked() || context.Cause(a.ctx) == errConnectorAdmissionAbort {
 		return time.Time{}, errConnectorAdmissionAbort
 	}
@@ -526,9 +548,6 @@ func (a *connectorAdmission) checkUseLocked(ctx context.Context) (time.Time, err
 	}
 	if !a.readyLocked() && a.setupUntil.Before(until) {
 		until = a.setupUntil
-	}
-	if err == nil {
-		a.authorityUntil = until
 	}
 	return until, err
 }

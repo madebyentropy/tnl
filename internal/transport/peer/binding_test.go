@@ -72,7 +72,8 @@ func TestPeerBindingStagesBothPathsAndPreservesOwner(t *testing.T) {
 	}
 	var stale queuedPacket
 	select {
-	case stale = <-right.input:
+	case <-right.input.Ready():
+		stale = right.popReadyInput()
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
@@ -86,7 +87,7 @@ func TestPeerBindingStagesBothPathsAndPreservesOwner(t *testing.T) {
 		}
 	}
 	buffer := []byte("unchanged")
-	if n, ok := stale.copyTo(buffer); n != 0 || ok || string(buffer) != "unchanged" {
+	if n, ok := right.copyInput(stale, buffer); n != 0 || ok || string(buffer) != "unchanged" {
 		t.Fatal("dequeued old input committed after the session cut")
 	}
 	if err := left.ActivateBinding(next); !errors.Is(err, ErrConfiguration) {
@@ -153,7 +154,9 @@ func TestPeerBindingStagesBothPathsAndPreservesOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	left.paths[0].queue <- queuedFrame{revision: slots[0][0].Generation(), epoch: oldEpoch, data: frame}
+	left.mu.Lock()
+	left.paths[0].queue.publish([]queuedFrame{{revision: slots[0][0].Generation(), epoch: oldEpoch, data: frame}})
+	left.mu.Unlock()
 	if _, err := left.WriteTo([]byte("same packet owner"), left.RemoteAddr()); err != nil {
 		t.Fatal(err)
 	}

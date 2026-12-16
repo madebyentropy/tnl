@@ -143,17 +143,17 @@ func testQUICSourcePinRejectsMigratedFramesBeforeDispatch(t *testing.T, mode str
 		return client, server
 	}
 	client, server := dial()
-	if err := client.(DatagramSession).SendDatagram(ctx, []byte("original")); err != nil {
+	if n, err := client.(DatagramSession).SendDatagrams(ctx, [][]byte{[]byte("original")}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
-	if got, err := server.(DatagramSession).ReceiveDatagram(ctx); err != nil || string(got) != "original" {
+	if got, err := receiveDatagram(ctx, server.(DatagramSession)); err != nil || string(got) != "original" {
 		t.Fatal("original source could not deliver encrypted packets", err)
 	}
 	relabeled.portMoved.Store(true)
-	if err := client.(DatagramSession).SendDatagram(ctx, []byte("same-IP NAT port")); err != nil {
+	if n, err := client.(DatagramSession).SendDatagrams(ctx, [][]byte{[]byte("same-IP NAT port")}, nil); err != nil || n != 1 {
 		t.Fatal(err)
 	}
-	if got, err := server.(DatagramSession).ReceiveDatagram(ctx); err != nil || string(got) != "same-IP NAT port" {
+	if got, err := receiveDatagram(ctx, server.(DatagramSession)); err != nil || string(got) != "same-IP NAT port" {
 		t.Fatal("source-IP isolation rejected same-IP port rebinding", err)
 	}
 	relabeled.portMoved.Store(false)
@@ -175,13 +175,13 @@ func testQUICSourcePinRejectsMigratedFramesBeforeDispatch(t *testing.T, mode str
 		t.Fatal("new-IP discovery did not use the shared source demultiplexer", err)
 	}
 	for range 4 {
-		if err := client.(DatagramSession).SendDatagram(ctx, []byte("migrated")); err != nil {
+		if n, err := client.(DatagramSession).SendDatagrams(ctx, [][]byte{[]byte("migrated")}, nil); err != nil || n != 1 {
 			t.Fatal(err)
 		}
 	}
 	quiet, stop := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer stop()
-	if got, err := server.(DatagramSession).ReceiveDatagram(quiet); !errors.Is(err, context.DeadlineExceeded) || got != nil {
+	if got, err := receiveDatagram(quiet, server.(DatagramSession)); !errors.Is(err, context.DeadlineExceeded) || got != nil {
 		t.Fatal("a migrated datagram reached QUIC dispatch", err)
 	}
 	if source := server.(AcceptedPeer).RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(); source != netip.MustParseAddr("127.0.0.1") {

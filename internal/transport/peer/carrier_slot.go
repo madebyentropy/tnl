@@ -9,7 +9,6 @@ import (
 
 	yamux "github.com/libp2p/go-yamux/v5"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
-	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -42,8 +41,8 @@ type installedCarrier struct {
 // both the absolute deadline and retirement before transferring ownership.
 type forwardingDatagrams interface {
 	Carrier
-	SendBefore(context.Context, []byte, DatagramEnvelope, time.Time, context.Context) error
-	ReceiveOwned(context.Context) ([]byte, DatagramEnvelope, error)
+	SendPacketsBefore(context.Context, []ForwardDatagram, time.Time, context.Context) error
+	ReceivePackets(context.Context, []ForwardDatagram) (int, error)
 }
 
 // only the endpoint's single sender and receiver may borrow these buffers.
@@ -52,7 +51,7 @@ type forwardingDatagrams interface {
 type directPacketIO interface {
 	owner() *Endpoint
 	sendPackets(frames []queuedFrame, until time.Time) (int, error)
-	receivePacket() (tunnelv1.PeerPacket, error)
+	receivePackets([]ForwardDatagram) (int, error)
 }
 
 // only the endpoint whose key authenticated the nominated socket can use
@@ -88,7 +87,11 @@ func (r carrierRevision) available() bool {
 	}
 	r.slot.mu.Lock()
 	defer r.slot.mu.Unlock()
-	return !r.slot.closed && r.slot.current != nil && r.slot.revision == r.revision
+	return r.availableLocked()
+}
+
+func (r carrierRevision) availableLocked() bool {
+	return r.slot == nil || !r.slot.closed && r.slot.current != nil && r.slot.revision == r.revision
 }
 
 func (r carrierRevision) datagrams() *SharedDatagramCarrier {
@@ -102,19 +105,6 @@ func (r carrierRevision) datagrams() *SharedDatagramCarrier {
 	}
 	d, _ := r.slot.current.carrier.(*SharedDatagramCarrier)
 	return d
-}
-
-// copyTo commits input under the same lock that fences carrier replacement.
-// the zero token belongs to an endpoint path with a non-replaceable carrier.
-func (r carrierRevision) copyTo(destination, source []byte) (int, bool) {
-	if r.slot != nil {
-		r.slot.mu.Lock()
-		defer r.slot.mu.Unlock()
-		if r.slot.closed || r.slot.current == nil || r.slot.revision != r.revision {
-			return 0, false
-		}
-	}
-	return copy(destination, source), true
 }
 
 func (c *installedCarrier) close() error {
@@ -299,16 +289,6 @@ func (s *CarrierSlot) enterLocked(ctx context.Context, revision carrierRevision)
 	return s.current, nil
 }
 
-// trackForward joins an entered publisher write without canceling it when its
-// source is removed. the caller retains its original timeout and authority.
-func (s *CarrierSlot) trackForward(ctx context.Context, revision carrierRevision) (func(), error) {
-	c, err := s.enter(ctx, revision)
-	if c == nil {
-		return nil, err
-	}
-	return sync.OnceFunc(c.work.Done), nil
-}
-
 func (s *CarrierSlot) Send(ctx context.Context, b []byte) error {
 	return s.sendRevision(ctx, b, s.Generation())
 }
@@ -329,15 +309,16 @@ func (s *CarrierSlot) sendRevisionBefore(ctx context.Context, b []byte, revision
 // a failed send retires only this revision. the slot stays usable, but the
 // endpoint must not count the failed call as a successful submission.
 func (s *CarrierSlot) sendEntered(ctx context.Context, b []byte, revision carrierRevision, c *installedCarrier, until time.Time) bool {
-	return s.finishSend(revision, c, c.send(ctx, b, DatagramEnvelope{}, until))
+	if d, ok := c.carrier.(*SharedDatagramCarrier); ok {
+		_, err := d.submitFrames(ctx, []queuedFrame{{data: b}}, until, c.ctx, true)
+		return s.finishSend(revision, c, err)
+	}
+	return s.finishSend(revision, c, c.send(ctx, []ForwardDatagram{{Data: b}}, until))
 }
 
-func (c *installedCarrier) send(ctx context.Context, b []byte, envelope DatagramEnvelope, until time.Time) error {
-	if d, ok := c.carrier.(*SharedDatagramCarrier); ok && envelope.source == nil {
-		return d.sendBefore(ctx, b, until, c.ctx)
-	}
+func (c *installedCarrier) send(ctx context.Context, frames []ForwardDatagram, until time.Time) error {
 	if d, ok := c.carrier.(forwardingDatagrams); ok {
-		return d.SendBefore(ctx, b, envelope, until, c.ctx)
+		return d.SendPacketsBefore(ctx, frames, until, c.ctx)
 	}
 	var call context.Context
 	var cancel context.CancelFunc
@@ -347,7 +328,7 @@ func (c *installedCarrier) send(ctx context.Context, b []byte, envelope Datagram
 		call, cancel = context.WithDeadline(ctx, until)
 	}
 	stop := context.AfterFunc(c.ctx, cancel)
-	err := c.carrier.Send(call, b)
+	err := sendStreamFrames(call, c.carrier, frames)
 	stop()
 	cancel()
 	return err
@@ -368,55 +349,53 @@ func (s *CarrierSlot) Receive(ctx context.Context) ([]byte, error) {
 
 func (s *CarrierSlot) receiveRevision(ctx context.Context) ([]byte, carrierRevision, error) {
 	frame, revision, err := s.receive(ctx, nil)
-	return frame.raw, revision, err
+	return frame.detach(), revision, err
 }
 
-// a nominated reader returns an authenticated packet. all other carriers
-// return raw bytes for the endpoint to verify, including after replacement.
-type receivedFrame struct {
-	raw      []byte
-	envelope DatagramEnvelope
-	direct   tunnelv1.PeerPacket
+func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (ForwardDatagram, carrierRevision, error) {
+	var frames [1]ForwardDatagram
+	_, revision, err := s.receiveFrames(ctx, endpoint, false, frames[:])
+	return frames[0], revision, err
 }
 
-func (s *CarrierSlot) receive(ctx context.Context, endpoint *Endpoint) (receivedFrame, carrierRevision, error) {
-	return s.receiveCarrier(ctx, endpoint, false)
-}
-
-func (s *CarrierSlot) receiveCarrier(ctx context.Context, endpoint *Endpoint, fixed bool) (receivedFrame, carrierRevision, error) {
+// wait for the first frame only. one entry protects the ready prefix from
+// retirement; each packet still has its own admission and final copy fence.
+func (s *CarrierSlot) receiveFrames(ctx context.Context, endpoint *Endpoint, fixed bool, frames []ForwardDatagram) (int, carrierRevision, error) {
 	for {
 		s.mu.Lock()
 		revision, changed := carrierRevision{slot: s, revision: s.revision}, s.changed
 		c, err := s.enterLocked(ctx, revision)
 		s.mu.Unlock()
 		if err != nil {
-			return receivedFrame{}, carrierRevision{}, err
+			return 0, carrierRevision{}, err
 		}
 		if c == nil {
 			select {
 			case <-ctx.Done():
-				return receivedFrame{}, carrierRevision{}, ctx.Err()
+				return 0, carrierRevision{}, ctx.Err()
 			case <-changed:
 				continue
 			}
 		}
-		var frame receivedFrame
+		n := 1
+		frame := &frames[0]
 		if direct := c.directFor(endpoint); direct != nil {
-			frame.direct, err = direct.receivePacket()
+			n, err = direct.receivePackets(frames)
 		} else if d, ok := c.carrier.(forwardingDatagrams); ok {
 			// registration close wakes the read independently of the caller.
-			frame.raw, frame.envelope, err = d.ReceiveOwned(ctx)
+			n, err = d.ReceivePackets(ctx, frames)
 		} else {
 			call, cancel := context.WithCancel(ctx)
 			stop := context.AfterFunc(c.ctx, cancel)
-			frame.raw, err = c.carrier.Receive(call)
+			frame.Data, err = c.carrier.Receive(call)
 			stop()
 			cancel()
 		}
 		c.work.Done()
 		if err != nil {
+			frame.Release()
 			if fixed {
-				return receivedFrame{}, carrierRevision{}, err
+				return 0, carrierRevision{}, err
 			}
 			s.retire(revision)
 			continue
@@ -425,9 +404,9 @@ func (s *CarrierSlot) receiveCarrier(ctx context.Context, endpoint *Endpoint, fi
 		current := !s.closed && s.revision == revision.revision
 		s.mu.Unlock()
 		if current {
-			return frame, revision, nil
+			return n, revision, nil
 		}
-		frame.envelope.Release()
+		releaseDatagrams(frames[:n])
 	}
 }
 

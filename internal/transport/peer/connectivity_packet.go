@@ -7,6 +7,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
@@ -38,14 +39,8 @@ func (b connectivityPacketBinding) seal(frame []byte) ([]byte, error) {
 // authenticate both keys before the shared queue. this is the only source
 // of data for the nominated reader. owner callbacks run outside the mux lock.
 func (b connectivityPacketBinding) open(packet []byte, verify tunnelv1.PeerPacketAuth) ([]byte, bool) {
-	bound, frame, err := b.auth.Open(packet)
-	if err != nil || bound.Generation != b.generation || bound.Attempt != b.attempt {
-		return nil, false
-	}
-	if _, ok := authenticatePacket(frame, verify, b.role, Direct); !ok {
-		return nil, false
-	}
-	return frame, true
+	frame, err := b.auth.Verify(packet, tunnelv1.ConnectorPeerDirect{Generation: b.generation, Attempt: b.attempt}, 1-b.role, verify)
+	return frame, err == nil
 }
 
 type connectivityCarrier struct {
@@ -90,96 +85,143 @@ func (c connectivityCarrier) Receive(ctx context.Context) ([]byte, error) {
 	}
 }
 
-// one ICE attempt has a single endpoint reader and writer. the reader copies
-// into endpoint storage before the next read. the socket writer owns its own
-// copy even if a deadline interrupts a physical write.
+// one ICE attempt has a single endpoint reader and writer. whole packets move
+// from the reader to the endpoint, and from the endpoint to the socket writer.
 type directICE struct {
 	connectivityCarrier
 	endpoint *Endpoint
 	socket   *nominatedSocket
 	close    func() error
-	in       [iceSocketPacketBytes]byte
 }
 
 func (c *directICE) owner() *Endpoint { return c.endpoint }
 
 func (c *directICE) Close() error { return c.close() }
 
-func (c *directICE) receivePacket() (tunnelv1.PeerPacket, error) {
+func (c *directICE) receivePackets(frames []ForwardDatagram) (int, error) {
+	var packets [directBurst]*iceDatagram
 	for {
-		n, _, err := c.socket.conn.ReadFromAddrPort(c.in[:])
+		n, err := c.socket.conn.readPackets(packets[:len(frames)])
 		if err != nil {
-			return tunnelv1.PeerPacket{}, err
+			return 0, err
 		}
-		// open authenticated these exact bytes before enqueue. recheck
-		// consent and the owner's authority after the queue wait.
-		packet, err := tunnelv1.ParseDirectPeerPacket(c.in[:n:n])
-		if err == nil && c.allowed(packet, 1-c.binding.role) {
-			return packet, nil
+		ready := 0
+		for _, b := range packets[:n] {
+			// open authenticated these exact bytes before enqueue. recheck
+			// consent and the owner's authority after the queue wait.
+			packet, err := tunnelv1.ParseDirectPeerPacket(b.data[:b.size:b.size])
+			if err != nil || !c.allowed(packet, 1-c.binding.role) {
+				b.Release()
+				continue
+			}
+			frames[ready] = ForwardDatagram{packet: packet, nominated: b}
+			ready++
+		}
+		if ready > 0 {
+			return ready, nil
 		}
 	}
 }
 
-// pipeline a bounded burst through the shared writer. each packet has its own
-// authority check, physical result and buffer lifetime. never retry a prefix.
+// seal the next ready burst while the previous one is on the socket. never
+// carry an admission decision across that wait or post a second write before
+// learning the first result. a lone packet goes straight to the writer.
 func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, error) {
-	var writes [directBurst]*iceSocketWrite
-	var observations [directBurst]PacketEvent
-	observe := c.endpoint.config.ObservePacket
-	var failure error
-	count := 0
+	if len(frames) == 0 || len(frames) > directTurn {
+		return 0, ErrConfiguration
+	}
 	conn := c.socket.conn
-	for _, frame := range frames {
-		// enqueueLocked signed the frame and transferred exclusive ownership.
-		inner, err := tunnelv1.ParseDirectPeerPacket(frame.data)
-		if err != nil || !c.allowed(inner, c.binding.role) {
-			continue
-		}
-		request := conn.newWrite(c.socket.remote)
-		packet, err := c.binding.auth.SealTo(request.data[:], tunnelv1.ConnectorPeerDirect{Generation: c.binding.generation, Attempt: c.binding.attempt}, frame.data)
-		if err != nil {
-			conn.completeWrite(request, iceSocketWriteResult{})
-			failure = err
-			break
-		}
-		request.size = len(packet)
-		writes[count] = request
-		if observe != nil {
-			observations[count] = PacketEvent{DirectUDP, Attempted, inner.Kind, len(inner.Payload)}
-			observe(observations[count])
-		}
-		count++
-	}
-	if count != 0 {
-		if err := conn.submitWrites(writes[:count], until); err != nil {
-			for i, request := range writes[:count] {
-				conn.completeWrite(request, iceSocketWriteResult{})
-				if observe != nil {
-					observations[i].Stage = SendDropped
-					observe(observations[i])
-				}
-			}
-			return 0, err
-		}
-	}
+	var pending *iceWriteBurst
 	sent := 0
-	// all writes share a deadline. waiting on the tail lets the socket run
-	// through a burst without a sender wakeup per datagram.
-	for i := count - 1; i >= 0; i-- {
-		request := writes[i]
-		size := request.size
-		n, err := conn.waitWrite(request)
-		if observe != nil {
-			observations[i].Stage = SendDropped
-			if n == size && err == nil {
-				observations[i].Stage = Submitted
+	for start := 0; start < len(frames); start += directBurst {
+		group := frames[start:min(start+directBurst, len(frames))]
+		var sealed [directBurst][]byte
+		var headers [directBurst]tunnelv1.PeerPacket
+		var sealErr error
+		for i, frame := range group {
+			// the delivery header reserved by enqueueLocked also fits the
+			// smaller direct header. the inner frame stays in its final place.
+			var dst []byte
+			if frame.buffer != nil {
+				dst = frame.buffer.data[tunnelv1.PeerDeliveryHeaderBytes-tunnelv1.ConnectorPeerDirectHeaderBytes:]
 			}
-			observe(observations[i])
+			sealed[i], headers[i], sealErr = c.binding.auth.SealPacketTo(dst, tunnelv1.ConnectorPeerDirect{
+				Generation: c.binding.generation, Attempt: c.binding.attempt,
+			}, frame.data)
+			if sealErr != nil {
+				break
+			}
 		}
-		if n == size {
+		if pending != nil {
+			n, err := pending.directResult()
+			sent += n
+			if err != nil {
+				if sealErr != nil {
+					return sent, errors.Join(err, sealErr)
+				}
+				return sent, err
+			}
+		}
+		if sealErr != nil {
+			return sent, sealErr
+		}
+		pending = conn.newBurst(c.socket.remote, len(group))
+		pending.direct, pending.revision, pending.epoch = c, group[0].revision, group[0].epoch
+		pending.kind, pending.whole = group[0].kind, len(group[0].data) > tunnelv1.MaxPeerFrameBytes
+		count := 0
+		for i := range group {
+			frame := &group[i]
+			inner := headers[i]
+			if !c.allowed(inner, c.binding.role) {
+				continue
+			}
+			r := &pending.requests[count]
+			r.data, r.buffer, r.header = sealed[i], frame.buffer, inner
+			frame.buffer = nil
+			if observe := c.endpoint.config.ObservePacket; observe != nil {
+				r.observe = observe
+				r.event = PacketEvent{DirectUDP, Attempted, inner.Kind, len(frame.data) - tunnelv1.PeerPacketOverhead}
+				observe(r.event)
+			}
+			count++
+		}
+		pending.requests = pending.requests[:count]
+		if count == 0 {
+			pending.release()
+			return sent, ErrFrameDropped
+		}
+		if err := conn.submitWrites(pending, until); err != nil {
+			for i := range pending.requests {
+				pending.finish(i, iceSocketWriteResult{err: err})
+			}
+			pending.release()
+			return sent, err
+		}
+	}
+	n, err := pending.directResult()
+	sent += n
+	if err == nil && sent < len(frames) {
+		err = ErrFrameDropped
+	}
+	return sent, err
+}
+
+func (burst *iceWriteBurst) directResult() (int, error) {
+	count, sent := len(burst.requests), 0
+	var failure error
+	// a single write in the fallback suffix can still be blocked. only
+	// results published before the deadline are available to this caller.
+	waitErr := burst.wait()
+	if waitErr != nil {
+		count = int(burst.completed.Load())
+	}
+	for i := range count {
+		request := &burst.requests[i]
+		result := request.result
+		if result.n == len(request.data) {
 			sent++
 		}
-		switch err := directWriteResult(size, n, err); err {
+		switch err := directWriteResult(len(request.data), result.n, result.err); err {
 		case nil, ErrFrameDropped:
 		default:
 			if failure == nil {
@@ -187,7 +229,11 @@ func (c *directICE) sendPackets(frames []queuedFrame, until time.Time) (int, err
 			}
 		}
 	}
-	if failure == nil && sent < len(frames) {
+	if waitErr != nil {
+		return sent, errors.Join(failure, waitErr)
+	}
+	burst.release()
+	if failure == nil && sent < count {
 		failure = ErrFrameDropped
 	}
 	return sent, failure

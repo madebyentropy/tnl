@@ -183,7 +183,7 @@ func (b *Bound) acceptPublicCarrier(setup context.Context, h tunnelv1.ServiceFor
 				Paths: [2]peer.Carrier{p.paths[0], p.paths[1]}, Direct: direct, PathSelection: b.pathSelection,
 			})
 			if err == nil {
-				p.transport = peer.NewSessionTransport(p.packets)
+				p.transport = peer.NewSocketSessionTransport(p.packets, b.peerSocket)
 				var options *quic.Config
 				options, err = peer.ServiceSessionConfig(p.streams, false)
 				if err == nil {

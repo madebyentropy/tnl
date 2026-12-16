@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -136,6 +137,39 @@ func TestPeerEndpointEmptyRelaySlotDoesNotHideInstalledUnprobedSibling(t *testin
 	}
 }
 
+func (e *Endpoint) enqueue(index int, packet tunnelv1.PeerPacket, revision carrierRevision) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.enqueueLocked(index, packet, revision)
+}
+
+func (q *frameQueue) pop() queuedFrame {
+	<-q.ready
+	return q.popReady()
+}
+
+func (q *frameQueue) popReady() queuedFrame {
+	b := q.take(1)
+	f := b[0]
+	clear(b)
+	return f
+}
+
+func testInput(n int) *muxsession.DatagramQueue[queuedPacket] {
+	return muxsession.NewDatagramQueue[queuedPacket](n)
+}
+
+func (e *Endpoint) popInput() queuedPacket {
+	<-e.input.Ready()
+	return e.popReadyInput()
+}
+
+func (e *Endpoint) popReadyInput() queuedPacket {
+	var one [1]queuedPacket
+	e.input.Take(one[:])
+	return one[0]
+}
+
 func TestPeerConnectorFrameMACGolden(t *testing.T) {
 	// fixed v1 frames use key 01 followed by 31 zero bytes. the MAC input is
 	// the connector_peer domain, NUL, then canonical packet bytes, independent of
@@ -150,10 +184,11 @@ func TestPeerConnectorFrameMACGolden(t *testing.T) {
 	}
 	key := [32]byte{1}
 	endpoint := &Endpoint{config: Config{Key: key}, binding: BindingRevision{Generation: 1}, bindingActive: true}
-	endpoint.paths[RelayB] = &path{queue: make(chan queuedFrame, 1)}
+	endpoint.paths[RelayB] = &path{queue: newFrameQueue(1)}
 	endpoint.enqueue(RelayB, tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: 42, Total: 3, Payload: []byte("abc")}, carrierRevision{})
 	select {
-	case got := <-endpoint.paths[RelayB].queue:
+	case <-endpoint.paths[RelayB].queue.ready:
+		got := endpoint.paths[RelayB].queue.popReady()
 		if !bytes.Equal(got.data, connector) {
 			t.Fatalf("connector frame bytes changed: %x", got.data)
 		}
@@ -242,8 +277,29 @@ func TestPeerRejectsWrongKeyDirectionPathAndReplay(t *testing.T) {
 	}
 }
 
+func (e *Endpoint) assemble(p *path, packet tunnelv1.PeerPacket, revision carrierRevision) {
+	e.assembleOne(p, packet, revision, &ForwardDatagram{})
+}
+
+func (e *Endpoint) assembleOne(p *path, packet tunnelv1.PeerPacket, revision carrierRevision, frame *ForwardDatagram) {
+	var ready [1]queuedPacket
+	frame.packet = packet
+	frames := [1]ForwardDatagram{*frame}
+	count := e.assembleInput(p, revision, frames[:], ready[:])
+	*frame = frames[0]
+	if count == 1 {
+		e.publishInput(int(packet.Path), p, ready[:])
+	}
+}
+
+func (e *Endpoint) copyInput(p queuedPacket, b []byte) (int, bool) {
+	dst := [1]packetDestination{{data: b}}
+	n, err := e.commitInput(dst[:], []queuedPacket{p})
+	return dst[0].n, err == nil && n == 1
+}
+
 func TestPeerFragmentReorderingDuplicationAndBounds(t *testing.T) {
-	e := &Endpoint{input: make(chan queuedPacket, packetQueue)}
+	e := &Endpoint{input: testInput(packetQueue)}
 	p := new(path)
 	data := bytes.Repeat([]byte("p"), tunnelv1.MaxPeerPacketBytes)
 	first := tunnelv1.PeerPacket{Kind: tunnelv1.PeerData, Sequence: 1, Total: uint16(len(data)), Payload: data[:tunnelv1.PeerFragmentBytes]}
@@ -252,12 +308,12 @@ func TestPeerFragmentReorderingDuplicationAndBounds(t *testing.T) {
 	e.assemble(p, second, carrierRevision{})
 	e.assemble(p, second, carrierRevision{})
 	e.assemble(p, first, carrierRevision{})
-	if got := <-e.input; !bytes.Equal(got.data, data) {
+	if got := e.popInput(); !bytes.Equal(got.data, data) {
 		t.Fatal("fragment reordering changed encrypted packet")
 	}
 	e.assemble(p, first, carrierRevision{})
 	e.assemble(p, second, carrierRevision{})
-	if len(e.input) != 0 {
+	if e.input.Depth() != 0 {
 		t.Fatal("duplicate fragments emitted another packet")
 	}
 	for seq := uint64(2); seq < 10000; seq++ {
@@ -267,7 +323,7 @@ func TestPeerFragmentReorderingDuplicationAndBounds(t *testing.T) {
 	// expired fragments cannot reoccupy a ring slot or complete an old packet.
 	second.Sequence = 1
 	e.assemble(p, second, carrierRevision{})
-	if len(e.input) != 0 || p.highest != 9999 {
+	if e.input.Depth() != 0 || p.highest != 9999 {
 		t.Fatal("old incomplete packet survived the bounded window")
 	}
 }

@@ -45,6 +45,10 @@ func selectConnectorNATCases(selected, value string) ([]connectorNATCase, error)
 		inventory = ingressNATCases()
 	} else if selected == "nightly" || strings.HasPrefix(selected, "nightly-") {
 		inventory = nightlyNATCases()
+		// keep the failing source-change reproducer individually selectable.
+		if selected == "nightly-concurrent-rebind" {
+			inventory = append(inventory, connectorNATCase{Name: selected, Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "concurrent", PathSelection: "prefer-direct"})
+		}
 	}
 	for _, c := range inventory {
 		if selected == "" || selected == "all" || selected == "ingress" || selected == "nightly" || selected == c.Name {

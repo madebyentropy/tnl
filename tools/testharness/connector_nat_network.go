@@ -234,7 +234,7 @@ func (h *connectorNATLab) configure(ctx context.Context) error {
 done
 ip -6 route replace unreachable default
 `
-		if service == "infra" || service == "connector" || service == "publisher" {
+		if service == "infra" || service == "connector" || service == "publisher" || service == "outer" && h.testCase.Exercise == "regional" {
 			script += "printf '%s' '" + hosts + "' >> /etc/hosts\n"
 		}
 		if service == "infra" {

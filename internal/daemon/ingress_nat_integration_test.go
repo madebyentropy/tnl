@@ -12,9 +12,13 @@ import (
 func runIngressNATClient(t *testing.T, ctx context.Context, scenario connectorNATScenario) {
 	var network connectorNATNetwork
 	// public publication needs a registered ingress before it can become ready.
-	f, runtime, opened := startIngressNATRuntime(t, ctx, scenario)
+	f, runtime, opened, routing := startIngressNATRuntime(t, ctx, scenario)
 	var service controlv1.Service
 	connectorNATAwait(t, ctx, "publisher.ready", &service)
+	if scenario.Exercise == "regional" {
+		runRegionalNAT(t, ctx, scenario, service, runtime, opened, routing, &network)
+		return
+	}
 	// no peer exists before the first public visitor. the harness can now
 	// service fault requests after observing publication readiness.
 	network.apply(t, ctx, "startup-block")

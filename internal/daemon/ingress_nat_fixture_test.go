@@ -38,9 +38,16 @@ func startIngressNATHTTP(t *testing.T, _ context.Context) string {
 	return target.address()
 }
 
-func startIngressNATRuntime(t *testing.T, ctx context.Context, scenario connectorNATScenario) (*privateSeparatedFixture, *ingressRuntime, <-chan privateObservation) {
+func startIngressNATRuntime(t *testing.T, ctx context.Context, scenario connectorNATScenario) (*privateSeparatedFixture, *ingressRuntime, <-chan privateObservation, *ingress.ServiceRouting) {
 	t.Helper()
 	config := connectorNATControlConfig()
+	index, side := 0, "connector"
+	if scenario.Exercise == "regional" {
+		config.Region = regionEast
+		if *connectorNATComponent == "ingress-a" {
+			config.Region, index, side = regionWest, 1, "ingress-a"
+		}
+	}
 	connectorNATAwait(t, ctx, "ingress.control", &config.PrivateControlListen)
 	owner := newRuntimeTopology(t)
 	transport := &http.Transport{TLSClientConfig: connectorNATTLS(t)}
@@ -51,14 +58,16 @@ func startIngressNATRuntime(t *testing.T, ctx context.Context, scenario connecto
 		serviceHTTP: &http.Client{Transport: transport, Timeout: 10 * time.Second},
 	}
 	var observation connectorNATObservation
-	opened := make(chan privateObservation, 1)
-	process := startSeparatedPrivateIngressRuntime(t, f, 0, opened, false, func(config *ingress.ForwarderConfig) {
+	var routing *ingress.ServiceRouting
+	f.configureIngress = func(config *ingress.Config) { routing = config.ServiceRouting }
+	opened := make(chan privateObservation, 8)
+	process := startSeparatedPrivateIngressRuntime(t, f, index, opened, false, func(config *ingress.ForwarderConfig) {
 		config.PathSelection = scenario.PathSelection
 		// connector names identify the left network namespace, including its
 		// existing evidence files. this observer is attached to real ingress.
-		config.PeerConnectivity = observation.options(t, "connector")
+		config.PeerConnectivity = observation.options(t, side)
 	})
-	return f, process.ingresses[0], opened
+	return f, process.ingresses[0], opened, routing
 }
 
 func ingressNATRequireAdmission(t *testing.T, ctx context.Context, opened <-chan privateObservation) {

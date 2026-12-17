@@ -318,6 +318,9 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 		}
 		owner.cleanupResource(t, func() { _ = udp.Close() })
 		settings := planFixtureRelaySockets(t, owner, config, ca, id, tcp, udp)
+		if scenario.Exercise == "regional" {
+			settings.runtime.region = []string{regionWest, regionEast}[index]
+		}
 		if scenario.Ingress {
 			// ingress lives across the NAT, not in this process's loopback.
 			_ = settings.internalListener.Close()
@@ -338,8 +341,8 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 		planned = append(planned, settings)
 	}
 	config.ProcessEnrollmentFile = relayservices.File(t,
-		relayservices.New("relay-a", "local", planned[0].tlsServerName, planned[0].relayAddress),
-		relayservices.New("relay-b", "local", planned[1].tlsServerName, planned[1].relayAddress))
+		relayservices.New("relay-a", planned[0].runtime.region, planned[0].tlsServerName, planned[0].relayAddress),
+		relayservices.New("relay-b", planned[1].runtime.region, planned[1].tlsServerName, planned[1].relayAddress))
 	handler, err := newPublicAPIHandler(lifetime, config, time.Now(), serviceHTTP, database, observability.New("control"), control, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -373,7 +376,31 @@ func runConnectorNATInfrastructure(t *testing.T, ctx context.Context, scenario c
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	issued := false
+	var repair func()
+	var retired string
 	for {
+		if scenario.Exercise == "regional" && repair == nil && retired == "" {
+			if ok, err := connectorNATRead("relay-a.stop", nil); err != nil {
+				t.Fatal(err)
+			} else if ok {
+				retired = f.relayProcesses["relay-a"].process.relays[0].processRunID
+				repair = stopRebindingRelay(t, f, "relay-a")
+				connectorNATWrite(t, "relay-a.absent", true)
+			}
+		}
+		if repair != nil {
+			if ok, err := connectorNATRead("relay-a.restart", nil); err != nil {
+				t.Fatal(err)
+			} else if ok {
+				repair()
+				repair = nil
+				current := f.relayProcesses["relay-a"].process.relays[0].processRunID
+				if current == retired || current == "" {
+					t.Fatal("relay A restarted with stale identity")
+				}
+				connectorNATWrite(t, "relay-a.current", current)
+			}
+		}
 		var names []string
 		found, err := connectorNATRead("certificate.names", &names)
 		if err != nil {

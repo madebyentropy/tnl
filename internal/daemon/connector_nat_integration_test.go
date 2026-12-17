@@ -76,6 +76,8 @@ func TestIntegrationConnectorNATComponent(t *testing.T) {
 		runConnectorNATPublisher(t, ctx, scenario)
 	case "connector":
 		runConnectorNATClient(t, ctx, scenario)
+	case "ingress-a":
+		runRegionalIngressA(t, ctx, scenario)
 	case "ingress":
 		if !scenario.Ingress {
 			t.Fatal("ingress component requires an ingress NAT scenario")
@@ -98,14 +100,20 @@ func runConnectorNATPublisher(t *testing.T, ctx context.Context, scenario connec
 	}
 	metadata := controlv1.ServiceMetadata{Protocol: controlv1.Tcp}
 	target := ""
-	if scenario.Fault == "postgres" {
+	if scenario.Exercise == "concurrent" {
+		target = startSharedNATTarget(t, ctx, scenario.Prefix+".2.30:5432")
+	} else if scenario.Fault == "postgres" {
 		// the application database intentionally stays plaintext across the lab
 		// network; this suite proves retained sessions, not database TLS.
 		metadata.TargetSecurity = &controlv1.TargetSecurity{AllowPlaintext: true}
 		target = scenario.Prefix + ".2.30:5432"
 	} else if scenario.Ingress {
 		metadata.Protocol = controlv1.ServiceProtocolHTTP
-		target = startIngressNATHTTP(t, ctx)
+		if scenario.Exercise == "regional" {
+			target = newPublicUpgradeTarget(t).address()
+		} else {
+			target = startIngressNATHTTP(t, ctx)
+		}
 	} else {
 		target = startConnectorNATEcho(t, ctx)
 	}
@@ -242,6 +250,10 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	listener, stop := startRuntimeConnector(t, f, service, connectorstream.Config{
 		Control: control, IdentityID: person.Identity.Id, Connectivity: observation.options(t, "connector"), PathSelection: scenario.PathSelection})
 	defer stop()
+	if scenario.Exercise == "concurrent" {
+		runConcurrentNAT(t, ctx, scenario, listener.Addr().String(), &network)
+		return
+	}
 	if scenario.Fault == "postgres" {
 		runConnectorNATPostgres(t, ctx, scenario, listener.Addr().String(), &network)
 		return

@@ -271,8 +271,8 @@ mise exec -- task go:test:integration:network-nightly SCENARIO=nightly-postgres-
 mise exec -- task go:test:integration:network-nightly REPLAY=path/to/trace.json
 ```
 
-Each case keeps one TCP connection (`connector`), HTTP upgrade (`ingress`),
-or PostgreSQL transaction (`postgres`) open throughout the changes.
+The single-session cases keep one TCP connection (`connector`), HTTP upgrade
+(`ingress`), or PostgreSQL transaction (`postgres`) open throughout the changes.
 
 | Case                                                                         | Changes                                                                                                                                                                                                                                                           |
 | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -292,6 +292,28 @@ a directional MTU cut. `SUITE=composed` also cuts one direction, loses one
 relay, restores it before changing source IP, then returns home. These three
 suites shape all uplink UDP, including relay traffic. Each change records
 the resulting state. Check `step-*-rules.json` for individual drop counters.
+
+`SUITE=concurrent` shares one TCP service across a PostgreSQL transaction,
+an HTTP upgrade and a stream of numbered 32 KiB echoes. The local target
+separates the three protocols. The connector switches access networks
+behind one NAT address. All three must progress on both uplinks,
+with a slow upload, and through relay loss. Closing the bulk stream during
+fallback must leave the upgrade and transaction usable. See `Workloads` in
+`timeline.json` for cumulative progress and reply times.
+
+`SCENARIO=nightly-concurrent-rebind` also changes the public source IP of
+the three streams while keeping the control connection on the original
+interface. This is a manual reproducer: the transaction has closed during
+the switch. The scheduled mobility cases check source changes separately.
+
+`SUITE=regional` registers two ingress processes and two relay services in
+two regions. It cuts both relay paths while direct delivery works, isolates
+control from the publisher and ingress, then cuts one direction of each
+relay path separately. It isolates ingress A and stops relay A together.
+Ingress B must keep its original visitor and admit another through relay B.
+After restoration, both ingress processes must regain two healthy carriers,
+and the original visitors must still exchange data. `regional.json` records
+the partition drops, surviving relay and new relay run ID.
 
 By default, randomized cases use seed `729184`. On the full campaign `SEED` adds
 a second sequence for each workload. On a single mixed case it selects just

@@ -4,13 +4,14 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-func runConnectorNATPostgres(t *testing.T, ctx context.Context, scenario connectorNATScenario, address string, network *connectorNATNetwork) {
+func openConnectorNATPostgres(t *testing.T, ctx context.Context, address string) (*postgresContinuityProbe, func()) {
 	t.Helper()
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -29,14 +30,21 @@ func runConnectorNATPostgres(t *testing.T, ctx context.Context, scenario connect
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	closePostgres := sync.OnceFunc(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := connection.Close(cleanup); err != nil {
 			t.Error(err)
 		}
-	}()
-	probe := newPostgresContinuityProbe(t, ctx, connection)
+	})
+	t.Cleanup(closePostgres)
+	return newPostgresContinuityProbe(t, ctx, connection), closePostgres
+}
+
+func runConnectorNATPostgres(t *testing.T, ctx context.Context, scenario connectorNATScenario, address string, network *connectorNATNetwork) {
+	t.Helper()
+	probe, closePostgres := openConnectorNATPostgres(t, ctx, address)
+	defer closePostgres()
 	check := func() { t.Helper(); probe.check(t, ctx) }
 	check()
 	if scenario.Exercise != "" {

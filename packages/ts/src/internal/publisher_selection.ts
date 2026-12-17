@@ -1,5 +1,5 @@
 import * as z from "zod";
-import { serviceNameSchema } from "../values.js";
+import { serviceNameSchema } from "./values.js";
 
 export const publisherProjectSchema = z
   .string()

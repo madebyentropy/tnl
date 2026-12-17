@@ -6,7 +6,7 @@ import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment } from "../tracing.js";
 import { serviceNameSchema } from "../values.js";
-import { publisherEnvironmentSchema, publisherProjectSchema } from "./selection.js";
+import { publisherEnvironmentSchema, publisherProjectSchema } from "../publisher_selection.js";
 import {
   publisherResourcesSchema,
   publisherResourceEnvironment,

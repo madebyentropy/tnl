@@ -6,7 +6,7 @@ import type { WasmPublisherHost } from "../connector/wasm_abi.js";
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type { NamedPublicationOptions, Publication } from "../publisher/publication.js";
 import { httpsOriginSchema, serviceNameSchema } from "../values.js";
-import { publisherEnvironmentSchema, publisherProjectSchema } from "../publisher/selection.js";
+import { publisherEnvironmentSchema, publisherProjectSchema } from "../publisher_selection.js";
 import {
   publisherResourcesSchema,
   publisherResourceSelection,

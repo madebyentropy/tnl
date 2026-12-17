@@ -21,6 +21,9 @@ func nightlyNATCases() []connectorNATCase {
 		{Name: "nightly-connector-mixed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "mixed"},
 		{Name: "nightly-ingress-mixed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "mixed", Ingress: true},
 		{Name: "nightly-postgres-mixed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "mixed", Fault: "postgres"},
+		{Name: "nightly-mobility", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "mobility", Fault: "postgres"},
+		{Name: "nightly-degradation", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "degradation", PathSelection: "prefer-direct"},
+		{Name: "nightly-composed", Connector: "easy-strict", Publisher: "easy-strict", Direct: true, Exercise: "composed", PathSelection: "prefer-direct"},
 	}
 }
 
@@ -118,10 +121,13 @@ func (h *connectorNATLab) nightlyAction(ctx context.Context, action string) erro
 			return errors.New("unknown MTU action")
 		}
 		return h.nft(ctx, "router-a", rules)
-	case "ladder", "mixed":
+	case "ladder", "mixed", "mobility", "degradation", "composed":
 		name, check := strings.CutPrefix(action, "check-")
 		for index, step := range h.testCase.Trace.Steps {
 			if name == fmt.Sprintf("step-%d", index) {
+				if h.testCase.Trace.Version == 2 {
+					return h.applyEvent(ctx, index, name, check)
+				}
 				return h.shapePeer(ctx, name, step, check)
 			}
 		}
@@ -156,7 +162,11 @@ func (h *connectorNATLab) shapePeer(ctx context.Context, name string, c networkS
 	exit := 100 / float64(c.BurstPackets)
 	enter := exit * c.LossPercent / (100 - c.LossPercent)
 	for side, router := range []string{"router-a", "router-b"} {
-		dev := connectorNATInterface(fmt.Sprintf("%s.0.%d", h.prefix, side+2))
+		address := side + 2
+		if side == 0 && c.Away {
+			router, address = "outer", 4
+		}
+		dev := connectorNATInterface(fmt.Sprintf("%s.0.%d", h.prefix, address))
 		if check {
 			stats, err := h.exec(ctx, router, "sh", "-eu", "-c", `dev=`+dev+`
 tc -j -s qdisc show dev "$dev"`)
@@ -175,8 +185,19 @@ tc -j -s qdisc show dev "$dev"`)
 		// resetting the queue between windows gives each its own counters.
 		// only peer UDP enters band 3. leave control and both relays available.
 		shape := fmt.Sprintf("limit %d delay %dms %dms loss gemodel %.6f%% %.6f%% 100%% 0%% rate %dkbit seed %d", c.QueuePackets, c.Delay, c.Jitter, enter, exit, rate, c.Seeds[side])
-		script := "dev=" + dev + "\n" + netemQueue(shape) + fmt.Sprintf(`tc filter replace dev "$dev" protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff match ip dst %s.0.%d/32 flowid 1:3
-`, h.prefix, 3-side)
+		if c.Duplicate > 0 {
+			shape += fmt.Sprintf(" duplicate %d%%", c.Duplicate)
+		}
+		if c.Reorder > 0 {
+			shape += fmt.Sprintf(" reorder %d%%", c.Reorder)
+		}
+		// composed traces shape the uplink, including relay UDP. this keeps
+		// the impairment in force during fallback and source address changes.
+		match := fmt.Sprintf(" match ip dst %s.0.%d/32", h.prefix, 3-side)
+		if h.testCase.Trace.Version == 2 {
+			match = ""
+		}
+		script := "dev=" + dev + "\n" + netemQueue(shape) + `tc filter replace dev "$dev" protocol ip parent 1: prio 1 u32 match ip protocol 17 0xff` + match + " flowid 1:3\n"
 		if err := h.script(ctx, router, script); err != nil {
 			return err
 		}

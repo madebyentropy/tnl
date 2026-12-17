@@ -39,7 +39,7 @@ func TestNightlyNetworkSeedsAndReplay(t *testing.T) {
 		if c.Trace == nil {
 			continue
 		}
-		if c.Exercise == "mixed" {
+		if c.randomized() {
 			seen[c.Name] = append(seen[c.Name], c.Trace.Seed)
 			if c.Trace.Seed != baselineNetworkSeed {
 				focused, err := planNATCases(root, c.Name, args)
@@ -65,6 +65,39 @@ func TestNightlyNetworkSeedsAndReplay(t *testing.T) {
 	for _, workload := range []string{"connector", "ingress", "postgres"} {
 		if got := seen["nightly-"+workload+"-mixed"]; !reflect.DeepEqual(got, []uint64{baselineNetworkSeed, 9007199254740993}) {
 			t.Fatal("campaign lost fixed or rotating seed", workload, got)
+		}
+	}
+	for _, name := range []string{"nightly-composed", "nightly-mobility", "nightly-degradation"} {
+		if !reflect.DeepEqual(seen[name], []uint64{baselineNetworkSeed, 9007199254740993}) {
+			t.Fatal("missing event sequence", name, seen)
+		}
+	}
+}
+
+func TestNetworkEventOverlap(t *testing.T) {
+	c := connectorNATCase{Name: "nightly-composed", Exercise: "composed"}
+	for seed := range uint64(256) {
+		trace := generateNetworkTrace(c, seed)
+		var overlap, handoff bool
+		total := 0
+		for i, s := range trace.Steps {
+			total += s.Seconds
+			if err := validateNetworkEvent(c, trace.Steps, i, true); err != nil {
+				t.Fatal(seed, i, err)
+			}
+			if s.RelayDown != "" {
+				overlap = s.MTU != "" && s.Block != "" && s.LossPercent > 0 && s.Reorder > 0
+			}
+			if s.Away && s.Block != "" {
+				handoff = true
+			}
+		}
+		if !overlap || !handoff || total > 135 {
+			t.Fatal("missing overlap or unbounded sequence", seed, total)
+		}
+		trace.Steps[0].RelayDown = "invalid"
+		if validateNetworkEvent(c, trace.Steps, 0, true) == nil {
+			t.Fatal("accepted unknown relay")
 		}
 	}
 }

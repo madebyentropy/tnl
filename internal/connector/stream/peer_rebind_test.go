@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -52,6 +53,34 @@ func rebindFixture(t *testing.T) (Signer, Run, controlv1.ConnectorPeerPair, cont
 	state := controlv1.ConnectorPeerPairRebindState{Active: &original, Pending: &pending, HighWaterGeneration: 2, ReadyRelays: relays,
 		PendingUntil: new(now.Add(9 * time.Second)), Operation: &controlv1.ConnectorPeerPairRebindOperation{OperationId: pending.OperationId, DeliveryGeneration: 2, Status: "pending"}}
 	return signer, run, original, body, state
+}
+
+func FuzzConnectorRebindRecovery(f *testing.F) {
+	for _, delta := range []int16{-1, 0, 1} {
+		f.Add(delta, uint16(9000), false)
+	}
+	f.Fuzz(func(t *testing.T, delta int16, duration uint16, stale bool) {
+		synctest.Test(t, func(t *testing.T) {
+			signer, run, original, request, state := rebindFixture(t)
+			budget := time.Duration(1+duration%10000) * time.Millisecond
+			state.Pending.ExpiresAt = state.Pending.ObservedAt.Add(budget)
+			state.PendingUntil = &state.Pending.ExpiresAt
+			start := time.Now()
+			time.Sleep(max(0, budget+time.Duration(delta)*time.Microsecond))
+			highWater := int64(1)
+			if stale {
+				highWater = state.HighWaterGeneration + 1
+			}
+			until, err := validateConnectorRebindState(t.Context(), signer, run, original, request, state, start, highWater)
+			if stale || delta >= 0 {
+				if err == nil || !until.IsZero() {
+					t.Fatal("late or superseded reply granted a deadline", until)
+				}
+			} else if err != nil || !until.Equal(start.Add(budget)) {
+				t.Fatal("recovery changed the original deadline", until, err)
+			}
+		})
+	})
 }
 
 func TestConnectorRebindSnapshotPinsOwnerRunTrustAndHighWater(t *testing.T) {

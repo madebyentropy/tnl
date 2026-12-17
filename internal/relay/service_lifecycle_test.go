@@ -29,6 +29,33 @@ func privateLifecycleHeader() tunnelv1.ServiceForwardingHeader {
 		RelayLeaseRevision: 4, ServingUntil: time.Now().UTC().Add(time.Minute)}
 }
 
+func FuzzRelayRecoveryAuthority(f *testing.F) {
+	for _, delta := range []int16{-1, 0, 1} {
+		f.Add(delta, int16(0), int16(0), false, false)
+	}
+	f.Fuzz(func(t *testing.T, arrival, leaseOffset, grantOffset int16, draining, restarted bool) {
+		h := privateLifecycleHeader()
+		deadline := h.ServingUntil
+		now := deadline.Add(time.Duration(arrival) * time.Microsecond)
+		h.ExpiresAt = deadline.Add(time.Duration(grantOffset) * time.Microsecond)
+		lease := relayv1.RelayLease{RelayServiceId: h.RelayServiceID, RelayId: h.RelayID, RelayRunId: h.RelayRunID,
+			RelayLeaseRevision: int64(h.RelayLeaseRevision), ServingUntil: deadline.Add(time.Duration(leaseOffset) * time.Microsecond),
+			Draining: draining, DrainDeadline: &deadline}
+		registry := NewServiceRegistry()
+		registry.connections[h.PublisherConnectionID] = &serviceConnection{ref: tunnel.ServiceForwardingRef(h), lease: lease}
+		if restarted {
+			lease.RelayRunId = privateRelayID(opaqueid.RelayRunPrefix)
+			lease.RelayLeaseRevision++
+		}
+		live := !restarted && arrival < min(0, leaseOffset, grantOffset)
+		_, established := registry.establishedCarrier(h, lease, now)
+		_, admitted := registry.candidate(h, lease, now)
+		if established != live || admitted != (live && !draining) {
+			t.Fatalf("existing=%t new=%t, authority live=%t draining=%t", established, admitted, live, draining)
+		}
+	})
+}
+
 func TestPrivateCandidateRequiresEveryAssignmentAndLeaseField(t *testing.T) {
 	header := privateLifecycleHeader()
 	now := header.ExpiresAt.Add(-time.Minute)

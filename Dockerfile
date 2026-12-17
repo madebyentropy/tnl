@@ -17,6 +17,7 @@ RUN apt-get update && \
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd ./cmd
+COPY deploy/aws ./deploy/aws
 COPY internal ./internal
 COPY pkg ./pkg
 RUN --mount=type=cache,target=/root/.cache/go-build \

@@ -47,7 +47,9 @@ def test_invalid_preferences_fail_before_native_start(
         tnl.deployment("production", project="acme/shop", token="private", path_selection=invalid)
     assert failure.value.code == "sdk.configuration_invalid"
     with pytest.raises(tnl.TnlError) as failure:
-        asyncio.run(tnl.publisher(path_selection=invalid))
+        asyncio.run(
+            tnl.publisher(project="acme/shop", environment="production", path_selection=invalid)
+        )
     assert failure.value.code == "sdk.configuration_invalid"
     monkeypatch.setenv("TNL_PATH_SELECTION", "invalid")
     with pytest.raises(tnl.TnlError) as failure:

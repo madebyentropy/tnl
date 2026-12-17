@@ -234,7 +234,7 @@ func (f *assignedHTTPControl) RegisterIntegrationPublisher(_ context.Context, r 
 	return lease, nil
 }
 
-func (f *assignedHTTPControl) GetAssignedEnvironment(_ context.Context, token string) (controlv1.AssignedEnvironment, error) {
+func (f *assignedHTTPControl) GetAssignedEnvironment(_ context.Context, token string, _ bool) (controlv1.AssignedEnvironment, error) {
 	if token != "exact-service-access" {
 		return controlv1.AssignedEnvironment{}, errAssignmentFixture
 	}

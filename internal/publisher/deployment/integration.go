@@ -33,7 +33,7 @@ type IntegrationControl interface {
 	identity.ServiceControl
 	ServerDiscovery
 	RegisterIntegrationPublisher(context.Context, controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error)
-	GetAssignedEnvironment(context.Context, string) (controlv1.AssignedEnvironment, error)
+	GetAssignedEnvironment(context.Context, string, bool) (controlv1.AssignedEnvironment, error)
 	FinishPublisherActivation(context.Context, string) error
 }
 
@@ -48,6 +48,7 @@ type Evidence func(context.Context, string, controlv1.IntegrationPublisherReques
 
 type IntegrationRuntime struct {
 	host      *Host
+	apps      *appOwner
 	Control   IntegrationControl
 	Authority IntegrationAuthority
 	Reference string
@@ -97,6 +98,9 @@ func (r IntegrationRuntime) Serve(ctx context.Context) (result error) {
 			return err
 		}
 		defer func() { result = errors.Join(result, process.close()) }()
+	}
+	if r.apps != nil {
+		return r.serve(ctx, nil)
 	}
 	resolver, err := discovery.New(nil, discovery.Options{})
 	if err != nil {
@@ -234,7 +238,7 @@ func (r IntegrationRuntime) watch(ctx context.Context, lease controlv1.Integrati
 			}
 		}
 		if err == nil {
-			env, err = r.Control.GetAssignedEnvironment(ctx, token)
+			env, err = r.Control.GetAssignedEnvironment(ctx, token, r.apps != nil)
 		}
 		if !temporary(err) && !errors.Is(err, clientauthority.ErrUnavailable) && !errors.Is(err, clientauthority.ErrRateLimited) {
 			select {
@@ -289,8 +293,11 @@ type integrationRun struct {
 }
 
 func (w *integrationRun) matches(next controlv1.DeploymentPublisherServiceAssignment) bool {
+	return sameBinding(w.binding, next)
+}
+
+func sameBinding(current, next controlv1.DeploymentPublisherServiceAssignment) bool {
 	// placement preferences apply to the next run, not open connections.
-	current := w.binding
 	current.PreferredRegions, next.PreferredRegions = nil, nil
 	return reflect.DeepEqual(current, next)
 }
@@ -361,12 +368,14 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 	wg.Go(func() { r.renew(ctx, key, checks) })
 	var lease controlv1.IntegrationPublisherLease
 	var drain time.Time
+	var apps *AppPublisher
+	var appErr error
 	defer func() {
 		cancel()
 		wg.Wait()
 		authority.stop()
 		retirement.stop()
-		result = errors.Join(result, context.Cause(fence))
+		result = errors.Join(result, context.Cause(fence), appErr)
 		for _, worker := range runs {
 			result = errors.Join(result, worker.err)
 		}
@@ -428,6 +437,14 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 				return result
 			}
 			lease = next
+			if r.apps != nil {
+				scope, err := r.apps.selectScope(lease)
+				if err != nil {
+					stop(err)
+					return result
+				}
+				lease.Assignments = []controlv1.IntegrationPublisherAssignment{scope}
+			}
 			current := make(map[string]*environmentWatch, len(lease.Assignments))
 			for _, scope := range lease.Assignments {
 				w := watches[scope.AssignmentId]
@@ -437,8 +454,9 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 					wg.Go(func() { r.watch(watchCtx, next, key, w, updates) })
 				}
 				if w != nil {
-					if w.scope != scope {
-						return errors.Join(result, ErrAssignment)
+					if w.scope.GrantId != scope.GrantId || w.scope.EnvironmentId != scope.EnvironmentId {
+						stop(ErrAssignment)
+						return result
 					}
 					current[scope.AssignmentId] = w
 				}
@@ -455,13 +473,18 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 				continue
 			}
 			if msg.err != nil {
+				if r.apps != nil {
+					stop(msg.err)
+					return result
+				}
 				// reassignment can precede the next registration. stop just
 				// this assignment while the other environments keep serving.
 				w.services = nil
 				clear(w.failed)
 			} else {
 				if err := w.update(msg.env); err != nil {
-					return errors.Join(result, err)
+					stop(err)
+					return result
 				}
 				refresh = w
 			}
@@ -473,6 +496,33 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 		if !lease.ExpiresAt.IsZero() && !lease.ExpiresAt.After(time.Now()) {
 			stop(ErrPublisherExpired)
 			return result
+		}
+		if r.apps != nil {
+			if refresh != nil {
+				first := apps == nil
+				if first {
+					apps = &AppPublisher{PublisherID: lease.PublisherIdentityId, EnvironmentID: refresh.scope.EnvironmentId,
+						control: r.Control, authority: r.Authority, key: key, keyID: lease.KeyId, scope: refresh.scope, signal: signal,
+						store: assignmentCertificates{r.Certificates, r.Control.ControlURL(), lease.TeamId, lease.PublisherIdentityId, refresh.scope.AssignmentId}}
+				}
+				if err := apps.update(fence, refresh.services); err != nil {
+					stop(err)
+					return result
+				}
+				if first {
+					wg.Go(func() {
+						appErr = r.apps.serve(ctx, apps)
+						cancel()
+					})
+				}
+			}
+			if apps != nil && r.Observe != nil {
+				if status := apps.status(lease); status != last {
+					last = status
+					r.Observe(status)
+				}
+			}
+			continue
 		}
 		for id, worker := range runs {
 			w := worker.watch
@@ -510,7 +560,7 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 				if ctx.Err() != nil {
 					return result
 				}
-				if runs[id] != nil {
+				if runs[id] != nil || binding.Configuration.Target == "app" {
 					continue
 				}
 				native, err := identity.NewAssignedService(r.Control, r.Authority, key, lease.TeamId, lease.PublisherIdentityId, lease.KeyId, binding.GrantId, id)
@@ -548,7 +598,11 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 			}
 			for _, w := range watches {
 				status.Current = status.Current && w.services != nil
-				status.Services += len(w.services)
+				for _, binding := range w.services {
+					if binding.Configuration.Target != "app" {
+						status.Services++
+					}
+				}
 				status.Failed += len(w.failed)
 			}
 			for id, worker := range runs {

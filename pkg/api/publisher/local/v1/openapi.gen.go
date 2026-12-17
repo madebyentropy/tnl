@@ -360,6 +360,9 @@ type Invocation struct {
 	// AccessMode Whether HTTP visitors need a credential or may visit anonymously.
 	AccessMode *InvocationAccessMode `json:"access_mode,omitempty"`
 
+	// AssignedService App-owned HTTP service in the paired publisher's selected environment. Cannot be combined with another authority selection.
+	AssignedService string `json:"assigned_service,omitempty"`
+
 	// Certificate A PEM certificate chain and matching private key supplied by the caller.
 	Certificate *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
 
@@ -377,9 +380,6 @@ type Invocation struct {
 		// Service The service key used in project configuration.
 		Service string `json:"service,omitempty"`
 	} `json:"deployment,omitempty"`
-
-	// EnrolledService Named app assignment on an SDK-enrolled publisher owner. Cannot be combined with any credential or authority selection.
-	EnrolledService string `json:"enrolled_service,omitempty"`
 
 	// InvocationId The ID of the CLI invocation that owns this publication.
 	InvocationId string `json:"invocation_id"`

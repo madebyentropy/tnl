@@ -40,14 +40,16 @@ type runtimeEndpointOptions struct {
 type runtimePublisherOptions struct {
 	telemetry     *clienttelemetry.Collector
 	StateDir      string `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
-	Instance      string `name:"instance"`
+	Integration   string `name:"integration"`
+	Project       string `name:"project" required:""`
+	Environment   string `name:"env" required:""`
 	ControlURL    string `name:"control-url"`
 	PathSelection string `name:"path-selection" enum:"auto,prefer-direct"`
 }
 
 func runRuntimePublisher(ctx context.Context, options runtimePublisherOptions, output io.Writer) error {
 	return local.ServeSDKPublisher(ctx, local.Options{Telemetry: options.telemetry, Directory: ".", StateDir: options.StateDir, PathSelection: pathselection.Mode(options.PathSelection)},
-		options.Instance, options.ControlURL, os.Stdin, output)
+		local.SDKSelection{Project: options.Project, Environment: options.Environment, Integration: options.Integration, ControlURL: options.ControlURL}, os.Stdin, output)
 }
 
 func (o runtimeOptions) settings() local.Options {

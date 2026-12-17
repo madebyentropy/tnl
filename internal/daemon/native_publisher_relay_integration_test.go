@@ -80,7 +80,7 @@ func TestNativePublisherRelayChild(t *testing.T) {
 		values[args[i]] = args[i+1]
 	}
 	// an explicit URL must select this fixture; reopening may use saved state.
-	if selected := values["--control-url"]; selected != "" && selected != topology.ControlURL || values["--instance"] == "" {
+	if selected := values["--control-url"]; selected != "" && selected != topology.ControlURL || values["--project"] == "" {
 		os.Exit(1)
 	}
 	err = publisherlocal.ServeSDKPublisher(t.Context(), publisherlocal.Options{
@@ -90,7 +90,7 @@ func TestNativePublisherRelayChild(t *testing.T) {
 			// retain the SDK's shutdown budget for streaming and remote cleanup.
 			return nil
 		},
-	}, values["--instance"], values["--control-url"], os.Stdin, os.Stdout)
+	}, publisherlocal.SDKSelection{Project: values["--project"], Environment: values["--env"], Integration: values["--integration"], ControlURL: values["--control-url"]}, os.Stdin, os.Stdout)
 	if err != nil {
 		_, _ = io.WriteString(os.Stderr, err.Error()+"\n")
 		os.Exit(1)
@@ -105,6 +105,9 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 	}
 	testutil.UseClientKeychain(t)
 	f, _, _, _, _ := wasmFixtureRelays(t, 0)
+	const domain = "native.example.test"
+	const canonical, parent = "web." + domain, "publishers.web." + domain
+	domainID := publisherCustomDomain(t, f, domain)
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	visitorTransport := &http.Transport{
 		TLSClientConfig:   f.visitorRoots.Clone(),
@@ -114,34 +117,28 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 	t.Cleanup(visitorTransport.CloseIdleConnections)
 	visitor := &http.Client{Transport: visitorTransport, Timeout: 5 * time.Second}
 	const project, deployment = "native-publisher-relay", "production"
+	directory, repo := t.TempDir(), integrationRepositoryRoot(t)
+	pair, _ := pairedRuntimeAt(t, f, filepath.Join(directory, "state"))
+	team, err := f.identity.authority.GetTeam(t.Context(), f.identity.teamID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mode, protocol := controlv1.Anonymous, controlv1.ServiceProtocolHTTP
 	configuration := controlv1.ProjectConfiguration{
-		Settings: &controlv1.DeploymentSettings{},
+		Settings: &controlv1.DeploymentSettings{DomainId: &domainID},
 		Services: map[string]controlv1.ProjectServiceConfiguration{
-			"web":      {Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
+			"web": {Target: "app", Protocol: &protocol, Public: new(true), Hostname: new(canonical),
+				PublisherAliasParent: new(parent), CertificateScope: new(parent), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
 			"internal": {Target: "app", Protocol: &protocol, Public: new(false)},
 		},
 	}
-	apply := func(revision int64) controlv1.AppliedProjectConfiguration {
-		t.Helper()
-		request := controlv1.ApplyProjectConfigurationRequest{
-			TeamId: f.identity.teamID, Deployment: deployment, Configuration: configuration,
-			ServiceDeclarations: controlv1.ProjectServiceDeclarations{"web": protocol, "internal": protocol}, ExpectedRevision: revision,
-		}
-		if revision == 0 {
-			request.Source = &testProjectSource
-		}
-		applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), project, request)
-		if err != nil || applied.Deployments == nil || len(*applied.Deployments) != 1 {
-			t.Fatal("apply native publisher fixture", err)
-		}
-		return applied
+	applied, err := f.identity.routes.ApplyProjectConfiguration(t.Context(), project, controlv1.ApplyProjectConfigurationRequest{
+		TeamId: f.identity.teamID, Deployment: deployment, Configuration: configuration, Via: &pair.Name, Source: &testProjectSource,
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"web": protocol, "internal": protocol},
+	})
+	if err != nil || applied.AssignmentId == nil {
+		t.Fatal("apply native publisher fixture", err)
 	}
-	first := apply(0)
-	binding := configuration.Services["web"]
-	binding.PublisherAliasParent = new((*first.Deployments)[0].Namespace)
-	configuration.Services["web"] = binding
-	applied := apply(first.Revision)
 	var internalID string
 	for _, service := range applied.Services {
 		if service.Service == "internal" && service.ServiceId != nil {
@@ -161,7 +158,6 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	directory, repo := t.TempDir(), integrationRepositoryRoot(t)
 	topology := filepath.Join(directory, "relay.json")
 	raw, err := json.Marshal(nativePublisherRelayTopology{
 		ControlURL: f.controlConfig.ControlOrigin(), ControlTCP: f.publicControlAddress,
@@ -196,23 +192,14 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		command func(string)
 		stop    func()
 	}
-	enrollment := func(service, instance string) string {
+	start := func(sdk, service, instance, phase string) active {
 		t.Helper()
-		approval, err := f.identity.routes.CreateDeploymentPublisherEnrollment(t.Context(), f.identity.teamID, project, deployment, instance,
-			controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{service}, MaxMembers: new(1), ExpiresIn: new(600)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return approval.EnrollmentKey
-	}
-	start := func(sdk, service, instance, key string) active {
-		t.Helper()
-		args := []string{f.controlConfig.ControlOrigin(), sdk, instance, service}
+		args := []string{f.controlConfig.ControlOrigin(), sdk, instance, service, team.DisplayName + "/" + project, phase}
 		var command *exec.Cmd
 		if sdk == "python" {
-			command = exec.Command("uv", append([]string{"run", "--frozen", "--project", filepath.Join(repo, "packages/py"), "python", filepath.Join(directory, "enrolled-publisher-traffic.py")}, args...)...)
+			command = exec.Command("uv", append([]string{"run", "--frozen", "--project", filepath.Join(repo, "packages/py"), "python", filepath.Join(directory, "paired-publisher-traffic.py")}, args...)...)
 		} else {
-			command = exec.Command(sdk, append([]string{filepath.Join(directory, "enrolled-publisher-traffic.ts")}, args...)...)
+			command = exec.Command(sdk, append([]string{filepath.Join(directory, "paired-publisher-traffic.ts")}, args...)...)
 		}
 		command.Dir = directory
 		command.Env = append(os.Environ(), "TNL_STATE_DIR="+filepath.Join(directory, "state"), "TNL_NO_TELEMETRY=1", "PYTHONPATH="+filepath.Join(directory, "python"))
@@ -236,9 +223,6 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 			_ = stdin.Close()
 			_ = owned.shutdown(4*time.Second, 3*time.Second)
 		})
-		if _, err := io.WriteString(stdin, key+"\n"); err != nil {
-			t.Fatal(err)
-		}
 		line := make(chan string, 1)
 		go func() {
 			reader := bufio.NewScanner(stdout)
@@ -367,25 +351,30 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		}
 		current.stop()
 	}
-	sibling := start("node", "web", "sibling", enrollment("web", "sibling"))
+	sibling := start("node", "web", "sibling", "initial")
 	defer sibling.stop()
 	for index, sdk := range []string{"node", "bun", "python"} {
 		instance := sdk + "-" + strconv.Itoa(index)
-		current := start(sdk, "web", instance, enrollment("web", instance))
-		t.Logf("%s: verify initial and reopened traffic on one exact address", sdk)
+		current := start(sdk, "web", instance, "initial")
+		t.Logf("%s: verify a stable service URL and disposable publisher addresses", sdk)
+		if current.CertificateSHA256 != sibling.CertificateSHA256 || current.ExactURL == sibling.ExactURL {
+			t.Fatal("replicas did not share one certificate with distinct publisher addresses")
+		}
 		visit(current.ExactURL, instance+":initial", current.CertificateSHA256)
 		drain(current)
 		visit(current.ExactURL, "", "")
 		visit(sibling.ExactURL, "sibling:initial", sibling.CertificateSHA256)
-		reopened := start(sdk, "web", instance, "")
-		if reopened.evidence != current.evidence || reopened.run <= current.run {
-			t.Fatal("reopening did not retain identity/address or advance the serving run", reopened.run, current.run)
+		reopened := start(sdk, "web", instance, "reopened")
+		if reopened.Identity == current.Identity || reopened.ExactURL == current.ExactURL || reopened.URL != current.URL ||
+			reopened.CertificateSHA256 != current.CertificateSHA256 || reopened.run <= current.run {
+			t.Fatal("reopening did not rotate the process and reuse the service certificate", reopened.run, current.run)
 		}
+		visit(current.ExactURL, "", "")
 		visit(reopened.ExactURL, instance+":reopened", reopened.CertificateSHA256)
 		drain(reopened)
 
 		name := sdk + "-private"
-		owner := start(sdk, "internal", name, enrollment("internal", name))
+		owner := start(sdk, "internal", name, "initial")
 		_, wss := f.connectors()
 		listener, stop := startRuntimeConnector(t, f, privateService, connectorstream.Config{
 			Control: control, IdentityID: person.Identity.Id, RelayQUIC: privateDisabledConnector(), RelayWebSocket: wss,

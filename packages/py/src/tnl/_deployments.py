@@ -20,7 +20,6 @@ from starlette.types import ASGIApp
 from ._asgi import AccessPolicy, Limits, Publication, _join_cleanup, start_publication
 from ._certificate import ServiceCertificateSource
 from ._client import ClientFactory, _Binding, _Factory
-from ._connection_ipc import PUBLISHER_ID
 from ._connections import (
     Connection,
     ConnectionAcquisition,
@@ -35,7 +34,7 @@ from ._connections import (
 )
 from ._management_client import Deployments, NativeManagement, Publishers
 from ._path_selection import PathSelection, validate_path_selection
-from ._protocol import TnlError, hostname, service_name
+from ._protocol import PUBLISHER_ID, TnlError, hostname, service_name
 from ._workload import capture_workload, uses_workload
 
 type Protocol = Literal["http", "postgres", "mysql", "tcp", "kubernetes"]

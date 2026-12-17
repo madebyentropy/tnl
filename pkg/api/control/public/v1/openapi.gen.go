@@ -4302,6 +4302,12 @@ type IntegrationPublisherAssignment struct {
 
 	// GrantId Scope to use when exchanging a signed assertion for a publisher access token.
 	GrantId string `json:"grant_id"`
+
+	// Name Current environment name within the project. Use the assignment ID after selection.
+	Name string `json:"name,omitempty"`
+
+	// Project Project key for selecting this assignment at startup.
+	Project string `json:"project,omitempty"`
 }
 
 // IntegrationPublisherLease Bounded registration of a single disposable publisher.
@@ -4320,6 +4326,9 @@ type IntegrationPublisherLease struct {
 
 	// PublisherIdentityId Process identity for publisher access token requests.
 	PublisherIdentityId string `json:"publisher_identity_id"`
+
+	// Team Current team name for matching an SDK project selector. The team ID identifies the owner across renames.
+	Team string `json:"team,omitempty"`
 
 	// TeamId Team that approved this installation and owns every assigned environment.
 	TeamId string `json:"team_id"`
@@ -7814,6 +7823,12 @@ type GetDeploymentPublisherAssignmentsParams struct {
 	AppOwned *bool `form:"app_owned,omitempty" json:"app_owned,omitempty"`
 }
 
+// GetAssignedEnvironmentParams defines parameters for GetAssignedEnvironment.
+type GetAssignedEnvironmentParams struct {
+	// AppOwned Set to true to return only HTTP bindings whose listener belongs to the app. Omit to read all assigned services.
+	AppOwned *bool `form:"app_owned,omitempty" json:"app_owned,omitempty"`
+}
+
 // GetServiceByHostnameParams defines parameters for GetServiceByHostname.
 type GetServiceByHostnameParams struct {
 	// TeamId The stable ID of the team.
@@ -9461,7 +9476,7 @@ type ClientInterface interface {
 	// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
 	//
 	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-	GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetAssignedEnvironment(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RegisterIntegrationPublisherWithBody Register or renew a publisher
 	//
@@ -12534,8 +12549,8 @@ func (c *Client) VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploy
 // Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
 //
 // Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetAssignedEnvironmentRequest(c.Server)
+func (c *Client) GetAssignedEnvironment(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAssignedEnvironmentRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -18525,7 +18540,7 @@ func NewVerifyDeploymentIdentityRequestWithBody(server string, contentType strin
 }
 
 // NewGetAssignedEnvironmentRequest constructs an http.Request for the GetAssignedEnvironment method
-func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
+func NewGetAssignedEnvironmentRequest(server string, params *GetAssignedEnvironmentParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -18541,6 +18556,33 @@ func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.AppOwned != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "app_owned", *params.AppOwned, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -23037,7 +23079,7 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-	GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error)
+	GetAssignedEnvironmentWithResponse(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error)
 
 	// RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
 	//
@@ -32360,8 +32402,8 @@ func (c *ClientWithResponses) VerifyDeploymentIdentityWithResponse(ctx context.C
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error) {
-	rsp, err := c.GetAssignedEnvironment(ctx, reqEditors...)
+func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error) {
+	rsp, err := c.GetAssignedEnvironment(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -39059,7 +39101,7 @@ type ServerInterface interface {
 	VerifyDeploymentIdentity(w http.ResponseWriter, r *http.Request)
 	// GetAssignedEnvironment Read an assigned environment
 	// (GET /v1/publisher/environment)
-	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
+	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request, params GetAssignedEnvironmentParams)
 	// RegisterIntegrationPublisher Register or renew a publisher
 	// (POST /v1/publisher/integrations)
 	RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request)
@@ -41923,8 +41965,27 @@ func (siw *ServerInterfaceWrapper) VerifyDeploymentIdentity(w http.ResponseWrite
 // GetAssignedEnvironment operation middleware
 func (siw *ServerInterfaceWrapper) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetAssignedEnvironmentParams
+
+	// ------------- Optional query parameter "app_owned" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "app_owned", r.URL.Query(), &params.AppOwned, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "app_owned"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "app_owned", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAssignedEnvironment(w, r)
+		siw.Handler.GetAssignedEnvironment(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

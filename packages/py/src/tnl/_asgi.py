@@ -260,7 +260,7 @@ class Publication:
         environment: Mapping[str, str] | None = None,
         shutdown_deadline: Callable[[], float | None] | None = None,
         public: bool | None = None,
-        enrolled_service: str | None = None,
+        assigned_service: str | None = None,
         certificate: ServiceCertificate | None = None,
         certificate_source: ServiceCertificateSource | None = None,
     ) -> None:
@@ -268,7 +268,7 @@ class Publication:
         self._service = service
         self._named = (
             service is not None
-            or enrolled_service is not None
+            or assigned_service is not None
             or (deployment is not None and deployment.get("service") is not None)
         )
         self._on_close = on_close
@@ -295,8 +295,8 @@ class Publication:
             self._payload["deployment"] = deployment
         if certificate is not None:
             self._payload["certificate"] = certificate_payload(certificate)
-        if enrolled_service is not None:
-            self._payload["enrolled_service"] = enrolled_service
+        if assigned_service is not None:
+            self._payload["assigned_service"] = assigned_service
         if server_url is not None:
             self._payload["server_url"] = server_url
         self._initial_registration: asyncio.Task[None] | None = None
@@ -683,7 +683,7 @@ async def start_publication(
     on_start: Callable[[Publication], None] | None = None,
     environment: Mapping[str, str] | None = None,
     shutdown_deadline: Callable[[], float | None] | None = None,
-    enrolled_service: str | None = None,
+    assigned_service: str | None = None,
     certificate: ServiceCertificateSource | None = None,
     native: NativeRuntime | None = None,
 ) -> Publication:
@@ -695,15 +695,15 @@ async def start_publication(
                 "sdk.capability_unsupported",
                 "configured app registrations cannot supply certificates",
             )
-    if enrolled_service is not None:
-        service_name(enrolled_service)
+    if assigned_service is not None:
+        service_name(assigned_service)
         if native is None or deployment is not None or service is not None or server is not None:
             raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
     if deployment is not None and (service is not None or server is not None):
         raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
     if (
         service is not None
-        or enrolled_service is not None
+        or assigned_service is not None
         or deployment is not None
         and "service" in deployment
     ) and (
@@ -723,7 +723,7 @@ async def start_publication(
         raise TnlError("sdk.configuration_invalid", "public must be a boolean")
     if type(telemetry) is not bool:
         raise TnlError("sdk.configuration_invalid", "telemetry must be a boolean")
-    if deployment is None and service is None and enrolled_service is None:
+    if deployment is None and service is None and assigned_service is None:
         env = os.environ if environment is None else environment
         for key in ("TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"):
             if env.get(key):
@@ -768,7 +768,7 @@ async def start_publication(
         environment,
         shutdown_deadline,
         public=public,
-        enrolled_service=enrolled_service,
+        assigned_service=assigned_service,
         certificate=material,
         certificate_source=certificate,
     )

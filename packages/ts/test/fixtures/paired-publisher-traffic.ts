@@ -7,19 +7,16 @@ const bun = process.argv[3] === "bun";
 const sdk = bun ? await import("@madebyentropy/tnl/bun") : await import("@madebyentropy/tnl/node");
 const input = createInterface({ input: process.stdin });
 const lines = input[Symbol.asyncIterator]();
-const key = await lines.next();
-assert.ok(!key.done);
 const instance = process.argv[4];
 const controlUrl = process.argv[2];
 const service = process.argv[5];
-assert.ok(instance && controlUrl && service);
+const project = process.argv[6];
+const phase = process.argv[7];
+assert.ok(instance && controlUrl && service && project && phase);
 const owner = await sdk.publisher({
-  instance,
-  ...(key.value === "" ? {} : { controlUrl }),
-  enrollment: () => {
-    if (!key.value) throw new Error("saved publisher asked for bootstrap");
-    return key.value;
-  },
+  project,
+  environment: "production",
+  ...(phase === "initial" ? { controlUrl, integration: "office" } : {}),
 });
 let releaseStream: (() => void) | undefined;
 const handler = (request: Request) => {
@@ -36,16 +33,18 @@ const handler = (request: Request) => {
         },
       }),
     );
-  return new Response(`${instance}:${key.value ? "initial" : "reopened"}`, {
+  return new Response(`${instance}:${phase}`, {
     headers: {
       "X-Observed-Headers": JSON.stringify(Object.fromEntries(request.headers)),
     },
   });
 };
 // the first Bun publication uses the SDK's Fetch adapter; reopening also
-// exercises its native Bun.serve listener overload with the same identity.
+// exercises its native Bun.serve listener overload with a fresh identity.
 const server =
-  bun && !key.value ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler }) : undefined;
+  bun && phase === "reopened"
+    ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
+    : undefined;
 try {
   const publication =
     server === undefined

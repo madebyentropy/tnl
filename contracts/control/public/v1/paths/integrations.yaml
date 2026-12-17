@@ -236,6 +236,12 @@ paths:
       operationId: getAssignedEnvironment
       summary: Read an assigned environment
       description: Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+      parameters:
+        - name: app_owned
+          in: query
+          description: Set to true to return only HTTP bindings whose listener belongs to the app. Omit to read all assigned services.
+          schema:
+            type: boolean
       tags:
         - integrations
       security:

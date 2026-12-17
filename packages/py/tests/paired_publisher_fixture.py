@@ -14,28 +14,21 @@ async def endpoint(_request: Request) -> PlainTextResponse:
 
 
 async def main() -> None:
-    calls = 0
-    bootstrap = sys.stdin.readline().strip()
-
-    async def enrollment() -> str:
-        nonlocal calls
-        calls += 1
-        return bootstrap
-
-    def unexpected() -> str:
-        raise AssertionError("a saved publisher must not read bootstrap again")
-
-    async with await tnl.publisher(control_url=sys.argv[1], enrollment=enrollment) as first:
-        assert calls == 1
+    async with await tnl.publisher(
+        project="acme/example",
+        environment="production",
+        integration="office",
+        control_url=sys.argv[1],
+    ) as first:
         try:
             await first.publish("unapproved", tnl.handler(endpoint))
         except tnl.TnlError as cause:
             assert cause.code == "sdk.request_rejected"
         else:
             raise AssertionError("an unapproved deployment service started")
-    async with await tnl.publisher(enrollment=unexpected) as second:
-        assert second.publisher_identity_id == first.publisher_identity_id
-        assert second.deployment_id == first.deployment_id
+    async with await tnl.publisher(project="acme/example", environment="production") as second:
+        assert second.publisher_identity_id != first.publisher_identity_id
+        assert second.environment_id == first.environment_id
         assert second.control_url == sys.argv[1]
 
 

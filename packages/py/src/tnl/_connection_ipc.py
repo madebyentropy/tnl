@@ -16,10 +16,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ._protocol import TnlError
+from ._protocol import PUBLISHER_ID, TnlError
 
 _TIMEOUT = 35.0
-PUBLISHER_ID = re.compile(r"p-[a-z2-7]{12}")
 
 
 class _InterruptedError(TnlError):

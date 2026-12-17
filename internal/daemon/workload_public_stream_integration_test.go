@@ -28,7 +28,7 @@ import (
 
 type outageRegistration interface {
 	RegisterIntegrationPublisher(context.Context, controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error)
-	GetAssignedEnvironment(context.Context, string) (controlv1.AssignedEnvironment, error)
+	GetAssignedEnvironment(context.Context, string, bool) (controlv1.AssignedEnvironment, error)
 	FinishPublisherActivation(context.Context, string) error
 }
 

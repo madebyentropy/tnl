@@ -83,15 +83,7 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 			return err
 		}
 	}
-	var traffic *trafficlimits.Selection
-	if selected := assignment.Configuration.Traffic; selected != nil {
-		traffic = &trafficlimits.Selection{
-			Connections: selected.Connections, Rate: selected.Rate, RatePer: selected.RatePer, Burst: selected.Burst,
-			UploadBytes: selected.UploadBytes, DownloadBytes: selected.DownloadBytes,
-			TotalConnections: selected.TotalConnections, TotalUploadBytes: selected.TotalUploadBytes, TotalDownloadBytes: selected.TotalDownloadBytes,
-		}
-	}
-	native, err = native.WithTraffic(traffic)
+	native, err = native.WithTraffic(assignmentTraffic(assignment))
 	if err != nil {
 		return err
 	}
@@ -169,4 +161,16 @@ func (p AssignmentPublisher) publish(ctx context.Context, assignment controlv1.D
 	}
 	run.Target = plan.Target
 	return targetplan.PublishPrivate(ctx, plan, run)
+}
+
+func assignmentTraffic(assignment controlv1.DeploymentPublisherServiceAssignment) *trafficlimits.Selection {
+	selected := assignment.Configuration.Traffic
+	if selected == nil {
+		return nil
+	}
+	return &trafficlimits.Selection{
+		Connections: selected.Connections, Rate: selected.Rate, RatePer: selected.RatePer, Burst: selected.Burst,
+		UploadBytes: selected.UploadBytes, DownloadBytes: selected.DownloadBytes,
+		TotalConnections: selected.TotalConnections, TotalUploadBytes: selected.TotalUploadBytes, TotalDownloadBytes: selected.TotalDownloadBytes,
+	}
 }

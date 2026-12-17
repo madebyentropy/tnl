@@ -66,19 +66,9 @@ func (c wildcardCertificates) CertificatesForPublisher(team, _ string, plan cont
 	return certificatestore.NewShared(c.records, c.origin, team, c.assignment, plan)
 }
 
-// this tests the real HTTPS publisher path, not the demo's browser copy code.
-func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
-	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+func publisherCustomDomain(t *testing.T, f *privateSeparatedFixture, domainName string) string {
+	t.Helper()
 	ctx := t.Context()
-	f := newServiceRuntimeFixture(t, false, nil)
-	const (
-		domainName = "hosts.keepalive.example.test"
-		canonical  = "prod.live." + domainName
-		parent     = "publishers." + canonical
-		project    = "wildcard-fixture"
-		deployment = "keepalive"
-		name       = "production"
-	)
 	f.dns.mu.Lock()
 	f.dns.customDomain = domainName
 	f.dns.mu.Unlock()
@@ -100,6 +90,23 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		authority, err := f.database.GetDNSAuthority(ctx, domain.DNSAuthorityReference)
 		return authority.State == controlstate.DNSAuthorityReady, err
 	})
+	return domain.ID
+}
+
+// this tests the real HTTPS publisher path, not the demo's browser copy code.
+func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	ctx := t.Context()
+	f := newServiceRuntimeFixture(t, false, nil)
+	const (
+		domainName = "hosts.keepalive.example.test"
+		canonical  = "prod.live." + domainName
+		parent     = "publishers." + canonical
+		project    = "wildcard-fixture"
+		deployment = "keepalive"
+		name       = "production"
+	)
+	domainID := publisherCustomDomain(t, f, domainName)
 	ingress := startSeparatedPrivateIngress(t, f, 0, "wss", nil)
 	dial := workloadPublicEndpointDialer(t, ingress.ingresses[0].server, 443)
 	transport := &http.Transport{
@@ -129,7 +136,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		TeamId: f.identity.teamID, Source: &testProjectSource, Deployment: deployment, Via: &pair.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{name: protocol},
 		Configuration: controlv1.ProjectConfiguration{
-			Settings: &controlv1.DeploymentSettings{DomainId: &domain.ID},
+			Settings: &controlv1.DeploymentSettings{DomainId: &domainID},
 			Services: map[string]controlv1.ProjectServiceConfiguration{
 				name: {Hostname: new(canonical), PublisherAliasParent: new(parent), CertificateScope: new(parent),
 					Target: "app", Protocol: &protocol, Public: new(true), Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: &mode}}},
@@ -148,7 +155,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.service_namespace_claims
 	    WHERE namespace IN ($1,$2) AND domain_id=$3 AND deployment_id=$4
 	    AND retired_at IS NULL AND local_source_key='' AND membership_id IS NULL AND owner_team_id IS NULL`,
-		parent, canonical, domain.ID, deploymentID).Scan(&claims); err != nil || claims != 2 {
+		parent, canonical, domainID, deploymentID).Scan(&claims); err != nil || claims != 2 {
 		t.Fatal("apply did not reserve both the canonical hostname and its dedicated parent", claims, err)
 	}
 	var queued bool

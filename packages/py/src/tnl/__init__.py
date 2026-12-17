@@ -40,7 +40,7 @@ from ._protocol import (
     TnlError,
 )
 from ._publish import publish
-from ._publisher import Publisher, PublisherEnrollment, publisher
+from ._publisher import Publisher, publisher
 from ._workload import configure_workload
 
 __all__ = [
@@ -79,7 +79,6 @@ __all__ = [
     "Publication",
     "PathSelection",
     "Publisher",
-    "PublisherEnrollment",
     "Server",
     "ServiceCertificate",
     "ServiceCertificateSource",

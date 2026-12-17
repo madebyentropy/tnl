@@ -9,6 +9,8 @@ from datetime import datetime
 from typing import cast
 from urllib.parse import urlsplit
 
+PUBLISHER_ID = re.compile(r"p-[a-z2-7]{12}")
+
 
 class TnlError(Exception):
     def __init__(self, code: str, message: str) -> None:
@@ -342,7 +344,12 @@ def parse_status(value: object, service: str, registration_id: str, target: str)
             raise InvalidResponse()
         if "run_hostname" in publication:
             name = hostname(publication["run_hostname"])
-            if "service_run_id" not in publication or re.match(r"^p-[a-z2-7]{26}\.", name) is None:
+            label, _, parent = name.partition(".")
+            if (
+                "service_run_id" not in publication
+                or not parent
+                or not (PUBLISHER_ID.fullmatch(label) or re.fullmatch(r"p-[a-z2-7]{26}", label))
+            ):
                 raise InvalidResponse()
         for key in (
             "tunnel_id",

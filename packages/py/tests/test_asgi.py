@@ -238,6 +238,9 @@ def test_invocation_status_matches_the_exact_native_tunnel() -> None:
         {**publication, "service_id": "url_" + "A" * 22},
         {**publication, "service_run_id": "wrong-run"},
         {**publication, "publish_run_number": 2},
+        {**publication, "run_hostname": "p-abcdefghijklm.example.test"},
+        {**publication, "run_hostname": "p-abcdefghijk1.example.test"},
+        {**publication, "run_hostname": "p-abcdefghijkl"},
         {**publication, "run_hostname": "r-aaaaaaaaaaaaaaaaaaaaaaaaaa.example.test"},
         {**publication, "public_url_id": "url_" + "A" * 22},
     ):

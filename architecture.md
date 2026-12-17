@@ -30,6 +30,12 @@ The SDK renews ownership while the app runs. `publisher/app` stops an old
 publication before replacing it. `publisher/local` runs that manager and the
 local API. All protocols use the same service-run code.
 
+On a paired host, `publisher/deployment` registers a fresh process for a
+native SDK and watches its selected environment. `publisher/local` serves a
+private app API for that process. Only HTTP services declared with `app: true`
+can use its listeners. `tnl publisher serve` handles the other targets.
+Both paths use the assignment's certificate store.
+
 ## how visitors reach the app
 
 Here is the relay path for a public endpoint:

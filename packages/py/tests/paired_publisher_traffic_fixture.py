@@ -14,13 +14,7 @@ import tnl
 
 
 async def main() -> None:
-    origin, _sdk, instance, service = sys.argv[1:5]
-    key = sys.stdin.readline().rstrip("\n")
-
-    def enrollment() -> str:
-        if not key:
-            raise AssertionError("saved publisher asked for bootstrap")
-        return key
+    origin, _sdk, instance, service, project, phase = sys.argv[1:7]
 
     released = asyncio.Event()
 
@@ -33,14 +27,17 @@ async def main() -> None:
         if request.url.path == "/drain":
             return StreamingResponse(chunks())
         return PlainTextResponse(
-            f"{instance}:{'initial' if key else 'reopened'}",
+            f"{instance}:{phase}",
             headers={
                 "X-Observed-Headers": json.dumps(dict(request.headers)),
             },
         )
 
     async with await tnl.publisher(
-        control_url=origin if key else None, instance=instance, enrollment=enrollment
+        project=project,
+        environment="production",
+        control_url=origin if phase == "initial" else None,
+        integration="office" if phase == "initial" else None,
     ) as owner:
         pub = await tnl.publish(owner, service, tnl.handler(handler))
         if service == "internal":

@@ -100,7 +100,7 @@ export function validatePublicationOptions(
 
 export interface Publication {
   readonly url?: `https://${string}`;
-  /** persistent publisher address, present only when publisher aliases are enabled. */
+  /** address of this publisher process, when publisher addresses are enabled. */
   readonly publisherURL?: `https://${string}` | undefined;
   readonly run?: PublicationRun | undefined;
   /** read the installed TLS certificate and private key; does not fetch or renew. */
@@ -112,7 +112,7 @@ export interface Publication {
 
 export type PublicationSelection = (
   | { readonly kind: "local"; readonly service?: string }
-  | { readonly kind: "enrolled"; readonly service: string }
+  | { readonly kind: "assigned"; readonly service: string }
   | {
       readonly kind: "deployment";
       readonly project: string;
@@ -227,7 +227,7 @@ async function publishServerUntraced(
             ...(publication.service === undefined ? {} : { service: publication.service }),
           },
         }),
-    ...(publication?.kind === "enrolled" ? { enrolled_service: publication.service } : {}),
+    ...(publication?.kind === "assigned" ? { assigned_service: publication.service } : {}),
     telemetry_disabled:
       options.telemetry === false || /^(1|true)$/i.test(environment.TNL_NO_TELEMETRY ?? ""),
     ...(options.server === undefined ? {} : { server_url: options.server }),

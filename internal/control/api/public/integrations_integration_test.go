@@ -135,7 +135,8 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	lease, err := publisher.RegisterIntegrationPublisher(ctx, request(now.Add(5*time.Second), host, process))
 	if err != nil || lease.PublisherIdentityId != warm.PublisherIdentityId || lease.KeyId != warm.KeyId || !lease.ExpiresAt.After(warm.ExpiresAt) ||
-		len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != *saved.AssignmentId {
+		len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != *saved.AssignmentId ||
+		lease.Team == "" || lease.Assignments[0].Project != "sample" || lease.Assignments[0].Name != "production" {
 		t.Fatal("renewal failed to reconcile", err)
 	}
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); err == nil {
@@ -156,15 +157,19 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err := publisher.FinishPublisherActivation(ctx, token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("host publisher could finish an activation", err)
 	}
-	env, err := publisher.GetAssignedEnvironment(ctx, token)
+	env, err := publisher.GetAssignedEnvironment(ctx, token, false)
 	if err != nil || env.AssignmentId != *saved.AssignmentId || env.Name != "production" || len(env.Services) != 1 ||
 		env.Services[0].Configuration.Target != "orders.internal:5432" {
 		t.Fatal("missing assigned service", err)
 	}
+	apps, err := publisher.GetAssignedEnvironment(ctx, token, true)
+	if err != nil || apps.AssignmentId != *saved.AssignmentId || apps.Services == nil || len(apps.Services) != 0 {
+		t.Fatal("app publisher received a socket target", err)
+	}
 	if _, err := owner.RetireProject(ctx, "sample", controlv1.RetireProjectJSONRequestBody{TeamId: team, ExpectedRevision: saved.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := publisher.GetAssignedEnvironment(ctx, token); err == nil {
+	if _, err := publisher.GetAssignedEnvironment(ctx, token, false); err == nil {
 		t.Fatal("retired environment still visible")
 	}
 	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)

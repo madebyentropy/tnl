@@ -87,9 +87,6 @@ func ResolveProject(ctx context.Context, options Options) (selected clientprojec
 		}
 		digest := sha256.Sum256([]byte(directory))
 		name := "publications-" + hex.EncodeToString(digest[:12])
-		if options.sdkPublisher != nil {
-			name = "sdk-publisher-" + options.sdkPublisher.instance
-		}
 		owner := filepath.Join(runtime, name)
 		if err := os.Mkdir(owner, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return clientproject.Project{}, "", err
@@ -101,7 +98,7 @@ func ResolveProject(ctx context.Context, options Options) (selected clientprojec
 		if err := clientstate.ValidatePrivateFile(info, true); err != nil {
 			return clientproject.Project{}, "", err
 		}
-		state, err := clientstate.Open(ctx, root)
+		state, err := options.openState(ctx, root)
 		if err != nil {
 			return clientproject.Project{}, "", err
 		}
@@ -353,6 +350,13 @@ func (a *appRuntime) beginPreparation(ctx context.Context, name string) (func(),
 	}
 }
 
+func (o Options) openState(ctx context.Context, root string) (*clientstate.Database, error) {
+	if o.sdkPublisher != nil {
+		return clientstate.OpenWithOptions(ctx, root, clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
+	}
+	return clientstate.Open(ctx, root)
+}
+
 func Serve(ctx context.Context, options Options) (result error) {
 	ctx, finishStartup := observability.ClientOperation(ctx, "native.app.startup")
 	defer func() { finishStartup(result) }()
@@ -385,7 +389,7 @@ func Serve(ctx context.Context, options Options) (result error) {
 	if err != nil {
 		return err
 	}
-	state, err := clientstate.Open(ctx, root)
+	state, err := options.openState(ctx, root)
 	if err != nil {
 		return err
 	}

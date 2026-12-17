@@ -25,9 +25,9 @@ type VerifiedPublisher struct {
 }
 
 type IntegrationPublisher struct {
-	ID, KeyID, DisplayID, TeamID string
-	ExpiresAt                    time.Time
-	Assignments                  []PublisherAssignment
+	ID, KeyID, DisplayID, TeamID, Team string
+	ExpiresAt                          time.Time
+	Assignments                        []PublisherAssignment
 }
 
 // page by process before counting services so a publisher serving several
@@ -159,7 +159,7 @@ func environmentPublishers(ctx context.Context, tx pgx.Tx, assignment string, no
 }
 
 type PublisherAssignment struct {
-	ID, GrantID, EnvironmentID string
+	ID, GrantID, EnvironmentID, Project, Name string
 }
 
 type PublisherInstallation struct {
@@ -222,18 +222,18 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 		return result, err
 	}
 	defer rollback(ctx, tx, "register integration publisher", &retErr)()
-	var team, issuer string
-	err = tx.QueryRow(ctx, `SELECT i.team_id,i.approved_by FROM control.integrations i
+	var team, issuer, teamName string
+	err = tx.QueryRow(ctx, `SELECT i.team_id,i.approved_by,t.display_name FROM control.integrations i
 		JOIN control.integration_installations p ON p.id=i.installation_id
 		JOIN control.teams t ON t.id=i.team_id AND t.deleted_at IS NULL
 		WHERE i.id=$1 AND i.removed_at IS NULL AND p.resource_id=$2 AND p.runtime_identity=$3
-		AND i.compute=$4 FOR SHARE OF t,i`, proof.IntegrationID, proof.ResourceID, proof.RuntimeIdentity, proof.Compute).Scan(&team, &issuer)
+		AND i.compute=$4 FOR SHARE OF t,i`, proof.IntegrationID, proof.ResourceID, proof.RuntimeIdentity, proof.Compute).Scan(&team, &issuer, &teamName)
 	if err != nil {
 		return result, publisherLookupError(err, ErrPublisherIdentity)
 	}
 	// take assignment before activation, as in cold selection. never acquire
 	// service or run locks after the process identity or credential locks.
-	rows, err := tx.Query(ctx, `SELECT a.id,a.environment_id FROM control.integration_assignments a
+	rows, err := tx.Query(ctx, `SELECT a.id,a.environment_id,a.project_key,e.name FROM control.integration_assignments a
 		JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
 		WHERE a.integration_id=$1 AND a.revoked_at IS NULL AND ($2='' OR EXISTS(
 			SELECT 1 FROM control.microvm_activations v WHERE v.id=$2 AND v.assignment_id=a.id))
@@ -243,7 +243,7 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	}
 	assignments, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (PublisherAssignment, error) {
 		var a PublisherAssignment
-		err := row.Scan(&a.ID, &a.EnvironmentID)
+		err := row.Scan(&a.ID, &a.EnvironmentID, &a.Project, &a.Name)
 		return a, err
 	})
 	if err != nil {
@@ -308,7 +308,7 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	if !deadline.After(clock.current()) {
 		return IntegrationPublisher{}, ErrPublisherIdentity
 	}
-	result.TeamID, result.Assignments = team, assignments
+	result.TeamID, result.Team, result.Assignments = team, teamName, assignments
 	return result, tx.Commit(ctx)
 }
 

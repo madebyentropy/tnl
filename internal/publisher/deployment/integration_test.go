@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -65,6 +66,7 @@ func (f *runtimeFixture) RegisterIntegrationPublisher(_ context.Context, r contr
 		f.key = key
 	}
 	lease := f.lease
+	lease.Assignments = slices.Clone(lease.Assignments)
 	lease.ExpiresAt = until.Add(2*time.Minute - publisherproof.AssertionLifetime)
 	return lease, f.renewErr
 }
@@ -79,7 +81,7 @@ func (f *runtimeFixture) ExchangePublisherToken(_ context.Context, id, grant, ke
 	return authorityv1.PublisherTokenResponse{AccessToken: grant, GrantId: grant, TokenType: "Bearer", ExpiresIn: 60}, nil
 }
 
-func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token string) (controlv1.AssignedEnvironment, error) {
+func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token string, appOwned bool) (controlv1.AssignedEnvironment, error) {
 	if f.stall == token {
 		<-ctx.Done()
 		return controlv1.AssignedEnvironment{}, ctx.Err()
@@ -90,7 +92,23 @@ func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token strin
 	if !ok {
 		return env, clientcontrol.ErrUnauthenticated
 	}
+	if appOwned {
+		env.Services = slices.DeleteFunc(slices.Clone(env.Services), func(s controlv1.DeploymentPublisherServiceAssignment) bool {
+			return s.Configuration.Target != "app"
+		})
+	}
 	return env, nil
+}
+
+func (f *runtimeFixture) GetPublisherService(_ context.Context, id, token string) (controlv1.Service, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.envs[token].Services {
+		if a.ServiceId == id {
+			return controlv1.Service{Id: id, TeamId: f.lease.TeamId, Protocol: *a.Configuration.Protocol, Enabled: true, TrustRevision: a.TrustRevision}, nil
+		}
+	}
+	return controlv1.Service{}, identity.ErrScope
 }
 
 func runtimeForTest(t *testing.T, count int) (IntegrationRuntime, *runtimeFixture) {
@@ -118,6 +136,137 @@ func runtimeForTest(t *testing.T, count int) (IntegrationRuntime, *runtimeFixtur
 			return controlv1.IntegrationEvidence{}, nil
 		},
 	}, f
+}
+
+func TestDisposableAppPublisherFollowsAssignmentNotNames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, f := runtimeForTest(t, 2)
+		f.lease.Team = "acme"
+		a := &f.lease.Assignments[0]
+		a.Project, a.Name = "checkout", "production"
+		other := f.lease.Assignments[1]
+		// reading an unrelated environment would fail this process.
+		delete(f.envs, other.GrantId)
+		env := f.envs[a.GrantId]
+		app := env.Services[0]
+		app.Service, app.ServiceId = "web", "svc_0123456789abcdefghijkl"
+		app.Configuration = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "app"}
+		env.Services = append(env.Services, app)
+		f.envs[a.GrantId] = env
+		started := make(chan *AppPublisher, 1)
+		joined := make(chan error, 1)
+		cleanup := errors.New("independent app cleanup")
+		r.apps = &appOwner{team: "acme", project: "checkout", environment: "production", serve: func(ctx context.Context, apps *AppPublisher) error {
+			started <- apps
+			<-ctx.Done()
+			return cleanup
+		}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() { joined <- r.serve(ctx, nil) }()
+		owner := <-started
+		denied := func(name string) {
+			t.Helper()
+			if _, err := owner.Prepare(ctx, name); !errors.Is(err, identity.ErrScope) {
+				t.Fatal("service outside current app selection", name, err)
+			}
+		}
+		denied("orders")
+		web, err := owner.Prepare(ctx, "web")
+		if err != nil || web.Config.ServiceID != app.ServiceId || web.Config.PublisherGrantID != a.GrantId || web.Config.CertificateStore == nil {
+			t.Fatal("incorrect service selection", err)
+		}
+		denied("web")
+		f.mu.Lock()
+		f.lease.Team, a.Name = "renamed", "stable"
+		env.Name, env.Revision = a.Name, env.Revision+1
+		env.Services = slices.Clone(env.Services)
+		env.Services[1].PreferredRegions = &[]string{"aws:us-west-2"}
+		f.envs[a.GrantId] = env
+		f.mu.Unlock()
+		<-time.After(31 * time.Second)
+		synctest.Wait()
+		if web.Authority.Err() != nil || f.checks.Load() < 2 {
+			t.Fatal("rename or placement preference interrupted a running app")
+		}
+		if err := web.Release(ctx); err != nil {
+			t.Fatal(err)
+		}
+		change := func(target string) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			env.Revision++
+			env.Services = slices.Clone(env.Services)
+			env.Services[1].Configuration.Target = target
+			f.envs[a.GrantId] = env
+		}
+		change("http://127.0.0.1:3000")
+		denied("web") // the watch has not refreshed yet.
+		change("app")
+		web, err = owner.Prepare(ctx, "web")
+		if err != nil || !slices.Equal(web.Config.PreferredRegions, []string{"aws:us-west-2"}) {
+			t.Fatal("new app did not use current placement", err)
+		}
+		change("http://127.0.0.1:3000")
+		<-time.After(4 * time.Second)
+		synctest.Wait()
+		if web.Authority.Err() == nil {
+			t.Fatal("changed target kept its old app worker")
+		}
+		change("app")
+		<-time.After(4 * time.Second)
+		synctest.Wait()
+		denied("web") // the old worker has not joined.
+		if err := web.Release(ctx); err != nil {
+			t.Fatal(err)
+		}
+		web, err = owner.Prepare(ctx, "web")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.mu.Lock()
+		f.lease.Team, a.Name, a.AssignmentId = "acme", "production", "ia_0123456789abcdefghijkl"
+		f.mu.Unlock()
+		<-time.After(31 * time.Second)
+		synctest.Wait()
+		if web.Authority.Err() == nil || len(joined) == 0 {
+			t.Fatal("a replacement assignment inherited the old app")
+		}
+		if err := <-joined; !errors.Is(err, ErrAssignment) || !errors.Is(err, cleanup) {
+			t.Fatal("lost authority or cleanup failure", err)
+		}
+	})
+}
+
+func TestDisposableRuntimeLeavesAppListenersToTheSDK(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, f := runtimeForTest(t, 1)
+		a := f.lease.Assignments[0]
+		env := f.envs[a.GrantId]
+		app := env.Services[0]
+		app.Service, app.ServiceId = "web", "svc_0123456789abcdefghijkl"
+		app.Configuration = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "app"}
+		env.Services = append(env.Services, app)
+		f.envs[a.GrantId] = env
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		joined, started := make(chan error, 1), make(chan string, 2)
+		go func() {
+			joined <- r.serve(ctx, func(ctx context.Context, a controlv1.DeploymentPublisherServiceAssignment, _ service.RunConfig, _ *identity.Native) error {
+				started <- a.Service
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		synctest.Wait()
+		if len(started) != 1 || <-started != "orders" {
+			t.Fatal("host must publish only socket targets")
+		}
+		cancel()
+		if err := <-joined; err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestDisposableRuntimeReconcilesIndependentAssignments(t *testing.T) {

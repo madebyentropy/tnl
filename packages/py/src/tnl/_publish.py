@@ -55,7 +55,7 @@ async def publish(
             or app is None
             or any(value is not None for value in (access, limits, require_post_quantum, public))
         ):
-            raise TnlError("sdk.configuration_invalid", "an enrolled publisher needs a named app")
+            raise TnlError("sdk.configuration_invalid", "a paired publisher needs a named app")
         return await owner.publish(name, app, telemetry=telemetry, certificate=certificate)
     return await owner.publish(
         name,

@@ -154,15 +154,15 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 		publisherProblem(ctx, w, "register integration publisher", err)
 		return
 	}
-	lease := controlv1.IntegrationPublisherLease{TeamId: pub.TeamID, PublisherIdentityId: pub.ID, KeyId: pub.KeyID, DisplayId: pub.DisplayID,
+	lease := controlv1.IntegrationPublisherLease{TeamId: pub.TeamID, Team: pub.Team, PublisherIdentityId: pub.ID, KeyId: pub.KeyID, DisplayId: pub.DisplayID,
 		ExpiresAt: pub.ExpiresAt, Assignments: make([]controlv1.IntegrationPublisherAssignment, len(pub.Assignments))}
 	for i, a := range pub.Assignments {
-		lease.Assignments[i] = controlv1.IntegrationPublisherAssignment{AssignmentId: a.ID, EnvironmentId: a.EnvironmentID, GrantId: a.GrantID}
+		lease.Assignments[i] = controlv1.IntegrationPublisherAssignment{AssignmentId: a.ID, EnvironmentId: a.EnvironmentID, GrantId: a.GrantID, Project: a.Project, Name: a.Name}
 	}
 	writeJSON(w, 200, lease)
 }
 
-func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request) {
+func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request, params controlv1.GetAssignedEnvironmentParams) {
 	w.Header().Set("Cache-Control", "no-store")
 	token, ok := requestBearerToken(r)
 	if !ok {
@@ -177,6 +177,15 @@ func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		publisherProblem(r.Context(), w, "read assigned environment", err)
 		return
+	}
+	if params.AppOwned != nil && *params.AppOwned {
+		apps := make([]state.DeploymentPublisherServiceAssignment, 0, len(env.Services))
+		for _, binding := range env.Services {
+			if binding.Configuration.Target == "app" && binding.Configuration.Protocol == "http" {
+				apps = append(apps, binding)
+			}
+		}
+		env.Services = apps
 	}
 	writeJSON(w, 200, env)
 }

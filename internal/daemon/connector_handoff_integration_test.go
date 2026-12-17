@@ -26,11 +26,15 @@ func (p *handoffProtection) Acquire(context.Context) (func(), error) {
 }
 
 func pairedRuntime(t *testing.T, f *privateSeparatedFixture) (deployment.HostPairing, deployment.IntegrationRuntime) {
+	return pairedRuntimeAt(t, f, filepath.Join(t.TempDir(), "state"))
+}
+
+func pairedRuntimeAt(t *testing.T, f *privateSeparatedFixture, root string) (deployment.HostPairing, deployment.IntegrationRuntime) {
 	t.Helper()
 	ctx := t.Context()
 	origin := f.controlConfig.ControlOrigin()
 	client := &http.Client{Transport: f.publicHTTP.Transport}
-	host := deployment.Host{StateDir: filepath.Join(t.TempDir(), "state"), Name: "office", HTTPClient: client}
+	host := deployment.Host{StateDir: root, Name: "office", HTTPClient: client}
 	pair, err := host.Pair(ctx, origin, f.identity.teamID, "")
 	if err != nil {
 		t.Fatal("report host", err)

@@ -14,8 +14,8 @@ import (
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/transport/streamcopy"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
-	"golang.org/x/sys/unix"
 )
 
 func (o Operations) runConnectStdio(ctx context.Context, session *Session, service controlv1.ServiceSummary, input *os.File, output io.Writer, mode pathselection.Mode, publisher string) error {
@@ -34,30 +34,15 @@ func (o Operations) runConnectStdio(ctx context.Context, session *Session, servi
 	return connectorstream.Stream(ctx, local, configuration)
 }
 
-// duplicate pipe descriptors in nonblocking mode so cancellation can interrupt
-// a blocked read or write and join both workers, even while ssh keeps stdin open.
 // authentication completes before these descriptors are opened or read.
-func pollableStdio(file *os.File) (*os.File, error) {
-	fd, err := unix.Dup(int(file.Fd()))
-	if err != nil {
-		return nil, err
-	}
-	unix.CloseOnExec(fd)
-	if err := unix.SetNonblock(fd, true); err != nil {
-		_ = unix.Close(fd)
-		return nil, err
-	}
-	return os.NewFile(uintptr(fd), file.Name()), nil
-}
-
 func openConnectStdio(input *os.File, output io.Writer) (*connectStdio, error) {
-	reader, err := pollableStdio(input)
+	reader, err := streamcopy.PollableStdio(input)
 	if err != nil {
 		return nil, err
 	}
 	writer := io.WriteCloser(nopWriteCloser{output})
 	if file, ok := output.(*os.File); ok {
-		writer, err = pollableStdio(file)
+		writer, err = streamcopy.PollableStdio(file)
 		if err != nil {
 			_ = reader.Close()
 			return nil, err

@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { publisherSchema } from "./connector/selection.js";
 import { hostnameSchema, httpsOriginSchema, serviceIDSchema } from "./values.js";
 
 export const publicationRunSchema = z.strictObject({
@@ -18,7 +19,10 @@ export const publisherURLSchema = httpsOriginSchema.refine((url) => {
   const hostname = URL.parse(url)?.hostname;
   return (
     typeof hostname === "string" &&
-    /^p-[a-z2-7]{26}\./.test(hostname) &&
+    // existing published addresses may still carry the longer label.
+    hostname.includes(".") &&
+    (publisherSchema.safeParse(hostname.split(".", 1)[0]).success ||
+      /^p-[a-z2-7]{26}\./.test(hostname)) &&
     hostnameSchema.safeParse(hostname).success &&
     url === `https://${hostname}`
   );

@@ -314,6 +314,10 @@ schemas:
       team_id:
         type: string
         description: Team that approved this installation and owns every assigned environment.
+      team:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Current team name for matching an SDK project selector. The team ID identifies the owner across renames.
       publisher_identity_id:
         type: string
         description: Process identity for publisher access token requests.
@@ -349,6 +353,14 @@ schemas:
       environment_id:
         type: string
         description: Stable ID of the assigned environment.
+      project:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Project key for selecting this assignment at startup.
+      name:
+        type: string
+        x-go-type-skip-optional-pointer: true
+        description: Current environment name within the project. Use the assignment ID after selection.
       grant_id:
         type: string
         description: Scope to use when exchanging a signed assertion for a publisher access token.

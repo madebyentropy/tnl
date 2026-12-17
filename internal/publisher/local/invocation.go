@@ -86,6 +86,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	var saved controlv1.Service
 	var cfg publisherservice.RunConfig
 	var credentialExpiry time.Time
+	var assignment context.Context
 	// cleanup is installed before allocation: an uncertain response still owns
 	// recovery of the exact invocation, even if cancellation wins registration.
 	var cleanup func(context.Context) error
@@ -117,13 +118,13 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		}
 	}()
 	server := ""
-	if a.sdkPublisher != nil || request.EnrolledService != "" {
-		var selection deploymentInvocation
-		selection, err = a.prepareEnrolledInvocation(ctx, request)
+	if a.sdkPublisher != nil || request.AssignedService != "" {
+		selection, err := a.prepareAssignedInvocation(ctx, request)
+		cleanup = selection.Release
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		native, saved, cfg = selection.native, selection.service, selection.config
+		native, saved, cfg, assignment = selection.Native, selection.Service, selection.Config, selection.Authority
 		server = native.ControlURL()
 	} else if request.Deployment != nil {
 		var selection deploymentInvocation
@@ -210,7 +211,9 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	cfg.ShutdownContext = a.manager.PublicationShutdownContext(id)
 	cfg.TransportTLS = &tls.Config{MinVersion: tls.VersionTLS13}
 	cfg.InspectionMode = policy.Mode
-	cfg.PreferredRegions = slices.Clone(a.project.Config.PreferredRegions)
+	if assignment == nil {
+		cfg.PreferredRegions = slices.Clone(a.project.Config.PreferredRegions)
+	}
 	if !request.TelemetryDisabled {
 		cfg.Telemetry = a.Telemetry
 	}
@@ -223,7 +226,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	if saved.ExpiresAt != nil && (expires.IsZero() || saved.ExpiresAt.Before(expires)) {
 		expires = *saved.ExpiresAt
 	}
-	publication := a.invocationPublication(service, cfg, address, expires)
+	publication := a.invocationPublication(service, cfg, address, expires, assignment)
 	if address == "" {
 		publication.Check = func(ctx context.Context, service publisherapp.Service) publisherapp.Observation {
 			return publisherapp.ProbeServiceTarget(ctx, service, privateTarget)
@@ -268,7 +271,7 @@ func invocationOptions(request publisherprotocol.Invocation) (publisheradhoc.Opt
 
 // the app worker owns journaling and joined cleanup. these callbacks bind its
 // observations and public readiness proof to the actual prepared service run.
-func (a *appRuntime) invocationPublication(service publisherapp.Service, base publisherservice.RunConfig, address string, expires time.Time) *publisherapp.ServicePublication {
+func (a *appRuntime) invocationPublication(service publisherapp.Service, base publisherservice.RunConfig, address string, expires time.Time, assignment context.Context) *publisherapp.ServicePublication {
 	var mu sync.Mutex
 	var current httpaccess.ReadinessRun
 	var proof *httpaccess.ReadinessProof
@@ -306,6 +309,25 @@ func (a *appRuntime) invocationPublication(service publisherapp.Service, base pu
 		defer cancel()
 		cfg := base
 		cfg.ShutdownContext = a.manager.PublicationShutdownContext(service.RegistrationID)
+		if assignment != nil {
+			if assignment.Err() != nil {
+				return publisheridentity.ErrScope
+			}
+			var expire context.CancelFunc
+			cfg.ShutdownContext, expire = context.WithCancel(cfg.ShutdownContext)
+			defer expire()
+			expired := make(chan struct{})
+			stop := context.AfterFunc(assignment, func() {
+				defer close(expired)
+				expire()
+				cancel()
+			})
+			defer func() {
+				if !stop() {
+					<-expired
+				}
+			}()
+		}
 		cfg.ObserveSummary = func(value inspection.Summary) {
 			if summary != nil {
 				summary(value)

@@ -12,25 +12,19 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/lambda/types"
 	"github.com/madebyentropy/tnl/internal/control/state"
-	"github.com/madebyentropy/tnl/internal/transport/microvm"
+	"github.com/madebyentropy/tnl/internal/transport/publisherwake"
 )
-
-type Store interface {
-	RecordMicroVMLaunch(context.Context, state.MicroVMDemand, string) error
-	ConfirmMicroVMTermination(context.Context, string, string, string, time.Time) error
-}
 
 type invoker interface {
 	Invoke(context.Context, *lambda.InvokeInput, ...func(*lambda.Options)) (*lambda.InvokeOutput, error)
 }
 
 type Launcher struct {
-	store  Store
 	client func(context.Context, string) (invoker, error)
 }
 
-func New(store Store) *Launcher {
-	return &Launcher{store: store, client: func(ctx context.Context, region string) (invoker, error) {
+func New() *Launcher {
+	return &Launcher{client: func(ctx context.Context, region string) (invoker, error) {
 		cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(region))
 		if err != nil {
 			return nil, err
@@ -41,21 +35,13 @@ func New(store Store) *Launcher {
 
 var errUnconfirmed = errors.New("customer launcher did not confirm publisher state")
 
-func (l *Launcher) Dispatch(ctx context.Context, d state.MicroVMDemand) error {
+func (l *Launcher) Dispatch(ctx context.Context, d state.PublisherDemand) error {
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	now := time.Now()
-	request := microvm.Request{Action: "start", Activation: microvm.Activation{
+	request := publisherwake.Request{
 		ID: d.ActivationID, AssignmentID: d.AssignmentID, Reference: d.Reference, ExpiresAt: d.LaunchBefore.Unix(),
-	}}
-	if d.MicroVMID != "" {
-		if !microvm.ValidID(d.MicroVMID) || now.Before(d.LaunchBefore) {
-			return errUnconfirmed
-		}
-		request.Action, request.MicroVM, request.ExpiresAt = "observe", d.MicroVMID, now.Add(15*time.Second).Unix()
-	} else if d.Draining {
-		return errUnconfirmed
 	}
 	if !request.Valid(now) || d.LauncherARN == "" || d.Region == "" {
 		return errUnconfirmed
@@ -75,7 +61,7 @@ func (l *Launcher) Dispatch(ctx context.Context, d state.MicroVMDemand) error {
 	if err != nil {
 		return errUnconfirmed
 	}
-	if request.Action == "start" && !time.Now().Before(d.LaunchBefore) {
+	if !time.Now().Before(d.LaunchBefore) {
 		return errUnconfirmed
 	}
 	reply, err := client.Invoke(ctx, &lambda.InvokeInput{
@@ -84,26 +70,10 @@ func (l *Launcher) Dispatch(ctx context.Context, d state.MicroVMDemand) error {
 	if cause := context.Cause(ctx); cause != nil {
 		return cause
 	}
-	var result microvm.Result
+	var result publisherwake.Result
 	if err != nil || reply == nil || reply.StatusCode != 200 || reply.FunctionError != nil || len(reply.Payload) > 1024 ||
-		json.Unmarshal(reply.Payload, &result, json.RejectUnknownMembers(true)) != nil || !microvm.ValidID(result.MicroVM) {
+		json.Unmarshal(reply.Payload, &result, json.RejectUnknownMembers(true)) != nil || result.ID != request.ID {
 		return errUnconfirmed
 	}
-	if request.Action == "start" {
-		if result.Status != "starting" {
-			return errUnconfirmed
-		}
-		return l.store.RecordMicroVMLaunch(ctx, d, result.MicroVM)
-	}
-	if result.MicroVM != d.MicroVMID {
-		return errUnconfirmed
-	}
-	switch result.Status {
-	case "terminated":
-		return l.store.ConfirmMicroVMTermination(ctx, d.AssignmentID, d.ActivationID, result.MicroVM, time.Now())
-	case "active":
-		return nil
-	default:
-		return errUnconfirmed
-	}
+	return nil
 }

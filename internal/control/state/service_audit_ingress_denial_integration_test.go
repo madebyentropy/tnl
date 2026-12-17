@@ -14,9 +14,9 @@ import (
 )
 
 func TestIntegrationIngressSelectionDenialAuditRequiresItsAdmissionReceipt(t *testing.T) {
-	d, now, request, _, service := serviceReleaseProject(t, "tcp", false)
+	d, now, request, _, service, host := serviceReleaseProject(t, "tcp", false)
 	ctx := t.Context()
-	publisher := serviceReleasePublisher(t, d, request, now)
+	publisher := host.access(t, d, request, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "denial-audit", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {
 		t.Fatal(err)

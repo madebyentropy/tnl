@@ -194,16 +194,12 @@ func TestIntegrationProviderRegionServiceRun(t *testing.T) {
 		"orders": {Protocol: "postgres", Target: "orders.internal:5432"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+	host := pairPublicationHost(t, d, &r)
+	if _, err := d.PushEnvironment(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	access, env := host.assigned(t, d, r, false)
+	assignment := env.Services[0]
 	metadata := ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}
 	preferences := []string{"fly:sjc", "aws:us-west-1"}
 	prep, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, access.PublisherIdentity, "regional", now, ServiceRunRequest{Metadata: metadata, PreferredRegions: preferences})

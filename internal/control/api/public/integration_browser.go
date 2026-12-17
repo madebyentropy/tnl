@@ -37,16 +37,13 @@ var integrationPage = browserpage.New(`<p class="eyebrow">[ {{.TeamName}} / {{.P
 <h1>{{.Name}}</h1>
 {{if eq .Provider "aws"}}
 <p>Account <strong>{{.AccountID}}</strong> · {{.Region}}<br>
-{{if eq .Compute "microvm"}}On demand · Lambda MicroVMs{{else}}Always on · ECS{{end}}</p>
+Amazon ECS on Fargate</p>
 {{if not .Paired}}
 <details>
 <summary>Review permissions · tnl AWS template v1</summary>
 <p>The pairing function reads this stack and reports its identity to control. Publishers can describe RDS databases and EKS clusters in this region, write logs, and read and write certificates in a private S3 bucket shared by this integration.</p>
-{{if eq .Compute "microvm"}}
-<p>Control invokes the launcher to start or check a MicroVM. The launcher passes the publisher role and network connector to Lambda. The publisher can request termination. Lambda creates network interfaces and can allocate public IPs if you select service-managed egress.</p>
-{{else}}
 <p>Fargate pulls the publisher image from ECR. Publishers can inspect this ECS service and manage scale-in protection on its tasks. Service Auto Scaling adjusts the task count within your limits.</p>
-{{end}}
+<p>If the minimum is zero, control can invoke the stack's activation function to request capacity when a visitor connects.</p>
 <p>Choose subnets with outbound access to control, relays and AWS. Allow the publisher security group to reach your targets. The stack retains the certificate bucket on deletion.</p>
 </details>
 {{end}}
@@ -244,7 +241,7 @@ func (h *handler) integrationSetupPage(w http.ResponseWriter, r *http.Request) {
 	var setup awsstack.Setup
 	if !review.Paired && review.Installation == nil && provider == "aws" {
 		setup = awsstack.Setup{Name: review.Name, Team: review.TeamName, Registration: review.ID, ControlURL: h.config.ControlURL,
-			Compute: review.Compute, Region: review.Region, Distribution: h.config.AWSIntegrations[review.Region]}
+			Region: review.Region, Distribution: h.config.AWSIntegrations[review.Region]}
 	}
 	if query := r.URL.Query(); query.Has("download") {
 		kind := query.Get("download")

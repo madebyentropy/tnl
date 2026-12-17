@@ -1,5 +1,5 @@
-// both stacks use the customer template with private control connectivity,
-// test CA roots and a shorter VM lifetime. use a new network for every run.
+// use the customer template with private control connectivity and test CA
+// roots. create a new network for every run.
 import { execFileSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,8 +15,13 @@ const { values } = parseArgs({
     bucket: { type: "string" },
     account: { type: "string" },
     zone: { type: "string" },
+    "ecs-samples": { type: "string" },
+    cpu: { type: "string" },
   },
 });
+const sampleCount = z.coerce.number().int().min(2).max(12).optional();
+const samples = sampleCount.parse(values["ecs-samples"]);
+const cpu = z.enum(["256", "512", "1024"]).default("256").parse(values.cpu);
 const run = randomBytes(6).toString("hex");
 const bucket = z
   .string()
@@ -77,9 +82,10 @@ console.log(`Building ${network} in ${account}, ${zone}`);
 function build() {
   const flags = ["-trimpath", "-ldflags=-s -w"];
   const env = { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: "arm64" };
-  for (const name of ["launcher", "publisher", "pairing", "fixture"]) {
+  for (const name of [samples ? "probe" : "launcher", "publisher", "pairing", "fixture"]) {
     const fixture = name === "fixture";
-    const binary = fixture ? name : name === "publisher" ? "guest" : "bootstrap";
+    const probe = name === "probe";
+    const binary = fixture || probe || name === "publisher" ? name : "bootstrap";
     mkdirSync(join(dir, name));
     execFileSync(
       "go",
@@ -88,7 +94,11 @@ function build() {
         ...flags,
         "-o",
         join(dir, name, binary),
-        fixture ? "./internal/daemon" : `./deploy/aws/${name}`,
+        fixture
+          ? "./internal/daemon"
+          : probe
+            ? "./development/customer-lab/probe"
+            : `./deploy/aws/${name}`,
       ],
       { env, stdio: "inherit" },
     );
@@ -188,6 +198,8 @@ const networkId = createStack(network, "development/customer-lab/fixture.yaml", 
   ZoneId: zone,
   Artifacts: bucket,
   Image: `${uri}@${fixtureImage}`,
+  Samples: String(samples ?? 0),
+  PublisherCPU: cpu,
 });
 cleanup.defer(() => {
   console.log(`Removing ${network}`);
@@ -295,10 +307,14 @@ for (const name of ["pairing", "publisher"]) {
   mkdirSync(certs, { recursive: true });
   writeFileSync(join(certs, "lab.pem"), fixture.roots);
 }
-const dockerfile = readFileSync("development/customer-lab/Dockerfile", "utf8").replace(
-  "COPY guest /guest",
-  "COPY guest /guest\nCOPY certs/lab.pem /certs/lab.pem",
+let dockerfile = readFileSync("development/customer-lab/Dockerfile", "utf8").replace(
+  "COPY publisher /publisher",
+  "COPY publisher /publisher\nCOPY certs/lab.pem /certs/lab.pem",
 );
+if (samples) {
+  copyFileSync(join(dir, "probe", "probe"), join(dir, "publisher", "probe"));
+  dockerfile += "\nCOPY probe /probe\n";
+}
 writeFileSync(join(dir, "publisher", "Dockerfile"), dockerfile);
 
 function archive(name: string, ...files: string[]) {
@@ -324,12 +340,26 @@ function archive(name: string, ...files: string[]) {
   return digest;
 }
 const pairing = archive("pairing", "bootstrap", "certs/lab.pem");
-const guest = archive("publisher", "guest", "Dockerfile", "certs/lab.pem");
-const launcher = archive("launcher", "bootstrap");
+const launcher = samples ? "" : archive("launcher", "bootstrap");
 const image = push("publisher", join(dir, "publisher", "Dockerfile")).slice(7);
 
 const template = parseDocument(readFileSync("deploy/aws/stack.yaml", "utf8"));
 if (template.errors.length) throw new Error("invalid publisher template");
+if (samples) {
+  // the fixture is the only desired-count writer during these measurements.
+  template.deleteIn(["Resources", "WakeAlarm"]);
+  template.deleteIn(["Resources", "Wake"]);
+  template.deleteIn(["Resources", "Scaling"]);
+  template.deleteIn(["Resources", "Capacity"]);
+  template.setIn(["Resources", "Service", "Properties", "DesiredCount"], 0);
+  const taskPath = ["Resources", "Task", "Properties"];
+  template.setIn([...taskPath, "Cpu"], cpu);
+  template.setIn([...taskPath, "Memory"], String(Number(cpu) * 2));
+  template.setIn(
+    [...taskPath, "ContainerDefinitions", 0, "HealthCheck", "Command"],
+    ["CMD", "/probe"],
+  );
+}
 const pairingPath = ["Resources", "Pairing", "Properties"];
 template.setIn([...pairingPath, "VpcConfig"], {
   SubnetIds: [output("Subnet")],
@@ -340,18 +370,10 @@ template.setIn(
   ["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"],
 );
 template.setIn([...pairingPath, "Environment", "Variables", "SSL_CERT_DIR"], "/var/task/certs");
-template.addIn(["Resources", "Image", "Properties", "EnvironmentVariables"], {
-  Key: "SSL_CERT_DIR",
-  Value: "/certs",
-});
 template.addIn(["Resources", "Task", "Properties", "ContainerDefinitions", 0, "Environment"], {
   Name: "SSL_CERT_DIR",
   Value: "/certs",
 });
-template.setIn(
-  ["Resources", "Launcher", "Properties", "Environment", "Variables", "MAX_SECONDS"],
-  "600",
-);
 const file = join(dir, "lab.yaml");
 writeFileSync(file, template.toString({ lineWidth: 0 }));
 aws("route53", "wait", "resource-record-sets-changed", "--id", dns);
@@ -397,30 +419,30 @@ cleanup.defer(() => {
     });
   }
 });
-for (const compute of ["ecs", "microvm"]) {
-  const name = `tnl-${compute === "ecs" ? "ecs" : "vm"}-${run}`;
-  console.log(`Deploying ${name}`);
-  const parameters = {
-    Integration: name,
-    Team: fixture.team,
-    Compute: compute,
-    Artifacts: bucket,
-    Vpc: output("Vpc"),
-    Subnets: output("Subnet"),
-    SecurityGroups: output("Clients"),
-    PublicEgress: "ServiceManaged",
-    IdleSeconds: "60",
-    // exceed the two-minute process lease but reach forced cutoff in the lab.
-    DrainSeconds: "180",
-    ControlUrl: "https://control.private.integration.test",
-    PairingDigest: pairing,
-    Repository: repository,
-    ImageDigest: image,
-    GuestDigest: guest,
-    LauncherDigest: launcher,
-  };
-  stacks.set(name, createStack(name, file, parameters));
-}
+const name = `tnl-ecs-${run}`;
+console.log(`Deploying ${name}`);
+const parameters = {
+  Integration: name,
+  MinTasks: samples ? "1" : "0",
+  Team: fixture.team,
+  Artifacts: bucket,
+  Vpc: output("Vpc"),
+  Subnets: output("Subnet"),
+  SecurityGroups: output("Clients"),
+  PublicEgress: "ServiceManaged",
+  // exceed the two-minute process lease but reach forced cutoff in the lab.
+  DrainSeconds: "180",
+  ControlUrl: "https://control.private.integration.test",
+  PairingDigest: pairing,
+  Repository: repository,
+  ImageDigest: image,
+  LauncherDigest: launcher,
+};
+stacks.set(name, createStack(name, file, parameters));
+// a healthy service at zero can precede creation of the scaling policies.
+// release the first visitors only when a deployer would see the setup URL.
+waitStack(name, "create");
+aws("s3api", "put-object-tagging", ...object, "--tagging", "TagSet=[{Key=stack,Value=ready}]");
 async function until(description: string, minutes: number, check: () => boolean) {
   const deadline = Date.now() + minutes * 60_000;
   while (!check()) {
@@ -428,50 +450,7 @@ async function until(description: string, minutes: number, check: () => boolean)
     await delay(5000);
   }
 }
-const imageArn = `arn:aws:lambda:${uri.split(".")[3]}:${account}:microvm-image:tnl-vm-${run}`;
-function microvms() {
-  return z
-    .array(
-      z.object({
-        microvmId: z.string().startsWith("microvm-"),
-        imageArn: z.literal(imageArn),
-        state: z.string(),
-      }),
-    )
-    .parse(
-      capture(
-        "lambda-microvms",
-        "list-microvms",
-        "--image-identifier",
-        imageArn,
-        "--query",
-        "items",
-      ),
-    );
-}
-// destroying the image while a guest is running leaves a failed stack.
-// on failure stop the demand source before removing only this run's guests.
-await using guests = new AsyncDisposableStack();
-for (const id of stacks.values()) waitStack(id, "create");
-guests.defer(async () => {
-  if (!stopped) {
-    aws("ecs", "stop-task", ...cluster, "--task", task);
-    aws("ecs", "wait", "tasks-stopped", ...cluster, "--tasks", task);
-    stopped = true;
-  }
-  const terminating = new Set<string>();
-  await until("fixture guests to terminate", 3, () => {
-    const active = microvms().filter((vm) => vm.state !== "TERMINATED");
-    for (const vm of active) {
-      if (vm.state !== "TERMINATING" && !terminating.has(vm.microvmId)) {
-        aws("lambda-microvms", "terminate-microvm", "--microvm-identifier", vm.microvmId);
-        terminating.add(vm.microvmId);
-      }
-    }
-    return active.length === 0;
-  });
-});
-await until("PostgreSQL tests", 46, () => {
+await until("PostgreSQL tests", 56, () => {
   const state = z
     .object({
       lastStatus: z.string(),
@@ -485,13 +464,15 @@ await until("PostgreSQL tests", 46, () => {
     .parse(
       capture(
         "logs",
-        "get-log-events",
+        "filter-log-events",
         "--log-group-name",
         output("Logs"),
-        "--log-stream-name",
+        "--log-stream-names",
         `test/fixture/${task.split("/").at(-1)}`,
         "--query",
-        "events[].message",
+        samples
+          ? "events[?contains(message, 'customer_lab_') || contains(message, 'PASS') || contains(message, 'FAIL') || contains(message, 'panic:')].message"
+          : "events[].message",
       ),
     );
   for (const line of messages) console.log(line);
@@ -503,9 +484,8 @@ await until("PostgreSQL tests", 46, () => {
   }
   return true;
 });
-await until("both idle VMs to terminate", 2, () => {
-  const vms = microvms();
-  return vms.length === 2 && vms.every((vm) => vm.state === "TERMINATED");
-});
-guests.move();
-console.log("ECS handoff, scale-in, rollback and cutoff passed; both MicroVMs terminated.");
+console.log(
+  samples
+    ? "ECS startup and capacity measurements complete."
+    : "Fargate activation, handoff, scale-in, rollback and cutoff passed.",
+);

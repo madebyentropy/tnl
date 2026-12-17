@@ -18,10 +18,9 @@ import (
 type IntegrationRuntimeStore interface {
 	ResolveLoginTeam(context.Context, string) (string, error)
 	RecordVerifiedInstallation(context.Context, state.VerifiedInstallation, time.Time) (string, error)
-	PublisherInstallation(context.Context, string, string, publisherproof.PublicKey) (state.PublisherInstallation, error)
+	PublisherInstallation(context.Context, string, publisherproof.PublicKey) (state.PublisherInstallation, error)
 	RegisterIntegrationPublisher(context.Context, state.VerifiedPublisher, time.Time) (state.IntegrationPublisher, error)
 	AssignedEnvironment(context.Context, string, time.Time) (state.AssignedEnvironment, error)
-	FinishPublisherActivation(context.Context, string, time.Time) error
 }
 
 // limit concurrent provider checks on this control process. a slow AWS
@@ -123,13 +122,13 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 	ctx, stop := context.WithDeadline(ctx, until)
 	defer stop()
 	store := h.dependencies.IntegrationRuntime
-	p, err := store.PublisherInstallation(ctx, body.Reference, body.ActivationId, key)
+	p, err := store.PublisherInstallation(ctx, body.Reference, key)
 	if err != nil {
 		publisherProblem(ctx, w, "load publisher installation", err)
 		return
 	}
 	proof := state.VerifiedPublisher{IntegrationID: p.IntegrationID, ResourceID: p.ResourceID, RuntimeIdentity: p.RuntimeIdentity,
-		Compute: p.Compute, ActivationID: body.ActivationId, PublicKey: key}
+		Compute: p.Compute, PublicKey: key}
 	switch p.Provider {
 	case "host":
 		proof.ComputeID, proof.VerifiedAt, err = integrationproof.VerifyHostPublisher(origin, body, key, p.ResourceID, time.Now())
@@ -144,7 +143,7 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 		}
 		proof.ComputeID, proof.VerifiedAt, err = h.config.IntegrationAWS.VerifyPublisher(ctx, origin, body, integrationproof.AWSRuntime{
 			Account: p.AccountID, Region: p.Region, RoleARN: p.RuntimeIdentity, RoleID: p.RuntimeRoleID, Resource: p.ComputeResource,
-			MicroVMID: p.MicroVMID, RegisteredComputeID: p.RegisteredComputeID,
+			RegisteredComputeID: p.RegisteredComputeID,
 		}, time.Now())
 	default:
 		err = integrationproof.ErrProof
@@ -197,22 +196,4 @@ func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, 200, env)
-}
-
-func (h *handler) FinishPublisherActivation(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	token, ok := requestBearerToken(r)
-	if !ok {
-		writeBearerProblem(w)
-		return
-	}
-	if h.dependencies.IntegrationRuntime == nil {
-		writeProblem(w, 503, controlv1.Unavailable, "publisher assignments are unavailable")
-		return
-	}
-	if err := h.dependencies.IntegrationRuntime.FinishPublisherActivation(r.Context(), token, time.Now()); err != nil {
-		publisherProblem(r.Context(), w, "finish publisher activation", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

@@ -7,7 +7,8 @@ JOIN control.integration_assignments a ON a.integration_id=i.id AND a.revoked_at
 JOIN control.deployments d ON d.id=a.environment_id AND d.deleted_at IS NULL
 JOIN control.applied_project_services b ON b.deployment_id=d.id
 JOIN control.services service ON service.id=b.service_id
-WHERE i.compute='microvm' AND i.removed_at IS NULL AND i.installation_id IS NOT NULL
+JOIN control.integration_installations proof ON proof.id=i.installation_id AND proof.launcher_arn<>''
+WHERE i.compute='ecs' AND i.removed_at IS NULL AND i.installation_id IS NOT NULL
     AND service.ingress_pool_id=sqlc.arg(ingress_pool_id) AND service.protocol='http'
     AND service.service_port=443 AND service.public AND service.enabled AND service.deleted_at IS NULL
     AND service.expires_at IS NULL
@@ -43,13 +44,11 @@ SELECT service.id AS service_id,run.id AS run_id,run.run_number,service.protocol
     (SELECT min(valid_until) FROM control.company_eligibility WHERE eligible AND valid_until>sqlc.arg(now))::timestamptz AS recheck_at,
     ARRAY[hashtext(service.id)&255,hashtext(run.id)&255,hashtext(run.publisher_identity_id)&255,
         hashtext(run.publisher_grant_id)&255,hashtext(run.publisher_key_id)&255,hashtext(COALESCE(service.guest_id,''))&255,
-        hashtext(service.certificate_hostname)&255,hashtext(run.run_hostname)&255,hashtext(run.run_alias_parent)&255,
-        hashtext(COALESCE(process.activation_id,''))&255]::integer[] AS buckets,
+        hashtext(service.certificate_hostname)&255,hashtext(run.run_hostname)&255,hashtext(run.run_alias_parent)&255]::integer[] AS buckets,
     CASE WHEN alias.dns_until IS NOT NULL THEN alias.hostname ELSE '' END::text AS alias_hostname,
     NULLIF(alias.dns_until,'infinity'::timestamptz)::timestamptz AS alias_dns_until
 FROM control.services service
 JOIN control.service_runs run ON run.service_id=service.id
-LEFT JOIN control.integration_publishers process ON process.publisher_identity_id=run.publisher_identity_id
 LEFT JOIN LATERAL (
     SELECT endpoint.hostname,control.publisher_alias_dns_until(endpoint,sqlc.arg(now)::timestamptz) AS dns_until
     FROM control.service_endpoints endpoint

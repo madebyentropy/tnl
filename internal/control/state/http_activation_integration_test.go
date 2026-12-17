@@ -78,13 +78,13 @@ func TestIntegrationPublicHTTPActivation(t *testing.T) {
 	r.Via = approveTestInstallation(t, d, r, testInstallation(r, "warm", "ecs")).Name
 	push()
 	if len(read()) != 0 {
-		t.Fatal("ECS advertised for cold activation")
+		t.Fatal("warm service advertised for cold activation")
 	}
 	r.Via = original
 	push()
 	deny(lease.IngressLeaseIdentity, target, allowed, now, ErrServiceAccess)
 	var count int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_activations`).Scan(&count); err != nil || count != 0 {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_activations`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("ineligible requests left activation state", count, err)
 	}
 	options = read()
@@ -93,27 +93,24 @@ func TestIntegrationPublicHTTPActivation(t *testing.T) {
 	}
 	first, err := d.RequestHTTPActivation(ctx, lease.IngressLeaseIdentity, options[0].Target, allowed, now)
 	if err != nil || first == nil || first.LauncherARN == "" {
-		t.Fatal("public HTTP did not start the VM", err)
+		t.Fatal("public HTTP did not request a publisher", err)
 	}
-	var sibling *MicroVMDemand
+	var sibling *PublisherDemand
 	if _, err := d.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now); !errors.As(err, &sibling) ||
 		sibling.ActivationID != first.ActivationID || sibling.LauncherARN != "" {
 		t.Fatal("private sibling did not join the same cold launch", err)
 	}
-	if err := d.RecordMicroVMLaunch(ctx, *first, fixtureVM); err != nil {
-		t.Fatal(err)
-	}
-	access := checkMicroVMPublisher(t, d, r, first, now)
+	access := checkTaskPublisher(t, d, r, first, now)
 	run := startDeploymentServiceRun(t, deploymentPublicationFixture{d: d, now: now}, access, target.ServiceID, "cold-http")
 	readyDeploymentServiceRun(t, d, run, relays, now)
 	if _, err := readIngressServiceRun(ctx, d, lease.IngressLeaseIdentity, target.ServiceID, run.run.RunID, now); err != nil {
 		t.Fatal("activated HTTP service missing from ingress", err)
 	}
-	if err := d.FinishPublisherActivation(ctx, access.Token, now); err != nil {
+	if err := d.RevokePublisherIdentity(ctx, r.TeamID, access.ID, r.ActorID, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readIngressServiceRun(ctx, d, lease.IngressLeaseIdentity, target.ServiceID, run.run.RunID, now); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("ingress retained a cached permission after VM drain", err)
+		t.Fatal("ingress retained a cached permission after revocation", err)
 	}
 	if _, err := d.BeginIngressDrain(ctx, lease.IngressLeaseIdentity, now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)

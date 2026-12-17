@@ -15,7 +15,7 @@ import (
 )
 
 type publicServiceStore interface {
-	RequestHTTPActivation(context.Context, controlstate.IngressLeaseIdentity, controlstate.HTTPActivationTarget, netip.Addr, time.Time) (*controlstate.MicroVMDemand, error)
+	RequestHTTPActivation(context.Context, controlstate.IngressLeaseIdentity, controlstate.HTTPActivationTarget, netip.Addr, time.Time) (*controlstate.PublisherDemand, error)
 	ReadIngressServices(context.Context, controlstate.IngressLeaseIdentity, time.Time) (controlstate.IngressServices, error)
 	ClosedServiceRuns(context.Context, controlstate.IngressLeaseIdentity, []controlstate.ServiceRunReference, time.Time) ([]controlstate.ServiceRunReference, error)
 	AdmitPublicServiceVisitor(context.Context, controlstate.IngressLeaseIdentity, string, string, int, netip.Addr, time.Time, ...controlstate.ServiceRunCursor) (controlstate.PublicServiceVisitorAdmission, error)

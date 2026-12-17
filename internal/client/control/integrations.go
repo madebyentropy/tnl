@@ -129,8 +129,3 @@ func (c *Client) GetAssignedEnvironment(ctx context.Context, token string) (cont
 		return c.api.GetAssignedEnvironment(ctx, editors...)
 	})
 }
-
-func (c *Client) FinishPublisherActivation(ctx context.Context, token string) error {
-	_, err := request[struct{}](ctx, c, token, c.api.FinishPublisherActivation)
-	return err
-}

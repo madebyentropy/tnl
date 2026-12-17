@@ -382,23 +382,20 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 		request, saved, subject := testOnDemandEnvironment(t, reopened, now, "example.test")
 		registerCertificatePlanRelays(t, reopened, now)
 		_, err := reopened.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now)
-		var demand *MicroVMDemand
+		var demand *PublisherDemand
 		if !errors.As(err, &demand) || demand.LauncherARN == "" {
 			t.Fatal("pooled runtime failed to activate", err)
 		}
-		if err := reopened.RecordMicroVMLaunch(ctx, *demand, fixtureVM); err != nil {
-			t.Fatal(err)
-		}
-		access := checkMicroVMPublisher(t, reopened, request, demand, now)
-		if env, err := reopened.AssignedEnvironment(ctx, access.Token, now); err != nil || len(env.Services) != 1 || env.Services[0].ServiceID != saved.Services[0].ServiceID {
-			t.Fatal("pooled VM reconciled a service without demand", err)
+		access := checkTaskPublisher(t, reopened, request, demand, now)
+		if env, err := reopened.AssignedEnvironment(ctx, access.Token, now); err != nil || len(env.Services) != len(saved.Services) || env.Services[0].ServiceID != saved.Services[0].ServiceID {
+			t.Fatal("pooled task failed to reconcile its assignment", err)
 		}
 		var restricted bool
 		if err := runtime.QueryRow(ctx, `SELECT NOT has_table_privilege('control.integration_installations','UPDATE,DELETE,TRUNCATE')
 			AND NOT has_column_privilege('control.integration_assignments','integration_id','UPDATE')
 			AND NOT has_column_privilege('control.integration_publishers','key_id','UPDATE')
 			AND NOT has_table_privilege('control.integration_publisher_scopes','UPDATE,DELETE,TRUNCATE')
-			AND NOT has_column_privilege('control.microvm_activations','launch_before','UPDATE')`).Scan(&restricted); err != nil || !restricted {
+			AND NOT has_column_privilege('control.publisher_activations','integration_id','UPDATE')`).Scan(&restricted); err != nil || !restricted {
 			t.Fatal("runtime can rewrite installation, assignment or activation identities", err)
 		}
 	}

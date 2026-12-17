@@ -426,18 +426,18 @@ func TestIntegrationPublicServiceVisitorCapacityWritersSerialize(t *testing.T) {
 
 func newNativeServiceAdmissionFixture(t *testing.T) servicePublicationFixture {
 	t.Helper()
-	f, _ := newNativeServiceAdmissionProjectFixture(t)
+	f, _, _ := newNativeServiceAdmissionProjectFixture(t)
 	return f
 }
 
-func newNativeServiceAdmissionProjectFixture(t *testing.T) (servicePublicationFixture, ApplyProjectConfigurationRequest) {
+func newNativeServiceAdmissionProjectFixture(t *testing.T) (servicePublicationFixture, ApplyProjectConfigurationRequest, publicationHost) {
 	t.Helper()
-	d, now, project, _, service := serviceReleaseProject(t, "tcp", false)
+	d, now, project, _, service, host := serviceReleaseProject(t, "tcp", false)
 	if err := d.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, now); err != nil {
 		t.Fatal(err)
 	}
 	f := servicePublicationFixture{database: d, now: now, service: service,
-		publisher: serviceReleasePublisher(t, d, project, now), leases: make(map[string]RelayLease)}
+		publisher: host.access(t, d, project, false).PublisherIdentity, leases: make(map[string]RelayLease)}
 	rows, err := d.pool.Query(t.Context(), `SELECT relay_service_id,relay_id,relay_run_id,relay_lease_revision,lease_expires_at FROM control.relay_leases`)
 	if err != nil {
 		t.Fatal(err)
@@ -457,7 +457,7 @@ func newNativeServiceAdmissionProjectFixture(t *testing.T) (servicePublicationFi
 	rows.Close()
 	f.start(t, "capacity", now)
 	prepareServingPublisher(t, f)
-	return f, project
+	return f, project, host
 }
 
 func registerNativeServiceAdmissionIngress(t *testing.T, ctx context.Context, f servicePublicationFixture, id string) IngressLease {

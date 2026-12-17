@@ -83,12 +83,12 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 func TestIntegrationCreationPrompts(t *testing.T) {
 	var diagnostics bytes.Buffer
 	f := integrationCreateCommand{Account: "123456789012", Region: "us-west-2"}
-	spec, err := f.specification(t.Context(), strings.NewReader("1\n2\nshared\n"), true, &diagnostics)
+	spec, err := f.specification(t.Context(), strings.NewReader("1\nshared\n"), true, &diagnostics)
 	if err != nil || spec.Name != "shared" || spec.Provider != "aws" || spec.Compute != "ecs" {
 		t.Fatal("interactive setup", spec, err)
 	}
 	text := diagnostics.String()
-	for _, part := range []string{"Where should publishers run?", f.Account, f.Region, "How should publishers run?", "Integration name"} {
+	for _, part := range []string{"Where should publishers run?", f.Account, f.Region, "Integration name"} {
 		var ok bool
 		_, text, ok = strings.Cut(text, part)
 		if !ok {
@@ -101,10 +101,10 @@ func TestIntegrationCreationPrompts(t *testing.T) {
 		t.Fatal("host setup", spec, err)
 	}
 	for _, bad := range []integrationCreateCommand{
-		{Provider: "host", Name: "office", Compute: "ecs"},
-		{Provider: "aws", Name: "shared"},
+		{Provider: "host", Name: "office", Profile: "work"},
+		{Provider: "aws"},
 		{Provider: "host"},
-		{Provider: "aws", Name: "shared", Compute: "microvm", Account: "invalid", Region: "us-west-2"},
+		{Provider: "aws", Name: "shared", Account: "invalid", Region: "us-west-2"},
 	} {
 		diagnostics.Reset()
 		if _, err := bad.specification(t.Context(), strings.NewReader(""), false, &diagnostics); err == nil || diagnostics.Len() != 0 {
@@ -170,15 +170,15 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 			w.WriteHeader(404)
 		}
 	})
-	out, diag, err := run("integration", "create", "shared", "--provider", "aws", "--compute", "microvm", "--account", "123456789012", "--region", "us-west-2", "--no-open")
+	out, diag, err := run("integration", "create", "shared", "--provider", "aws", "--account", "123456789012", "--region", "us-west-2", "--no-open")
 	mu.Lock()
 	if err != nil || diag != "" || setup == "" || !strings.Contains(out, setup) || !strings.Contains(out, "pending") || reads != 0 ||
-		item.Spec.Compute != "microvm" || item.Spec.Region != "us-west-2" || item.Spec.AccountId != "123456789012" {
+		item.Spec.Compute != "ecs" || item.Spec.Region != "us-west-2" || item.Spec.AccountId != "123456789012" {
 		t.Errorf("create must return the setup URL without polling: %q %q %v", out, diag, err)
 	}
 	mu.Unlock()
 	out, diag, err = run("integration", "list")
-	if err != nil || diag != "" || !strings.Contains(out, "NAME") || !strings.Contains(out, "shared") || !strings.Contains(out, "microvm") || strings.Contains(out, id) {
+	if err != nil || diag != "" || !strings.Contains(out, "NAME") || !strings.Contains(out, "shared") || !strings.Contains(out, "ecs") || strings.Contains(out, id) {
 		t.Fatal("list", out, diag, err)
 	}
 	if _, diag, err = run("integration", "rename", "shared", "production"); err != nil {

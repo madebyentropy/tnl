@@ -102,7 +102,7 @@ region, rotating among them before considering other regions. Control supplies
 the connected relay regions and the service's routing setting. Exact publisher
 hostnames still select one run; existing visitor connections keep their publisher.
 
-Control also lists the exact public HTTP hostnames that can start a MicroVM.
+Control also lists the exact public HTTP hostnames that can wake a publisher.
 On a cold connection, ingress checks the source IP and pending capacity, asks
 control to activate the service, then waits for the normal routing refresh.
 The publisher still verifies visitor access. A publisher-specific hostname
@@ -196,8 +196,9 @@ it also prevents cold starts and automatic handoff to another process.
 wrappers. Control reads regional artifact pins at startup and serves setup
 downloads from those embedded sources. The pairing function reports the stack
 to control. Only an authorized visitor selection can ask the customer launcher
-to start a MicroVM. ECS tasks start independently and watch their own service
-for replacement. Both runtimes use `publisher/deployment` to serve assignments.
+to wake an idle ECS service. Service Auto Scaling controls the task count.
+Each Fargate task proves its identity, serves assignments through
+`publisher/deployment` and watches its own service for replacement.
 
 External ingress and relay processes enroll directly with private control using
 keys restricted to one role, region, and ingress pool or relay service. Control
@@ -302,11 +303,10 @@ Some boundaries worth knowing:
 
 - `control/state` owns transactional permission checks and updates; it never
   imports HTTP handlers. Ingress and relay use control API clients, not state.
-- `control/state` records on-demand work for one assigned environment. After
-  commit, `control/activation` calls the customer's AWS launcher. The launcher
-  chooses the image, role and network. It confirms termination before control
-  can replace a MicroVM early. `transport/microvm` defines the launcher and
-  run hook messages shared by control and customer infrastructure.
+- `control/state` coalesces demand across the environments sharing an integration.
+  After commit, `control/activation` calls the customer's AWS launcher using
+  `transport/publisherwake`. The launcher can signal demand at zero. The
+  customer's stack fixes the image, role, network and scaling bounds.
 - `publisher/local` composes `app`, `localapi`, and `invocation`; the API does
   not call back into the process owner.
 - `publisher/service` composes `httpaccess`, `requestlimit`, and `service/stream`

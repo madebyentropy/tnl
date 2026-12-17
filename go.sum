@@ -35,8 +35,6 @@ github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.12 h1:H0IaQayT3TLiG
 github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.12/go.mod h1:YuJJNxaOjnknLIrscBmkLhIpnmg9LzHd25sQRKUboGU=
 github.com/aws/aws-sdk-go-v2/service/lambda v1.118.0 h1:H1rNLiU7yRYZVTK+lbQ+XAvWTrJjWFzB2/gjloGW6yc=
 github.com/aws/aws-sdk-go-v2/service/lambda v1.118.0/go.mod h1:Y/PfQ6QmryXcdj5kOOCMUYFYCiDvwuYpjCJJE76DEKs=
-github.com/aws/aws-sdk-go-v2/service/lambdamicrovms v1.12.2 h1:J+l0t2GLReRzIAUxledyRaG+IbfzQ7v6+n+FSw21SYE=
-github.com/aws/aws-sdk-go-v2/service/lambdamicrovms v1.12.2/go.mod h1:GEnG9FBOraRH3j7GPz/wQmuBLI7d+yjDje4IriTgQ7o=
 github.com/aws/aws-sdk-go-v2/service/rds v1.133.0 h1:Ql0s3Iyo6Fy6W2ZIxVASXF/S5XKW4zaQ2+nFl4kpd7c=
 github.com/aws/aws-sdk-go-v2/service/rds v1.133.0/go.mod h1:tKK8p0dQkndvUKVVr7N69A5YTsADPf69hkXsfWCmEfI=
 github.com/aws/aws-sdk-go-v2/service/route53 v1.71.0 h1:z3rXSCR6cqg34XeZlzpYo1txK9EP/lAPh7NxhQSTF7g=

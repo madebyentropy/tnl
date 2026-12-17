@@ -24,7 +24,7 @@ type OnDemandHTTPService struct {
 
 // RequestHTTPActivation records demand for an exact public hostname. this
 // grants no visitor permission: the publisher still authenticates the request.
-func (d *Database) RequestHTTPActivation(ctx context.Context, lease IngressLeaseIdentity, target HTTPActivationTarget, source netip.Addr, now time.Time) (_ *MicroVMDemand, retErr error) {
+func (d *Database) RequestHTTPActivation(ctx context.Context, lease IngressLeaseIdentity, target HTTPActivationTarget, source netip.Addr, now time.Time) (_ *PublisherDemand, retErr error) {
 	clock := newAuthorizationClock(now)
 	address, err := ippolicy.NormalizeAddress(source)
 	if err != nil || validateIngressLeaseIdentity(lease) != nil ||
@@ -40,8 +40,8 @@ func (d *Database) RequestHTTPActivation(ctx context.Context, lease IngressLease
 	if err := lockServiceOwner(ctx, tx, target.ServiceID); err != nil {
 		return nil, err
 	}
-	// share the service guard through commit. only the assignment needs an
-	// exclusive lock; check the requesting lease after any wait for it.
+	// share the service guard through commit. recheck the requesting lease
+	// after any wait for the integration's dispatch slot.
 	var pool string
 	err = tx.QueryRow(ctx, `SELECT s.ingress_pool_id FROM control.services s
 		WHERE s.id=$1 AND s.certificate_hostname=$2 AND s.endpoint_revision=$3
@@ -57,7 +57,7 @@ func (d *Database) RequestHTTPActivation(ctx context.Context, lease IngressLease
 	if _, err := d.serviceHTTPSourcePolicy(ctx, q, target.ServiceID, address); err != nil {
 		return nil, err
 	}
-	demand, err := requestMicroVM(ctx, tx, target.ServiceID, clock, func(assignment string) error {
+	demand, err := requestPublisher(ctx, tx, target.ServiceID, clock, func(assignment string) error {
 		if assignment != target.AssignmentID {
 			return ErrServiceAccess
 		}

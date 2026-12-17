@@ -67,7 +67,7 @@ func (f serviceHTTPFixture) publish(t *testing.T, service ServiceRecord) Service
 		t.Fatal(err)
 	}
 	access := publisherAccess(t, f.database, publisher, key, "192.0.2.10", f.now)
-	return readyAppliedServiceRun(t, f.database, access, key, service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
+	return readyAppliedServiceRun(t, f.database, access, service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
 }
 
 func (f serviceHTTPFixture) auth() ServiceHTTPRun {

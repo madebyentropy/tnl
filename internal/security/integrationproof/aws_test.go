@@ -22,7 +22,6 @@ const (
 	testRoleID = "AROA0123456789ABCDEFG"
 	testStack  = "arn:aws:cloudformation:us-west-2:123456789012:stack/shared/00000000-1234-5678-9012-123456789abc"
 	testTask   = "0123456789abcdef0123456789abcdef"
-	testVM     = "microvm-01234567-89ab-cdef-0123-456789abcdef"
 	ecsPrefix  = "arn:aws:ecs:us-west-2:123456789012:"
 )
 
@@ -113,7 +112,7 @@ func TestStackProofRequiresPairingSession(t *testing.T) {
 			r.StackArn = strings.Replace(testStack, "shared", "other", 1)
 		},
 		func(r *controlv1.IntegrationInstallation) { r.RuntimeRoleId = "AROA0123456789ABCDEFX" },
-		func(r *controlv1.IntegrationInstallation) { r.Spec.Compute = "microvm" },
+		func(r *controlv1.IntegrationInstallation) { r.Spec.Compute = "host" },
 	} {
 		other := r
 		change(&other)
@@ -128,7 +127,7 @@ func TestStackProofRequiresPairingSession(t *testing.T) {
 	}
 }
 
-func TestPublisherProofBindsTaskAndActivation(t *testing.T) {
+func TestPublisherProofBindsTask(t *testing.T) {
 	p := newProvider(t)
 	v := AWSVerifier{Transport: p}
 	ctx := t.Context()
@@ -137,7 +136,7 @@ func TestPublisherProofBindsTaskAndActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := AWSRuntime{Account: "123456789012", Region: "us-west-2", RoleARN: "arn:aws:iam::123456789012:role/publisher", RoleID: testRoleID, Resource: ecsPrefix + "service/shared/shared"}
-	r, err := Registration(testOrigin, "setup_0123456789abcdefghijkl", "", nil, key, p.now)
+	r, err := Registration(testOrigin, "setup_0123456789abcdefghijkl", nil, key, p.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,19 +171,6 @@ func TestPublisherProofBindsTaskAndActivation(t *testing.T) {
 	expected.RegisteredComputeID = arn
 	check(arn)
 	p.group = "service:unrelated"
-	check("")
-	p.session = "Lambda-microvmsExecutor-microvm-01234567-89ab-cdef-0123-456789ab"
-	expected.MicroVMID = testVM
-	r.ActivationId = "act_0123456789abcdefghijkl"
-	r.Evidence, err = AWSPublisher(ctx, testOrigin, r, p.credentials, "us-west-2", "", "", "", p.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(testVM)
-	expected.MicroVMID = "microvm-11234567-89ab-cdef-0123-456789abcdef"
-	check("")
-	expected.MicroVMID = testVM
-	r.ActivationId = "act_0123456789abcdefghijkm"
 	check("")
 }
 

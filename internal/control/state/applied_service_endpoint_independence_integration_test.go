@@ -58,17 +58,6 @@ func appliedEndpointDomain(t *testing.T, d *Database, team, actor, hostname stri
 	return domain
 }
 
-func appliedEndpointAssignment(t *testing.T, assignments DeploymentPublisherAssignments, name string) DeploymentPublisherServiceAssignment {
-	t.Helper()
-	for _, assignment := range assignments.Services {
-		if assignment.Service == name {
-			return assignment
-		}
-	}
-	t.Fatal("missing enrolled service assignment", name)
-	return DeploymentPublisherServiceAssignment{}
-}
-
 func newAppliedEndpointFixture(t *testing.T, protocol string, public bool) appliedEndpointFixture {
 	t.Helper()
 	d, now, _, leases := newConnectorPairPrerequisites(t)

@@ -7,7 +7,7 @@ import (
 )
 
 func TestIntegrationServiceRunNamespaceProvenanceAfterEndpointRelease(t *testing.T) {
-	d, now, request, applied, service := serviceReleaseProject(t, "postgres", false)
+	d, now, request, applied, service, host := serviceReleaseProject(t, "postgres", false)
 	ctx := t.Context()
 	setReleaseProjectExposure(t, d, &request, &applied, false)
 	var err error
@@ -15,7 +15,7 @@ func TestIntegrationServiceRunNamespaceProvenanceAfterEndpointRelease(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	publisher := serviceReleasePublisher(t, d, request, now)
+	publisher := host.access(t, d, request, false).PublisherIdentity
 	prepared, err := d.PrepareServiceRun(ctx, service.ID, publisher, "namespace-before-release", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 	if err != nil {
 		t.Fatal(err)

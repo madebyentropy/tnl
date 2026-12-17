@@ -71,10 +71,8 @@ func TestIntegrationCompanyRestoredHTTPAndTCPRunsAndPendingTeamEnrollment(t *tes
 		"web": {Target: "localhost:3000"},
 	}}
 	r = selectedProjectRequest(r, "pending")
-	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
-		t.Fatal(err)
-	}
-	pending, err := testDeploymentPublisherEnrollment(d, ctx, team.ID, r.ProjectKey, "pending", member.IdentityID, 1, time.Hour, now)
+	host := pairPublicationHost(t, d, &r)
+	pending, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +118,12 @@ func TestIntegrationCompanyRestoredHTTPAndTCPRunsAndPendingTeamEnrollment(t *tes
 	if closedMembers != 2 || openTeam != 2 {
 		t.Fatal("offboarding fixture did not exercise all four protocol/ownership combinations")
 	}
-	public, _, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
+	access, env := host.assigned(t, d, r, false)
+	if env.AssignmentID != pending.AssignmentID || len(env.Services) != 1 || env.Services[0].ServiceID != pending.Services[0].ServiceID {
+		t.Fatal("offboarding changed the team's pending assignment")
 	}
-	redeemed, err := d.RedeemDeploymentPublisherEnrollment(ctx, pending.Key, public, now)
-	if err != nil || redeemed.DeploymentID == "" {
-		t.Fatal("offboarding invalidated pre-issued team deployment enrollment", err)
-	}
+	publication := startDeploymentServiceRun(t, deploymentPublicationFixture{d: d, now: now}, access, env.Services[0].ServiceID, "after-offboarding")
+	readyDeploymentServiceRun(t, d, publication, leases, now)
 	var saved int
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.services
 		WHERE id=ANY($1::text[]) AND enabled AND deleted_at IS NULL`, services).Scan(&saved); err != nil || saved != 2 {

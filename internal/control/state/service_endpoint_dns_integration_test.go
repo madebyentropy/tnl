@@ -57,7 +57,8 @@ func TestIntegrationServiceEndpointDNSRevisions(t *testing.T) {
 	r.DNSAutomation = true
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Protocol: "tcp", Target: "localhost:3000"}}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,13 +101,7 @@ func TestIntegrationServiceEndpointDNSRevisions(t *testing.T) {
 	}, r.Now, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	deploymentEnrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, r.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, deploymentEnrollment, r.Now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, r.Now)
+	access := host.access(t, d, r, false)
 	_, run := readyEndpointDNSServiceRun(t, d, service, leases, access.PublisherIdentity, "public", r.Now)
 
 	// real canonical publication: public endpoint DNS is claimable and completable with a ready run+certificate.

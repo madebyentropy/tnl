@@ -33,7 +33,7 @@ func TestIntegrationPublicVisitorsProgressDuringSiblingPreparation(t *testing.T)
 
 func testPublicVisitorsDuringPreparation(t *testing.T, replacement bool) {
 	t.Helper()
-	f, project := newNativeServiceAdmissionProjectFixture(t)
+	f, project, host := newNativeServiceAdmissionProjectFixture(t)
 	d := f.database
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -65,7 +65,8 @@ func testPublicVisitorsDuringPreparation(t *testing.T, replacement bool) {
 		f.service.Endpoint.Port, source, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	publisher := serviceReleasePublisher(t, d, project, time.Now())
+	project.Now = time.Now()
+	publisher := host.access(t, d, project, false).PublisherIdentity
 	if replacement {
 		before, err := d.PrepareServiceRun(ctx, f.service.ID, publisher, "before-replacement", time.Now(),
 			ServiceRunRequest{Metadata: f.service.ServiceMetadata})

@@ -32,7 +32,7 @@ func TestIntegrationRunAliasDNSRetryResetsOnPendingRetirementAndRebind(t *testin
 		t.Fatal(err)
 	}
 	access := publisherAccess(t, d, publisher, private, "192.0.2.10", f.now)
-	run := readyAppliedServiceRun(t, d, access, private, service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
 	f.now = f.now.Add(time.Second)
 	first, found, err := d.ClaimServiceEndpointDNSWork(ctx, "first", f.now, time.Minute)
 	if err != nil || !found {

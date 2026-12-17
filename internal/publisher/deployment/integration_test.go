@@ -38,20 +38,9 @@ type runtimeFixture struct {
 	renewErr error
 	stall    string
 	checks   atomic.Int32
-	finished atomic.Bool
 }
 
 func (*runtimeFixture) ControlURL() string { return "https://control.example.test" }
-
-func (f *runtimeFixture) FinishPublisherActivation(_ context.Context, token string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(f.lease.Assignments) != 1 || token != f.lease.Assignments[0].GrantId {
-		return ErrAssignment
-	}
-	f.finished.Store(true)
-	return nil
-}
 
 func (f *runtimeFixture) ExchangePublisherAssertion(ctx context.Context, id, grant, key string, private publisherproof.PrivateKey) (string, error) {
 	token, err := f.ExchangePublisherToken(ctx, id, grant, key, private)
@@ -581,11 +570,9 @@ func TestDisposableRuntimeDrainsAllRunsOnSameDeadline(t *testing.T) {
 	})
 }
 
-func TestDisposableRuntimeActivationBoundUntilLastJoin(t *testing.T) {
+func TestDisposableRuntimeRenewsUntilLastJoin(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, f := runtimeForTest(t, 1)
-		r.ActivationID = "act_0123456789abcdefghijkl"
-		r.AssignmentID = f.lease.Assignments[0].AssignmentId
 		withdraw := make(chan time.Time)
 		r.Withdraw = withdraw
 		started, closing, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -603,12 +590,12 @@ func TestDisposableRuntimeActivationBoundUntilLastJoin(t *testing.T) {
 		withdraw <- time.Now().Add(3 * time.Minute)
 		<-closing
 		<-time.After(90 * time.Second)
-		if f.finished.Load() || f.checks.Load() < 3 {
-			t.Fatal("guest lost authority before cleanup")
+		if f.checks.Load() < 3 {
+			t.Fatal("publisher lost authority before cleanup")
 		}
 		close(closed)
-		if err := <-done; err != nil || !f.finished.Load() {
-			t.Fatal("guest failed to relinquish its activation", err)
+		if err := <-done; err != nil {
+			t.Fatal("publisher did not finish after drain", err)
 		}
 	})
 }
@@ -628,15 +615,6 @@ func TestDisposableRuntimeRejectsInvalidLease(t *testing.T) {
 		{"unknown environment", func(_ *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) {
 			l.Assignments[1].EnvironmentId = "production"
 		}},
-		{"different activation assignment", func(r *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) {
-			r.ActivationID = "act_0123456789abcdefghijkl"
-			r.AssignmentID = l.Assignments[1].AssignmentId
-			l.Assignments = l.Assignments[:1]
-		}},
-		{"additional activation assignment", func(r *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) {
-			r.ActivationID = "act_0123456789abcdefghijkl"
-			r.AssignmentID = l.Assignments[0].AssignmentId
-		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			r, f := runtimeForTest(t, 2)
@@ -648,7 +626,7 @@ func TestDisposableRuntimeRejectsInvalidLease(t *testing.T) {
 				cancel()
 				return nil
 			})
-			if !errors.Is(err, ErrAssignment) || f.finished.Load() {
+			if !errors.Is(err, ErrAssignment) {
 				t.Fatal("invalid registration accepted", err)
 			}
 		})

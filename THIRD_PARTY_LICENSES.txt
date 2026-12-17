@@ -393,16 +393,6 @@ LICENSE.txt
 License text: [Apache-2.0]
 
 --------------------------------------------------------------------------------
-Package: github.com/aws/aws-sdk-go-v2/service/lambdamicrovms
-Version: v1.12.2
-License: Apache-2.0
-Source: https://pkg.go.dev/github.com/aws/aws-sdk-go-v2/service/lambdamicrovms@v1.12.2?tab=licenses
-
-LICENSE.txt
-
-License text: [Apache-2.0]
-
---------------------------------------------------------------------------------
 Package: github.com/aws/aws-sdk-go-v2/service/rds
 Version: v1.132.1
 License: Apache-2.0

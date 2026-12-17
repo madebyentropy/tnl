@@ -13,15 +13,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/ingress"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type labHTTP struct {
-	client *http.Client
-	target string
-	trust  controlv1.ProjectTargetTLS
-	hits   atomic.Int64
+	ingress  *ingress.Server
+	client   *http.Client
+	target   string
+	trust    controlv1.ProjectTargetTLS
+	hits     atomic.Int64
+	upgrades *publicUpgradeTarget
+	samples  chan labResourceSample
 }
 
 type labHTTPServices struct {
@@ -33,9 +37,21 @@ func newLabHTTP(t *testing.T, f *privateSeparatedFixture, host string, port int)
 	web := &labHTTP{}
 	ca := newTestCertificateAuthority(t)
 	const hostname = "web.fixture.test"
+	if *labSamples > 0 {
+		web.upgrades = newPublicUpgradeTarget(t)
+		web.samples = make(chan labResourceSample, 1)
+	}
 	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if web.samples != nil && r.Method == http.MethodPost && r.URL.Path == "/sample" && r.TLS.ServerName == f.controlConfig.ServerHostname() {
+			web.sample(w, r)
+			return
+		}
 		if r.TLS == nil || r.TLS.ServerName != hostname || r.Header.Get("Tnl-Visitor-Token") != "" {
 			t.Error("target TLS or visitor credential isolation failed")
+		}
+		if web.upgrades != nil && r.Header.Get("Upgrade") != "" {
+			web.upgrades.server.Config.Handler.ServeHTTP(w, r)
+			return
 		}
 		web.hits.Add(1)
 		_, _ = io.WriteString(w, r.URL.Path)
@@ -48,16 +64,20 @@ func newLabHTTP(t *testing.T, f *privateSeparatedFixture, host string, port int)
 		t.Fatal(err)
 	}
 	target.Listener, target.TLS = listener, serviceRuntimeTLS(t, ca, hostname)
+	if web.samples != nil {
+		probe := serviceRuntimeTLS(t, f.certificateAuthority, f.controlConfig.ServerHostname())
+		target.TLS.Certificates = append(target.TLS.Certificates, probe.Certificates...)
+	}
 	target.StartTLS()
 	t.Cleanup(target.Close)
 	web.target, web.trust = target.URL, serviceHTTPTestTargetTrust(hostname, string(ca.certificatePEM))
-	server := startSeparatedPrivateIngress(t, f, 0, "quic", nil).ingresses[0].server
+	web.ingress = startSeparatedPrivateIngress(t, f, 0, "quic", nil).ingresses[0].server
 	transport := &http.Transport{
-		DialContext:     workloadPublicEndpointDialer(t, server, 443),
+		DialContext:     workloadPublicEndpointDialer(t, web.ingress, 443),
 		TLSClientConfig: f.visitorRoots.Clone(), DisableKeepAlives: true,
 	}
 	t.Cleanup(transport.CloseIdleConnections)
-	web.client = &http.Client{Transport: transport, Timeout: max(15*time.Second, f.controlConfig.PendingTimeout+5*time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	web.client = &http.Client{Transport: transport, Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return web
 }
 
@@ -68,6 +88,10 @@ func (web *labHTTP) declare(request *controlv1.ApplyProjectConfigurationRequest)
 		}
 		if name == "www" {
 			service.Http = &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: new(controlv1.Anonymous)}}
+			if web.upgrades != nil {
+				service.Traffic = &controlv1.TrafficSelection{Connections: new(4096)}
+				service.Http.Limits = &controlv1.ProjectHTTPApplicationLimits{Concurrency: new(4096)}
+			}
 		}
 		request.ServiceDeclarations[name] = *service.Protocol
 		request.Configuration.Services[name] = service

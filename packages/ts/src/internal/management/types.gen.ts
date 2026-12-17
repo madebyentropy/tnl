@@ -19,9 +19,9 @@ export type IntegrationSpec = {
    */
   provider: "aws" | "host";
   /**
-   * Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+   * Use ecs for AWS Fargate or host for a self-managed host.
    */
-  compute: "microvm" | "ecs" | "host";
+  compute: "ecs" | "host";
   /**
    * AWS account that owns the infrastructure. Required for AWS. Omit for a host.
    */
@@ -135,7 +135,7 @@ export type IntegrationSetup = {
    */
   runtime_identity: string;
   /**
-   * The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+   * The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.
    */
   launcher_arn?: string;
   /**
@@ -143,7 +143,7 @@ export type IntegrationSetup = {
    */
   approve_before: string;
   /**
-   * AWS ECS service or MicroVM image ARN. Omitted for a host.
+   * AWS ECS service ARN. Omitted for a host.
    */
   compute_resource?: string;
   /**

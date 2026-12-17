@@ -191,7 +191,7 @@ func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string
 		if publisher != "" {
 			return result, ErrPublisherUnavailable
 		}
-		demand, err := requestMicroVM(ctx, tx, serviceID, clock, func(string) error {
+		demand, err := requestPublisher(ctx, tx, serviceID, clock, func(string) error {
 			current, _, err := VisitorSubjectAccess(ctx, tx, serviceID, subject, clock.current())
 			if err != nil {
 				return err

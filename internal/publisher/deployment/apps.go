@@ -32,7 +32,7 @@ func selectApp(project, environment string) (controlv1.IntegrationAppSelection, 
 // and assignment watch as a socket publisher.
 func (r IntegrationProcess) ServeApps(ctx context.Context, project, environment string, serve func(context.Context, *AppPublisher) error) error {
 	app, err := selectApp(project, environment)
-	if err != nil || serve == nil || r.Withdraw != nil || r.ActivationID != "" {
+	if err != nil || serve == nil || r.Withdraw != nil {
 		return ErrAssignment
 	}
 	r.apps = &appOwner{team: app.Team, project: app.Project, environment: app.Environment, serve: serve}

@@ -16,25 +16,21 @@ func TestIntegrationNamespaceDNSRemovalHoldsRetiredScope(t *testing.T) {
 		"api": {Target: "http://api.internal:3000", Public: new(true)},
 	}}
 	request = projectServiceSelection(request, "production", "api")
-	applied, err := d.ApplyProjectConfiguration(ctx, request)
+	host := pairPublicationHost(t, d, &request)
+	applied, err := d.PushEnvironment(ctx, request)
 	if err != nil || len(applied.Services) != 1 {
 		t.Fatal("apply one public service for namespace retirement", applied, err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, request.TeamID, request.ProjectKey, "production", request.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher := enrollAppliedDeployment(t, d, request, enrollment, now)
-	if len(publisher.assignments.Services) != 1 {
+	access, env := host.assigned(t, d, request, false)
+	if len(env.Services) != 1 {
 		t.Fatal("namespace fixture did not select exactly one service")
 	}
-	assignment := publisher.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, publisher, assignment, now)
+	assignment := env.Services[0]
 	service, err := d.GetService(ctx, assignment.ServiceID, request.ActorID)
 	if err != nil || service.Endpoint == nil || !service.Endpoint.Public {
 		t.Fatal("namespace fixture has no public service endpoint", err)
 	}
-	run := readyAppliedServiceRun(t, d, access, publisher.private, service, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now)
 	var namespace string
 	var identifiers []string
 	var certificateExpiresAt, publisherExpiresAt time.Time
@@ -62,7 +58,7 @@ func TestIntegrationNamespaceDNSRemovalHoldsRetiredScope(t *testing.T) {
 	}
 	renamedAt := now.Add(time.Second)
 	renamed, err := d.RenameDeploymentNamespace(ctx, RenameDeploymentNamespaceRequest{
-		TeamID: request.TeamID, ProjectKey: request.ProjectKey, Deployment: publisher.member.DeploymentID,
+		TeamID: request.TeamID, ProjectKey: request.ProjectKey, Deployment: env.EnvironmentID,
 		NamespaceLabel: "dns-hold-renamed", ActorID: request.ActorID, ExpectedRevision: applied.Revision,
 		IdempotencyKey: "dns-hold-rename", DNSAutomation: true, Now: renamedAt,
 	})

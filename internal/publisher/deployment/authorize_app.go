@@ -47,7 +47,7 @@ func (a *AppAuthorizer) Reference() string  { return a.pairing.Setup.Reference }
 func (a *AppAuthorizer) Authorize(ctx context.Context, registration []byte) (data []byte, result error) {
 	var request controlv1.IntegrationPublisherRequest
 	if len(registration) > 16<<10 || json.Unmarshal(registration, &request, json.RejectUnknownMembers(true)) != nil ||
-		request.App == nil || *request.App != a.app || request.ActivationId != "" ||
+		request.App == nil || *request.App != a.app ||
 		request.Reference != a.Reference() || request.Evidence != (controlv1.IntegrationEvidence{}) {
 		return nil, ErrAssignment
 	}

@@ -106,7 +106,8 @@ func TestIntegrationServiceMetadataCorruptionRollsBackCallers(t *testing.T) {
 	}
 	r = projectServiceSelection(r, "production", "orders")
 	r.ExpectedRevision = localApplied.Revision
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,18 +117,13 @@ func TestIntegrationServiceMetadataCorruptionRollsBackCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	localLookup := GetLocalProjectServiceRequest{TeamID: r.TeamID, ProjectKey: r.ProjectKey, SourceFingerprint: r.SourceFingerprint, Service: "local", WorktreeKey: "checkout", ActorID: r.ActorID, Now: now}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	access, env := host.assigned(t, d, r, false)
+	assignment := env.Services[0]
 	service, err := d.GetService(ctx, assignment.ServiceID, r.ActorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := readyAppliedServiceRun(t, d, access, replica.private, service, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now)
 	public, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -230,7 +226,7 @@ func TestIntegrationServiceMetadataCorruptionRollsBackCallers(t *testing.T) {
 				if !tc.valid {
 					candidate := next
 					if scope.name == "local" {
-						candidate.Deployment = "local"
+						candidate.Deployment, candidate.Via = "local", ""
 						candidate.Configuration = localApplied.Configuration
 						candidate.Configuration.Services = maps.Clone(localApplied.Configuration.Services)
 						service := candidate.Configuration.Services["local"]
@@ -239,7 +235,7 @@ func TestIntegrationServiceMetadataCorruptionRollsBackCallers(t *testing.T) {
 						service.Access = &ProjectServiceAccess{Team: true}
 						candidate.Configuration.Services["local"] = service
 					}
-					_, err := d.ApplyProjectConfiguration(ctx, candidate)
+					_, err := d.PushEnvironment(ctx, candidate)
 					check("applied reconciliation", err)
 				}
 				if snapshot(t) != before {

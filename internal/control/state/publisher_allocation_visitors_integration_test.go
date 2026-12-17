@@ -105,7 +105,7 @@ func TestIntegrationPublisherNamespaceAllocationVisitorOwnership(t *testing.T) {
 		}
 		_, _, _, leases := publishRunPrerequisitesInDatabase(t, d, now, nil)
 		access := publisherAccess(t, d, publisher, key, "192.0.2.10", now)
-		run := readyAppliedServiceRun(t, d, access, key, service, netip.MustParseAddr("192.0.2.10"), leases, now)
+		run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("192.0.2.10"), leases, now)
 		auth := ServiceHTTPRun{Subject: visitorscope.Scope{Kind: visitorscope.Service, ID: service.ID}, RunID: run.RunID, Number: run.RunNumber, Token: credentials.ServiceRunToken(run.Token)}
 		decoded, err := base64.RawURLEncoding.Strict().DecodeString(secret)
 		if err != nil {

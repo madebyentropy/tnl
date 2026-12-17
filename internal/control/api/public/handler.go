@@ -58,7 +58,7 @@ type Config struct {
 	Route53CredentialsReadiness       func(context.Context) error
 	ControlReadiness                  func() error
 	AcceptingNewWork                  func() bool
-	DispatchMicroVM                   func(context.Context, controlstate.MicroVMDemand) error
+	DispatchPublisher                 func(context.Context, controlstate.PublisherDemand) error
 	IntegrationAWS                    integrationproof.AWSVerifier
 	AWSIntegrations                   awsstack.Catalog
 	IngressReadiness                  func() error

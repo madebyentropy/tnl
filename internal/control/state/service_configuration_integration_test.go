@@ -517,7 +517,7 @@ func TestIntegrationConfigureServiceDeclarationIsAtomic(t *testing.T) {
 }
 
 func TestIntegrationServiceConfigurationRejectsConflictingSources(t *testing.T) {
-	d, now, project, applied, service := serviceReleaseProject(t, "http", false)
+	d, now, project, applied, service, _ := serviceReleaseProject(t, "http", false)
 	ctx := t.Context()
 	q := controlstatedb.New(d.pool)
 	configuration, err := d.serviceConfiguration(ctx, q, service.ID)
@@ -890,7 +890,7 @@ func TestIntegrationLocalServiceConfigurationEditsKeepHTTPPolicyRevision(t *test
 func TestIntegrationSavedServiceConfigurationTraffic(t *testing.T) {
 	for _, protocol := range []string{"http", "tcp", "postgres"} {
 		t.Run(protocol, func(t *testing.T) {
-			d, now, project, applied, service := serviceReleaseProject(t, protocol, false)
+			d, now, project, applied, service, host := serviceReleaseProject(t, protocol, false)
 			ctx := t.Context()
 			declaration := project.Configuration.Services["app"]
 			declaration.Traffic = &trafficlimits.Selection{Connections: new(4), Rate: new(2), RatePer: new("60s")}
@@ -899,7 +899,7 @@ func TestIntegrationSavedServiceConfigurationTraffic(t *testing.T) {
 			if _, err := d.ApplyProjectConfiguration(ctx, project); err != nil {
 				t.Fatal(err)
 			}
-			publisher := serviceReleasePublisher(t, d, project, now)
+			publisher := host.access(t, d, project, false).PublisherIdentity
 			for _, selected := range []*trafficlimits.Selection{
 				{Connections: new(3)},
 				{UploadBytes: new(int64(4 << 20))},

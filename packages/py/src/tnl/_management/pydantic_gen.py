@@ -15,9 +15,8 @@ class IntegrationSpecProvider(StrEnum):
 
 
 class IntegrationSpecCompute(StrEnum):
-    """Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host."""
+    """Use ecs for AWS Fargate or host for a self-managed host."""
 
-    MICROVM = "microvm"
     ECS = "ecs"
     HOST = "host"
 
@@ -34,8 +33,7 @@ class IntegrationSpec(BaseModel):
     )
     provider: IntegrationSpecProvider = Field(..., description="Where publishers run.")
     compute: IntegrationSpecCompute = Field(
-        ...,
-        description="Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.",
+        ..., description="Use ecs for AWS Fargate or host for a self-managed host."
     )
     account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")] | None = Field(
         default=None,
@@ -160,14 +158,14 @@ class IntegrationSetup(BaseModel):
     )
     launcher_arn: str | None = Field(
         default=None,
-        description="The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.",
+        description="The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.",
     )
     approve_before: datetime = Field(
         ...,
         description="Approval must finish before this time. After expiry the installation must verify again.",
     )
     compute_resource: str | None = Field(
-        default=None, description="AWS ECS service or MicroVM image ARN. Omitted for a host."
+        default=None, description="AWS ECS service ARN. Omitted for a host."
     )
     runtime_role_id: str | None = Field(
         default=None,

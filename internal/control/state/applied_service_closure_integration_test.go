@@ -14,7 +14,7 @@ func appliedCertificateRequest(e restoredCertificateEnvironment, project string,
 	return selectedProjectRequest(ApplyProjectConfigurationRequest{
 		TeamID: e.team.ID, ActorID: e.actor, ProjectKey: project, ProjectLabel: project,
 		SourceFingerprint: strings.Repeat("c", 64), DNSAutomation: true, Now: now,
-		ExpectedRevision: applied.Revision, Configuration: applied.Configuration,
+		ExpectedRevision: applied.Revision, Configuration: applied.Configuration, Via: applied.Via,
 	}, "production")
 }
 

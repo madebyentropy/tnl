@@ -253,7 +253,8 @@ func publicServiceSelectionFixture(t *testing.T, count int) (*Database, time.Tim
 		"web": {Protocol: "tcp", Target: "localhost:3000", Public: new(true)},
 	}}
 	request = selectedProjectRequest(request, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, request)
+	host := pairPublicationHost(t, d, &request)
+	applied, err := d.PushEnvironment(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,15 +262,10 @@ func publicServiceSelectionFixture(t *testing.T, count int) (*Database, time.Tim
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, request.TeamID, request.ProjectKey, "production", request.ActorID, count, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	runs := make([]ServiceRunState, 0, count)
 	for range count {
-		replica := enrollAppliedDeployment(t, d, request, enrollment, now)
-		access := deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[0], now)
-		runs = append(runs, readyAppliedServiceRun(t, d, access, replica.private, service, netip.MustParseAddr("127.0.0.1"), leases, now))
+		access := host.access(t, d, request, false)
+		runs = append(runs, readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now))
 	}
 	ingress, err := d.RegisterIngress(ctx, IngressRegistration{
 		IngressID: "service-run-exclusions", IngressRunID: mustOpaqueID(t, opaqueid.IngressRunPrefix),

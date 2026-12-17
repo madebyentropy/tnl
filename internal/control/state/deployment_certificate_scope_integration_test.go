@@ -31,6 +31,7 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 			Services: map[string]ProjectServiceConfiguration{"api": serviceConfig},
 		},
 	}, "production")
+	host := pairPublicationHost(t, d, &request)
 	apex := request
 	apexService := serviceConfig
 	apexService.Hostname, apexService.RunAliasParent, apexService.CertificateScope =
@@ -55,18 +56,9 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, team, request.ProjectKey, "production", actor, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var watched []ConnectorPeerWatchVersion
 	for i, key := range []string{"first-wildcard", "second-wildcard"} {
-		replica := enrollAppliedDeployment(t, d, request, enrollment, now)
-		assignments, err := d.GetDeploymentPublisherAppAssignments(ctx, replica.lease.AccessToken, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		access := deploymentAssignmentAccess(t, d, replica, appliedEndpointAssignment(t, assignments, "api"), now)
+		access := host.access(t, d, request, true)
 		prepared, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, key, now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 		if err != nil {
 			t.Fatal(err)
@@ -88,7 +80,7 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 		}
 	}
 	if changed, err := d.CompareConnectorPeerWatchVersions(ctx, watched); err != nil || len(changed) != 0 {
-		t.Fatal("enrolling a sibling changed the first publisher's policy bookmark", err)
+		t.Fatal("registering a sibling changed the first publisher's policy bookmark", err)
 	}
 	registration, key := managementRegistration(t, scope, now)
 	registration.Permissions = map[string][]string{"connect": {"api"}}

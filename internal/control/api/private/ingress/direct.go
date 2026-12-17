@@ -8,12 +8,12 @@ import (
 )
 
 type DirectConfig struct {
-	DispatchMicroVM  func(context.Context, controlstate.MicroVMDemand) error
-	AcceptingNewWork func() bool
-	Store            Store
-	LeaseDuration    time.Duration
-	Now              func() time.Time
-	Report           func(error)
+	DispatchPublisher func(context.Context, controlstate.PublisherDemand) error
+	AcceptingNewWork  func() bool
+	Store             Store
+	LeaseDuration     time.Duration
+	Now               func() time.Time
+	Report            func(error)
 }
 
 // DirectClient executes private ingress operations in-process for standalone.

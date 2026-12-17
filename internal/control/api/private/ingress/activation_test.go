@@ -16,15 +16,15 @@ import (
 
 type activationStore struct {
 	Store
-	request func(controlstate.IngressLeaseIdentity, controlstate.HTTPActivationTarget, netip.Addr) (*controlstate.MicroVMDemand, error)
+	request func(controlstate.IngressLeaseIdentity, controlstate.HTTPActivationTarget, netip.Addr) (*controlstate.PublisherDemand, error)
 }
 
-func (s activationStore) RequestHTTPActivation(_ context.Context, lease controlstate.IngressLeaseIdentity, target controlstate.HTTPActivationTarget, source netip.Addr, _ time.Time) (*controlstate.MicroVMDemand, error) {
+func (s activationStore) RequestHTTPActivation(_ context.Context, lease controlstate.IngressLeaseIdentity, target controlstate.HTTPActivationTarget, source netip.Addr, _ time.Time) (*controlstate.PublisherDemand, error) {
 	return s.request(lease, target, source)
 }
 
 func TestHTTPActivationDispatch(t *testing.T) {
-	for _, mode := range []string{"cold", "existing demand", "already preparing", "already ready", "previous VM draining", "observe then start", "revoked after observation", "drain during commit", "storage failure", "ambiguous dispatch", "invalid source", "wrong process", "control draining", "no launcher"} {
+	for _, mode := range []string{"cold", "existing demand", "already preparing", "already ready", "wrong assignment", "drain during commit", "storage failure", "ambiguous dispatch", "invalid source", "wrong process", "control draining", "no launcher"} {
 		t.Run(mode, func(t *testing.T) {
 			body := ingressv1.HTTPActivationRequest{
 				Lease:            ingressv1.IngressLeaseIdentity{IngressId: "ingress", IngressRunId: "process", IngressLeaseRevision: 2},
@@ -33,14 +33,14 @@ func TestHTTPActivationDispatch(t *testing.T) {
 			}
 			accepting := mode != "control draining"
 			requests, dispatched := 0, 0
-			store := activationStore{request: func(lease controlstate.IngressLeaseIdentity, target controlstate.HTTPActivationTarget, source netip.Addr) (*controlstate.MicroVMDemand, error) {
+			store := activationStore{request: func(lease controlstate.IngressLeaseIdentity, target controlstate.HTTPActivationTarget, source netip.Addr) (*controlstate.PublisherDemand, error) {
 				if lease.IngressID != "ingress" || lease.IngressRunID != "process" || lease.IngressLeaseRevision != 2 ||
 					target.ServiceID != "service" || target.AssignmentID != "assignment" || target.Hostname != "web.example" ||
 					target.EndpointRevision != 4 || source.String() != "192.0.2.1" {
 					t.Fatal("activation changed the authority or source")
 				}
 				requests++
-				demand := &controlstate.MicroVMDemand{AssignmentID: "assignment", LauncherARN: "launcher"}
+				demand := &controlstate.PublisherDemand{AssignmentID: "assignment", LauncherARN: "launcher"}
 				switch mode {
 				case "existing demand":
 					demand.LauncherARN = ""
@@ -48,14 +48,8 @@ func TestHTTPActivationDispatch(t *testing.T) {
 					return nil, controlstate.ErrPublisherStarting
 				case "already ready":
 					return nil, controlstate.ErrPublisherUnavailable
-				case "previous VM draining":
-					demand.Draining, demand.MicroVMID, demand.LauncherARN = true, "previous", ""
-				case "observe then start", "revoked after observation":
-					if requests == 1 {
-						demand.MicroVMID = "previous"
-					} else if mode == "revoked after observation" {
-						return nil, controlstate.ErrServiceAccess
-					}
+				case "wrong assignment":
+					demand.AssignmentID = "other"
 				case "storage failure":
 					return demand, errors.Join(demand, errors.New("commit failed"))
 				case "drain during commit":
@@ -65,9 +59,9 @@ func TestHTTPActivationDispatch(t *testing.T) {
 			}}
 			config := DirectConfig{
 				Store: store, LeaseDuration: time.Minute, Report: func(error) {}, AcceptingNewWork: func() bool { return accepting },
-				DispatchMicroVM: func(_ context.Context, demand controlstate.MicroVMDemand) error {
+				DispatchPublisher: func(_ context.Context, demand controlstate.PublisherDemand) error {
 					dispatched++
-					if dispatched != requests || dispatched > 1 && demand.MicroVMID != "" {
+					if dispatched != requests || dispatched > 1 {
 						t.Fatal("dispatch without a fresh authorization")
 					}
 					if mode == "ambiguous dispatch" {
@@ -77,7 +71,7 @@ func TestHTTPActivationDispatch(t *testing.T) {
 				},
 			}
 			if mode == "no launcher" {
-				config.DispatchMicroVM = nil
+				config.DispatchPublisher = nil
 			}
 			client, err := NewDirectClient(config)
 			if err != nil {
@@ -85,15 +79,11 @@ func TestHTTPActivationDispatch(t *testing.T) {
 			}
 			wantRequests, wantDispatch, wantOK := 1, 1, true
 			switch mode {
-			case "existing demand", "already preparing", "already ready", "previous VM draining":
+			case "existing demand", "already preparing", "already ready":
 				wantDispatch = 0
 			case "no launcher", "control draining":
 				wantRequests, wantDispatch, wantOK = 0, 0, false
-			case "observe then start":
-				wantRequests, wantDispatch = 2, 2
-			case "revoked after observation":
-				wantRequests, wantOK = 2, false
-			case "storage failure", "drain during commit":
+			case "wrong assignment", "storage failure", "drain during commit":
 				wantDispatch, wantOK = 0, false
 			case "ambiguous dispatch":
 				wantOK = false
@@ -104,8 +94,8 @@ func TestHTTPActivationDispatch(t *testing.T) {
 				body.ObservedSourceIp = "0.0.0.0"
 				wantRequests, wantDispatch, wantOK = 0, 0, false
 			}
-			draining, err := client.RequestHTTPActivation(t.Context(), "ingress", body)
-			if draining != (mode == "previous VM draining") || (err == nil) != wantOK || requests != wantRequests || dispatched != wantDispatch {
+			recheck, err := client.RequestHTTPActivation(t.Context(), "ingress", body)
+			if recheck != (mode == "cold" || mode == "existing demand") || (err == nil) != wantOK || requests != wantRequests || dispatched != wantDispatch {
 				t.Fatal("unexpected activation outcome", requests, dispatched, err)
 			}
 		})

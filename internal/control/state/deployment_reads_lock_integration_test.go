@@ -10,18 +10,9 @@ import (
 )
 
 func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
-	f := publicationEnvironments(t, false)
+	f := newDeploymentPublicationFixture(t)
 	d, project := f.d, f.project
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), project.TeamID, project.ProjectKey, "production", project.ActorID, 1, time.Hour, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := enrollAppliedDeployment(t, d, project, enrollment, f.now)
-	apps, err := d.GetDeploymentPublisherAppAssignments(t.Context(), member.lease.AccessToken, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	access := deploymentAssignmentAccess(t, d, member, appliedEndpointAssignment(t, apps, "web"), f.now)
+	access := f.host.access(t, d, project, true)
 	held, err := d.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +31,7 @@ func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
 	t.Run("assignments", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		got, err := d.GetDeploymentPublisherAppAssignments(ctx, member.lease.AccessToken, f.now)
+		got, err := d.AssignedEnvironment(ctx, access.Token, f.now)
 		if err != nil || len(got.Services) != 2 {
 			t.Fatal("app assignments during sibling work", len(got.Services), err)
 		}
@@ -71,24 +62,17 @@ func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
 		if got, err := d.ListDeployments(ctx, scope, "", 10); err != nil || len(got) != 2 {
 			t.Fatal("deployment list during sibling work", err)
 		}
-		if _, err := d.GetDeploymentPublisher(ctx, scope, "production", member.member.PublisherIdentityID); err != nil {
-			t.Fatal("publisher during sibling work", err)
-		}
-		if got, err := d.ListDeploymentPublishers(ctx, scope, "production", "", 10); err != nil || len(got) != 1 {
+		if got, err := d.ListIntegrationPublishers(ctx, project.TeamID, project.ActorID, f.host.integration.ID, "", f.now); err != nil || len(got.Publishers) != 1 {
 			t.Fatal("publisher list during sibling work", err)
 		}
 	})
 }
 
 func TestIntegrationDeploymentReadersWaitForTeamMutation(t *testing.T) {
-	f := publicationEnvironments(t, false)
+	f := newDeploymentPublicationFixture(t)
 	d, project := f.d, f.project
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), project.TeamID, project.ProjectKey, "production", project.ActorID, 1, time.Hour, f.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := enrollAppliedDeployment(t, d, project, enrollment, f.now)
-	for _, op := range []string{"lease deadline", "member", "configuration"} {
+	access := f.host.access(t, d, project, true)
+	for _, op := range []string{"access deadline", "publisher", "configuration"} {
 		t.Run(op, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -97,7 +81,12 @@ func TestIntegrationDeploymentReadersWaitForTeamMutation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer rollbackTestTransaction(t, edit)
-			if _, err := controlstatedb.New(edit).LockLocalTeamForMutation(ctx, project.TeamID); err != nil {
+			if op == "configuration" {
+				_, err = controlstatedb.New(edit).LockLocalTeamForMutation(ctx, project.TeamID)
+			} else {
+				_, err = edit.Exec(ctx, `SELECT id FROM control.publisher_identities WHERE id=$1 FOR UPDATE`, access.ID)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
@@ -106,12 +95,12 @@ func TestIntegrationDeploymentReadersWaitForTeamMutation(t *testing.T) {
 			workers.Go(func() {
 				if op != "configuration" {
 					at := f.now
-					if op == "lease deadline" {
-						at = member.lease.ExpiresAt.Add(-100 * time.Millisecond)
+					if op == "access deadline" {
+						at = access.Until.Add(-100 * time.Millisecond)
 					}
-					got, err := d.GetDeploymentPublisherAssignments(ctx, member.lease.AccessToken, at)
-					if !errors.Is(err, ErrDeploymentPublisher) || got.Member.PublisherIdentityID != "" {
-						done <- errors.New("revoked member received assignments or wrong denial")
+					got, err := d.AssignedEnvironment(ctx, access.Token, at)
+					if !errors.Is(err, ErrPublisherIdentity) || got.AssignmentID != "" || len(got.Services) != 0 {
+						done <- errors.New("expired or revoked publisher received assignments or wrong denial")
 						return
 					}
 				} else {
@@ -124,15 +113,15 @@ func TestIntegrationDeploymentReadersWaitForTeamMutation(t *testing.T) {
 				done <- nil
 			})
 			waitForPostgresBlock(t, ctx, d, int32(edit.Conn().PgConn().PID()), done)
-			if op == "lease deadline" {
+			if op == "access deadline" {
 				// the wait graph proves the request has already started its clock.
 				select {
 				case <-time.After(110 * time.Millisecond):
 				case <-ctx.Done():
 					t.Fatal(ctx.Err())
 				}
-			} else if op == "member" {
-				_, err = edit.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, member.member.PublisherIdentityID, f.now)
+			} else if op == "publisher" {
+				_, err = edit.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=$2 WHERE id=$1`, access.ID, f.now)
 			} else {
 				_, err = edit.Exec(ctx, `UPDATE control.applied_projects SET revision=77 WHERE team_id=$1 AND project_key=$2`, project.TeamID, project.ProjectKey)
 			}

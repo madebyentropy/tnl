@@ -51,7 +51,7 @@ func TestIntegrationDeploymentHTTPAssignmentIgnoresRunLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := readyAppliedServiceRun(t, d, access, nil, saved, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, saved, netip.MustParseAddr("127.0.0.1"), leases, now)
 	for poll := range 3 {
 		if _, err := d.HeartbeatServiceRun(ctx, run.ServiceID, run.RunID, run.Token, now.Add(time.Duration(poll)*time.Second), ServiceRunHealth{Healthy: true, StreamCapacity: 64}); err != nil {
 			t.Fatal(err)

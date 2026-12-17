@@ -31,7 +31,8 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 	r = selectedProjectRequest(r, "production")
 	r.ServiceDeclarations["cache"] = "postgres"
 	r.ExpectedRevision = localApplied.Revision
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +40,7 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = enrollAppliedDeployment(t, d, r, enrollment, now)
+	remote := host.access(t, d, r, false)
 	exchange, _ := workloadExchange(t, r, now)
 	workload, err := d.ExchangeWorkload(ctx, exchange, now)
 	if err != nil {
@@ -68,7 +65,7 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := publisherAccess(t, d, publisher, key, "", now)
-	run := readyAppliedServiceRun(t, d, access, key, service, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now)
 	before, err := d.GetProjectStatus(ctx, r.TeamID, r.ProjectKey, r.ActorID, "", now)
 	if err != nil {
 		t.Fatal(err)
@@ -112,9 +109,12 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 		workload.ID).Scan(&workloadRevoked); err != nil || !workloadRevoked {
 		t.Fatal("retirement retained the workload credential", workloadRevoked, err)
 	}
-	var activeDeployments, activeEnrollments, realizations int
-	if err = d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM control.deployments WHERE team_id=$1 AND project_key=$2 AND deleted_at IS NULL),(SELECT count(*) FROM control.deployment_publisher_enrollments WHERE deployment_id=$3 AND revoked_at IS NULL),(SELECT count(*) FROM control.local_project_services WHERE team_id=$1 AND project_key=$2)`, r.TeamID, r.ProjectKey, applied.Deployments[0].ID).Scan(&activeDeployments, &activeEnrollments, &realizations); err != nil || activeDeployments+activeEnrollments+realizations != 0 {
-		t.Fatal("retirement retained assignments", activeDeployments, activeEnrollments, realizations, err)
+	if _, err := d.AssignedEnvironment(ctx, remote.Token, now.Add(time.Second)); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("retired project still authorized its publisher", err)
+	}
+	var activeDeployments, activeAssignments, realizations int
+	if err = d.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM control.deployments WHERE team_id=$1 AND project_key=$2 AND deleted_at IS NULL),(SELECT count(*) FROM control.integration_assignments WHERE environment_id=$3 AND revoked_at IS NULL),(SELECT count(*) FROM control.local_project_services WHERE team_id=$1 AND project_key=$2)`, r.TeamID, r.ProjectKey, applied.Deployments[0].ID).Scan(&activeDeployments, &activeAssignments, &realizations); err != nil || activeDeployments+activeAssignments+realizations != 0 {
+		t.Fatal("retirement retained assignments", activeDeployments, activeAssignments, realizations, err)
 	}
 	if preserved, err := d.GetPreview(ctx, preview.ID); err != nil || preserved.ID != preview.ID {
 		t.Fatal("retirement deleted separate preview history", err)
@@ -126,7 +126,7 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 		t.Fatal("local runtime recreated a retired resource", err)
 	}
 	r.Configuration = ProjectConfiguration{}
-	r.Deployment, r.ServiceDeclarations = "local", map[string]string{}
+	r.Deployment, r.Via, r.ServiceDeclarations = "local", "", map[string]string{}
 	r.ExpectedRevision = applied.Revision
 	if _, err = d.ApplyProjectConfiguration(ctx, r); !errors.Is(err, ErrProjectConfigurationStale) {
 		t.Fatal("stale empty apply reactivated project", err)

@@ -3,28 +3,29 @@ import * as pulumi from "@pulumi/pulumi";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-export type Compute =
-  | { type: "microvm"; idleTimeout?: string }
-  | { type: "ecs"; minTasks?: number; maxTasks?: number; drainTimeout?: string };
+export interface Compute {
+  minTasks?: pulumi.Input<number>;
+  maxTasks?: pulumi.Input<number>;
+  drainTimeout?: pulumi.Input<string>;
+}
 
 interface IntegrationArgs {
-  team: string;
-  server?: string;
+  team: pulumi.Input<string>;
+  server?: pulumi.Input<string>;
   vpcId: pulumi.Input<string>;
   subnetIds: pulumi.Input<pulumi.Input<string>[]>;
   securityGroupIds?: pulumi.Input<pulumi.Input<string>[]>;
-  compute: Compute;
-  publicEgress?: boolean;
+  compute?: Compute;
+  publicEgress?: pulumi.Input<boolean>;
   // for an infrastructure-first deployment, use your own regional artifacts.
   artifacts?: {
     bucket: string;
     pairingDigest: string;
     launcherDigest?: string;
-    guestDigest?: string;
     controlRole?: string;
     repository?: string;
     repositoryAccount?: string;
-    imageDigest?: string;
+    imageDigest: string;
   };
 }
 
@@ -42,31 +43,26 @@ export class TnlIntegration extends pulumi.ComponentResource {
 
   constructor(name: string, args: IntegrationArgs, opts?: pulumi.ComponentResourceOptions) {
     super("tnl:aws:Integration", name, {}, opts);
+    const { minTasks = 1, maxTasks = 2, drainTimeout = "1h" } = args.compute ?? {};
+    const bounds = pulumi.all([minTasks, maxTasks]).apply(([min, max]) => {
+      if (!Number.isInteger(min) || !Number.isInteger(max) || min < 0 || max < 1 || max < min)
+        throw new Error("Use whole task counts with 0 <= minTasks <= maxTasks and maxTasks >= 1");
+      return { min: String(min), max: String(max) };
+    });
     const parameters: Record<string, pulumi.Input<string>> = {
       Integration: name,
       Team: args.team,
       Vpc: args.vpcId,
       Subnets: pulumi.output(args.subnetIds).apply((ids) => ids.join(",")),
       SecurityGroups: pulumi.output(args.securityGroupIds ?? []).apply((ids) => ids.join(",")),
-      Compute: args.compute.type,
-      PublicEgress: args.publicEgress ? "ServiceManaged" : "None",
+      MinTasks: bounds.min,
+      MaxTasks: bounds.max,
+      DrainSeconds: pulumi.output(drainTimeout).apply(seconds),
+      PublicEgress: pulumi
+        .output(args.publicEgress ?? false)
+        .apply((enabled) => (enabled ? "ServiceManaged" : "None")),
     };
     if (args.server) parameters.ControlUrl = args.server;
-    if (args.compute.type === "ecs") {
-      const { minTasks = 1, maxTasks = 2, drainTimeout = "1h" } = args.compute;
-      if (
-        !Number.isInteger(minTasks) ||
-        !Number.isInteger(maxTasks) ||
-        minTasks < 1 ||
-        maxTasks < minTasks
-      )
-        throw new Error("Set a positive minimum task count and a maximum at least as large");
-      parameters.MinTasks = String(minTasks);
-      parameters.MaxTasks = String(maxTasks);
-      parameters.DrainSeconds = seconds(drainTimeout);
-    } else {
-      parameters.IdleSeconds = seconds(args.compute.idleTimeout ?? "5m");
-    }
     if (args.artifacts) {
       const { bucket, ...pins } = args.artifacts;
       parameters.Artifacts = bucket;

@@ -75,7 +75,7 @@ func TestIntegrationDeploymentPublisherClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := integrationproof.Registration(server.URL, ref.Reference, "", nil, key, now)
+	request, err := integrationproof.Registration(server.URL, ref.Reference, nil, key, now)
 	if err != nil {
 		t.Fatal(err)
 	}

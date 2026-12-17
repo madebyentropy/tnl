@@ -10,20 +10,11 @@ import (
 )
 
 func TestIntegrationDeploymentEnrollmentDoesNotLockCredentialPublications(t *testing.T) {
-	f := publicationEnvironments(t, false)
+	f := newDeploymentPublicationFixture(t)
 	d, now := f.d, f.now
 	publishRunPrerequisitesInDatabase(t, d, now, nil)
 	_, _, access := f.approve(t, map[string][]string{"manage": {"db"}, "connect": {"web"}})
-	enrolled, err := testDeploymentPublisherEnrollment(d, t.Context(), f.project.TeamID, f.project.ProjectKey, "production", f.project.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, f.project, enrolled, now)
-	apps, err := d.GetDeploymentPublisherAppAssignments(t.Context(), replica.lease.AccessToken, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	web := deploymentAssignmentAccess(t, d, replica, appliedEndpointAssignment(t, apps, "web"), now)
+	web := f.host.access(t, d, f.project, true)
 	publication := startDeploymentServiceRun(t, f, web, f.production.Services["web"].ID, "enrollment-independent")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -42,22 +33,22 @@ func TestIntegrationDeploymentEnrollmentDoesNotLockCredentialPublications(t *tes
 	}
 	call, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(call, CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: f.scope(access), Selector: f.production.ID, Services: []string{"db"},
-		IdempotencyKey: "independent-enrollment", MaxMembers: 1, Lifetime: time.Minute, Now: now,
-	})
-	if err != nil || len(enrollment.Services) != 1 || enrollment.Services["db"] != "postgres" {
-		t.Fatal("creating an enrollment locked the management identity's unrelated publication", err)
+	proof, key := testPublisherProof(t, f.host.installation, f.host.integration.ID, "independent-process", now)
+	process, err := d.RegisterIntegrationPublisher(call, proof, now)
+	if err != nil || len(process.Assignments) != 2 || process.Assignments[0].EnvironmentID != f.production.ID {
+		t.Fatal("registration waited on an unrelated app or lost its environments", err)
 	}
-	scopes, err := controlstatedb.New(d.pool).ListDeploymentPublisherEnrollmentServices(ctx, enrollment.ID)
-	if err != nil || len(scopes) != 1 || scopes[0].ServiceID != f.production.Services["db"].ID {
-		t.Fatal("enrollment sharing authority lost its captured service binding", err)
+	socket := integrationPublisherAccess(t, d, process, 0, key, now)
+	env, err := d.AssignedEnvironment(call, socket.Token, now)
+	if err != nil || len(env.Services) != 1 || env.Services[0].ServiceID != f.production.Services["db"].ID || env.Services[0].Configuration.Protocol != "postgres" {
+		t.Fatal("shared registration lost its socket binding", err)
 	}
-	if _, err := d.CreateDeploymentPublisherEnrollment(call, CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: f.scope(access), Selector: f.production.ID, Services: []string{"web"},
-		IdempotencyKey: "no-management-escalation", MaxMembers: 1, Lifetime: time.Minute, Now: now,
-	}); err != ErrDeploymentAccess {
+	visible, err := d.GetDeployment(call, f.scope(access), f.production.ID)
+	if err != nil || len(visible.Services) != 1 || visible.Services["db"].ID != f.production.Services["db"].ID {
 		t.Fatal("connection approval became management authority", err)
+	}
+	if _, err := d.AssignedEnvironment(call, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("management credential acquired publisher authority", err)
 	}
 }
 

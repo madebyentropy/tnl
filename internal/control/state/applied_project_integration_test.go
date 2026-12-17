@@ -237,46 +237,46 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 		"db":    {Protocol: "postgres", Target: "db.internal:5432", Access: &ProjectServiceAccess{Team: true}},
 		"stage": {Target: "http://staging.internal:3000"},
 	}}
+	host := pairPublicationHost(t, d, &r)
 	stageRequest := projectServiceSelection(r, "staging", "stage")
-	stageApplied, err := d.ApplyProjectConfiguration(t.Context(), stageRequest)
+	stageApplied, err := d.PushEnvironment(t.Context(), stageRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r = projectServiceSelection(r, "production", "web", "db")
 	r.ExpectedRevision = stageApplied.Revision
-	status, err := d.ApplyProjectConfiguration(t.Context(), r)
+	status, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	a, production := host.assigned(t, d, r, false)
+	proof, key := testPublisherProof(t, host.installation, host.integration.ID, "second", now)
+	process, err := d.RegisterIntegrationPublisher(t.Context(), proof, now)
+	if err != nil || len(process.Assignments) != 2 || process.Assignments[0].Name != "production" || process.Assignments[1].Name != "staging" {
+		t.Fatal("shared publisher did not receive both environments", err)
 	}
-	a, b := enrollAppliedDeployment(t, d, r, e, now), enrollAppliedDeployment(t, d, r, e, now)
-	if a.member.PublisherIdentityID == b.member.PublisherIdentityID || a.member.KeyID == b.member.KeyID || bytes.Equal(a.private, b.private) {
+	b := integrationPublisherAccess(t, d, process, 0, key, now)
+	stage := integrationPublisherAccess(t, d, process, 1, key, now)
+	if a.ID == b.ID || a.KeyID == b.KeyID || a.GrantID == b.GrantID {
 		t.Fatal("replicas share a signed identity")
 	}
-	public, _, _ := publisherproof.GenerateKey(rand.Reader)
-	if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), e.Key, public, now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("bootstrap capacity was not bounded", err)
+	staging, err := d.AssignedEnvironment(t.Context(), stage.Token, now)
+	if err != nil || stage.GrantID == b.GrantID || len(staging.Services) != 1 || staging.Services[0].Service != "stage" || len(production.Services) != 2 {
+		t.Fatal("environment assignment leaked another environment's target", err)
 	}
-	stageEnrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "staging", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
+	if _, err = d.GetServiceForPublisher(t.Context(), staging.Services[0].ServiceID, b.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("production grant authorized staging on the same publisher", err)
 	}
-	stage := enrollAppliedDeployment(t, d, r, stageEnrollment, now)
-	if len(stage.assignments.Services) != 1 || stage.assignments.Services[0].Service != "stage" || len(a.assignments.Services) != 2 || len(b.assignments.Services) != 2 {
-		t.Fatal("deployment assignment leaked another deployment's target")
-	}
-	if _, err = d.RedeemDeploymentPublisherEnrollment(t.Context(), stageEnrollment.Key, a.private.Public().(publisherproof.PublicKey), now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("one key enrolled in two deployments", err)
-	}
-	var oldAccess []PublisherAccess
 	var serviceRuns []ServiceRunState
-	for _, replica := range []enrolledDeploymentReplica{a, b} {
-		for _, assignment := range replica.assignments.Services {
-			access := deploymentAssignmentAccess(t, d, replica, assignment, now)
-			oldAccess = append(oldAccess, access)
+	for _, access := range []PublisherAccess{a, b} {
+		env, err := d.AssignedEnvironment(t.Context(), access.Token, now)
+		if err != nil || env.AssignmentID != production.AssignmentID || len(env.Services) != 2 {
+			t.Fatal("missing production services", err)
+		}
+		for _, assignment := range env.Services {
+			if assignment.GrantID != access.GrantID {
+				t.Fatal("assignment returned a different grant")
+			}
 			trust, err := appliedServiceTargetTrust(assignment.Configuration.TargetTLS)
 			if err != nil {
 				t.Fatal(err)
@@ -305,9 +305,6 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 				t.Fatalf("deployment service run not ready: %+v %v", state, err)
 			}
 		}
-		if err = d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), replica.lease.AccessToken, replica.assignments.Revision, replica.assignments.ConfigurationHash, true, now); err != nil {
-			t.Fatal(err)
-		}
 	}
 	if len(serviceRuns) != 4 || serviceRuns[0].Connections[0].PublisherConnectionID == serviceRuns[2].Connections[0].PublisherConnectionID || serviceRuns[0].RunID == serviceRuns[2].RunID {
 		t.Fatal("private replicas share run identity or publisher assignment")
@@ -317,22 +314,24 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 		t.Fatal(err)
 	}
 	scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
-	members, err := d.ListDeploymentPublishers(t.Context(), scope, "production", "", 10)
-	if err != nil || len(members) != 2 || members[0].ObservedRevision != 1 || members[0].SnapshotAt.IsZero() || len(status.Publishers) != 0 {
-		t.Fatal("historical acknowledgements were lost or mistaken for current publishers", err)
+	if len(status.Publishers) != 4 {
+		t.Fatal("expected two publishers per production service", status.Publishers)
 	}
-	stageMembers, err := d.ListDeploymentPublishers(t.Context(), scope, "staging", "", 10)
-	if err != nil || len(stageMembers) != 1 || stageMembers[0].PublisherIdentityID != stage.member.PublisherIdentityID {
-		t.Fatal("selected status lost or borrowed staging members", err)
+	ready := map[string]int{}
+	for _, observation := range status.Publishers {
+		if observation.Publisher == nil || observation.State != "ready" {
+			t.Fatal("ready run missing from status", observation)
+		}
+		ready[observation.Service]++
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, "staging", a.member.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
-		t.Fatal("member revocation crossed deployment scope", err)
+	if ready["web"] != 2 || ready["db"] != 2 {
+		t.Fatal("production status borrowed staging publishers", ready)
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, "production", a.member.PublisherIdentityID, now); err != nil {
-		t.Fatal("admin member revocation", err)
+	if err = d.RevokePublisherIdentity(t.Context(), r.TeamID, a.ID, r.ActorID, now); err != nil {
+		t.Fatal("admin publisher revocation", err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), a.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
-		t.Fatal("revoked replica retained deployment lease", err)
+	if _, err = d.AssignedEnvironment(t.Context(), a.Token, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("revoked replica retained assignment", err)
 	}
 	if _, err = d.HeartbeatServiceRun(t.Context(), serviceRuns[0].ServiceID, serviceRuns[0].RunID, serviceRuns[0].Token, now, ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("revoked replica retained private run", err)
@@ -346,29 +345,22 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if state, err := d.HeartbeatServiceRun(t.Context(), serviceRuns[3].ServiceID, serviceRuns[3].RunID, serviceRuns[3].Token, now, ServiceRunHealth{Healthy: true, StreamCapacity: 64, ActiveStreams: 0}); err != nil || state.State != "ready" {
 		t.Fatal("revoking one replica disturbed its peer HTTP run", err)
 	}
-	// a trust change keeps the saved service ID, closes old runs, and replaces
-	// exact grants before any replica can acknowledge or run the new revision.
+	// a trust change closes the affected runs without replacing the assignment.
 	r.ExpectedRevision = status.Revision
 	r.Configuration.Settings = &DeploymentSettings{Description: "updated production deployment"}
 	db := r.Configuration.Services["db"]
 	digest := sha256.Sum256([]byte("tnl-target-tls/v1\x00database.internal\x00"))
 	db.TargetTLS = &ProjectTargetTLS{Hostname: "database.internal", Digest: hex.EncodeToString(digest[:])}
 	r.Configuration.Services["db"] = db
-	updated, err := d.ApplyProjectConfiguration(t.Context(), r)
+	updated, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), b.lease.AccessToken, b.assignments.Revision, b.assignments.ConfigurationHash, true, now); !errors.Is(err, ErrProjectConfigurationStale) {
-		t.Fatal("stale ack was accepted", err)
-	}
-	newAssignments, err := d.GetDeploymentPublisherAssignments(t.Context(), b.lease.AccessToken, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, assignment := range newAssignments.Services {
-		if assignment.Service == "db" && assignment.TrustRevision != 2 {
-			t.Fatal("trust revision did not advance")
-		}
+	newAssignments, err := d.AssignedEnvironment(t.Context(), b.Token, now)
+	if err != nil || newAssignments.AssignmentID != production.AssignmentID || newAssignments.Revision <= production.Revision ||
+		len(newAssignments.Services) != 2 || newAssignments.Services[0].ServiceID != serviceRuns[0].ServiceID ||
+		newAssignments.Services[0].GrantID != b.GrantID || newAssignments.Services[0].TrustRevision != 2 {
+		t.Fatal("trust edit did not advance the same binding", err)
 	}
 	for _, run := range serviceRuns {
 		if run.ServiceID != serviceRuns[0].ServiceID {
@@ -378,34 +370,35 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 			t.Fatal("old private run survived trust change", err)
 		}
 	}
-	for _, access := range oldAccess {
-		if access.Scope.ServiceID == serviceRuns[0].ServiceID {
-			if _, err = d.AuthenticatePublisherAccess(t.Context(), access.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-				t.Fatal("old private access survived replacement", err)
-			}
-		}
+	if _, err = d.PrepareServiceRun(t.Context(), serviceRuns[0].ServiceID, b.PublisherIdentity, "stale", now,
+		ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "postgres", PublisherPool: true, TrustRevision: 1}}); err == nil {
+		t.Fatal("old private metadata survived replacement")
+	}
+	if state, err := d.HeartbeatServiceRun(t.Context(), serviceRuns[3].ServiceID, serviceRuns[3].RunID, serviceRuns[3].Token, now, ServiceRunHealth{Healthy: true, StreamCapacity: 64}); err != nil || state.State != "ready" {
+		t.Fatal("trust change disturbed the HTTP sibling", err)
 	}
 	page, err := d.ListServiceAudit(t.Context(), r.TeamID, r.ActorID, ServiceAuditFilter{ServiceID: serviceRuns[0].ServiceID, Limit: 256}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrolled, revoked, described := false, false, false
+	started, revoked, described := false, false, false
 	for _, event := range page.Events {
-		if event.EventType == "deployment.update" {
-			if event.PublisherIdentityID == a.member.PublisherIdentityID && event.ActorIdentityID == "" {
-				enrolled = true
-			}
-			if event.PublisherIdentityID == a.member.PublisherIdentityID && event.ActorIdentityID == r.ActorID {
-				revoked = true
-			}
+		switch event.EventType {
+		case "run.start":
+			started = started || event.PublisherIdentityID == a.ID && event.ActorIdentityID == ""
+		case "publisher.revoke":
+			revoked = revoked || event.PublisherIdentityID == a.ID && event.ActorIdentityID == r.ActorID
+		case "deployment.update":
 			if event.PublisherIdentityID == "" && event.ActorIdentityID == r.ActorID && event.ConfigurationRevision == updated.Revision {
 				described = true
 			}
 		}
 	}
-	if !enrolled || !revoked || !described {
-		t.Fatalf("missing deployment audit facts: enrolled=%t revoked=%t description=%t", enrolled, revoked, described)
+	if !started || !revoked || !described {
+		t.Fatalf("missing deployment audit facts: started=%t revoked=%t description=%t", started, revoked, described)
 	}
+	stageRun := startDeploymentServiceRun(t, deploymentPublicationFixture{d: d, now: now}, stage, staging.Services[0].ServiceID, "stage")
+	readyDeploymentServiceRun(t, d, stageRun, leases, now)
 	productionDeployment, err := d.GetDeployment(t.Context(), scope, "production")
 	if err != nil {
 		t.Fatal(err)
@@ -413,30 +406,30 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if err = d.DeleteDeployment(t.Context(), scope, "production", productionDeployment.Revision, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), a.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.AssignedEnvironment(t.Context(), b.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("removed deployment retained assignments", err)
 	}
-	for _, access := range oldAccess {
+	for _, access := range []PublisherAccess{a, b} {
 		if _, err = d.AuthenticatePublisherAccess(t.Context(), access.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
 			t.Fatal("removed deployment retained native grants", err)
 		}
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), stage.lease.AccessToken, now); err != nil {
+	if _, err = d.AssignedEnvironment(t.Context(), stage.Token, now); err != nil {
 		t.Fatal("removing production disturbed staging", err)
 	}
-	if err = d.RevokePublisherIdentity(t.Context(), r.TeamID, stage.member.PublisherIdentityID, r.ActorID, now); err != nil {
+	if err = d.RevokePublisherIdentity(t.Context(), r.TeamID, stage.ID, r.ActorID, now); err != nil {
 		t.Fatal("general admin identity revocation", err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), stage.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.AssignedEnvironment(t.Context(), stage.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("general admin revoke retained deployment access", err)
 	}
-	stageAudit, err := d.ListServiceAudit(t.Context(), r.TeamID, r.ActorID, ServiceAuditFilter{ServiceID: stage.assignments.Services[0].ServiceID, Limit: 256}, now)
+	stageAudit, err := d.ListServiceAudit(t.Context(), r.TeamID, r.ActorID, ServiceAuditFilter{ServiceID: staging.Services[0].ServiceID, Limit: 256}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	generalRevoked := false
 	for _, event := range stageAudit.Events {
-		if event.EventType == "deployment.update" && event.PublisherIdentityID == stage.member.PublisherIdentityID && event.ActorIdentityID == r.ActorID {
+		if event.EventType == "publisher.revoke" && event.PublisherIdentityID == stage.ID && event.ActorIdentityID == r.ActorID {
 			generalRevoked = true
 		}
 	}
@@ -453,64 +446,54 @@ func TestIntegrationAppliedProjectDeploymentReassignmentKeepsSavedService(t *tes
 	service := r.Configuration.Services["api"]
 	service.TargetTLS = &ProjectTargetTLS{Hostname: "api.internal", Digest: hex.EncodeToString(digest[:])}
 	r.Configuration.Services["api"] = service
+	host := pairPublicationHost(t, d, &r)
 	stageRequest := projectServiceSelection(r, "staging")
-	stageApplied, err := d.ApplyProjectConfiguration(t.Context(), stageRequest)
+	stageApplied, err := d.PushEnvironment(t.Context(), stageRequest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	r = projectServiceSelection(r, "production", "api")
 	r.ExpectedRevision = stageApplied.Revision
-	initial, err := d.ApplyProjectConfiguration(t.Context(), r)
+	initial, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var replicas []enrolledDeploymentReplica
-	if _, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "staging", r.ActorID, 1, time.Hour, now); !errors.Is(err, ErrProjectConfigurationInvalid) {
-		t.Fatal("empty deployment accepted publisher approval", err)
+	old := host.access(t, d, r, false)
+	current, empty := host.assigned(t, d, stageRequest, false)
+	if len(empty.Services) != 0 || empty.AssignmentID != stageApplied.AssignmentID {
+		t.Fatal("empty environment exposed a service")
 	}
-	for _, deployment := range []string{"production"} {
-		e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, deployment, r.ActorID, 1, time.Hour, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		replicas = append(replicas, enrollAppliedDeployment(t, d, r, e, now))
-	}
-	old := deploymentAssignmentAccess(t, d, replicas[0], replicas[0].assignments.Services[0], now)
 	service.Access = nil
 	r.Deployment = "staging"
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": service}}
 	r.ExpectedRevision = initial.Revision
-	updated, err := d.ApplyProjectConfiguration(t.Context(), r)
+	updated, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "staging", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replicas = append(replicas, enrollAppliedDeployment(t, d, r, e, now))
 	if updated.Services[0].ServiceID == initial.Services[0].ServiceID {
 		t.Fatal("another deployment adopted the saved service")
 	}
 	retire := r
 	retire.Deployment, retire.ExpectedRevision = "production", updated.Revision
 	retire.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{}}
-	retired, err := d.ApplyProjectConfiguration(t.Context(), retire)
+	retired, err := d.PushEnvironment(t.Context(), retire)
 	if err != nil {
 		t.Fatal(err)
 	}
-	production, err := d.GetDeploymentPublisherAssignments(t.Context(), replicas[0].lease.AccessToken, now)
+	production, err := d.AssignedEnvironment(t.Context(), old.Token, now)
 	if err != nil || len(production.Services) != 0 {
 		t.Fatal("old deployment retained assignment", err)
 	}
-	staging, err := d.GetDeploymentPublisherAssignments(t.Context(), replicas[1].lease.AccessToken, now)
-	if err != nil || len(staging.Services) != 1 {
+	staging, err := d.AssignedEnvironment(t.Context(), current.Token, now)
+	if err != nil || staging.AssignmentID != empty.AssignmentID || len(staging.Services) != 1 || staging.Services[0].GrantID != current.GrantID {
 		t.Fatal("new deployment did not receive assignment", err)
 	}
-	if _, err = d.AuthenticatePublisherAccess(t.Context(), old.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("old deployment retained publication grant", err)
+	for _, id := range []string{initial.Services[0].ServiceID, updated.Services[0].ServiceID} {
+		if _, err = d.GetServiceForPublisher(t.Context(), id, old.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("old environment retained publication permission", err)
+		}
 	}
-	current := deploymentAssignmentAccess(t, d, replicas[1], staging.Services[0], now)
 	a := staging.Services[0]
 	trust, err := appliedServiceTargetTrust(service.TargetTLS)
 	if err != nil {
@@ -525,11 +508,11 @@ func TestIntegrationAppliedProjectDeploymentReassignmentKeepsSavedService(t *tes
 	}
 	r.ExpectedRevision = retired.Revision
 	delete(r.Configuration.Services, "api")
-	if _, err = d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+	if _, err = d.PushEnvironment(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.AuthenticatePublisherAccess(t.Context(), current.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("removed service retained exact grant", err)
+	if _, err = d.GetServiceForPublisher(t.Context(), a.ServiceID, current.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("removed service retained publication permission", err)
 	}
 }
 
@@ -544,18 +527,15 @@ func TestIntegrationAppliedProjectStorageRotation(t *testing.T) {
 	}
 	remoteRequest := projectServiceSelection(r, "remote", "database")
 	remoteRequest.ExpectedRevision = localApplied.Revision
-	if _, err := d.ApplyProjectConfiguration(t.Context(), remoteRequest); err != nil {
+	host := pairPublicationHost(t, d, &remoteRequest)
+	if _, err := d.PushEnvironment(t.Context(), remoteRequest); err != nil {
 		t.Fatal(err)
 	}
 	before, err := d.GetProjectConfiguration(t.Context(), r.TeamID, r.ProjectKey, r.ActorID, "local")
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "remote", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	access, env := host.assigned(t, d, remoteRequest, false)
 	newKey := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32))
 	rotating, err := Open(t.Context(), databaseURL, newKey, testStorageKey, naming.ManagedURLModeGenerated)
 	if err != nil {
@@ -574,8 +554,8 @@ func TestIntegrationAppliedProjectStorageRotation(t *testing.T) {
 	if err != nil || after.ConfigurationHash != before.ConfigurationHash || after.Configuration.Services["web"].Target != before.Configuration.Services["web"].Target {
 		t.Fatal("applied target cannot be read after dropping the old key", err)
 	}
-	assignments, err := reopened.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
-	if err != nil || !reflect.DeepEqual(assignments, replica.assignments) {
+	assignments, err := reopened.AssignedEnvironment(t.Context(), access.Token, now)
+	if err != nil || !reflect.DeepEqual(assignments, env) {
 		t.Fatal("deployment targets cannot be read after dropping the old key", err)
 	}
 }

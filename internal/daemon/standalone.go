@@ -172,7 +172,7 @@ func (d *daemon) startStandalone(
 
 	ingressClient, err := controlingress.NewDirectClient(controlingress.DirectConfig{
 		Store: d.database, LeaseDuration: settings.ingressLeaseDuration,
-		DispatchMicroVM: activation.New(d.database).Dispatch, AcceptingNewWork: func() bool { return !d.draining.Load() },
+		DispatchPublisher: activation.New().Dispatch, AcceptingNewWork: func() bool { return !d.draining.Load() },
 	})
 	if err != nil {
 		return err

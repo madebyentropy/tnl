@@ -252,7 +252,7 @@ func (h Host) Runtime(ctx context.Context, storage HostCertificates) (r Integrat
 
 func (p HostPairing) evidence(files *state.PrivateDirectory) Evidence {
 	return func(_ context.Context, origin string, req controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
-		if origin != p.Server || req.Reference != p.Setup.Reference || req.ActivationId != "" {
+		if origin != p.Server || req.Reference != p.Setup.Reference {
 			return controlv1.IntegrationEvidence{}, ErrHostConflict
 		}
 		key, err := hostKey(files, false)

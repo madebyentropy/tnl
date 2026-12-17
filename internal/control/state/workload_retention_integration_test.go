@@ -216,20 +216,16 @@ func TestIntegrationWorkloadRetentionReferencesAndBatches(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = workloadConfiguration()
 	r = selectedProjectRequest(r, "production")
-	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
+	host := pairPublicationHost(t, d, &r)
+	if _, err := d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
+	access, env := host.assigned(t, d, r, false)
+	service, err := d.GetServiceForPublisher(ctx, env.Services[0].ServiceID, access.PublisherIdentity, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	access := deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[0], now)
-	service, err := d.GetServiceForPublisher(ctx, replica.assignments.Services[0].ServiceID, access.PublisherIdentity, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := readyAppliedServiceRun(t, d, access, replica.private, service, netip.MustParseAddr("127.0.0.1"), leases, now)
+	run := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now)
 	var sessions []WorkloadSession
 	var visitors []string
 	var certificates [][]byte

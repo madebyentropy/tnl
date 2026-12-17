@@ -225,10 +225,10 @@ Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
 For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
 it also accepts `COUNT` and `FLAGS`.
 
-To exercise a real ECS rollout and two on-demand MicroVMs, select a dedicated
+To exercise Fargate activation, rollout and scale-in, select a dedicated
 AWS lab profile and region. The lab uses `usw2-az3` in `us-west-2` by default.
 For another region, pass `ZONE=<zone-id>` for an Availability Zone that
-supports both Lambda MicroVMs and ARM64 Fargate. Use a private artifact bucket and a Docker login
+supports ARM64 Fargate. Use a private artifact bucket and a Docker login
 for the same account's `tnl-integration-lab` ECR repository. Mirror the ARM64
 PostgreSQL manifest pinned in `development/customer-lab/fixture.yaml` there first.
 
@@ -237,8 +237,20 @@ mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:post
 ```
 
 This creates billable resources. The task builds the Linux binaries, runs
-PostgreSQL and HTTPS through both publishers in an isolated VPC, checks termination,
-then removes its three stacks, retained certificate buckets and build artifacts.
+PostgreSQL and HTTPS through the integration in an isolated VPC, then removes
+its two stacks, retained certificate bucket and temporary image tags.
+
+To measure Fargate startup separately from activation and scaling:
+
+```sh
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:ecs ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+```
+
+This also creates billable resources. Only the fixture sets the desired count.
+Set `SAMPLES=2` through `12` (default 6) and `CPU=256`, `512` or `1024`
+(512, 1024 or 2048 MiB). The last task also runs the PostgreSQL and HTTPS
+capacity tests. See the
+[lab notes](development/customer-lab/ecs.md) for what each timer measures.
 
 To check concurrent certificate renewal separately, use the lab profile and
 region. This creates and removes one private S3 bucket:

@@ -36,7 +36,6 @@ type IntegrationControl interface {
 	ServerDiscovery
 	RegisterIntegrationPublisher(context.Context, controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error)
 	GetAssignedEnvironment(context.Context, string) (controlv1.AssignedEnvironment, error)
-	FinishPublisherActivation(context.Context, string) error
 }
 
 type IntegrationAuthority interface {
@@ -51,21 +50,19 @@ type Evidence func(context.Context, string, controlv1.IntegrationPublisherReques
 // IntegrationProcess owns the disposable key, lease and assignment watches
 // for both native and portable publishers.
 type IntegrationProcess struct {
-	trackLease bool
-	apps       *appOwner
-	Control    IntegrationControl
-	Authority  IntegrationAuthority
-	Reference  string
-	// only a restored VM has an activation and a preselected assignment.
-	ActivationID, AssignmentID string
-	Evidence                   Evidence
-	Certificates               certificatestore.Records
-	Protection                 service.VisitorProtection
-	Withdraw                   <-chan time.Time
-	ShutdownContext            context.Context
-	ShutdownDeadline           func() time.Time
-	RelayQUIC, RelayWebSocket  muxsession.Connector
-	PublicationFailed          func(serviceID string, err error)
+	trackLease                bool
+	apps                      *appOwner
+	Control                   IntegrationControl
+	Authority                 IntegrationAuthority
+	Reference                 string
+	Evidence                  Evidence
+	Certificates              certificatestore.Records
+	Protection                service.VisitorProtection
+	Withdraw                  <-chan time.Time
+	ShutdownContext           context.Context
+	ShutdownDeadline          func() time.Time
+	RelayQUIC, RelayWebSocket muxsession.Connector
+	PublicationFailed         func(serviceID string, err error)
 	// Observe runs on the reconciliation loop and must return promptly.
 	Observe func(IntegrationStatus)
 }
@@ -126,7 +123,7 @@ func (r IntegrationProcess) register(ctx context.Context, private publisherproof
 	if r.apps != nil {
 		app = &controlv1.IntegrationAppSelection{Team: r.apps.team, Project: r.apps.project, Environment: r.apps.environment}
 	}
-	body, err := integrationproof.Registration(origin, r.Reference, r.ActivationID, app, private, now)
+	body, err := integrationproof.Registration(origin, r.Reference, app, private, now)
 	if err != nil {
 		return empty, err
 	}
@@ -140,8 +137,7 @@ func (r IntegrationProcess) register(ctx context.Context, private publisherproof
 	}
 	if !opaqueid.Valid(lease.TeamId, opaqueid.TeamPrefix) || !opaqueid.Valid(lease.PublisherIdentityId, opaqueid.PublisherIdentityPrefix) ||
 		!opaqueid.Valid(lease.KeyId, opaqueid.PublisherIdentityKeyPrefix) || !naming.ValidPublisherDisplayID(lease.DisplayId) || lease.Assignments == nil ||
-		!lease.ExpiresAt.After(time.Now()) || lease.ExpiresAt.After(now.Add(2*time.Minute)) ||
-		r.ActivationID != "" && (len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != r.AssignmentID) {
+		!lease.ExpiresAt.After(time.Now()) || lease.ExpiresAt.After(now.Add(2*time.Minute)) {
 		return empty, ErrAssignment
 	}
 	ids, envs, grants := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -164,11 +160,8 @@ func (r IntegrationProcess) renew(ctx context.Context, private publisherproof.Pr
 		lease, err := r.register(check, private)
 		cancel()
 		delay := 3 * time.Second
-		// an early VM hook can race the launch confirmation. only verified
-		// installations waiting for team approval report pending health.
-		confirming := !registered && r.ActivationID != "" && errors.Is(err, clientcontrol.ErrUnauthenticated)
-		pending := !registered && r.ActivationID == "" && errors.Is(err, clientcontrol.ErrStatusConflict)
-		if !confirming && !temporaryControlError(err) && !errors.Is(err, integrationproof.ErrUnavailable) {
+		pending := !registered && errors.Is(err, clientcontrol.ErrStatusConflict)
+		if !temporaryControlError(err) && !errors.Is(err, integrationproof.ErrUnavailable) {
 			select {
 			case out <- registration{lease, err, pending}:
 			case <-ctx.Done():
@@ -332,8 +325,7 @@ func (f *publisherFence) stop() bool {
 
 func (r IntegrationProcess) serve(parent context.Context, publish publication) (result error) {
 	if r.Control == nil || r.Authority == nil || r.Evidence == nil || r.Certificates == nil ||
-		!opaqueid.Valid(r.Reference, opaqueid.IntegrationSetupPrefix) || (r.ActivationID == "") != (r.AssignmentID == "") ||
-		r.ActivationID != "" && (!opaqueid.Valid(r.ActivationID, opaqueid.ActivationPrefix) || !opaqueid.Valid(r.AssignmentID, opaqueid.IntegrationAssignmentPrefix)) {
+		!opaqueid.Valid(r.Reference, opaqueid.IntegrationSetupPrefix) {
 		return ErrAssignment
 	}
 	_, key, err := publisherproof.GenerateKey()
@@ -376,17 +368,6 @@ func (r IntegrationProcess) serve(parent context.Context, publish publication) (
 		result = errors.Join(result, context.Cause(fence), appErr)
 		for _, worker := range runs {
 			result = errors.Join(result, worker.err)
-		}
-		if r.ActivationID != "" && len(lease.Assignments) == 1 && !drain.IsZero() && lease.ExpiresAt.After(time.Now()) {
-			// service runs must retain their authority through physical close.
-			// relinquish it only once all workers have joined.
-			finish, stop := context.WithTimeout(parent, min(time.Until(lease.ExpiresAt), 5*time.Second))
-			token, err := r.Authority.ExchangePublisherAssertion(finish, lease.PublisherIdentityId, lease.Assignments[0].GrantId, lease.KeyId, key)
-			if err == nil {
-				err = r.Control.FinishPublisherActivation(finish, token)
-			}
-			stop()
-			result = errors.Join(result, err)
 		}
 		if r.Observe != nil {
 			r.Observe(IntegrationStatus{})

@@ -25,13 +25,13 @@ type Store interface {
 }
 
 type Config struct {
-	DispatchMicroVM  func(context.Context, controlstate.MicroVMDemand) error
-	AcceptingNewWork func() bool
-	Store            Store
-	Processes        process.Registry
-	LeaseDuration    time.Duration
-	Now              func() time.Time
-	Report           func(error)
+	DispatchPublisher func(context.Context, controlstate.PublisherDemand) error
+	AcceptingNewWork  func() bool
+	Store             Store
+	Processes         process.Registry
+	LeaseDuration     time.Duration
+	Now               func() time.Time
+	Report            func(error)
 }
 
 type handler struct {
@@ -49,7 +49,7 @@ func NewHandler(config Config) (*handler, error) {
 		return nil, errors.New("ingressapi: ingress lease duration must be positive")
 	}
 	service, err := newService(DirectConfig{
-		DispatchMicroVM: config.DispatchMicroVM, AcceptingNewWork: config.AcceptingNewWork,
+		DispatchPublisher: config.DispatchPublisher, AcceptingNewWork: config.AcceptingNewWork,
 		Store: config.Store, LeaseDuration: config.LeaseDuration,
 		Now: config.Now, Report: config.Report,
 	})

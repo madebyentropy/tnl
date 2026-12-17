@@ -53,7 +53,7 @@ func registrationBinding(origin string, r controlv1.IntegrationPublisherRequest)
 	if app := r.App; app != nil {
 		return binding("tnl app publisher v1", origin+registerPath, r.Reference, r.PublicKey, app.Team, app.Project, app.Environment)
 	}
-	return binding("tnl publisher v1", origin+registerPath, r.Reference, r.ActivationId, r.PublicKey)
+	return binding("tnl publisher v1", origin+registerPath, r.Reference, "", r.PublicKey)
 }
 
 func parseKey(encoded string) (publisherproof.PublicKey, error) {
@@ -69,26 +69,25 @@ func parseKey(encoded string) (publisherproof.PublicKey, error) {
 
 // the process signs independently of the installation. a report or a lease
 // contains no bearer token; using an assignment requires this same key again.
-func Registration(origin, ref, activation string, app *controlv1.IntegrationAppSelection, key publisherproof.PrivateKey, now time.Time) (controlv1.IntegrationPublisherRequest, error) {
+func Registration(origin, ref string, app *controlv1.IntegrationAppSelection, key publisherproof.PrivateKey, now time.Time) (controlv1.IntegrationPublisherRequest, error) {
 	var r controlv1.IntegrationPublisherRequest
 	pub, err := key.PublicKey()
 	if err != nil {
 		return r, err
 	}
-	r.Reference, r.ActivationId, r.App = ref, activation, app
+	r.Reference, r.App = ref, app
 	r.PublicKey = base64.RawURLEncoding.EncodeToString(pub)
 	r.Assertion, err = key.Sign(ref, fingerprint(pub), registrationBinding(origin, r), origin+registerPath, now)
 	return r, err
 }
 
 func VerifyProcess(origin string, r controlv1.IntegrationPublisherRequest, now time.Time) (publisherproof.PublicKey, time.Time, error) {
-	if app := r.App; app != nil && (r.ActivationId != "" || !naming.ValidAuthorityLabel(app.Team) ||
+	if app := r.App; app != nil && (!naming.ValidAuthorityLabel(app.Team) ||
 		!naming.ValidProjectKey(app.Project) || !naming.ValidServiceName(app.Environment) || app.Environment == "local") {
 		return nil, time.Time{}, ErrProof
 	}
 	key, err := parseKey(r.PublicKey)
-	if err != nil || !opaqueid.Valid(r.Reference, opaqueid.IntegrationSetupPrefix) ||
-		r.ActivationId != "" && !opaqueid.Valid(r.ActivationId, opaqueid.ActivationPrefix) {
+	if err != nil || !opaqueid.Valid(r.Reference, opaqueid.IntegrationSetupPrefix) {
 		return nil, time.Time{}, ErrProof
 	}
 	a, err := key.Verify(r.Assertion, r.Reference, fingerprint(key), registrationBinding(origin, r), origin+registerPath, now)
@@ -149,7 +148,7 @@ func VerifyHostInstallation(origin string, r controlv1.IntegrationInstallation, 
 func VerifyHostPublisher(origin string, r controlv1.IntegrationPublisherRequest, key publisherproof.PublicKey, resource string, now time.Time) (string, time.Time, error) {
 	scope := registrationBinding(origin, r)
 	p, err := verifyHost(r.Evidence, scope, origin+registerPath, now)
-	if err != nil || r.ActivationId != "" || p.ResourceID != resource || r.PublicKey == r.Evidence.HostKey {
+	if err != nil || p.ResourceID != resource || r.PublicKey == r.Evidence.HostKey {
 		return "", time.Time{}, ErrProof
 	}
 	if r.App != nil {

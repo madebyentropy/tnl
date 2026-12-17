@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming"
 )
@@ -61,7 +61,8 @@ func TestIntegrationAppliedProjectRootIntegrationsAndRemoteDeployments(t *testin
 		t.Fatal("publisher integration handlers reached shared state")
 	}
 	remote.ExpectedRevision = configured.Revision
-	remoteApplied, err := d.ApplyProjectConfiguration(t.Context(), remote)
+	host := pairPublicationHost(t, d, &remote)
+	remoteApplied, err := d.PushEnvironment(t.Context(), remote)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,19 +76,14 @@ func TestIntegrationAppliedProjectRootIntegrationsAndRemoteDeployments(t *testin
 	if err = d.pool.QueryRow(t.Context(), `SELECT configuration_ciphertext FROM control.applied_projects WHERE team_id=$1 AND project_key=$2`, r.TeamID, r.ProjectKey).Scan(&encrypted); err != nil || bytes.Contains(encrypted, []byte("/hooks/payments")) {
 		t.Fatal("root declaration was not encrypted with the complete configuration", err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "eks", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	if len(replica.assignments.Services) != 1 || replica.assignments.Services[0].Service != "remote" {
+	access, env := host.assigned(t, d, remote, false)
+	if len(env.Services) != 1 || env.Services[0].Service != "remote" {
 		t.Fatal("local integration service was assigned to the remote deployment")
 	}
-	wire, err := json.Marshal(replica.assignments)
+	wire, err := json.Marshal(env)
 	if err != nil || bytes.Contains(wire, []byte("webhooks")) || bytes.Contains(wire, []byte("/hooks/payments")) {
 		t.Fatal("remote assignment received local integration handler declarations", err)
 	}
-	access := deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[0], now)
 	r.ExpectedRevision = remoteApplied.Revision
 	r.Configuration.OAuth = false
 	endpoint := r.Configuration.Webhooks["payments"]
@@ -100,21 +96,15 @@ func TestIntegrationAppliedProjectRootIntegrationsAndRemoteDeployments(t *testin
 	if changed.Revision != remoteApplied.Revision || changed.Configuration.OAuth || len(changed.Configuration.Webhooks) != 0 {
 		t.Fatal("local-only integration edit changed shared state")
 	}
-	current, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
+	current, err := d.AssignedEnvironment(t.Context(), access.Token, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if current.Revision != replica.assignments.Revision || current.ConfigurationHash != replica.assignments.ConfigurationHash || current.Services[0].ServiceID != replica.assignments.Services[0].ServiceID || current.Services[0].GrantID != replica.assignments.Services[0].GrantID {
+	if !reflect.DeepEqual(current, env) {
 		t.Fatal("local metadata edit replaced unrelated deployment publication grants")
 	}
 	if _, err = d.AuthenticatePublisherAccess(t.Context(), access.Token, "", now); err != nil {
 		t.Fatal("local metadata edit revoked an unrelated native deployment grant", err)
-	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), replica.lease.AccessToken, configured.Revision, configured.ConfigurationHash, false, now); !errors.Is(err, ErrProjectConfigurationStale) {
-		t.Fatal("deployment acknowledgement accepted project-level configuration facts", err)
-	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(t.Context(), replica.lease.AccessToken, current.Revision, current.ConfigurationHash, false, now); err != nil {
-		t.Fatal(err)
 	}
 	bad := r
 	bad.ExpectedRevision = changed.Revision

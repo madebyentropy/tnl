@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -102,7 +103,12 @@ func (e restoredCertificateEnvironment) startNative(t *testing.T, service Servic
 	return f
 }
 
-func (e restoredCertificateEnvironment) deployment(t *testing.T, project string, automation bool, services map[string]ProjectServiceConfiguration) (AppliedProjectConfiguration, enrolledDeploymentReplica) {
+type assignedPublisher struct {
+	PublisherAccess
+	AssignedEnvironment
+}
+
+func (e restoredCertificateEnvironment) deployment(t *testing.T, project string, automation bool, services map[string]ProjectServiceConfiguration) (AppliedProjectConfiguration, assignedPublisher) {
 	t.Helper()
 	request := ApplyProjectConfigurationRequest{
 		TeamID: e.team.ID, ActorID: e.actor, ProjectKey: project, ProjectLabel: project,
@@ -110,44 +116,39 @@ func (e restoredCertificateEnvironment) deployment(t *testing.T, project string,
 		Configuration: ProjectConfiguration{Settings: &DeploymentSettings{DomainID: e.domain.ID}, Services: services},
 	}
 	request = selectedProjectRequest(request, "production")
-	applied, err := e.database.ApplyProjectConfiguration(t.Context(), request)
+	host := pairPublicationHost(t, e.database, &request)
+	applied, err := e.database.PushEnvironment(t.Context(), request)
 	if err != nil {
 		t.Fatal("apply actual HTTP deployment", err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(e.database, t.Context(), e.team.ID, project,
-		"production", e.actor, 1, time.Hour, e.now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, e.database, request, enrollment, e.now)
-	return applied, replica
+	access, env := host.assigned(t, e.database, request, false)
+	return applied, assignedPublisher{access, env}
 }
 
-func (e restoredCertificateEnvironment) startAssigned(t *testing.T, replica enrolledDeploymentReplica, name string) servicePublicationFixture {
+func (e restoredCertificateEnvironment) startAssigned(t *testing.T, replica assignedPublisher, name string) servicePublicationFixture {
 	t.Helper()
 	var assignment DeploymentPublisherServiceAssignment
-	for _, candidate := range replica.assignments.Services {
+	for _, candidate := range replica.Services {
 		if candidate.Service == name {
 			assignment = candidate
 		}
 	}
 	if assignment.ServiceID == "" {
-		t.Fatal("actual enrolled deployment lacks the requested HTTP assignment", name)
+		t.Fatal("publisher lacks the requested HTTP assignment", name)
 	}
-	access := deploymentAssignmentAccess(t, e.database, replica, assignment, e.now)
-	service, err := e.database.GetServiceForPublisher(t.Context(), assignment.ServiceID, access.PublisherIdentity, e.now)
+	service, err := e.database.GetServiceForPublisher(t.Context(), assignment.ServiceID, replica.PublisherIdentity, e.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := servicePublicationFixture{database: e.database, now: e.now, service: service, publisher: access.PublisherIdentity}
+	f := servicePublicationFixture{database: e.database, now: e.now, service: service, publisher: replica.PublisherIdentity}
 	f.start(t, "certificate-"+name, e.now)
 	return f
 }
 
 func TestIntegrationCertificateRestoredTwelveCaseCapturedPlanMatrix(t *testing.T) {
 	// retain all twelve historical contrasts at the transaction that now
-	// captures authority. native runs get one exact host; deployment-enrolled
-	// HTTP runs may share only their approved deployment namespace.
+	// captures authority. standalone services get one exact host; assigned
+	// HTTP services may share only their approved environment namespace.
 	for _, test := range []struct {
 		name       string
 		kind       DomainKind
@@ -188,9 +189,6 @@ func TestIntegrationCertificateRestoredTwelveCaseCapturedPlanMatrix(t *testing.T
 				}
 				owner := naming.SharedPublicURLNamespace(e.domain.CanonicalDomain, test.kind == DomainKindManaged,
 					mode, e.team.DisplayName, e.team.ManagedLabel)
-				if !test.simple {
-					owner = "deploy." + owner
-				}
 				namespace := "production.plan." + owner
 				if applied.Deployments[0].Namespace != namespace {
 					t.Fatal("simple/generated/custom deployment naming changed", applied.Deployments[0].Namespace, namespace)
@@ -199,7 +197,7 @@ func TestIntegrationCertificateRestoredTwelveCaseCapturedPlanMatrix(t *testing.T
 				if f.service.Endpoint.Hostname != "api."+namespace {
 					t.Fatal("HTTP assignment lost its exact hostname")
 				}
-				want = CertificatePlan{CacheKey: namespace, Scope: namespace, Identifiers: []string{"*." + namespace}, ChallengeMethod: "dns-01"}
+				want = expectedAssignmentPlan(replica.AssignmentID, namespace, "*."+namespace)
 			} else {
 				namespace, direct := naming.PublicURLNamespace(naming.NamespaceFacts{
 					Domain: e.domain.CanonicalDomain, Managed: test.kind == DomainKindManaged, Mode: mode,
@@ -270,15 +268,18 @@ func TestIntegrationCertificateRestoredTwelveCaseCapturedPlanMatrix(t *testing.T
 	}
 }
 
+func expectedAssignmentPlan(assignment, scope, identifier string) CertificatePlan {
+	key := fmt.Sprintf("assignment/%s/%x", assignment, sha256.Sum256([]byte(identifier)))
+	return CertificatePlan{CacheKey: key, Scope: scope, Identifiers: []string{identifier}, ChallengeMethod: "dns-01"}
+}
+
 func TestIntegrationCertificateRestoredNamespaceReuseRejectsForeignTeamAndDeeperHostname(t *testing.T) {
 	for _, contrast := range []string{"same_team_same_plan", "different_team_rejected", "uncovered_hostname_rejected"} {
 		t.Run(contrast, func(t *testing.T) {
 			e := newRestoredCertificateEnvironment(t, DomainKindManaged, naming.ManagedURLModeGenerated, false)
-			// all services and publisher grants are created through apply and
-			// enrollment. no run is assigned a made-up namespace plan.
 			owner := naming.SharedPublicURLNamespace(e.domain.CanonicalDomain, true, naming.ManagedURLModeGenerated,
 				e.team.DisplayName, e.team.ManagedLabel)
-			namespace := "production.reuse.deploy." + owner
+			namespace := "production.reuse." + owner
 			deeperHostname := "deep.second." + namespace
 			_, replica := e.deployment(t, "reuse", true, map[string]ProjectServiceConfiguration{
 				"first":  {Protocol: "http", Target: "localhost:3000", Public: new(true)},
@@ -286,7 +287,7 @@ func TestIntegrationCertificateRestoredNamespaceReuseRejectsForeignTeamAndDeeper
 				"deeper": {Protocol: "http", Target: "localhost:3002", Hostname: deeperHostname, Public: new(true)},
 			})
 			first := e.startAssigned(t, replica, "first")
-			want := CertificatePlan{CacheKey: namespace, Scope: namespace, Identifiers: []string{"*." + namespace}, ChallengeMethod: "dns-01"}
+			want := expectedAssignmentPlan(replica.AssignmentID, namespace, "*."+namespace)
 			if !reflect.DeepEqual(first.prepared.CertificatePlan, want) {
 				t.Fatal("HTTP deployment did not approve its namespace wildcard", first.prepared.CertificatePlan)
 			}
@@ -338,9 +339,7 @@ func TestIntegrationCertificateRestoredNamespaceReuseRejectsForeignTeamAndDeeper
 					second.service.TeamID != first.service.TeamID || leaf.VerifyHostname(deeperHostname) == nil {
 					t.Fatal("deeper contrast did not retain the publisher/team and an actually uncovered hostname")
 				}
-				if !reflect.DeepEqual(second.prepared.CertificatePlan, CertificatePlan{
-					CacheKey: deeperHostname, Scope: deeperHostname, Identifiers: []string{deeperHostname}, ChallengeMethod: "dns-01",
-				}) {
+				if !reflect.DeepEqual(second.prepared.CertificatePlan, expectedAssignmentPlan(replica.AssignmentID, deeperHostname, deeperHostname)) {
 					t.Fatal("explicit deeper endpoint silently borrowed the shallow wildcard")
 				}
 			}

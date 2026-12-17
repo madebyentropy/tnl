@@ -24,9 +24,6 @@ func testInstallation(r ApplyProjectConfigurationRequest, name, compute string) 
 		ResourceID:      "arn:aws:cloudformation:us-west-2:123456789012:stack/" + name + "/instance",
 		RuntimeIdentity: "arn:aws:iam::123456789012:role/" + name,
 	}
-	if compute == "microvm" {
-		p.LauncherARN = "arn:aws:lambda:us-west-2:123456789012:function:" + name
-	}
 	return p
 }
 
@@ -136,7 +133,7 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 	if _, err := d.ApplyProjectConfiguration(ctx, r); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("project management bypassed revoked use permission on unchanged push", err)
 	}
-	second := approveTestInstallation(t, d, r, testInstallation(r, "aws-next", "microvm"))
+	second := approveTestInstallation(t, d, r, testInstallation(r, "aws-next", "ecs"))
 	r.ExpectedRevision, r.Via = initial.Revision, second.Name
 	changed, err := d.ApplyProjectConfiguration(ctx, r)
 	if err != nil || changed.AssignmentID == initial.AssignmentID || changed.Revision != initial.Revision+1 ||
@@ -181,7 +178,9 @@ func testOnDemandEnvironment(t *testing.T, d *Database, now time.Time, domain st
 		TargetDiscovery: &ProjectTargetDiscovery{Type: "rds", Instance: new("orders")}, Access: &ProjectServiceAccess{Team: true}}
 	r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "http://web.internal", Access: &ProjectServiceAccess{Team: true}}
 	r = selectedProjectRequest(r, "production")
-	i := approveTestInstallation(t, d, r, testInstallation(r, "on-demand", "microvm"))
+	installation := testInstallation(r, "on-demand", "ecs")
+	installation.LauncherARN = "arn:aws:lambda:us-west-2:123456789012:function:launcher"
+	i := approveTestInstallation(t, d, r, installation)
 	r.Via = i.Name
 	saved, err := d.ApplyProjectConfiguration(ctx, r)
 	if err != nil || len(saved.Services) != 2 || saved.Configuration.Services["orders"].TargetDiscovery.Region != i.Region ||
@@ -199,16 +198,14 @@ func testOnDemandEnvironment(t *testing.T, d *Database, now time.Time, domain st
 	return r, saved, VisitorSubject{Kind: tunnelv1.VisitorHumanDevice, IdentityID: r.ActorID, DeviceID: device.ID}
 }
 
-const fixtureVM = "microvm-01234567-89ab-cdef-0123-456789abcdef"
-
-func testPublisherProof(t *testing.T, installation VerifiedInstallation, integration, instance, activation string, now time.Time) (VerifiedPublisher, publisherproof.PrivateKey) {
+func testPublisherProof(t *testing.T, installation VerifiedInstallation, integration, instance string, now time.Time) (VerifiedPublisher, publisherproof.PrivateKey) {
 	t.Helper()
 	public, private, err := publisherproof.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return VerifiedPublisher{IntegrationID: integration, ResourceID: installation.ResourceID, RuntimeIdentity: installation.RuntimeIdentity,
-		Compute: installation.Compute, ComputeID: instance, ActivationID: activation, PublicKey: public, VerifiedAt: now, ExpiresAt: now.Add(2 * time.Minute)}, private
+		Compute: installation.Compute, ComputeID: instance, PublicKey: public, VerifiedAt: now, ExpiresAt: now.Add(2 * time.Minute)}, private
 }
 
 func integrationPublisherAccess(t *testing.T, d *Database, publisher IntegrationPublisher, index int, key publisherproof.PrivateKey, now time.Time) PublisherAccess {
@@ -226,7 +223,7 @@ func TestIntegrationPublisherInventoryRequiresAdministration(t *testing.T) {
 	ctx := t.Context()
 	member := addAuthorityMember(t, d, now, owner, team.ID, "reader", TeamRoleMember)
 	r := ApplyProjectConfigurationRequest{TeamID: team.ID, ActorID: owner, Now: now}
-	i := approveTestInstallation(t, d, r, testInstallation(r, "shared", "microvm"))
+	i := approveTestInstallation(t, d, r, testInstallation(r, "shared", "ecs"))
 	if err := d.SetIntegrationUse(ctx, team.ID, owner, i.ID, member.ID, true, now); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +235,7 @@ func TestIntegrationPublisherInventoryRequiresAdministration(t *testing.T) {
 		t.Fatal("empty integration inventory", page, err)
 	}
 	var activations int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_activations`).Scan(&activations); err != nil || activations != 0 {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_activations`).Scan(&activations); err != nil || activations != 0 {
 		t.Fatal("inventory started compute", err)
 	}
 }
@@ -251,7 +248,7 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	installation := testInstallation(r, "aws-production", "ecs")
 	a := approveTestInstallation(t, d, r, installation)
 	b := approveTestInstallation(t, d, r, testInstallation(r, "aws-secondary", "ecs"))
-	proof, private := testPublisherProof(t, installation, a.ID, "task-1", "", now)
+	proof, private := testPublisherProof(t, installation, a.ID, "task-1", now)
 	warm, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || len(warm.Assignments) != 0 || !strings.HasPrefix(warm.DisplayID, "p-") {
 		t.Fatal("warm task before first push", err)
@@ -266,7 +263,6 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		func(p *VerifiedPublisher) { p.RuntimeIdentity += "-other" },
 		func(p *VerifiedPublisher) { p.ComputeID = "task-2" },
 		func(p *VerifiedPublisher) { p.IntegrationID = b.ID },
-		func(p *VerifiedPublisher) { p.ActivationID = "activation" },
 		func(p *VerifiedPublisher) {
 			p.App = &controlv1.IntegrationAppSelection{Team: warm.Team, Project: r.ProjectKey, Environment: r.Deployment}
 		},
@@ -344,7 +340,7 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	if runs[0].CertificatePlan.CacheKey != runs[1].CertificatePlan.CacheKey {
 		t.Fatal("connector-only siblings did not share a certificate")
 	}
-	other, key := testPublisherProof(t, installation, a.ID, "task-2", "", now)
+	other, key := testPublisherProof(t, installation, a.ID, "task-2", now)
 	replica, err := d.RegisterIntegrationPublisher(ctx, other, now)
 	if err != nil || replica.ID == pub.ID || replica.DisplayID == pub.DisplayID || replica.Assignments[0].GrantID == pub.Assignments[0].GrantID {
 		t.Fatal("replica reused publisher identity", err)
@@ -365,6 +361,8 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		t.Fatal("expired publishers in inventory", expired, err)
 	}
 	second := integrationPublisherAccess(t, d, replica, 0, key, now)
+	// an exact service selection cannot change the stored assignment's cache boundary.
+	second.Scope = PublisherScope{Kind: "service", TeamID: r.TeamID, ServiceID: env.Services[1].ServiceID}
 	if run, err := prepare(second, env.Services[1].ServiceID, "prepare"); err != nil || run.RunID == runs[1].RunID || run.CertificatePlan.CacheKey != runs[1].CertificatePlan.CacheKey {
 		t.Fatal("replica must have an independent run with the same service certificate", err)
 	}
@@ -466,7 +464,7 @@ func checkAppPublisherScope(t *testing.T, d *Database, now time.Time) {
 	r.Deployment = "staging"
 	staging := push()
 	r.Deployment = "production"
-	hostProof, hostKey := testPublisherProof(t, installation, office.ID, "host-process", "", now)
+	hostProof, hostKey := testPublisherProof(t, installation, office.ID, "host-process", now)
 	host, err := d.RegisterIntegrationPublisher(ctx, hostProof, now)
 	if err != nil || len(host.Assignments) != 2 {
 		t.Fatal("host assignments", err)
@@ -476,7 +474,7 @@ func checkAppPublisherScope(t *testing.T, d *Database, now time.Time) {
 	if err != nil || len(hostEnv.Services) != 1 || hostEnv.Services[0].Service != "orders" {
 		t.Fatal("host received an app listener", err)
 	}
-	proof, key := testPublisherProof(t, installation, office.ID, "app-process", "", now)
+	proof, key := testPublisherProof(t, installation, office.ID, "app-process", now)
 	proof.App = &controlv1.IntegrationAppSelection{Team: host.Team, Project: r.ProjectKey, Environment: r.Deployment}
 	app, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || len(app.Assignments) != 1 || app.Assignments[0].ID != production.AssignmentID {
@@ -596,7 +594,7 @@ func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof, key := testPublisherProof(t, installation, i.ID, "task-1", "", now)
+	proof, key := testPublisherProof(t, installation, i.ID, "task-1", now)
 	pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || len(pub.Assignments) != 2 {
 		t.Fatal("shared integration lost an environment", err)
@@ -748,7 +746,7 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 	}
 	register := func(task string) PublisherAccess {
 		t.Helper()
-		proof, key := testPublisherProof(t, installation, primary.ID, task, "", now)
+		proof, key := testPublisherProof(t, installation, primary.ID, task, now)
 		pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 		if err != nil {
 			t.Fatal(err)
@@ -904,7 +902,7 @@ func TestIntegrationAssignmentAuthorityWaits(t *testing.T) {
 		t.Fatal("removed assigned integration", err)
 	}
 
-	proof, _ := testPublisherProof(t, installation, i.ID, "task-1", "", now)
+	proof, _ := testPublisherProof(t, installation, i.ID, "task-1", now)
 	pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil {
 		t.Fatal(err)
@@ -922,7 +920,7 @@ func TestIntegrationAssignmentAuthorityWaits(t *testing.T) {
 	renewed := make(chan error, 1)
 	workers.Go(func() { _, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt); renewed <- err })
 	waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), renewed)
-	sibling, _ := testPublisherProof(t, installation, i.ID, "task-2", "", now)
+	sibling, _ := testPublisherProof(t, installation, i.ID, "task-2", now)
 	if _, err := d.RegisterIntegrationPublisher(ctx, sibling, now); err != nil {
 		t.Fatal("unrelated task blocked", err)
 	}
@@ -965,34 +963,29 @@ func TestIntegrationAssignmentAuthorityWaits(t *testing.T) {
 	}
 }
 
-func checkMicroVMPublisher(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, demand *MicroVMDemand, now time.Time) PublisherAccess {
+func checkTaskPublisher(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, demand *PublisherDemand, now time.Time) PublisherAccess {
 	t.Helper()
 	ctx := t.Context()
 	var id string
 	if err := d.pool.QueryRow(ctx, `SELECT integration_id FROM control.integration_assignments WHERE id=$1`, demand.AssignmentID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	proof, key := testPublisherProof(t, testInstallation(r, r.Via, "microvm"), id, fixtureVM, demand.ActivationID, now)
-	wrong := proof
-	wrong.ComputeID = "microvm-99999999-89ab-cdef-0123-456789abcdef"
-	if _, err := d.RegisterIntegrationPublisher(ctx, wrong, now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("another VM claimed activation", err)
-	}
+	proof, key := testPublisherProof(t, testInstallation(r, r.Via, "ecs"), id, "task-1", now)
 	pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || len(pub.Assignments) != 1 || pub.Assignments[0].ID != demand.AssignmentID {
-		t.Fatal("VM registration", err)
+		t.Fatal("task registration", err)
 	}
 	access := integrationPublisherAccess(t, d, pub, 0, key, now)
 	proof.VerifiedAt = now.Add(15 * time.Second)
 	proof.ExpiresAt = proof.VerifiedAt.Add(2 * time.Minute)
 	renewed, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt)
 	if err != nil || renewed.Assignments[0] != pub.Assignments[0] || !renewed.ExpiresAt.Equal(proof.ExpiresAt) {
-		t.Fatal("VM renewal", err)
+		t.Fatal("task renewal", err)
 	}
 	return access
 }
 
-func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
+func TestIntegrationColdStartOwnership(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "cold_demand")
 	r, saved, subject := testOnDemandEnvironment(t, d, now, "tunnels.example.test")
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
@@ -1011,17 +1004,17 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		}
 		if want == "" {
 			if len(page.Publishers) != 0 {
-				t.Fatal("inactive VM reported as a publisher", page)
+				t.Fatal("inactive task reported as a publisher", page)
 			}
 			return
 		}
 		if len(page.Publishers) != 1 || string(page.Publishers[0].State) != want || page.Publishers[0].Services != services {
-			t.Fatal("unexpected VM inventory", page, want, services)
+			t.Fatal("unexpected task inventory", page, want, services)
 		}
 	}
 	inventory(now, "", 0)
 	if status, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, r.Deployment); err != nil ||
-		status.Compute != "microvm" || status.Region != "us-west-2" || len(status.Publishers) != 2 || status.Publishers[0].State != "idle" || status.Publishers[1].Publisher != nil {
+		status.Compute != "ecs" || status.Region != "us-west-2" || len(status.Publishers) != 2 || status.Publishers[0].State != "idle" || status.Publishers[1].Publisher != nil {
 		t.Fatal("cold environment status", status.Publishers, err)
 	}
 	invalid := subject
@@ -1040,7 +1033,7 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		t.Fatal("expired source triggered launch", err)
 	}
 	var n int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_activations`).Scan(&n); err != nil || n != 0 {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_activations`).Scan(&n); err != nil || n != 0 {
 		t.Fatal("push, status or denied access activated compute", n, err)
 	}
 	const requests = 100
@@ -1055,10 +1048,10 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		})
 	}
 	close(start)
-	var first, launch *MicroVMDemand
+	var first, launch *PublisherDemand
 	for range requests {
 		err := awaitIntegrationResult(t, ctx, results)
-		var demand *MicroVMDemand
+		var demand *PublisherDemand
 		if !errors.As(err, &demand) || demand.AssignmentID != saved.AssignmentID {
 			t.Fatal("cold demand", err)
 		}
@@ -1079,59 +1072,20 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		t.Fatal("missing launch instruction")
 	}
 	inventory(now, "", 0)
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_service_demand WHERE activation_id=$1`, launch.ActivationID).Scan(&n); err != nil || n != 2 {
-		t.Fatal("lost demand for a sibling service", n, err)
-	}
-	for range 2 {
-		if err := d.RecordMicroVMLaunch(ctx, *launch, fixtureVM); err != nil {
-			t.Fatal(err)
-		}
-	}
-	access := checkMicroVMPublisher(t, d, r, launch, now)
+	access := checkTaskPublisher(t, d, r, launch, now)
 	inventory(now, "preparing", 2)
 	if env, err := d.AssignedEnvironment(ctx, access.Token, now); err != nil || len(env.Services) != 2 {
 		t.Fatal("concurrent service demand lost", err)
 	}
-	const wrongVM = "microvm-99999999-89ab-cdef-0123-456789abcdef"
-	if err := d.RecordMicroVMLaunch(ctx, *launch, wrongVM); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("accepted a second VM", err)
+	expiry := now.Add(3 * time.Minute)
+	inventory(expiry, "", 0)
+	if _, err := d.AssignedEnvironment(ctx, access.Token, expiry); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("expired task retained access", err)
 	}
-	if err := d.FinishPublisherActivation(ctx, access.Token, now); err != nil {
-		t.Fatal(err)
-	}
-	inventory(now, "draining", 0)
-	if err := d.FinishPublisherActivation(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("finished activation retained authority", err)
-	}
-	if _, err := d.AssignedEnvironment(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("terminating VM retained assignment access", err)
-	}
-	if _, err := d.GetServiceForPublisher(ctx, service, access.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("terminating VM could prepare another service", err)
-	}
-	if err := d.ConfirmMicroVMTermination(ctx, saved.AssignmentID, first.ActivationID, wrongVM, now.Add(time.Minute)); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("accepted another VM's termination", err)
-	}
-	var observation *MicroVMDemand
-	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, now.Add(time.Minute)); !errors.As(err, &observation) ||
-		observation.MicroVMID != fixtureVM || !observation.Draining || observation.LauncherARN != launch.LauncherARN {
-		t.Fatal("expected observation only during drain", err)
-	}
-	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, now.Add(time.Minute)); !errors.As(err, &observation) ||
-		observation.LauncherARN != "" || !observation.Draining {
-		t.Fatal("duplicate observation", err)
-	}
-	if err := d.ConfirmMicroVMTermination(ctx, saved.AssignmentID, first.ActivationID, fixtureVM, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	inventory(now.Add(time.Minute), "", 0)
-	if _, err := d.AssignedEnvironment(ctx, access.Token, now.Add(time.Minute)); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("terminated VM kept assignment", err)
-	}
-	next := func(at time.Time) *MicroVMDemand {
+	next := func(at time.Time) *PublisherDemand {
 		t.Helper()
 		_, err := d.SelectVisitorServiceRun(ctx, service, subject, at)
-		var demand *MicroVMDemand
+		var demand *PublisherDemand
 		if !errors.As(err, &demand) {
 			t.Fatal(err)
 		}
@@ -1139,23 +1093,14 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	}
 	second := next(now.Add(time.Minute))
 	if second.ActivationID == first.ActivationID || second.LauncherARN == "" {
-		t.Fatal("missing replacement after termination")
+		t.Fatal("missing retry after lost response")
 	}
-	if err := d.RecordMicroVMLaunch(ctx, *launch, fixtureVM); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("delayed launch reply revived the old activation", err)
-	}
-	// lose the entire second launch response. the last possible successful
-	// start was at launch_before, even if the customer has a shorter policy.
-	latest := second.LaunchBefore.Add(microVMHardLimit)
 	if retry := next(second.LaunchBefore.Add(-time.Second)); retry.ActivationID != second.ActivationID ||
 		retry.AssignmentID != second.AssignmentID || !retry.LaunchBefore.Equal(second.LaunchBefore) ||
-		retry.Region != second.Region || retry.LauncherARN != second.LauncherARN || retry.MicroVMID != "" {
+		retry.Region != second.Region || retry.LauncherARN != "" {
 		t.Fatal("recovery changed launch instruction", retry, second)
 	}
-	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, latest.Add(-time.Minute)); !errors.Is(err, ErrLaunchUnknown) {
-		t.Fatal("unknown outcome allowed overlapping launch", err)
-	}
-	if third := next(latest); third.ActivationID == second.ActivationID || third.LauncherARN == "" {
-		t.Fatal("hard lifetime did not release the slot")
+	if third := next(second.LaunchBefore); third.ActivationID == second.ActivationID || third.LauncherARN == "" {
+		t.Fatal("activation deadline did not release the slot")
 	}
 }

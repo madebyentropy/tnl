@@ -45,6 +45,9 @@ func TestProtectionAcrossServicesAndConcurrentClear(t *testing.T) {
 		if len(visitors) != 0 || len(requests) != 1 || !<-requests {
 			t.Fatal("first visitors did not wait for one protection confirmation")
 		}
+		if peak, ok := p.TakePeak(); !ok || peak != 2 {
+			t.Fatal("pending admissions reported as idle", peak, ok)
+		}
 		confirm <- struct{}{}
 		first, second := <-visitors, <-visitors
 		first()
@@ -52,6 +55,12 @@ func TestProtectionAcrossServicesAndConcurrentClear(t *testing.T) {
 		synctest.Wait()
 		if len(requests) != 0 {
 			t.Fatal("closing one visitor cleared protection for another service")
+		}
+		if peak, ok := p.TakePeak(); !ok || peak != 2 {
+			t.Fatal("lost short visit between reports", peak, ok)
+		}
+		if peak, ok := p.TakePeak(); !ok || peak != 1 {
+			t.Fatal("open idle socket did not carry over", peak, ok)
 		}
 		time.Sleep(protectionDuration - refreshBefore)
 		synctest.Wait()
@@ -79,6 +88,12 @@ func TestProtectionAcrossServicesAndConcurrentClear(t *testing.T) {
 		}
 		confirm <- struct{}{}
 		synctest.Wait()
+		if peak, ok := p.TakePeak(); !ok || peak != 1 {
+			t.Fatal("lost activity before final close", peak, ok)
+		}
+		if peak, ok := p.TakePeak(); !ok || peak != 0 {
+			t.Fatal("quiet interval still reported activity", peak, ok)
+		}
 		stop()
 		if err := <-done; err != nil {
 			t.Fatal(err)
@@ -125,6 +140,9 @@ func testProtectionWithdrawal(t *testing.T, refusal error) {
 		}
 		expiry := time.Now().Add(protectionDuration)
 		deadline := <-p.Withdrawal()
+		if _, ok := p.TakePeak(); ok {
+			t.Fatal("withdrawing task still reports capacity")
+		}
 		if time.Until(deadline) != drainDuration || deadline.After(expiry.Add(-operationTimeout)) {
 			t.Fatal("last confirmed protection did not cover retirement", deadline, expiry)
 		}

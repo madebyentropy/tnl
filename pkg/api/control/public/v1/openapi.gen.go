@@ -593,9 +593,8 @@ func (e IntegrationPublisherObservationState) Valid() bool {
 
 // Defines values for IntegrationSpecCompute.
 const (
-	IntegrationSpecComputeEcs     IntegrationSpecCompute = "ecs"
-	IntegrationSpecComputeHost    IntegrationSpecCompute = "host"
-	IntegrationSpecComputeMicrovm IntegrationSpecCompute = "microvm"
+	IntegrationSpecComputeEcs  IntegrationSpecCompute = "ecs"
+	IntegrationSpecComputeHost IntegrationSpecCompute = "host"
 )
 
 // Valid indicates whether the value is a known member of the IntegrationSpecCompute enum.
@@ -604,8 +603,6 @@ func (e IntegrationSpecCompute) Valid() bool {
 	case IntegrationSpecComputeEcs:
 		return true
 	case IntegrationSpecComputeHost:
-		return true
-	case IntegrationSpecComputeMicrovm:
 		return true
 	default:
 		return false
@@ -1883,10 +1880,10 @@ type AWSIntegrationProof struct {
 	// IdentitySignature Hexadecimal SigV4 signature for STS GetCallerIdentity.
 	IdentitySignature string `json:"identity_signature"`
 
-	// ResourceSignature Signature for CloudFormation DescribeStackResources during setup or ECS DescribeTasks during task registration. Omit for a running MicroVM.
+	// ResourceSignature Signature for CloudFormation DescribeStackResources during setup or ECS DescribeTasks during task registration.
 	ResourceSignature string `json:"resource_signature,omitempty"`
 
-	// ServiceSignature Signature for ECS DescribeServices during task registration. Omit for setup and MicroVMs.
+	// ServiceSignature Signature for ECS DescribeServices during task registration. Omit for setup.
 	ServiceSignature string `json:"service_signature,omitempty"`
 
 	// SessionToken AWS session token for the signed requests.
@@ -4088,13 +4085,10 @@ type IntegrationPublisherPage struct {
 
 // IntegrationPublisherRequest One disposable process proves its own key and the paired infrastructure that runs it.
 type IntegrationPublisherRequest struct {
-	// ActivationId For a MicroVM only, the activation from the run hook.
-	ActivationId string `json:"activation_id,omitempty"`
-
 	// App A paired host can register one app process for one environment. Control resolves these names on first registration and binds the process to that assignment even across renames. Send the same selection when renewing.
 	App *IntegrationAppSelection `json:"app,omitempty"`
 
-	// Assertion Short-lived ML-DSA-65 JWT binding this process key, installation and optional activation to the registration endpoint.
+	// Assertion Short-lived ML-DSA-65 JWT binding this process key, and installation to the registration endpoint.
 	Assertion string `json:"assertion"`
 
 	// Evidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
@@ -4124,13 +4118,13 @@ type IntegrationSetup struct {
 	// ApproveBefore Approval must finish before this time. After expiry the installation must verify again.
 	ApproveBefore time.Time `json:"approve_before"`
 
-	// ComputeResource AWS ECS service or MicroVM image ARN. Omitted for a host.
+	// ComputeResource AWS ECS service ARN. Omitted for a host.
 	ComputeResource string `json:"compute_resource,omitempty"`
 
 	// IntegrationId The pending integration to pair. Omitted when the infrastructure was created first.
 	IntegrationId *string `json:"integration_id,omitempty"`
 
-	// LauncherArn The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+	// LauncherArn The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.
 	LauncherArn *string `json:"launcher_arn,omitempty"`
 
 	// ResourceId The verified installation, such as a CloudFormation stack ARN.
@@ -4151,7 +4145,7 @@ type IntegrationSpec struct {
 	// AccountId AWS account that owns the infrastructure. Required for AWS. Omit for a host.
 	AccountId string `json:"account_id,omitempty"`
 
-	// Compute Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+	// Compute Use ecs for AWS Fargate or host for a self-managed host.
 	Compute IntegrationSpecCompute `json:"compute"`
 
 	// Name A name unique among the team's active integrations.
@@ -4164,7 +4158,7 @@ type IntegrationSpec struct {
 	Region string `json:"region,omitempty"`
 }
 
-// IntegrationSpecCompute Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+// IntegrationSpecCompute Use ecs for AWS Fargate or host for a self-managed host.
 type IntegrationSpecCompute string
 
 // IntegrationSpecProvider Where publishers run.
@@ -8869,16 +8863,9 @@ type ClientInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrant(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// FinishPublisherActivation Finish a MicroVM activation
-	//
-	// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-	//
-	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
-	FinishPublisherActivation(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetAssignedEnvironment Read an assigned environment
 	//
-	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
+	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
 	//
 	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
 	GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -8887,7 +8874,7 @@ type ClientInterface interface {
 	//
 	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 	//
-	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8898,7 +8885,7 @@ type ClientInterface interface {
 	//
 	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 	//
-	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11607,26 +11594,9 @@ func (c *Client) RevokePublisherGrant(ctx context.Context, publisherIdentityId P
 	return c.Client.Do(req)
 }
 
-// FinishPublisherActivation Finish a MicroVM activation
-//
-// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-//
-// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
-func (c *Client) FinishPublisherActivation(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewFinishPublisherActivationRequest(c.Server)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // GetAssignedEnvironment Read an assigned environment
 //
-// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
+// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
 //
 // Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
 func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -11645,7 +11615,7 @@ func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...Reque
 //
 // Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 //
-// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11666,7 +11636,7 @@ func (c *Client) RegisterIntegrationPublisherWithBody(ctx context.Context, conte
 //
 // Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 //
-// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -16918,33 +16888,6 @@ func NewRevokePublisherGrantRequest(server string, publisherIdentityId Publisher
 	return req, nil
 }
 
-// NewFinishPublisherActivationRequest constructs an http.Request for the FinishPublisherActivation method
-func NewFinishPublisherActivationRequest(server string) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/activation/finish")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewGetAssignedEnvironmentRequest constructs an http.Request for the GetAssignedEnvironment method
 func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
 	var err error
@@ -21269,18 +21212,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id} (the `RevokePublisherGrant` operationId).
 	RevokePublisherGrantWithResponse(ctx context.Context, publisherIdentityId PublisherIdentityID, grantId ResourceID, params *RevokePublisherGrantParams, reqEditors ...RequestEditorFn) (*RevokePublisherGrantResponse, error)
 
-	// FinishPublisherActivationWithResponse Finish a MicroVM activation
-	//
-	// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
-	FinishPublisherActivationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*FinishPublisherActivationResponse, error)
-
 	// GetAssignedEnvironmentWithResponse Read an assigned environment
 	//
-	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
+	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -21291,7 +21225,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 	//
-	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21302,7 +21236,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 	//
-	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25022,47 +24956,6 @@ func (r RevokePublisherGrantResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RevokePublisherGrantResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type FinishPublisherActivationResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r FinishPublisherActivationResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r FinishPublisherActivationResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r FinishPublisherActivationResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r FinishPublisherActivationResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r FinishPublisherActivationResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -29805,24 +29698,9 @@ func (c *ClientWithResponses) RevokePublisherGrantWithResponse(ctx context.Conte
 	return ParseRevokePublisherGrantResponse(rsp)
 }
 
-// FinishPublisherActivationWithResponse Finish a MicroVM activation
-//
-// Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
-func (c *ClientWithResponses) FinishPublisherActivationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*FinishPublisherActivationResponse, error) {
-	rsp, err := c.FinishPublisherActivation(ctx, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseFinishPublisherActivationResponse(rsp)
-}
-
 // GetAssignedEnvironmentWithResponse Read an assigned environment
 //
-// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
+// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -29839,7 +29717,7 @@ func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Con
 //
 // Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 //
-// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -29856,7 +29734,7 @@ func (c *ClientWithResponses) RegisterIntegrationPublisherWithBodyWithResponse(c
 //
 // Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 //
-// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -33473,35 +33351,6 @@ func ParseRevokePublisherGrantResponse(rsp *http.Response) (*RevokePublisherGran
 	return response, nil
 }
 
-// ParseFinishPublisherActivationResponse parses an HTTP response from a FinishPublisherActivationWithResponse call
-func ParseFinishPublisherActivationResponse(rsp *http.Response) (*FinishPublisherActivationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &FinishPublisherActivationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseGetAssignedEnvironmentResponse parses an HTTP response from a GetAssignedEnvironmentWithResponse call
 func ParseGetAssignedEnvironmentResponse(rsp *http.Response) (*GetAssignedEnvironmentResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -36141,9 +35990,6 @@ type ServerInterface interface {
 	// RevokePublisherGrant Revoke a publisher grant
 	// (DELETE /v1/publisher-identities/{publisher_identity_id}/grants/{grant_id})
 	RevokePublisherGrant(w http.ResponseWriter, r *http.Request, publisherIdentityId PublisherIdentityID, grantId ResourceID, params RevokePublisherGrantParams)
-	// FinishPublisherActivation Finish a MicroVM activation
-	// (POST /v1/publisher/activation/finish)
-	FinishPublisherActivation(w http.ResponseWriter, r *http.Request)
 	// GetAssignedEnvironment Read an assigned environment
 	// (GET /v1/publisher/environment)
 	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
@@ -38511,20 +38357,6 @@ func (siw *ServerInterfaceWrapper) RevokePublisherGrant(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokePublisherGrant(w, r, publisherIdentityId, grantId, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// FinishPublisherActivation operation middleware
-func (siw *ServerInterfaceWrapper) FinishPublisherActivation(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.FinishPublisherActivation(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -40979,7 +40811,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.ApproveIntegration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/integrations", wrapper.RegisterIntegrationPublisher)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher/environment", wrapper.GetAssignedEnvironment)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/activation/finish", wrapper.FinishPublisherActivation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/resolve-source", wrapper.ResolveProjectSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.GetProjectConfiguration)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/projects/{project_key}/configuration", wrapper.ApplyProjectConfiguration)

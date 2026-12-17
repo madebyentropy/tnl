@@ -214,7 +214,7 @@ paths:
       description: |-
         Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
 
-        A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
+        A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher for that project receives `429` and can retry.
       tags:
         - integrations
       security: []
@@ -238,7 +238,7 @@ paths:
     get:
       operationId: getAssignedEnvironment
       summary: Read an assigned environment
-      description: Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
+      description: Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets.
       tags:
         - integrations
       security:
@@ -250,20 +250,6 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/AssignedEnvironment"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/activation/finish:
-    post:
-      operationId: finishPublisherActivation
-      summary: Finish a MicroVM activation
-      description: Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
-      tags:
-        - integrations
-      security:
-        - publisherAuth: []
-      responses:
-        "204":
-          description: The publisher has relinquished its assignment.
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/integration-setups/{reference}:

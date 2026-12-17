@@ -39,7 +39,6 @@ type Distribution struct {
 	Bucket            string `json:"bucket"`
 	Pairing           string `json:"pairing"`
 	Launcher          string `json:"launcher,omitempty"`
-	Guest             string `json:"guest,omitempty"`
 	ControlRole       string `json:"control_role,omitempty"`
 	Repository        string `json:"repository,omitempty"`
 	RepositoryAccount string `json:"repository_account,omitempty"`
@@ -65,10 +64,10 @@ func Load(path string) (Catalog, error) {
 	for region, d := range catalog {
 		if !regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`).MatchString(region) ||
 			!regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`).MatchString(d.Bucket) ||
-			!digest.MatchString(d.Pairing) || d.Launcher == "" && d.Image == "" ||
-			(d.Launcher != "" || d.Guest != "" || d.ControlRole != "") && (!digest.MatchString(d.Launcher) || !digest.MatchString(d.Guest)) ||
+			!digest.MatchString(d.Pairing) ||
+			(d.Launcher != "" || d.ControlRole != "") && !digest.MatchString(d.Launcher) ||
 			d.ControlRole != "" && !regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+$`).MatchString(d.ControlRole) ||
-			(d.Image != "" || d.Repository != "" || d.RepositoryAccount != "") && (!digest.MatchString(d.Image) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]+$`).MatchString(d.Repository)) ||
+			!digest.MatchString(d.Image) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]+$`).MatchString(d.Repository) ||
 			d.RepositoryAccount != "" && !regexp.MustCompile(`^[0-9]{12}$`).MatchString(d.RepositoryAccount) {
 			return nil, invalid
 		}
@@ -77,25 +76,22 @@ func Load(path string) (Catalog, error) {
 }
 
 type Setup struct {
-	Name, Team, Registration, ControlURL, Compute, Region string
+	Name, Team, Registration, ControlURL, Region string
 	Distribution
 }
 
 func (s Setup) parameters() map[string]string {
-	params := map[string]string{"Team": s.Team, "Integration": s.Name, "ControlUrl": s.ControlURL, "Registration": s.Registration, "Compute": s.Compute}
+	params := map[string]string{"Team": s.Team, "Integration": s.Name, "ControlUrl": s.ControlURL, "Registration": s.Registration}
 	if s.Bucket != "" {
 		params["Artifacts"], params["PairingDigest"] = s.Bucket, s.Pairing
-		if s.Compute == "microvm" {
-			params["GuestDigest"], params["LauncherDigest"], params["ControlRole"] = s.Guest, s.Launcher, s.ControlRole
-		} else if s.Image != "" {
-			params["Repository"], params["RepositoryAccount"], params["ImageDigest"] = s.Repository, s.RepositoryAccount, s.Image
-		}
+		params["LauncherDigest"], params["ControlRole"] = s.Launcher, s.ControlRole
+		params["Repository"], params["RepositoryAccount"], params["ImageDigest"] = s.Repository, s.RepositoryAccount, s.Image
 	}
 	return params
 }
 
 func (s Setup) ConsoleURL() string {
-	if s.Bucket == "" || s.Compute == "ecs" && s.Image == "" || s.Compute == "microvm" && s.Guest == "" {
+	if s.Bucket == "" || s.Image == "" {
 		return ""
 	}
 	template := "https://" + s.Bucket + ".s3." + s.Region + ".amazonaws.com/" + Digest() + ".yaml"

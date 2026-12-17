@@ -1,5 +1,4 @@
-// the restored MicroVM and the ECS task use the same assignment publisher.
-// the process owns AWS identity, admission protection and final shutdown.
+// the task owns AWS identity, admission protection and final shutdown.
 package main
 
 import (
@@ -32,22 +31,11 @@ func main() {
 		return
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	err := serve(ctx)
+	err := serveTask(ctx)
 	cancel()
 	if err != nil {
 		log.Printf("publisher=stopped cause=%s", operatorlog.CauseClass(err))
 		os.Exit(1)
-	}
-}
-
-func serve(ctx context.Context) error {
-	switch os.Getenv("COMPUTE") {
-	case "microvm":
-		return serveHooks(ctx)
-	case "ecs":
-		return serveTask(ctx)
-	default:
-		return errors.New("missing AWS compute type")
 	}
 }
 

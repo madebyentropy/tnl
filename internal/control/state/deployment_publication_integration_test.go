@@ -26,7 +26,7 @@ type publicationHost struct {
 func pairPublicationHost(t *testing.T, d *Database, r *ApplyProjectConfigurationRequest) publicationHost {
 	t.Helper()
 	p := VerifiedInstallation{IntegrationSpec: IntegrationSpec{Provider: "host", Compute: "host", Name: "office"},
-		TeamID: r.TeamID, ResourceID: "host:office", RuntimeIdentity: "sha256:office", VerifiedAt: r.Now, ApproveBefore: r.Now.Add(time.Hour)}
+		TeamID: r.TeamID, ResourceID: "host:" + r.TeamID, RuntimeIdentity: "sha256:" + r.TeamID, VerifiedAt: r.Now, ApproveBefore: r.Now.Add(time.Hour)}
 	r.Via = p.Name
 	return publicationHost{p, approveTestInstallation(t, d, *r, p)}
 }
@@ -47,9 +47,19 @@ type publicationProcess struct {
 	private publisherproof.PrivateKey
 }
 
+func (h publicationHost) assigned(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) (PublisherAccess, AssignedEnvironment) {
+	t.Helper()
+	access := h.access(t, d, r, apps)
+	env, err := d.AssignedEnvironment(t.Context(), access.Token, r.Now)
+	if err != nil || env.Project != r.ProjectKey || env.Name != r.Deployment {
+		t.Fatal("read assigned environment", env.Project, env.Name, err)
+	}
+	return access, env
+}
+
 func (h publicationHost) register(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) publicationProcess {
 	t.Helper()
-	proof, key := testPublisherProof(t, h.installation, h.integration.ID, mustOpaqueID(t, opaqueid.RequestPrefix), "", r.Now)
+	proof, key := testPublisherProof(t, h.installation, h.integration.ID, mustOpaqueID(t, opaqueid.RequestPrefix), r.Now)
 	if apps {
 		team, err := d.GetTeam(t.Context(), r.ActorID, r.TeamID)
 		if err != nil {

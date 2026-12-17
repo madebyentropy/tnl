@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/region"
-
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
+	"github.com/madebyentropy/tnl/internal/region"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -64,7 +64,7 @@ func (*publisherStarting) Unwrap() error { return ErrUnavailable }
 // only repeat access-checked selection, before peer preparation or visitor
 // traffic. a full publisher, denied access or transport failure ends the wait.
 func awaitPublisher(ctx context.Context, selectRun func(context.Context) (controlv1.ServiceSelection, error)) (controlv1.ServiceSelection, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, trafficlimits.ActivationTimeout)
 	defer cancel()
 	for {
 		selected, err := selectRun(ctx)

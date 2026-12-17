@@ -51,7 +51,6 @@ type integrationCreateCommand struct {
 	integrationFlags `embed:""`
 	Name             string `arg:"" name:"name" optional:"" help:"Name to use in project configuration."`
 	Provider         string `name:"provider" enum:"aws,host" help:"Where publishers run: ${enum}."`
-	Compute          string `name:"compute" enum:"microvm,ecs" help:"AWS compute: microvm starts on demand; ecs keeps publishers warm."`
 	Profile          string `name:"profile" help:"AWS profile for account and region discovery."`
 	Account          string `name:"account" help:"Expected AWS account number. With --region, setup can start without an AWS profile."`
 	Region           string `name:"region" help:"AWS region. Defaults to the profile's region."`
@@ -108,14 +107,11 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 	spec.Provider = controlv1.IntegrationSpecProvider(f.Provider)
 	switch f.Provider {
 	case "host":
-		if f.Compute != "" || f.Profile != "" || f.Account != "" || f.Region != "" {
-			return spec, integrationInput("Use --compute, --profile, --account and --region only with --provider aws.")
+		if f.Profile != "" || f.Account != "" || f.Region != "" {
+			return spec, integrationInput("Use --profile, --account and --region only with --provider aws.")
 		}
 		spec.Compute = "host"
 	case "aws":
-		if !interactive && f.Compute == "" {
-			return spec, integrationInput("Choose --compute microvm for on-demand publishers or --compute ecs for warm publishers.")
-		}
 		if interactive && f.Profile == "" && f.Account == "" {
 			profiles := awsdiscovery.Profiles(ctx)
 			answer, err := prompt("AWS profile (press Enter for the current profile)", profiles...)
@@ -147,21 +143,7 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 				return spec, err
 			}
 		}
-		if f.Compute == "" {
-			answer, err := prompt("How should publishers run?", "On demand - Lambda MicroVMs start on first use and stop when idle.", "Always on - ECS keeps publishers warm and scales with traffic.")
-			if err != nil {
-				return spec, err
-			}
-			switch strings.ToLower(answer) {
-			case "1", "microvm":
-				f.Compute = "microvm"
-			case "2", "ecs":
-				f.Compute = "ecs"
-			default:
-				return spec, integrationInput("Choose microvm or ecs.")
-			}
-		}
-		spec.Compute = controlv1.IntegrationSpecCompute(f.Compute)
+		spec.Compute = "ecs"
 	default:
 		return spec, integrationInput("Choose --provider aws or --provider host.")
 	}

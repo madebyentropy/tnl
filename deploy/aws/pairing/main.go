@@ -73,7 +73,7 @@ func handle(ctx context.Context, event cfn.Event) (string, map[string]any, error
 	}
 	p := pairing{control: c, credentials: cfg.Credentials, installation: controlv1.IntegrationInstallation{
 		Team: os.Getenv("TEAM"), IntegrationId: os.Getenv("REGISTRATION"), StackArn: os.Getenv("STACK_ARN"), RuntimeRoleId: os.Getenv("ROLE_ID"),
-		Spec: controlv1.IntegrationSpec{Name: os.Getenv("INTEGRATION"), Compute: controlv1.IntegrationSpecCompute(os.Getenv("COMPUTE")), Provider: "aws", AccountId: os.Getenv("ACCOUNT"), Region: cfg.Region},
+		Spec: controlv1.IntegrationSpec{Name: os.Getenv("INTEGRATION"), Compute: "ecs", Provider: "aws", AccountId: os.Getenv("ACCOUNT"), Region: cfg.Region},
 	}}
 	return p.handle(ctx, event)
 }

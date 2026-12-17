@@ -111,17 +111,16 @@ func newDeploymentConnectFixture(t *testing.T) deploymentConnectFixture {
 	t.Helper()
 	d, now, _, leases := newConnectorPairPrerequisites(t)
 	project, setup := deploymentPublisherRequest(t, d, now)
+	host := pairPublicationHost(t, d, &project)
+	if _, err := d.PushEnvironment(t.Context(), project); err != nil {
+		t.Fatal(err)
+	}
 	deployment, err := d.GetDeployment(t.Context(), setup.DeploymentScope, "production")
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), setup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	publisher := enrollAppliedDeployment(t, d, project, enrollment, now)
-	assignment := publisher.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, publisher, assignment, now)
+	access, env := host.assigned(t, d, project, false)
+	assignment := env.Services[0]
 	prepared, err := d.PrepareServiceRun(t.Context(), assignment.ServiceID, access.PublisherIdentity, "deployment-connect", now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "postgres", PublisherPool: true, TrustRevision: assignment.TrustRevision}})
 	if err != nil {
 		t.Fatal(err)

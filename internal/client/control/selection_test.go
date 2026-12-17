@@ -77,5 +77,10 @@ func TestSelectionWaitsOnlyForExplicitColdStart(t *testing.T) {
 		if _, err := client.SelectDeploymentServiceRun(t.Context(), "team", "project", "prod", "service", "", []byte(`{"kind":"device"}`)); !errors.Is(err, ErrUnavailable) || calls != 4 {
 			t.Fatal("capacity error retried", calls, err)
 		}
+		code = "publisher_starting"
+		start = time.Now()
+		if _, err := client.SelectServiceRun(t.Context(), "service", "device"); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 90*time.Second {
+			t.Fatal("cold selection did not honor the activation budget", time.Since(start), err)
+		}
 	})
 }

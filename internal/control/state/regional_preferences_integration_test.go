@@ -45,23 +45,19 @@ func TestIntegrationSavedDeploymentRegionsOverridePublisherMeasurements(t *testi
 	request.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{PreferredRegions: []string{"aws:us-east-1"}},
 		Services: map[string]ProjectServiceConfiguration{"web": {Protocol: "http", Target: "http://app.internal:3000"}}}
 	request = selectedProjectRequest(request, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), request)
+	host := pairPublicationHost(t, d, &request)
+	applied, err := d.PushEnvironment(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), request.TeamID, request.ProjectKey, "production", request.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, request, enrollment, now)
-	if len(replica.assignments.Services) != 1 {
+	access, env := host.assigned(t, d, request, false)
+	if len(env.Services) != 1 {
 		t.Fatal("missing deployment service assignment")
 	}
-	assignment := replica.assignments.Services[0]
+	assignment := env.Services[0]
 	if !slices.Equal(assignment.PreferredRegions, []string{"aws:us-east-1"}) {
 		t.Fatal("assignment lost explicit deployment preferences", assignment.PreferredRegions)
 	}
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
 	saved, err := d.GetServiceForPublisher(t.Context(), assignment.ServiceID, access.PublisherIdentity, now)
 	if err != nil {
 		t.Fatal(err)

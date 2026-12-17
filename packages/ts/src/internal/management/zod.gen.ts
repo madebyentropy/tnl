@@ -10,7 +10,7 @@ import * as z from "zod";
 export const integrationSpecSchema = z.strictObject({
   name: z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
   provider: z.enum(["aws", "host"]),
-  compute: z.enum(["microvm", "ecs", "host"]),
+  compute: z.enum(["ecs", "host"]),
   account_id: z
     .string()
     .regex(/^[0-9]{12}$/)

@@ -219,10 +219,6 @@ type assignedHTTPControl struct {
 	registered func(publisherproof.PublicKey)
 }
 
-func (f *assignedHTTPControl) FinishPublisherActivation(context.Context, string) error {
-	return errAssignmentFixture
-}
-
 func (f *assignedHTTPControl) RegisterIntegrationPublisher(_ context.Context, r controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error) {
 	key, _, err := integrationproof.VerifyProcess(f.url, r, time.Now())
 	if err != nil {

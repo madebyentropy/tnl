@@ -169,8 +169,13 @@ func TestIntegrationServiceEndpointDNSDeploymentHandoffWaitsForCleanup(t *testin
 		replacement.Services[0].Hostname != first.service.Endpoint.Hostname || replacement.Deployments[0].ID != work.OwnerID {
 		t.Fatal("same-deployment handoff remained blocked after cleanup", replacement, err)
 	}
-	if _, err := e.database.GetServiceForPublisher(t.Context(), replacement.Services[0].ServiceID, first.publisher, request.Now); !errors.Is(err, ErrServiceAccess) {
-		t.Fatal("replacement adopted the predecessor's exact publisher grant", err)
+	if _, err := e.database.GetServiceForPublisher(t.Context(), first.service.ID, first.publisher, request.Now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("replacement revived publication of the retired service", err)
+	}
+	current, err := e.database.AssignedEnvironment(t.Context(), replica.Token, request.Now)
+	if err != nil || len(current.Services) != 1 || current.Services[0].ServiceID != replacement.Services[0].ServiceID ||
+		current.Services[0].GrantID != first.publisher.GrantID {
+		t.Fatal("assignment did not follow the approved replacement", err)
 	}
 	var captured bool
 	if err := e.database.pool.QueryRow(t.Context(), `SELECT closed_at IS NOT NULL AND

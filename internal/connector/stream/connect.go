@@ -16,6 +16,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -26,9 +27,8 @@ import (
 
 var ErrServiceConnection = errors.New("service: authenticated connection is unavailable")
 
-// selection can spend a minute waiting for a cold publisher. leave the
-// normal thirty seconds for peer preparation, bounded by the caller.
-const connectorSetupTimeout = time.Minute + 30*time.Second
+// peer preparation spends the remainder of the same activation budget.
+const connectorSetupTimeout = trafficlimits.ActivationTimeout
 
 // CleanupError distinguishes a failed resource close from the operation that
 // stopped the connector. callers retain both through normal error unwrapping.

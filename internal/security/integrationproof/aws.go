@@ -17,7 +17,6 @@ import (
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/naming"
-	"github.com/madebyentropy/tnl/internal/transport/microvm"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -113,12 +112,6 @@ func AWSInstallation(ctx context.Context, origin string, r controlv1.Integration
 
 func AWSPublisher(ctx context.Context, origin string, r controlv1.IntegrationPublisherRequest, credentials aws.Credentials, region, cluster, service, task string, now time.Time) (controlv1.IntegrationEvidence, error) {
 	scope := registrationBinding(origin, r)
-	if r.ActivationId != "" {
-		if cluster != "" || service != "" || task != "" {
-			return controlv1.IntegrationEvidence{}, ErrProof
-		}
-		return signedEvidence(ctx, credentials, region, scope, now)
-	}
 	if !namePattern.MatchString(cluster) || !namePattern.MatchString(service) || !taskPattern.MatchString(task) {
 		return controlv1.IntegrationEvidence{}, ErrProof
 	}
@@ -197,7 +190,7 @@ func (v AWSVerifier) VerifyInstallation(ctx context.Context, origin string, r co
 	account, region := r.Spec.AccountId, r.Spec.Region
 	stack, ok := strings.CutPrefix(r.StackArn, "arn:aws:cloudformation:"+region+":"+account+":stack/")
 	if !ok || !stackPattern.MatchString(stack) || !roleIDPattern.MatchString(r.RuntimeRoleId) || r.Spec.Provider != "aws" ||
-		!naming.ValidServiceName(r.Spec.Name) || (r.Spec.Compute != "microvm" && r.Spec.Compute != "ecs") ||
+		!naming.ValidServiceName(r.Spec.Name) || r.Spec.Compute != "ecs" ||
 		r.Evidence.Aws == nil || r.Evidence.Aws.ServiceSignature != "" {
 		return Installation{}, ErrProof
 	}
@@ -239,30 +232,25 @@ func (v AWSVerifier) VerifyInstallation(ctx context.Context, origin string, r co
 		return Installation{}, ErrProof
 	}
 	result := Installation{ResourceID: r.StackArn, RuntimeIdentity: "arn:aws:iam::" + account + ":role/" + runtime, RuntimeRoleID: r.RuntimeRoleId, VerifiedAt: stamp}
-	if r.Spec.Compute == "microvm" {
-		prefix := "arn:aws:lambda:" + region + ":" + account + ":"
-		function := resource("Launcher", "AWS::Lambda::Function")
-		result.ComputeResource = resource("Image", "AWS::Lambda::MicrovmImage")
-		if !namePattern.MatchString(function) || !strings.HasPrefix(result.ComputeResource, prefix+"microvm-image:") {
+	// the launcher is optional. its address comes from the same signed
+	// stack response as the cluster, never from a caller-supplied ARN.
+	if function := resource("Launcher", "AWS::Lambda::Function"); function != "" {
+		if !namePattern.MatchString(function) || function == pairFunction {
 			return Installation{}, ErrProof
 		}
-		result.LauncherARN = prefix + "function:" + function
-	} else {
-		// the stack creates one service named after its dedicated cluster.
-		// pairing runs before task creation so the task can receive its reference.
-		cluster := resource("Cluster", "AWS::ECS::Cluster")
-		if !namePattern.MatchString(cluster) {
-			return Installation{}, ErrProof
-		}
-		result.ComputeResource = "arn:aws:ecs:" + region + ":" + account + ":service/" + cluster + "/" + cluster
+		result.LauncherARN = "arn:aws:lambda:" + region + ":" + account + ":function:" + function
 	}
+	cluster := resource("Cluster", "AWS::ECS::Cluster")
+	if !namePattern.MatchString(cluster) {
+		return Installation{}, ErrProof
+	}
+	result.ComputeResource = "arn:aws:ecs:" + region + ":" + account + ":service/" + cluster + "/" + cluster
 	return result, nil
 }
 
-// the VM identity comes from the confirmed launch, never the guest. ECS
-// identifies a task by its role session, then confirms its service revision.
+// ECS identifies a task by its role session, then confirms its service revision.
 type AWSRuntime struct {
-	Account, Region, RoleARN, RoleID, Resource, MicroVMID, RegisteredComputeID string
+	Account, Region, RoleARN, RoleID, Resource, RegisteredComputeID string
 }
 
 func (v AWSVerifier) VerifyPublisher(ctx context.Context, origin string, r controlv1.IntegrationPublisherRequest, expected AWSRuntime, now time.Time) (string, time.Time, error) {
@@ -278,15 +266,7 @@ func (v AWSVerifier) VerifyPublisher(ctx context.Context, origin string, r contr
 		return "", time.Time{}, ErrProof
 	}
 	p := r.Evidence.Aws
-	if r.ActivationId != "" {
-		// Lambda truncates the execution role session name at 64 bytes.
-		if !microvm.ValidID(expected.MicroVMID) || session != ("Lambda-microvmsExecutor-" + expected.MicroVMID)[:64] ||
-			p.ResourceSignature != "" || p.ServiceSignature != "" {
-			return "", time.Time{}, ErrProof
-		}
-		return expected.MicroVMID, stamp, nil
-	}
-	if expected.MicroVMID != "" || !taskPattern.MatchString(session) {
+	if !taskPattern.MatchString(session) {
 		return "", time.Time{}, ErrProof
 	}
 	task, err := v.verifyTask(ctx, p, scope, expected, session)

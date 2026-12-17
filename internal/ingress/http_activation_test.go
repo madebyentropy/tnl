@@ -69,7 +69,7 @@ func TestColdHTTPUsesOneActivationBudget(t *testing.T) {
 }
 
 func TestHTTPActivationWaitsForMatchingRun(t *testing.T) {
-	for _, mode := range []string{"anonymous", "restricted", "unknown", "denied", "changed IP policy", "reassigned", "withdrawn", "deadline", "dispatch failure", "draining", "previous VM draining", "lease replaced", "canceled"} {
+	for _, mode := range []string{"anonymous", "restricted", "unknown", "denied", "changed IP policy", "reassigned", "withdrawn", "deadline", "dispatch failure", "draining", "scale-in", "lease replaced", "canceled"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config, base, _ := serviceSelectionConfig(t, 1, mode == "anonymous")
@@ -91,7 +91,7 @@ func TestHTTPActivationWaitsForMatchingRun(t *testing.T) {
 					entry.Ip = restorationIPPolicy(t, "198.51.100.0/24")
 				case "dispatch failure":
 					control.err = errors.New("launcher unavailable")
-				case "previous VM draining":
+				case "scale-in":
 					control.draining = true
 				case "draining":
 					current := lease
@@ -165,7 +165,7 @@ func TestHTTPActivationWaitsForMatchingRun(t *testing.T) {
 					}
 					time.Sleep(time.Millisecond)
 					switch mode {
-					case "previous VM draining":
+					case "scale-in":
 						control.draining = false
 						time.Sleep(time.Second)
 						apply(false)
@@ -185,7 +185,7 @@ func TestHTTPActivationWaitsForMatchingRun(t *testing.T) {
 					}
 					apply(true)
 					err = <-done
-					if mode == "anonymous" || mode == "restricted" || mode == "previous VM draining" {
+					if mode == "anonymous" || mode == "restricted" || mode == "scale-in" {
 						if err != nil || selected.runID != base.runs[0].ServiceRunId || selected.anonymous != (mode == "anonymous") ||
 							(capacity.state == reservedCapacity) != selected.anonymous {
 							t.Fatal("cold start changed run selection or visitor accounting", err)

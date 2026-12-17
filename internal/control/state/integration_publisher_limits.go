@@ -38,7 +38,7 @@ func (d *Database) limitPublisherAssignments(ctx context.Context, tx pgx.Tx, tea
 			if !ok {
 				// a shared host or task can keep serving other projects and
 				// pick this one up on a later renewal.
-				if proof.App != nil || proof.ActivationID != "" {
+				if proof.App != nil {
 					return nil, ErrProjectPublisherLimit
 				}
 				assignments = assignments[n:]

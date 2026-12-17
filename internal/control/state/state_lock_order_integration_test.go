@@ -198,7 +198,8 @@ func TestIntegrationStateLockOrderApplyExpiration(t *testing.T) {
 		"b": {Protocol: "tcp", Target: "localhost:5002"},
 	}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,12 +208,7 @@ func TestIntegrationStateLockOrderApplyExpiration(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := applied.Services[1].ServiceID
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	access := deploymentAssignmentAccess(t, d, replica, replica.assignments.Services[1], now)
+	access := host.access(t, d, r, false)
 	prepared, err := d.PrepareServiceRun(t.Context(), service, access.PublisherIdentity, "prepared", now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "tcp", PublisherPool: true, TrustRevision: 1}})
 	if err != nil {
 		t.Fatal(err)

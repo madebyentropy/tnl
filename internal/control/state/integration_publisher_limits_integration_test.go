@@ -32,7 +32,7 @@ func TestIntegrationProjectPublisherLimit(t *testing.T) {
 	start := make(chan struct{})
 	done := make(chan registration, 2)
 	for _, id := range []string{"first", "second"} {
-		proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, id, "", now)
+		proof, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, id, now)
 		workers.Go(func() {
 			select {
 			case <-start:
@@ -77,7 +77,7 @@ func TestIntegrationProjectPublisherLimit(t *testing.T) {
 	if _, err := d.PushEnvironment(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	task, _ := testPublisherProof(t, aws, i.ID, "task", "", now.Add(time.Minute))
+	task, _ := testPublisherProof(t, aws, i.ID, "task", now.Add(time.Minute))
 	idle, err := d.RegisterIntegrationPublisher(ctx, task, task.VerifiedAt)
 	if err != nil || len(idle.Assignments) != 0 {
 		t.Fatal("another integration bypassed the project limit", err)
@@ -107,7 +107,7 @@ func TestIntegrationProjectPublisherLimitWait(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	workers := newIntegrationWorkers(t, cancel)
 	defer workers.stop()
-	p, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "first", "", f.now)
+	p, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "first", f.now)
 	first, err := d.RegisterIntegrationPublisher(ctx, p, f.now)
 	if err != nil || len(first.Assignments) != 2 {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestIntegrationProjectPublisherLimitWait(t *testing.T) {
 	pid := waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), renewed)
 	// the old deadline has passed on the incoming request's clock, but the
 	// previous owner is still committing a renewal.
-	app, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "app", "", first.ExpiresAt)
+	app, _ := testPublisherProof(t, f.host.installation, f.host.integration.ID, "app", first.ExpiresAt)
 	app.App = &controlv1.IntegrationAppSelection{Team: first.Team, Project: r.ProjectKey, Environment: r.Deployment}
 	arrived := make(chan error, 1)
 	workers.Go(func() {
@@ -162,11 +162,11 @@ func TestIntegrationProjectPublisherLimitDuringLaunch(t *testing.T) {
 	ctx := t.Context()
 	registerCertificatePlanRelays(t, d, now)
 	_, err := d.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now)
-	var demand *MicroVMDemand
+	var demand *PublisherDemand
 	if !errors.As(err, &demand) {
 		t.Fatal(err)
 	}
-	// another environment fills the project while the VM is starting.
+	// another environment fills the project while the task is starting.
 	stage := projectServiceSelection(r, "staging", "web")
 	stage.ExpectedRevision = saved.Revision
 	host := pairPublicationHost(t, d, &stage)
@@ -174,21 +174,18 @@ func TestIntegrationProjectPublisherLimitDuringLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := host.access(t, d, stage, false)
-	if err := d.RecordMicroVMLaunch(ctx, *demand, fixtureVM); err != nil {
-		t.Fatal(err)
-	}
 	var integration string
 	if err := d.pool.QueryRow(ctx, `SELECT integration_id FROM control.integration_assignments WHERE id=$1`, demand.AssignmentID).Scan(&integration); err != nil {
 		t.Fatal(err)
 	}
-	proof, _ := testPublisherProof(t, testInstallation(r, r.Via, "microvm"), integration, fixtureVM, demand.ActivationID, now)
-	if _, err := d.RegisterIntegrationPublisher(ctx, proof, now); !errors.Is(err, ErrProjectPublisherLimit) {
-		t.Fatal("VM took a second place or received an empty lease", err)
+	proof, _ := testPublisherProof(t, testInstallation(r, r.Via, "ecs"), integration, "task-1", now)
+	if pub, err := d.RegisterIntegrationPublisher(ctx, proof, now); err != nil || len(pub.Assignments) != 0 {
+		t.Fatal("task must skip a full project", err)
 	}
 	if err := d.RevokePublisherIdentity(ctx, r.TeamID, active.ID, r.ActorID, now); err != nil {
 		t.Fatal(err)
 	}
 	if pub, err := d.RegisterIntegrationPublisher(ctx, proof, now); err != nil || len(pub.Assignments) != 1 || pub.Assignments[0].ID != demand.AssignmentID {
-		t.Fatal("retry lost the confirmed VM or its assignment", err)
+		t.Fatal("retry lost the task or its assignment", err)
 	}
 }

@@ -235,7 +235,7 @@ func (f *Fixture) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		write(w, controlv1.IntegrationReference{Reference: reference, SetupUrl: f.Server.URL + "/setup/host/" + reference, ApproveBefore: time.Now().Add(time.Hour)})
 	case "/v1/publisher/integrations":
 		var req controlv1.IntegrationPublisherRequest
-		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Reference != reference || req.App != nil || req.ActivationId != "" {
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Reference != reference || req.App != nil {
 			t.Error("unexpected registration")
 			w.WriteHeader(400)
 			return

@@ -59,7 +59,7 @@ func TestAppAuthorizerPinsInstallationAndSignedSelection(t *testing.T) {
 	app := controlv1.IntegrationAppSelection{Team: "acme", Project: "shop", Environment: "production"}
 	registration := func(server string, selection *controlv1.IntegrationAppSelection, now time.Time) controlv1.IntegrationPublisherRequest {
 		t.Helper()
-		r, err := integrationproof.Registration(server, ref, "", selection, private, now)
+		r, err := integrationproof.Registration(server, ref, selection, private, now)
 		if err != nil {
 			t.Fatal(err)
 		}

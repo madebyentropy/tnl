@@ -726,7 +726,6 @@ type ControlIntegrationPublisher struct {
 	IntegrationID       string
 	TeamID              string
 	ComputeID           string
-	ActivationID        pgtype.Text
 	VerifiedAt          pgtype.Timestamptz
 	LeaseExpiresAt      pgtype.Timestamptz
 	AppAssignmentID     pgtype.Text
@@ -785,23 +784,6 @@ type ControlMemberSlugReservation struct {
 	QuarantinedAt        pgtype.Timestamptz
 	ReusableAfter        pgtype.Timestamptz
 	ReleasedAt           pgtype.Timestamptz
-}
-
-type ControlMicrovmActivation struct {
-	ID           string
-	AssignmentID string
-	RequestedAt  pgtype.Timestamptz
-	LaunchBefore pgtype.Timestamptz
-	NextActionAt pgtype.Timestamptz
-	MicrovmID    pgtype.Text
-	DrainingAt   pgtype.Timestamptz
-	TerminatedAt pgtype.Timestamptz
-}
-
-type ControlMicrovmServiceDemand struct {
-	ServiceID    string
-	ActivationID string
-	RequestedAt  pgtype.Timestamptz
 }
 
 type ControlOidcAssertionExchange struct {
@@ -896,6 +878,13 @@ type ControlPublisherAccessToken struct {
 	KeyID               string
 	CreatedAt           pgtype.Timestamptz
 	ExpiresAt           pgtype.Timestamptz
+}
+
+type ControlPublisherActivation struct {
+	IntegrationID string
+	ID            string
+	RequestedAt   pgtype.Timestamptz
+	LaunchBefore  pgtype.Timestamptz
 }
 
 type ControlPublisherAliasWildcard struct {

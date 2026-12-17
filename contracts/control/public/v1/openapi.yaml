@@ -143,8 +143,6 @@ paths:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1integrations"
   /v1/publisher/environment:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1environment"
-  /v1/publisher/activation/finish:
-    $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1activation~1finish"
   /v1/projects/resolve-source:
     $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1resolve-source"
   /v1/projects/{project_key}/configuration:

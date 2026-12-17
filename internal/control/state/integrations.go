@@ -32,7 +32,7 @@ func (s IntegrationSpec) valid() bool {
 	case "host":
 		return s.Compute == "host" && s.AccountID == "" && s.Region == ""
 	case "aws":
-		return (s.Compute == "microvm" || s.Compute == "ecs") && integrationAccount.MatchString(s.AccountID) &&
+		return s.Compute == "ecs" && integrationAccount.MatchString(s.AccountID) &&
 			len(s.Region) <= 32 && integrationRegion.MatchString(s.Region)
 	}
 	return false
@@ -58,7 +58,7 @@ type VerifiedInstallation struct {
 // authority to a team, a project or a publisher.
 func (d *Database) RecordVerifiedInstallation(ctx context.Context, proof VerifiedInstallation, now time.Time) (string, error) {
 	if !proof.valid() || proof.ResourceID == "" || proof.RuntimeIdentity == "" ||
-		(proof.Compute == "microvm") != (proof.LauncherARN != "") ||
+		proof.Compute != "ecs" && proof.LauncherARN != "" ||
 		proof.VerifiedAt.After(now) || !proof.ApproveBefore.After(now) ||
 		proof.ApproveBefore.Sub(proof.VerifiedAt) > 24*time.Hour {
 		return "", ErrServiceAccess

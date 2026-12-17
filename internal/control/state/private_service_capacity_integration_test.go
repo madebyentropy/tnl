@@ -3,7 +3,6 @@ package state
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
 )
@@ -79,17 +78,13 @@ func TestIntegrationPrivateServiceFirstPublicBindingRetainsRun(t *testing.T) {
 		"api": {Protocol: "tcp", Target: "localhost:3000"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	private, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	private, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
-	assignment := replica.assignments.Services[0]
-	access := deploymentAssignmentAccess(t, d, replica, assignment, now)
+	access, env := host.assigned(t, d, r, false)
+	assignment := env.Services[0]
 	metadata := ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}
 	old, err := d.PrepareServiceRun(ctx, assignment.ServiceID, access.PublisherIdentity, "private-binding", now, ServiceRunRequest{Metadata: metadata})
 	if err != nil || old.Hostname == "" {

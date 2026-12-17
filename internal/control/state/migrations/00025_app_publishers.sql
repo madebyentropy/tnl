@@ -1,8 +1,7 @@
 -- +goose Up
 SET LOCAL lock_timeout = '5s';
 
--- an app process owns one immutable assignment. existing hosts, tasks and
--- VMs keep their configured targets and do not acquire app authority.
+-- an app process owns one immutable assignment. existing hosts and tasks keep their configured targets and do not acquire app authority.
 ALTER TABLE control.integration_publishers
     ADD COLUMN app_assignment_id text,
     ADD CONSTRAINT integration_app_assignment FOREIGN KEY (app_assignment_id,integration_id)
@@ -14,7 +13,7 @@ ALTER TABLE control.applied_project_services ADD COLUMN app_revision bigint;
 
 -- ingress caches positive permission checks. an assignment can change
 -- without changing the service, grant or signing key. invalidate on that
--- edit, and keep frequent VM transitions local to the activation or service.
+-- edit.
 CREATE TRIGGER invalidate_ingress_assignment AFTER INSERT OR UPDATE OR DELETE ON control.integration_assignments
     FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress');
 CREATE TRIGGER invalidate_ingress_integration AFTER UPDATE OF installation_id,removed_at OR DELETE ON control.integrations
@@ -23,13 +22,6 @@ CREATE TRIGGER invalidate_ingress_process AFTER UPDATE OR DELETE ON control.inte
     FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','publisher_identity_id');
 CREATE TRIGGER invalidate_ingress_scope AFTER UPDATE OR DELETE ON control.integration_publisher_scopes
     FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','grant_id');
-CREATE TRIGGER invalidate_ingress_activation AFTER UPDATE OF microvm_id,draining_at,terminated_at OR DELETE ON control.microvm_activations
-    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','id');
-CREATE TRIGGER invalidate_ingress_demand AFTER UPDATE ON control.microvm_service_demand
-    FOR EACH ROW WHEN (OLD.activation_id IS DISTINCT FROM NEW.activation_id)
-    EXECUTE FUNCTION control.invalidate_read_dependency('ingress','service_id');
-CREATE TRIGGER invalidate_ingress_demand_delete AFTER DELETE ON control.microvm_service_demand
-    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','service_id');
 
 -- old publication approvals cannot authenticate as registered keys, even
 -- when combined with another permission. integration grants have their own
@@ -60,7 +52,7 @@ BEGIN
         grant_record.membership_id,publisher.ownership,publisher.owner_membership_id,
         service.team_id,service.domain_id,service.certificate_hostname,service.ephemeral,service.protocol,
         team.kind AS team_kind,team.display_name AS team_name,team.managed_label AS team_label,
-        b.deployment_id,assignment.environment_id,process.publisher_identity_id AS integration_publisher,process.activation_id,
+        b.deployment_id,assignment.environment_id,process.publisher_identity_id AS integration_publisher,
         process.app_assignment_id,
         CASE WHEN b.app_revision=b.desired_revision AND service.protocol='http' THEN assignment.id END AS required_app_assignment,
         LEAST(grant_record.expires_at,service.expires_at,trial.ready_deadline) AS deadline
@@ -97,9 +89,7 @@ BEGIN
         RETURN QUERY SELECT LEAST(binding.deadline,scope.valid_until)
         FROM control.integration_publisher_environment(selected_publisher_id,selected_grant_id,at_time) scope
         WHERE scope.environment_id=binding.environment_id AND binding.ownership='team'
-          AND binding.app_assignment_id IS NOT DISTINCT FROM binding.required_app_assignment
-          AND (binding.activation_id IS NULL OR EXISTS(SELECT 1 FROM control.microvm_service_demand demand
-               WHERE demand.service_id=selected_service_id AND demand.activation_id=binding.activation_id));
+          AND binding.app_assignment_id IS NOT DISTINCT FROM binding.required_app_assignment;
     ELSIF binding.grant_kind='deployment_credential' OR EXISTS(
         SELECT 1 FROM control.publisher_grants registered
         WHERE registered.publisher_identity_id=selected_publisher_id AND registered.kind='deployment_credential') THEN

@@ -3,7 +3,6 @@ package state
 import (
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/tcpport"
 )
@@ -21,7 +20,8 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 		"private": {Target: "http://private.internal:3000"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(ctx, r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,24 +35,17 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 	if byName["private"].Public || byName["private"].Port != 443 || len(applied.Deployments) != 1 || !applied.Deployments[0].Public {
 		t.Fatal("omission inherited exposure or deployment summary lost its public binding", applied)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	access, env := host.assigned(t, d, r, false)
 	runs := map[string]ServiceRunPreparation{}
-	publishers := map[string]PublisherIdentity{}
-	grants := map[string]string{}
-	for _, assignment := range replica.assignments.Services {
+	for _, assignment := range env.Services {
 		if assignment.Configuration.Public != nil {
 			t.Fatal("control reachability leaked into publisher lifecycle settings")
 		}
-		access := deploymentAssignmentAccess(t, d, replica, assignment, now)
 		prepared, err := d.PrepareServiceRun(ctx, assignment.ServiceID, access.PublisherIdentity, "mixed-"+assignment.Service, now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: assignment.Configuration.Protocol, TrustRevision: assignment.TrustRevision}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		runs[assignment.Service], publishers[assignment.Service], grants[assignment.Service] = prepared, access.PublisherIdentity, assignment.GrantID
+		runs[assignment.Service] = prepared
 	}
 	setPublic := func(name string, public bool) {
 		service := r.Configuration.Services[name]
@@ -61,7 +54,7 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 	}
 	r.ExpectedRevision = applied.Revision
 	setPublic("api", false)
-	disabled, err := d.ApplyProjectConfiguration(ctx, r)
+	disabled, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +70,7 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 	// still fails atomically. neither publisher nor connector authority is traded.
 	r.ExpectedRevision = disabled.Revision
 	setPublic("db", true)
-	if _, err := d.ApplyProjectConfiguration(ctx, r); !errors.Is(err, ErrServicePortsExhausted) {
+	if _, err := d.PushEnvironment(ctx, r); !errors.Is(err, ErrServicePortsExhausted) {
 		t.Fatal("public database ignored retained capacity", err)
 	}
 	current, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, "production")
@@ -86,7 +79,7 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 	}
 	setPublic("db", false)
 	setPublic("api", true)
-	reenabled, err := d.ApplyProjectConfiguration(ctx, r)
+	reenabled, err := d.PushEnvironment(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,12 +89,12 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 			t.Fatal("re-enable changed an exact service binding", service)
 		}
 	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, now)
+	assignments, err := d.AssignedEnvironment(ctx, access.Token, now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, assignment := range assignments.Services {
-		if assignment.GrantID != grants[assignment.Service] || assignment.Configuration.Public != nil {
+		if assignment.GrantID != access.PublisherIdentity.GrantID || assignment.Configuration.Public != nil || runs[assignment.Service].ServiceID != assignment.ServiceID {
 			t.Fatal("exposure replaced a publication grant or lifecycle")
 		}
 	}
@@ -109,7 +102,7 @@ func TestIntegrationPerServiceExposureKeepsPrivateRunsAndCapacity(t *testing.T) 
 		t.Fatal("exposure removed a publication assignment")
 	}
 	for name, run := range runs {
-		if _, err := d.StartServiceRun(ctx, run.ServiceID, run.RunID, run.RunNumber, publishers[name], now); err != nil {
+		if _, err := d.StartServiceRun(ctx, run.ServiceID, run.RunID, run.RunNumber, access.PublisherIdentity, now); err != nil {
 			t.Fatal("exposure closed an independently authorized run", name, err)
 		}
 	}

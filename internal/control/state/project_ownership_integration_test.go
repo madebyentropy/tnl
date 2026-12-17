@@ -216,7 +216,8 @@ func TestIntegrationAppliedProjectManagedDeploymentGrantsAndSafeMetadata(t *test
 		"db":     {Protocol: "postgres", Target: "db.internal:5432"},
 	}}
 	r = selectedProjectRequest(r, "production")
-	status, err := d.ApplyProjectConfiguration(t.Context(), r)
+	host := pairPublicationHost(t, d, &r)
+	status, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,41 +254,40 @@ func TestIntegrationAppliedProjectManagedDeploymentGrantsAndSafeMetadata(t *test
 	if _, err = d.GetProjectPublicMetadata(t.Context(), r.TeamID, r.ProjectKey, outsider, now); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("ungranted visitor read project source", err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	a := replica.assignments.Services[0]
-	if err = d.RevokePublisherGrant(t.Context(), r.TeamID, replica.member.PublisherIdentityID, a.GrantID, r.ActorID, now); !errors.Is(err, ErrProjectManaged) {
+	replica := host.access(t, d, r, false)
+	sibling := host.access(t, d, r, false)
+	if err = d.RevokePublisherGrant(t.Context(), r.TeamID, replica.ID, replica.GrantID, r.ActorID, now); !errors.Is(err, ErrProjectManaged) {
 		t.Fatal("managed deployment grant revoked directly", err)
 	}
-	if current, e := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now); e != nil || len(current.Services) != 2 {
+	if current, e := d.AssignedEnvironment(t.Context(), replica.Token, now); e != nil || len(current.Services) != 2 {
 		t.Fatal("guard disturbed deployment poll", e)
 	}
 	// legacy or exceptional revoked state must not be silently recreated by an
 	// unrelated apply, and must not turn healthy sibling assignments into 401.
-	if _, err = d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, a.GrantID, now); err != nil {
+	if _, err = d.pool.Exec(t.Context(), `UPDATE control.publisher_grants SET revoked_at=$2 WHERE id=$1`, replica.GrantID, now); err != nil {
 		t.Fatal(err)
 	}
 	r.ExpectedRevision = status.Revision
 	r.Configuration = status.Configuration
 	r.Configuration.Settings = &DeploymentSettings{Description: "updated description"}
-	if _, err = d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+	if _, err = d.PushEnvironment(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	current, err := d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now)
-	if err != nil || len(current.Services) != 1 {
+	if _, err = d.AssignedEnvironment(t.Context(), replica.Token, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("unrelated push restored revoked publisher access", err)
+	}
+	current, err := d.AssignedEnvironment(t.Context(), sibling.Token, now)
+	if err != nil || len(current.Services) != 2 {
 		t.Fatal("one revoked grant broke sibling poll", current, err)
 	}
 	var grant string
-	if err = d.pool.QueryRow(t.Context(), `SELECT grant_id FROM control.deployment_publisher_service_grants WHERE publisher_identity_id=$1 AND service=$2`, replica.member.PublisherIdentityID, a.Service).Scan(&grant); err != nil || grant != a.GrantID {
+	if err = d.pool.QueryRow(t.Context(), `SELECT grant_id FROM control.integration_publisher_scopes WHERE publisher_identity_id=$1 AND assignment_id=$2`, replica.ID, status.AssignmentID).Scan(&grant); err != nil || grant != replica.GrantID {
 		t.Fatal("unrelated apply recreated revoked grant", err)
 	}
-	if err = d.RevokeDeploymentPublisher(t.Context(), DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, "production", replica.member.PublisherIdentityID, now); err != nil {
+	if err = d.RevokePublisherIdentity(t.Context(), r.TeamID, sibling.ID, r.ActorID, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(t.Context(), replica.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.AssignedEnvironment(t.Context(), sibling.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("operational revoke was not immediate", err)
 	}
 }

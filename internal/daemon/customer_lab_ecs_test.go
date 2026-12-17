@@ -234,17 +234,18 @@ func waitLabTaskStopped(t *testing.T, cfg aws.Config, name, task string) {
 	t.Log("released task stopped", task)
 }
 
+func setLabCount(t *testing.T, client *ecs.Client, name string, desired int32) {
+	t.Helper()
+	out, err := client.UpdateService(t.Context(), &ecs.UpdateServiceInput{Cluster: &name, Service: &name, DesiredCount: &desired})
+	if err != nil || out.Service == nil || out.Service.DesiredCount != desired {
+		t.Fatal("set desired ECS task count", desired, err)
+	}
+}
+
 func exerciseLabScale(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, service string, connect func(string) (*pgx.Conn, func())) {
 	t.Helper()
 	client := ecs.NewFromConfig(cfg)
 	ctx := t.Context()
-	scale := func(desired int32) {
-		t.Helper()
-		out, err := client.UpdateService(ctx, &ecs.UpdateServiceInput{Cluster: &name, Service: &name, DesiredCount: &desired})
-		if err != nil || out.Service == nil || out.Service.DesiredCount != desired {
-			t.Fatal("set desired ECS task count", desired, err)
-		}
-	}
 	const ready = `SELECT p.compute_id,p.display_id FROM control.service_runs r
 		JOIN control.integration_publishers p USING(publisher_identity_id)
 		WHERE r.service_id=$1 AND r.closed_at IS NULL AND r.state='ready' AND r.healthy
@@ -253,7 +254,7 @@ func exerciseLabScale(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, 
 	if err := f.inspect.QueryRowContext(ctx, ready, service, "").Scan(&original, &first); err != nil {
 		t.Fatal("read primary task", err)
 	}
-	scale(2)
+	setLabCount(t, client, name, 2)
 	waitLabService(t, cfg, name, 2)
 	labWait(t, time.Minute, "additional publisher", func(ctx context.Context) (bool, error) {
 		err := f.inspect.QueryRowContext(ctx, ready, service, original).Scan(&extra, &pin)
@@ -271,7 +272,7 @@ func exerciseLabScale(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, 
 	probe := newPostgresContinuityProbe(t, ctx, c)
 	probe.check(t, ctx)
 	checkLabProtection(t, client, name, original, extra)
-	scale(1)
+	setLabCount(t, client, name, 1)
 	checkLabProtection(t, client, name, original, extra)
 	probe.check(t, ctx)
 	probe.commit(t, ctx)

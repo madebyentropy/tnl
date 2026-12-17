@@ -50,7 +50,7 @@ func TestIntegrationServiceBrowserCaptureUsesCurrentPublisherSigningKey(t *testi
 						t.Fatal(err)
 					}
 				}
-				f.run = readyAppliedServiceRun(t, f.database, access, key, f.service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
+				f.run = readyAppliedServiceRun(t, f.database, access, f.service, netip.MustParseAddr("192.0.2.10"), f.leases, f.now)
 			}
 			if err := f.database.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, f.now); err != nil {
 				t.Fatal(err)

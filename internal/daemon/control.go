@@ -88,7 +88,7 @@ func newPublicAPIHandler(
 	controlConfig.AcceptingNewWork = func() bool { return !d.draining.Load() }
 	if database != nil {
 		controlConfig.PublisherWatch = controlpublic.NewPublisherWatch(database)
-		controlConfig.DispatchMicroVM = activation.New(database).Dispatch
+		controlConfig.DispatchPublisher = activation.New().Dispatch
 	}
 	if cfg.Role == daemonconfig.RoleStandalone {
 		controlConfig.IngressReadiness = func() error { return d.readyIngress(time.Now()) }

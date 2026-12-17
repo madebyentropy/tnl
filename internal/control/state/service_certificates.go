@@ -21,20 +21,19 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/certificateidentity"
 )
 
-func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, publisher, grant string, now time.Time) (CertificatePlan, error) {
+func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstatedb.ControlService, publisher, grant, alias string, now time.Time) (CertificatePlan, error) {
 	if service.CertificateHostname == "" || service.CertificateScope == "" || !service.DomainID.Valid {
 		return CertificatePlan{}, ErrCertificateIssuanceInvalid
 	}
 	if _, err := controlstatedb.New(tx).GetPublisherDomain(ctx, controlstatedb.GetPublisherDomainParams{ID: service.DomainID.String, TeamID: service.TeamID}); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
-	var kind string
-	var assigned bool
-	if err := tx.QueryRow(ctx, `SELECT g.kind,EXISTS(SELECT 1 FROM control.integration_publisher_scopes s
-		    WHERE s.publisher_identity_id=g.publisher_identity_id AND s.grant_id=g.id)
+	var kind, assignment string
+	if err := tx.QueryRow(ctx, `SELECT g.kind,COALESCE(s.assignment_id,'')
 		FROM control.publisher_grants g
+		LEFT JOIN control.integration_publisher_scopes s ON s.publisher_identity_id=g.publisher_identity_id AND s.grant_id=g.id
 		WHERE g.id=$1 AND g.publisher_identity_id=$2
-		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind, &assigned); err != nil {
+		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind, &assignment); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
 	scope := service.CertificateScope
@@ -47,7 +46,7 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 			if plan.Scope != parent || !certificateidentity.Covers(plan.Identifiers, service.CertificateHostname) {
 				return CertificatePlan{}, ErrServiceAccess
 			}
-			return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: plan.Identifiers, ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
+			return certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: plan.Identifiers, ChallengeMethod: certificateidentity.ChallengeDNS01}, service.CertificateHostname, alias), nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return CertificatePlan{}, err
@@ -70,7 +69,7 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		          WHERE ep.deployment_id=g.id AND ep.service_id=$1 AND ep.domain_id=claim.domain_id
 		          AND ep.namespace=claim.namespace AND ep.hostname=$9 AND ep.service_run_id IS NULL
 		          AND ep.retired_at IS NULL))))`,
-			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now, assigned, service.CertificateHostname).Scan(&allowed); err != nil {
+			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now, assignment != "", service.CertificateHostname).Scan(&allowed); err != nil {
 			return CertificatePlan{}, err
 		}
 		if !allowed {
@@ -81,7 +80,11 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 	if plan == nil || !certificateidentity.Covers(plan.Identifiers, service.CertificateHostname) {
 		return CertificatePlan{}, ErrCertificateIssuanceInvalid
 	}
-	return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
+	captured := certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, service.CertificateHostname, alias)
+	if assignment != "" {
+		captured = assignmentCertificatePlan(assignment, captured)
+	}
+	return captured, nil
 }
 
 // the public name is outside its publisher subtree. both names belong to
@@ -101,13 +104,7 @@ const assignmentCertificatePrefix = "assignment/"
 // only control constructs a shared cache key. include the immutable assignment
 // so reassigning the same service back to a previous integration starts fresh.
 // the digest bounds the key even for a maximum-length hostname.
-func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant string, plan CertificatePlan) (CertificatePlan, error) {
-	var assignment string
-	err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
-		WHERE publisher_identity_id=$1 AND grant_id=$2`, publisher, grant).Scan(&assignment)
-	if err != nil {
-		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
-	}
+func assignmentCertificatePlan(assignment string, plan CertificatePlan) CertificatePlan {
 	key := plan.CacheKey
 	if len(plan.Identifiers) == 1 && plan.Identifiers[0] == "*."+plan.Scope {
 		// an exact certificate for the bare parent has the same scope.
@@ -115,7 +112,7 @@ func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant 
 	}
 	digest := sha256.Sum256([]byte(key))
 	plan.CacheKey = assignmentCertificatePrefix + assignment + "/" + hex.EncodeToString(digest[:])
-	return plan, nil
+	return plan
 }
 
 // the run captured this plan under publisher and namespace authority at
@@ -136,11 +133,12 @@ func serviceRunCertificatePlan(ctx context.Context, tx pgx.Tx, run controlstated
 	}
 	captured := certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, run.CertificateHostname, run.RunHostname)
 	if strings.HasPrefix(run.CertificateCacheKey, assignmentCertificatePrefix) {
-		var err error
-		captured, err = assignmentCertificatePlan(ctx, tx, run.PublisherIdentityID, run.PublisherGrantID, captured)
-		if err != nil {
-			return CertificatePlan{}, err
+		var assignment string
+		if err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
+			WHERE publisher_identity_id=$1 AND grant_id=$2`, run.PublisherIdentityID, run.PublisherGrantID).Scan(&assignment); err != nil {
+			return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 		}
+		captured = assignmentCertificatePlan(assignment, captured)
 	}
 	if captured.CacheKey != run.CertificateCacheKey || captured.Scope != run.CertificateScope ||
 		!slices.Equal(captured.Identifiers, run.CertificateIdentifiers) || !certificateidentity.Covers(captured.Identifiers, run.CertificateHostname) {

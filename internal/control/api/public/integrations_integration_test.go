@@ -88,7 +88,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	request := func(at time.Time, installation, worker publisherproof.PrivateKey) controlv1.IntegrationPublisherRequest {
 		t.Helper()
-		body, err := integrationproof.Registration(origin, ref.Reference, "", nil, worker, at)
+		body, err := integrationproof.Registration(origin, ref.Reference, nil, worker, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -159,9 +159,6 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal("publisher token", err)
 	}
-	if err := publisher.FinishPublisherActivation(ctx, token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
-		t.Fatal("host publisher could finish an activation", err)
-	}
 	env, err := publisher.GetAssignedEnvironment(ctx, token)
 	if err != nil || env.AssignmentId != *saved.AssignmentId || env.Name != "production" || len(env.Services) != 1 ||
 		env.Services[0].Configuration.Target != "orders.internal:5432" {
@@ -172,7 +169,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	selection := controlv1.IntegrationAppSelection{Team: lease.Team, Project: "sample", Environment: "production"}
-	app, err := integrationproof.Registration(origin, ref.Reference, "", &selection, appKey, now)
+	app, err := integrationproof.Registration(origin, ref.Reference, &selection, appKey, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +202,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	extra, err := integrationproof.Registration(origin, ref.Reference, "", &selection, extraKey, now)
+	extra, err := integrationproof.Registration(origin, ref.Reference, &selection, extraKey, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +248,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 		t.Fatal("renewal broadened the app key into a host publisher")
 	}
 	selection.Environment = "staging"
-	changed, err := integrationproof.Registration(origin, ref.Reference, "", &selection, appKey, now.Add(time.Second))
+	changed, err := integrationproof.Registration(origin, ref.Reference, &selection, appKey, now.Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +420,7 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := controlv1.IntegrationSpec{Name: "aws-projects", Provider: "aws", Compute: "microvm", Region: "us-west-2", AccountId: "123456789012"}
+	spec := controlv1.IntegrationSpec{Name: "aws-projects", Provider: "aws", Compute: "ecs", Region: "us-west-2", AccountId: "123456789012"}
 	if _, err := anon.CreateIntegration(ctx, team, spec); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("anonymous creation", err)
 	}
@@ -440,7 +437,7 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 		t.Fatal("push before approval", err)
 	}
 	installation := state.VerifiedInstallation{TeamID: team, RequestedIntegrationID: i.IntegrationId,
-		IntegrationSpec: state.IntegrationSpec{Name: spec.Name, Provider: "aws", Compute: "microvm", Region: spec.Region, AccountID: spec.AccountId},
+		IntegrationSpec: state.IntegrationSpec{Name: spec.Name, Provider: "aws", Compute: "ecs", Region: spec.Region, AccountID: spec.AccountId},
 		ResourceID:      "arn:aws:cloudformation:us-west-2:123456789012:stack/production/instance", RuntimeIdentity: "arn:aws:iam::123456789012:role/publisher",
 		LauncherARN: "arn:aws:lambda:us-west-2:123456789012:function:launch", VerifiedAt: now, ApproveBefore: now.Add(time.Hour)}
 	ref, err := d.RecordVerifiedInstallation(ctx, installation, now)

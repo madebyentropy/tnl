@@ -85,15 +85,15 @@ func (r *ServiceRouting) waitForEndpoint(ctx, cold context.Context, hostname str
 		}
 		if activation.target.ServiceId != "" && (requested.ServiceId == "" || !recheck.IsZero() && !now.Before(recheck)) {
 			requested = activation.target
-			draining, err := activate(requested)
+			retry, err := activate(requested)
 			if err != nil {
 				return nil, err
 			}
 			ctx = cold
-			// only a draining publisher failed to record this service's
-			// demand. wait for a refresh and retry at most once per second.
+			// the service may be scaling in. wait for a refresh and
+			// recheck demand at most once per second.
 			recheck = time.Time{}
-			if draining {
+			if retry {
 				recheck = time.Now().Add(time.Second)
 			}
 			continue

@@ -109,7 +109,7 @@ func appEvidence(authorize js.Value) deployment.Evidence {
 	return func(ctx context.Context, _ string, request controlv1.IntegrationPublisherRequest, _ time.Time) (controlv1.IntegrationEvidence, error) {
 		var empty controlv1.IntegrationEvidence
 		data, err := json.Marshal(request)
-		if err != nil || request.App == nil || request.ActivationId != "" {
+		if err != nil || request.App == nil {
 			return empty, errArguments
 		}
 		var abort js.Value

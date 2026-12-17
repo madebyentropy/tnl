@@ -20,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
 	"github.com/madebyentropy/tnl/internal/observability/serviceaudit"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 )
@@ -153,7 +154,7 @@ func New(listener net.Listener, config Config) (*Server, error) {
 		config.RTTHostname != "" && (config.RTTHostname == config.ServerHostname || config.RTTHostname == config.RelayHostname || config.MaxRTTConnections <= 0) {
 		return nil, errors.New("ingress RTT requires a distinct infrastructure hostname, handler, and positive capacity")
 	}
-	activationTimeout := 90 * time.Second
+	activationTimeout := trafficlimits.ActivationTimeout
 	if config.OpenTimeout <= 0 {
 		config.OpenTimeout = config.Pending.Timeout
 	} else {

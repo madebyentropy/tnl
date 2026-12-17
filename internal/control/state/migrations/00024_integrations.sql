@@ -19,7 +19,7 @@ CREATE TABLE control.integration_installations (
     launcher_arn text NOT NULL,
     verified_at timestamptz NOT NULL,
     approve_before timestamptz NOT NULL CHECK (approve_before > verified_at),
-    CHECK ((compute = 'microvm') = (launcher_arn <> '')),
+    CHECK (compute = 'ecs' OR launcher_arn = ''),
     UNIQUE (id,team_id,provider,compute,account_id,region,resource_id),
     UNIQUE (resource_id,verified_at)
 );
@@ -40,7 +40,7 @@ CREATE TABLE control.integrations (
     approved_at timestamptz,
     removed_at timestamptz,
     CHECK ((provider='host' AND compute='host' AND account_id='' AND region='') OR
-           (provider='aws' AND compute IN ('microvm','ecs') AND account_id ~ '^[0-9]{12}$' AND region<>'')),
+           (provider='aws' AND compute='ecs' AND account_id ~ '^[0-9]{12}$' AND region<>'')),
     CHECK (num_nonnulls(installation_id,resource_id,approved_by,approved_at) IN (0,4)),
     UNIQUE (id,team_id),
     FOREIGN KEY (installation_id,team_id,provider,compute,account_id,region,resource_id)
@@ -84,31 +84,16 @@ CREATE TABLE control.integration_assignments (
 CREATE UNIQUE INDEX integration_assignment_current ON control.integration_assignments(environment_id) WHERE revoked_at IS NULL;
 CREATE INDEX integration_assignment_by_owner ON control.integration_assignments(integration_id) WHERE revoked_at IS NULL;
 
--- a missing registration or expired publisher lease is not evidence that
--- a VM stopped. even a lost launcher reply must retain this slot.
-CREATE TABLE control.microvm_activations (
-    id text PRIMARY KEY,
-    assignment_id text NOT NULL REFERENCES control.integration_assignments(id),
+-- coalesce HTTP and connector demand across all assignments of one
+-- integration. this entry never grants a task authority to publish.
+CREATE TABLE control.publisher_activations (
+    integration_id text PRIMARY KEY REFERENCES control.integrations(id),
+    id text NOT NULL,
     requested_at timestamptz NOT NULL,
-    launch_before timestamptz NOT NULL CHECK (launch_before > requested_at),
-    next_action_at timestamptz NOT NULL,
-    microvm_id text,
-    draining_at timestamptz,
-    terminated_at timestamptz,
-    CHECK (draining_at IS NULL OR microvm_id IS NOT NULL)
-);
-CREATE UNIQUE INDEX microvm_activation_current ON control.microvm_activations(assignment_id) WHERE terminated_at IS NULL;
-
--- the guest can prepare a second service without waking another publisher.
--- keep only the latest demand per service, never per visitor.
-CREATE TABLE control.microvm_service_demand (
-    service_id text PRIMARY KEY REFERENCES control.services(id) ON DELETE CASCADE,
-    activation_id text NOT NULL REFERENCES control.microvm_activations(id),
-    requested_at timestamptz NOT NULL
+    launch_before timestamptz NOT NULL CHECK (launch_before > requested_at)
 );
 
--- one process key per verified compute instance. an ECS task may serve
--- several assignments; a restored VM is tied to one activation for life.
+-- each task proves its own identity, independent of how it started.
 CREATE TABLE control.integration_publishers (
     publisher_identity_id text PRIMARY KEY,
     key_id text NOT NULL,
@@ -117,7 +102,6 @@ CREATE TABLE control.integration_publishers (
     integration_id text NOT NULL,
     team_id text NOT NULL,
     compute_id text NOT NULL CHECK (compute_id<>''),
-    activation_id text UNIQUE REFERENCES control.microvm_activations(id),
     verified_at timestamptz NOT NULL,
     lease_expires_at timestamptz NOT NULL CHECK (lease_expires_at>verified_at),
     UNIQUE (integration_id,compute_id),
@@ -152,10 +136,6 @@ RETURNS TABLE(environment_id text,valid_until timestamptz) LANGUAGE sql STABLE R
     JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
     JOIN control.publisher_identity_keys k ON k.id=p.key_id AND k.retired_at IS NULL
     WHERE s.grant_id=scope_id AND s.publisher_identity_id=publisher AND p.lease_expires_at>at_time
-      AND ((i.compute<>'microvm' AND p.activation_id IS NULL) OR
-           (i.compute='microvm' AND EXISTS(SELECT 1 FROM control.microvm_activations v
-              WHERE v.id=p.activation_id AND v.assignment_id=a.id AND v.microvm_id=p.compute_id
-              AND v.draining_at IS NULL AND v.terminated_at IS NULL AND v.launch_before+interval '8 hours'>at_time)))
 $$;
 -- +goose StatementEnd
 
@@ -172,7 +152,7 @@ BEGIN
         grant_record.membership_id,publisher.ownership,publisher.owner_membership_id,
         service.team_id,service.domain_id,service.certificate_hostname,service.ephemeral,service.protocol,
         team.kind AS team_kind,team.display_name AS team_name,
-        assignment.environment_id,process.publisher_identity_id AS integration_publisher,process.activation_id,
+        assignment.environment_id,process.publisher_identity_id AS integration_publisher,
         LEAST(grant_record.expires_at,service.expires_at,trial.ready_deadline) AS deadline
     INTO binding
     FROM control.publisher_identities publisher
@@ -206,9 +186,7 @@ BEGIN
     IF binding.environment_id IS NOT NULL OR binding.integration_publisher IS NOT NULL THEN
         RETURN QUERY SELECT LEAST(binding.deadline,scope.valid_until)
         FROM control.integration_publisher_environment(selected_publisher_id,selected_grant_id,at_time) scope
-        WHERE scope.environment_id=binding.environment_id AND binding.ownership='team'
-          AND (binding.activation_id IS NULL OR EXISTS(SELECT 1 FROM control.microvm_service_demand demand
-               WHERE demand.service_id=selected_service_id AND demand.activation_id=binding.activation_id));
+        WHERE scope.environment_id=binding.environment_id AND binding.ownership='team';
     ELSIF binding.grant_kind='service' THEN
         RETURN QUERY SELECT binding.deadline
         WHERE binding.granted_service_id=selected_service_id
@@ -292,14 +270,13 @@ BEGIN
     LOOP
         grantee_name := CASE WHEN writer.grantee=0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(writer.grantee)) END;
         EXECUTE format('REVOKE ALL ON control.integrations,control.integration_users,control.integration_installations,
-            control.integration_assignments,control.microvm_activations,control.microvm_service_demand FROM %s',grantee_name);
+            control.integration_assignments,control.publisher_activations FROM %s',grantee_name);
         EXECUTE format('GRANT SELECT,INSERT ON control.integrations,control.integration_users,control.integration_installations,
-            control.integration_assignments,control.microvm_activations,control.microvm_service_demand TO %s',grantee_name);
+            control.integration_assignments,control.publisher_activations TO %s',grantee_name);
         EXECUTE format('GRANT UPDATE(name,installation_id,resource_id,approved_by,approved_at,removed_at) ON control.integrations TO %s',grantee_name);
         EXECUTE format('GRANT UPDATE(granted_by,granted_at,revoked_at) ON control.integration_users TO %s',grantee_name);
         EXECUTE format('GRANT UPDATE(revoked_at) ON control.integration_assignments TO %s',grantee_name);
-        EXECUTE format('GRANT UPDATE(microvm_id,draining_at,terminated_at,next_action_at) ON control.microvm_activations TO %s',grantee_name);
-        EXECUTE format('GRANT UPDATE(activation_id,requested_at) ON control.microvm_service_demand TO %s',grantee_name);
+        EXECUTE format('GRANT UPDATE(id,requested_at,launch_before) ON control.publisher_activations TO %s',grantee_name);
         EXECUTE format('REVOKE ALL ON control.integration_publishers,control.integration_publisher_scopes FROM %s',grantee_name);
         EXECUTE format('GRANT SELECT,INSERT ON control.integration_publishers,control.integration_publisher_scopes TO %s',grantee_name);
         EXECUTE format('GRANT UPDATE(verified_at,lease_expires_at) ON control.integration_publishers TO %s',grantee_name);

@@ -174,8 +174,8 @@ func TestIntegrationGuestServiceCreationMaintenancePreservesRecoveryAndNumber(t 
 func TestIntegrationServiceRunMaintenanceOnlyBlocksNewAdmission(t *testing.T) {
 	for _, protocol := range []string{"http", "tcp"} {
 		t.Run(protocol, func(t *testing.T) {
-			d, now, request, _, service := serviceReleaseProject(t, protocol, false)
-			publisher := serviceReleasePublisher(t, d, request, now)
+			d, now, request, _, service, host := serviceReleaseProject(t, protocol, false)
+			publisher := host.access(t, d, request, false).PublisherIdentity
 			input := ServiceRunRequest{Metadata: service.ServiceMetadata}
 			prepared, err := d.PrepareServiceRun(t.Context(), service.ID, publisher, "original", now, input)
 			if err != nil {

@@ -36,19 +36,15 @@ func TestIntegrationServiceHTTPSubjectAndAdmissionScope(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"a": {Target: "app:3000", Public: new(true)}, "b": {Target: "other:3000", Public: new(true)}}}
 	r = selectedProjectRequest(r, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
+	host := pairPublicationHost(t, d, &r)
+	applied, err := d.PushEnvironment(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", r.ActorID, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, enrollment, now)
+	access, env := host.assigned(t, d, r, false)
 	start := func(index int, key string) ServiceHTTPRun {
 		t.Helper()
-		a := replica.assignments.Services[index]
-		access := deploymentAssignmentAccess(t, d, replica, a, now)
+		a := env.Services[index]
 		prep, err := d.PrepareServiceRun(t.Context(), a.ServiceID, access.PublisherIdentity, key, now, ServiceRunRequest{Metadata: ServiceMetadata{Protocol: "http", TrustRevision: a.TrustRevision}})
 		if err != nil {
 			t.Fatal(err)
@@ -202,7 +198,7 @@ func TestIntegrationServiceHTTPSubjectAndAdmissionScope(t *testing.T) {
 	if _, err = d.RedeemServiceBrowserHandoff(t.Context(), b, handoff.Token, now); err == nil {
 		t.Fatal("other service redeemed handoff")
 	}
-	replica = enrollAppliedDeployment(t, d, r, enrollment, now)
+	access, env = host.assigned(t, d, r, false)
 	later := start(0, "later")
 	if _, err = d.RedeemServiceBrowserHandoff(t.Context(), later, handoff.Token, now); err == nil {
 		t.Fatal("later run redeemed handoff")
@@ -439,7 +435,7 @@ func TestIntegrationServiceHTTPSubjectAndAdmissionScope(t *testing.T) {
 		service := r.Configuration.Services["a"]
 		service.HTTP = &config.HTTPService{Access: &config.Access{IP: []string{"203.0.113.10"}}}
 		r.Configuration.Services["a"] = service
-		changed, err := d.ApplyProjectConfiguration(t.Context(), r)
+		changed, err := d.PushEnvironment(t.Context(), r)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -451,10 +447,13 @@ func TestIntegrationServiceHTTPSubjectAndAdmissionScope(t *testing.T) {
 			t.Fatal("current source policy rejected the configured source", err)
 		}
 		var retired bool
-		if err := d.pool.QueryRow(t.Context(), `SELECT run.closed_at IS NOT NULL AND publisher_grant.revoked_at IS NOT NULL
+		if err := d.pool.QueryRow(t.Context(), `SELECT run.closed_at IS NOT NULL AND publisher_grant.revoked_at IS NULL
 		    FROM control.service_runs run JOIN control.publisher_grants publisher_grant ON publisher_grant.id=run.publisher_grant_id
 		    WHERE run.id=$1`, a.RunID).Scan(&retired); err != nil || !retired {
-			t.Fatal("changed HTTP configuration retained its previous run or publisher grant", retired, err)
+			t.Fatal("HTTP edit must retire the old run and preserve its shared assignment grant", err)
+		}
+		if _, err := d.ReadPublisherVisitorPolicy(t.Context(), b.Subject, b.RunID, b.Number, b.Token.String(), 0, now); err != nil {
+			t.Fatal("HTTP edit interrupted a sibling using the same grant", err)
 		}
 		if _, err := d.ReadPublisherVisitorPolicy(t.Context(), a.Subject, a.RunID, a.Number, a.Token.String(), 0, now); !errors.Is(err, ErrServiceAccess) {
 			t.Fatal("retired publication retained HTTP policy authority", err)
@@ -465,7 +464,7 @@ func TestIntegrationServiceHTTPSubjectAndAdmissionScope(t *testing.T) {
 		r.ExpectedRevision = changed.Revision
 		service.HTTP = nil
 		r.Configuration.Services["a"] = service
-		if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+		if _, err := d.PushEnvironment(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := d.serviceHTTPSourcePolicy(t.Context(), q, a.Subject.ID, source); err != nil {

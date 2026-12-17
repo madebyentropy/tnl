@@ -185,7 +185,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now()
-		body, err := integrationproof.Registration(origin, runtime.Reference, "", app, key, now)
+		body, err := integrationproof.Registration(origin, runtime.Reference, app, key, now)
 		if err != nil {
 			t.Fatal(err)
 		}

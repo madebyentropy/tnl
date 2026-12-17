@@ -218,7 +218,7 @@ func TestIntegrationDeploymentServicesBelongToTeamAcrossPublisherReplacement(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldRun := readyAppliedServiceRun(t, d, access, nil, service, netip.MustParseAddr("127.0.0.1"), leases, now, 10*24*time.Hour)
+	oldRun := readyAppliedServiceRun(t, d, access, service, netip.MustParseAddr("127.0.0.1"), leases, now, 10*24*time.Hour)
 	storedRun, err := q.LockServiceRun(ctx, controlstatedb.LockServiceRunParams{ID: oldRun.RunID, ServiceID: apiID})
 	if err != nil || !storedRun.CertificateExpiresAt.Valid || !storedRun.CertificateExpiresAt.Time.After(now.Add(8*24*time.Hour)) {
 		t.Fatal("namespace retirement fixture certificate does not cover the observation time", err)

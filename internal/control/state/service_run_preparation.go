@@ -303,10 +303,6 @@ func (d *Database) prepareServiceRun(ctx context.Context, serviceID string, p Pu
 	// the preparation guard reserves this number without holding the mutable
 	// service row through publisher, key, grant, or alias waits.
 	number := service.NextRunNumber
-	plan, err := serviceCertificatePlan(ctx, tx, service, p.ID, p.GrantID, clock.current())
-	if err != nil {
-		return result, err
-	}
 	runHostname, aliasParent := "", ""
 	if service.Public && service.RunAliasParent != "" {
 		if service.Protocol != "http" || service.GuestID.Valid {
@@ -318,12 +314,9 @@ func (d *Database) prepareServiceRun(ctx context.Context, serviceID string, p Pu
 			return result, err
 		}
 	}
-	plan = certificatePlanWithRunAlias(plan, service.CertificateHostname, runHostname)
-	if p.Scope.Kind == DeploymentCredentialGrant {
-		plan, err = assignmentCertificatePlan(ctx, tx, p.ID, p.GrantID, plan)
-		if err != nil {
-			return result, err
-		}
+	plan, err := serviceCertificatePlan(ctx, tx, service, p.ID, p.GrantID, runHostname, clock.current())
+	if err != nil {
+		return result, err
 	}
 	until := now.Add(2 * time.Minute)
 	if permission.Valid {

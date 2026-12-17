@@ -161,6 +161,13 @@ relay-path recovery, and UDP-blocked WSS HTTP and PostgreSQL. Select one with
 `SCENARIO=ingress-wss-http`; evidence is saved under `bench-results/ingress-nat`.
 CI runs these in two shards beside the four unchanged connector shards.
 
+`mise exec -- task go:test:integration:network-nightly` runs longer network
+changes on retained TCP, HTTP, and PostgreSQL sessions. Use
+`SCENARIO=nightly-postgres-mixed SEED=729184` for one sequence, or
+`REPLAY=path/to/trace.json` for the recorded steps from a run. See the
+[network lab](tests/integration/fixtures/connector-nat/README.md#nightly-network-changes)
+for the scenarios and evidence.
+
 `task go:test:integration:ingress-rtt` checks ingress measurement against a local
 TLS endpoint in Go, Python, Node, Bun, Chrome, and the pinned Worker runtime. It
 builds the SDK and prepares the locked Python environment. No PostgreSQL,
@@ -340,8 +347,10 @@ Restrict its runner group to this repository and to `benchmarks.yml` and
 `fuzz.yml` on `refs/heads/main`. PR jobs run on GitHub-hosted workers.
 Use a dedicated VM with fixed CPU and memory, its own Docker Engine and Compose,
 and no access to the host's Docker socket, files, or private networks.
-The four nightly workloads start at 09:17 UTC each day. Choose `full` in
-the manual Benchmarks workflow for all 16. Both share a
+The four nightly workloads start at 09:17 UTC each day. The network lab uses
+the same machine after measurement, even if a benchmark fails. In the manual
+Benchmarks workflow, choose `full` for all 16 benchmarks or `network` for
+the lab alone. These runs share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 

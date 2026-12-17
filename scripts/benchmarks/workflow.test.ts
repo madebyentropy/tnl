@@ -16,6 +16,17 @@ const stepSchema = z.object({
   env: z.record(z.string(), z.string()).optional(),
   with: z.record(z.string(), z.union([z.string(), z.boolean(), z.number().finite()])).optional(),
 });
+const hostedReport = z.object({
+  if: z.string(),
+  "runs-on": z.literal("ubuntu-latest"),
+  "timeout-minutes": z.literal(5),
+  permissions: z.strictObject({
+    actions: z.literal("read"),
+    contents: z.literal("read"),
+    issues: z.literal("write"),
+  }),
+  steps: z.array(stepSchema),
+});
 const workflow = z
   .object({
     on: z.strictObject({
@@ -24,7 +35,7 @@ const workflow = z
         inputs: z.object({
           tier: z.object({
             type: z.literal("choice"),
-            options: z.tuple([z.literal("nightly"), z.literal("full")]),
+            options: z.tuple([z.literal("nightly"), z.literal("full"), z.literal("network")]),
             default: z.literal("nightly"),
           }),
         }),
@@ -34,7 +45,7 @@ const workflow = z
       group: z.literal("tnl-performance-machine"),
       "cancel-in-progress": z.literal(false),
     }),
-    permissions: z.object({ contents: z.literal("read") }),
+    permissions: z.strictObject({ contents: z.literal("read") }),
     jobs: z.object({
       measure: z.object({
         if: z.string(),
@@ -51,24 +62,25 @@ const workflow = z
         environment: z.literal("benchmark-publishing"),
         steps: z.array(stepSchema),
       }),
-      report: z.object({
+      report: hostedReport.extend({ needs: z.array(z.string()) }),
+      network: z.object({
+        needs: z.literal("measure"),
         if: z.string(),
-        needs: z.array(z.string()),
-        "runs-on": z.literal("ubuntu-latest"),
-        "timeout-minutes": z.literal(5),
-        permissions: z.strictObject({
-          actions: z.literal("read"),
-          contents: z.literal("read"),
-          issues: z.literal("write"),
-        }),
+        environment: z.never().optional(),
+        permissions: z.never().optional(),
+        "runs-on": z.array(z.string()),
+        "timeout-minutes": z.number().positive(),
         steps: z.array(stepSchema),
       }),
+      "network-report": hostedReport.extend({ needs: z.literal("network") }),
     }),
   })
   .parse(parseDocument(source).toJS());
 
 test("trusted nightly and manual main runs use the dedicated Linux runner", () => {
-  expect(workflow.jobs.measure.if).toBe("github.ref == 'refs/heads/main'");
+  expect(workflow.jobs.measure.if).toBe(
+    "github.ref == 'refs/heads/main' && inputs.tier != 'network'",
+  );
   expect(source).not.toContain("BENCHMARK_RUNNER_ENABLED");
   expect(Object.keys(workflow.on)).toEqual(["schedule", "workflow_dispatch"]);
   expect(workflow.jobs.measure["runs-on"]).toEqual(["self-hosted", "Linux", "tnl-benchmark"]);
@@ -80,6 +92,36 @@ test("trusted nightly and manual main runs use the dedicated Linux runner", () =
     run: 'task "$BENCH_TASK" RESULTS=bench-results/ci',
   });
   expect(JSON.stringify(workflow.jobs.measure)).not.toContain("BENCHMARK_APP");
+});
+
+test("the lab follows even failed measurements and can run alone on main", () => {
+  const { network } = workflow.jobs;
+  expect(network["runs-on"]).toEqual(workflow.jobs.measure["runs-on"]);
+  expect(network.if).toBe(
+    "${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.tier == 'network') }}",
+  );
+  expect(network.steps.flatMap((step) => step.run ?? [])).toEqual([
+    'task go:test:integration:network-nightly SEED="$GITHUB_RUN_ID"',
+  ]);
+  const upload = network.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  expect(upload).toMatchObject({
+    if: "always()",
+    with: {
+      name: "network-results-${{ github.run_attempt }}",
+      path: "bench-results/network-nightly",
+      "retention-days": 30,
+    },
+  });
+  const report = workflow.jobs["network-report"];
+  expect(report.if).toBe(
+    "always() && github.event_name == 'schedule' && needs.network.result != 'success' && needs.network.result != 'skipped'",
+  );
+  expect(
+    report.steps.find((step) => step.uses?.startsWith("actions/download-artifact@"))?.with?.name,
+  ).toBe(upload?.with?.name);
+  expect(report.steps.at(-1)?.run).toBe(
+    'node scripts/test/network-report.ts "$RUNNER_TEMP/network-reports"',
+  );
 });
 
 test("the required PR load check verifies delivery on hosted Linux without publishing timings", () => {

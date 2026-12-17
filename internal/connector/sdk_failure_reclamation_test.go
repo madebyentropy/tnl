@@ -13,12 +13,17 @@ import (
 
 func TestConnectionSDKPeerReservationPreservesFailureForDelayedWaiter(t *testing.T) {
 	f := newSDKFixture(t, true)
-	delayed, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	type waiterKey struct{}
+	delayed, cancel := context.WithTimeout(context.WithValue(t.Context(), waiterKey{}, true), 5*time.Second)
 	defer cancel()
+	deadline, _ := delayed.Deadline()
 	entered, release := make(chan struct{}), make(chan struct{})
 	resolve := f.operations.resolve
 	f.operations.resolve = func(ctx context.Context, options ContextOptions) (connectorruntime.Context, error) {
-		if ctx == delayed {
+		if ctx.Value(waiterKey{}) == true {
+			if got, _ := ctx.Deadline(); got != deadline {
+				t.Error("preparation changed the caller's earlier deadline")
+			}
 			close(entered)
 			select {
 			case <-release:

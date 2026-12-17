@@ -91,7 +91,8 @@ async function machineUntraced(
         scope.binary,
         [...command, ...args],
         {
-          timeout: args[0] === "sdk-prepare" ? 45_000 : 25_000,
+          // the native owner bounds activation at 90s. allow its reply and cleanup.
+          timeout: args[0] === "sdk-prepare" ? 110_000 : 25_000,
           maxBuffer: maximumBytes,
           encoding: "utf8",
           env: { ...launchEnvironment(), ...scope.environment },

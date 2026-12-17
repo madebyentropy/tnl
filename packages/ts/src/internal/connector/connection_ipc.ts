@@ -205,7 +205,10 @@ export async function ownerIPC(filename: string): Promise<OwnerIPC> {
                 });
               },
             );
-            const timer = setTimeout(() => req.destroy(new Error("owner IPC deadline")), 35_000);
+            const timer = setTimeout(
+              () => req.destroy(new Error("owner IPC deadline")),
+              operationName === "sdk-workload" ? 35_000 : 95_000,
+            );
             req.once("close", () => clearTimeout(timer));
             req.once("error", () =>
               reject(closed ? closeReason : new TnlError("sdk.connection_unavailable")),

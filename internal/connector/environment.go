@@ -20,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 // Environment uses the same private registry, selection gates and native owners
@@ -230,7 +231,11 @@ func (e *Environment) Connect(ctx context.Context, service, publisher string) (*
 	e.requests.Add(1)
 	e.mu.Unlock()
 	defer e.requests.Done()
-	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	timeout := trafficlimits.ActivationTimeout
+	if e.selection.Name == "local" {
+		timeout = 45 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	stop := context.AfterFunc(e.ctx, cancel)
 	defer stop()

@@ -17,7 +17,11 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
+
+// leave time to return a bounded activation failure over the private socket.
+const preparationReplyTimeout = trafficlimits.ActivationTimeout + 5*time.Second
 
 // accept fencing, HTTP shutdown, and setup cleanup share one raw close. keep its
 // result even if the server's accept loop unregisters before Shutdown observes it.
@@ -89,7 +93,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 		return err
 	}
 	defer lock.Close()
-	setup, finish := context.WithTimeout(startup, 30*time.Second)
+	setup, finish := context.WithTimeout(startup, trafficlimits.ActivationTimeout)
 	metadata, expires, err := backend.Start(setup)
 	finish()
 	if err != nil {
@@ -146,7 +150,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 		state.Kubeconfig = config.Kubernetes.Kubeconfig()
 	}
 	var stateMu sync.Mutex
-	server := &http.Server{BaseContext: func(net.Listener) context.Context { return observability.Independent(lifetime) }, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 35 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
+	server := &http.Server{BaseContext: func(net.Listener) context.Context { return observability.Independent(lifetime) }, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: preparationReplyTimeout, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 4096}
 	server.Handler = observability.LocalRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
@@ -215,7 +219,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 				writeConnectionFailure(w, ErrInvalid)
 				return
 			}
-			bounded, done := context.WithTimeout(r.Context(), 25*time.Second)
+			bounded, done := context.WithTimeout(r.Context(), trafficlimits.ActivationTimeout)
 			defer done()
 			prepared, err := config.SDKPrepare(bounded, request)
 			if err != nil {
@@ -270,7 +274,7 @@ func serveOwner(ctx context.Context, scope Context, directory, executable string
 					return
 				}
 			}
-			bounded, done := context.WithTimeout(r.Context(), 25*time.Second)
+			bounded, done := context.WithTimeout(r.Context(), trafficlimits.ActivationTimeout)
 			defer done()
 			stop := context.AfterFunc(lifetime, done)
 			defer stop()

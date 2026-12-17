@@ -281,7 +281,11 @@ func (h Handle) call(ctx context.Context, operation string, request Request, res
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	timeout := 35 * time.Second
+	if operation == "connect" || operation == "prepare" {
+		timeout = preparationReplyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "POST", h.URL+"/v1/connections/"+operation, bytes.NewReader(data))
 	if err != nil {

@@ -21,6 +21,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -446,7 +447,7 @@ func connectConfiguration(ctx context.Context, session *Session, job installedjo
 }
 
 func waitInstalledConnectorReady(ctx context.Context, registry *installedjobs.Registry, id string) error {
-	bounded, cancel := context.WithTimeout(ctx, 30*time.Second)
+	bounded, cancel := context.WithTimeout(ctx, trafficlimits.ActivationTimeout)
 	defer cancel()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()

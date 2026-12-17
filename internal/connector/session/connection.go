@@ -13,6 +13,7 @@ import (
 	"time"
 
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -48,7 +49,7 @@ func (d *Deployment) Connect(lifetime, setup context.Context, name string, confi
 }
 
 func (d *Deployment) ConnectPublisher(lifetime, setup context.Context, name, publisher string, config connectorstream.Config) (_ *Connection, result error) {
-	setup, finish := context.WithTimeout(setup, 30*time.Second)
+	setup, finish := context.WithTimeout(setup, trafficlimits.ActivationTimeout)
 	defer finish()
 	service, err := d.SelectService(setup, name, publisher)
 	if err != nil {

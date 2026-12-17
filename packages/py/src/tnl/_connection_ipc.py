@@ -18,7 +18,8 @@ from urllib.parse import urlsplit
 
 from ._protocol import PUBLISHER_ID, TnlError
 
-_TIMEOUT = 35.0
+# allow the native owner's 90s activation window and its reply.
+_TIMEOUT = 95.0
 
 
 class _InterruptedError(TnlError):
@@ -180,7 +181,7 @@ class OwnerIPC:
         if not self.pending.acquire(blocking=False):
             raise _failure()
         connection = None
-        deadline = time.monotonic() + _TIMEOUT
+        deadline = time.monotonic() + (min(_TIMEOUT, 35.0) if preview else _TIMEOUT)
         watchdog: threading.Timer | None = None
         expired = threading.Event()
         configuration_conflict = False

@@ -22,6 +22,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 	"golang.org/x/sys/unix"
 )
 
@@ -187,6 +188,10 @@ func (o sdkOperations) prepareSDK(ctx context.Context, options SDKOptions, input
 }
 
 func (o sdkOperations) selectSDK(ctx context.Context, options SDKOptions, assertion string) (preparedResult connectorruntime.SDKPrepared, result error) {
+	// waiting for another request to start the owner and preparing the
+	// service share one budget, including after owner recovery.
+	ctx, cancel := context.WithTimeout(ctx, trafficlimits.ActivationTimeout)
+	defer cancel()
 	options.startedAt = time.Now()
 	if options.RequestedAt != "" {
 		requested, err := time.Parse(time.RFC3339Nano, options.RequestedAt)

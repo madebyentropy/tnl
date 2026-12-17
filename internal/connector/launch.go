@@ -21,6 +21,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/observability"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 func StartOwner(ctx context.Context, options OwnerStartOptions, input io.Reader, output io.Writer) error {
@@ -170,7 +171,7 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 			err    error
 		}{state, err}
 	}()
-	timer := time.NewTimer(40 * time.Second)
+	timer := time.NewTimer(trafficlimits.ActivationTimeout + 10*time.Second)
 	defer timer.Stop()
 	startupError := error(connectorruntime.ErrUnavailable)
 	select {

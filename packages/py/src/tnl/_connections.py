@@ -30,7 +30,8 @@ from ._protocol import TnlError, _service_metadata, hostname, service_name
 from ._workload import Selection, Source, select_workload
 
 _MAX_BYTES = 128 << 10
-_TIMEOUT = 65.0
+# a cold sdk-prepare may wait for 90s of activation and joined native cleanup.
+_TIMEOUT = 110.0
 
 
 def _error(code: str) -> TnlError:
@@ -315,8 +316,9 @@ def _command(
     """bound both pipes and exit by one deadline; never expose native output."""
     acknowledged = False
     try:
+        timeout = _TIMEOUT if arguments and arguments[0] == "sdk-prepare" else min(_TIMEOUT, 65.0)
         deadline = min(
-            deadline if deadline is not None else float("inf"), time.monotonic() + _TIMEOUT
+            deadline if deadline is not None else float("inf"), time.monotonic() + timeout
         )
         if interrupted is not None and interrupted():
             raise _InterruptedError(

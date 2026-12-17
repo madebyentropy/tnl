@@ -10,6 +10,7 @@ import (
 	"time"
 
 	connectorruntime "github.com/madebyentropy/tnl/internal/connector/runtime"
+	"github.com/madebyentropy/tnl/internal/policy/trafficlimits"
 )
 
 func ReadPrepared(ctx context.Context, path, service string) (connectorruntime.Prepared, error) {
@@ -23,7 +24,7 @@ func Prepare(ctx context.Context, path, service string) (connectorruntime.Prepar
 func connectionSnapshot(ctx context.Context, path, operation string, request connectorruntime.Request) (connectorruntime.Prepared, error) {
 	timeout := 5 * time.Second
 	if operation == "prepare" {
-		timeout = 30 * time.Second
+		timeout = trafficlimits.ActivationTimeout
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

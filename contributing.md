@@ -80,8 +80,9 @@ Keep confirmed inputs as regression seeds.
 
 ### other checks
 
-`task go:test:shard SHARD=1/2` and `SHARD=2/2` divide routine Go packages,
-including the public SDK example. Each package runs once across both shards.
+To rerun one CI shard locally, use `task go:test:shard SHARD=1/2` for macOS
+or `task go:test:race:shard SHARD=1/3` for Linux race tests. Replace `1` with
+the shard number. Each set covers every package and the public SDK example once.
 The macOS Keychain integration remains a separate Task target.
 
 Database load tests accept the same `SHARD=1/2` and `SHARD=2/2` selections.

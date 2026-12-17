@@ -101,6 +101,13 @@ tasks:
       - go test -race -json ./...
       - go test -race -json ./pkg/tnl/testdata/publicapi
 
+  test:race:shard:
+    desc: Run one balanced routine Go package shard with the race detector
+    vars:
+      SHARD: '{{default "1/1" .SHARD}}'
+    cmds:
+      - node scripts/test/go-packages.ts --tnl-race --tnl-test-shard='{{.SHARD}}'
+
   test:race:service:
     desc: Run routine publisher service-tree tests with the race detector
     cmds:

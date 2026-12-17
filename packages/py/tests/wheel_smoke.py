@@ -33,7 +33,6 @@ class NativeStub(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         self.invocation_id = invocation_id or ""

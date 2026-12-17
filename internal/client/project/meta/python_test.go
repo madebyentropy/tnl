@@ -131,7 +131,10 @@ from typing import assert_type as assert_publication_type
 import tnl
 
 async def use_publications(app: ASGIApp) -> None:
-    selected = deployment(client=create_client(` + clientArguments + `), name="production")
+    owner = create_client(` + clientArguments + `)
+    remote = deployment(client=owner, name="production")
+    await remote.publish(app)  # type: ignore[attr-defined]
+    selected = deployment(client=owner, name="local")
     assert_publication_type(await selected.publish(app), tnl.Publication)
     assert_publication_type(await selected.publish(app, access="anonymous", limits=tnl.Limits(requests=2), require_post_quantum=True, telemetry=False), tnl.Publication)
     await selected.publish("missing", app)  # type: ignore[call-overload]

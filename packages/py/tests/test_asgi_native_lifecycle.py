@@ -46,7 +46,6 @@ def test_initial_registration_reply_loss_reconciles_and_joins_before_asgi_shutdo
                 service: str | None = None,
                 invocation_id: str | None = None,
                 state_dir: str | None = None,
-                publications: bool = False,
                 environment: Mapping[str, str] | None = None,
             ) -> Endpoint:
                 # only discovery is supplied by the fixture; registration uses
@@ -168,7 +167,6 @@ def test_lost_unregister_reply_recovers_the_exact_native_outcome_and_closes_asgi
                 service: str | None = None,
                 invocation_id: str | None = None,
                 state_dir: str | None = None,
-                publications: bool = False,
                 environment: Mapping[str, str] | None = None,
             ) -> Endpoint:
                 async with httpx.AsyncClient(trust_env=False) as client:

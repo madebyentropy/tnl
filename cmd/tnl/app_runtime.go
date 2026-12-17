@@ -27,7 +27,6 @@ type runtimeOptions struct {
 	Directory     string `name:"directory" required:"" type:"path"`
 	StateDir      string `name:"state-dir" env:"TNL_STATE_DIR" type:"path"`
 	SnapshotStdin bool   `name:"snapshot-stdin" hidden:""`
-	Publications  bool   `name:"publications" hidden:""`
 	PathSelection string `name:"path-selection" enum:"auto,prefer-direct"`
 }
 
@@ -53,7 +52,7 @@ func runRuntimePublisher(ctx context.Context, options runtimePublisherOptions, o
 }
 
 func (o runtimeOptions) settings() local.Options {
-	settings := local.Options{Telemetry: o.telemetry, Directory: o.Directory, StateDir: o.StateDir, Publications: o.Publications, PathSelection: pathselection.Mode(o.PathSelection)}
+	settings := local.Options{Telemetry: o.telemetry, Directory: o.Directory, StateDir: o.StateDir, PathSelection: pathselection.Mode(o.PathSelection)}
 	if o.SnapshotStdin {
 		settings.Snapshot = os.Stdin
 	}

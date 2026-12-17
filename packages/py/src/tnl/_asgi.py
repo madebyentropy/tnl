@@ -254,7 +254,6 @@ class Publication:
         limits: Limits | None,
         require_post_quantum: bool | None = None,
         telemetry: bool = True,
-        deployment: dict[str, str] | None = None,
         service: str | None = None,
         on_close: Callable[[Publication], None] | None = None,
         environment: Mapping[str, str] | None = None,
@@ -264,13 +263,8 @@ class Publication:
         certificate: ServiceCertificate | None = None,
         certificate_source: ServiceCertificateSource | None = None,
     ) -> None:
-        deployment = None if deployment is None else dict(deployment)
         self._service = service
-        self._named = (
-            service is not None
-            or assigned_service is not None
-            or (deployment is not None and deployment.get("service") is not None)
-        )
+        self._named = service is not None or assigned_service is not None
         self._on_close = on_close
         self._certificate_source = certificate_source
         environment = dict(os.environ if environment is None else environment)
@@ -291,8 +285,6 @@ class Publication:
             "telemetry_disabled": not telemetry
             or environment.get("TNL_NO_TELEMETRY", "").lower() in {"1", "true"},
         }
-        if deployment is not None:
-            self._payload["deployment"] = deployment
         if certificate is not None:
             self._payload["certificate"] = certificate_payload(certificate)
         if assigned_service is not None:
@@ -331,7 +323,6 @@ class Publication:
             payload,
             service=self._service,
             invocation_id=self._id if self._service is None else None,
-            publications=deployment is not None,
             environment=environment,
             target=self._target,
         )
@@ -677,7 +668,6 @@ async def start_publication(
     require_post_quantum: bool | None = None,
     public: bool | None = None,
     telemetry: bool = True,
-    deployment: dict[str, str] | None = None,
     service: str | None = None,
     on_close: Callable[[Publication], None] | None = None,
     on_start: Callable[[Publication], None] | None = None,
@@ -697,16 +687,9 @@ async def start_publication(
             )
     if assigned_service is not None:
         service_name(assigned_service)
-        if native is None or deployment is not None or service is not None or server is not None:
+        if native is None or service is not None or server is not None:
             raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
-    if deployment is not None and (service is not None or server is not None):
-        raise TnlError("sdk.configuration_invalid", "select one captured publication owner")
-    if (
-        service is not None
-        or assigned_service is not None
-        or deployment is not None
-        and "service" in deployment
-    ) and (
+    if (service is not None or assigned_service is not None) and (
         access is not None
         or limits is not None
         or require_post_quantum is not None
@@ -723,7 +706,7 @@ async def start_publication(
         raise TnlError("sdk.configuration_invalid", "public must be a boolean")
     if type(telemetry) is not bool:
         raise TnlError("sdk.configuration_invalid", "telemetry must be a boolean")
-    if deployment is None and service is None and assigned_service is None:
+    if service is None and assigned_service is None:
         env = os.environ if environment is None else environment
         for key in ("TNL_ENROLL_KEY", "TNL_PUBLISHER_IDENTITY_ID", "TNL_PUBLISHER_CREDENTIAL_FILE"):
             if env.get(key):
@@ -762,7 +745,6 @@ async def start_publication(
         limits,
         require_post_quantum,
         telemetry,
-        deployment,
         service,
         on_close,
         environment,

@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientserver "github.com/madebyentropy/tnl/internal/client/server"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
@@ -503,15 +502,16 @@ func TestInvocationExpiredOrRevokedCleanupRetiresWithoutRetryingItsCapturedKey(t
 
 func TestInvocationCleanupUsesCapturedExpiryWithoutReachingControl(t *testing.T) {
 	expired := time.Now().Add(-time.Second)
-	cleanup := invocationCleanup(func(context.Context) error { t.Fatal("expired cleanup reached control"); return nil }, expired, nil)
+	cleanup := invocationCleanup(func(context.Context) error { t.Fatal("expired cleanup reached control"); return nil }, &expired, nil)
+	expired = time.Now().Add(time.Hour)
 	first := cleanup(t.Context())
-	if !errors.Is(first, publisherapp.ErrCleanupPermanent) || !errors.Is(first, auth.ErrDeploymentCredential) {
+	if !errors.Is(first, publisherapp.ErrCleanupPermanent) || !errors.Is(first, context.DeadlineExceeded) {
 		t.Fatal("expired authority did not retain a terminal deletion failure", first)
 	}
 	if again := cleanup(t.Context()); again != first {
 		t.Fatal("expired cleanup did not retain its exact terminal outcome", again)
 	}
-	if err := invocationCleanup(nil, expired, nil)(t.Context()); err != nil {
+	if err := invocationCleanup(nil, &expired, nil)(t.Context()); err != nil {
 		t.Fatal("saved publication acquired temporary deletion work", err)
 	}
 }
@@ -716,7 +716,7 @@ func TestInvocationCleanupKeepsIndependentFailureAndRetries(t *testing.T) {
 			return errors.Join(context.Canceled, problem)
 		}
 		return nil
-	}, time.Time{}, nil)
+	}, nil, nil)
 	if err := cleanup(t.Context()); !errors.Is(err, context.Canceled) || !errors.Is(err, problem) || errors.Is(err, publisherapp.ErrCleanupPermanent) {
 		t.Fatal("cleanup suppressed an independent failure or retired a transient attempt", err)
 	}

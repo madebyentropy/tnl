@@ -51,7 +51,6 @@ class NativeRegistration:
         *,
         service: str | None = None,
         invocation_id: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
         target: str | None = None,
     ) -> None:
@@ -60,7 +59,6 @@ class NativeRegistration:
         self._state_dir = state_dir
         self._service = service
         self._invocation_id = invocation_id
-        self._publications = publications
         self._environment = None if environment is None else dict(environment)
         self._payload = deepcopy(payload)
         self._owner = str(payload["owner"])
@@ -95,7 +93,6 @@ class NativeRegistration:
                 service=self._service,
                 invocation_id=self._invocation_id,
                 state_dir=self._state_dir,
-                publications=self._publications,
                 environment=self._environment,
             )
         self._check()

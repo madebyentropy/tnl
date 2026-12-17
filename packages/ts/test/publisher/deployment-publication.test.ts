@@ -151,36 +151,45 @@ function fixture({ unrealized = false, publicEndpoint = true, runNumber = 1 } = 
   return { sessions, calls, request };
 }
 
-test("remote handles capture private authority, default policy, and independent ownership", async () => {
+test("a connector key cannot publish or fall back to the developer's sign-in", async () => {
+  const { sessions } = fixture();
+  const remote = createClient({ project: "acme/shop", token: "private" }).deployment("production");
+  const handler = () => new Response("app");
+  await expect(remote.publish("web", handler)).rejects.toMatchObject({
+    code: "sdk.configuration_invalid",
+  });
+  await expect(remote.publish(handler)).rejects.toMatchObject({
+    code: "sdk.configuration_invalid",
+  });
+  expect(sessions.size).toBe(0);
+  await remote.close();
+});
+
+test("local owners capture state, default policy and independent lifetimes", async () => {
   const { calls, sessions } = fixture();
   vi.stubEnv("TNL_TOKEN", "captured-private");
   vi.stubEnv("TNL_STATE_DIR", "/private/original");
   const client = createClient({ project: "acme/shop" });
-  const first = client.deployment("production"),
-    sibling = client.deployment("customer");
+  const first = client.deployment("local"),
+    sibling = client.deployment("local");
   vi.stubEnv("TNL_TOKEN", "other-tenant");
   vi.stubEnv("TNL_STATE_DIR", "/private/other");
   vi.stubEnv("TNL_PUBLISHER_CREDENTIAL_FILE", "/wrong/file");
   const server = await listener();
   const named = await first.publish("web", server),
     temporary = await sibling.publish(server);
-  const registrations = calls.filter((call) => call.operation === "publications/register");
-  expect(registrations[0]?.body).toMatchObject({
-    deployment: {
-      project: "acme/shop",
-      name: "production",
-      service: "web",
-      credential: "captured-private",
-    },
-  });
-  expect(registrations[1]?.body).not.toHaveProperty("deployment.service");
+  const registrations = calls.filter((call) =>
+    ["register", "publications/register"].includes(call.operation),
+  );
+  expect(registrations).toHaveLength(2);
+  expect(JSON.stringify(registrations)).not.toContain("captured-private");
   for (const call of registrations) {
+    expect(call.body).not.toHaveProperty("deployment");
     expect(call.body).not.toHaveProperty("access_mode");
     expect(call.body).not.toHaveProperty("publisher_credential_file");
   }
   for (const session of sessions.values())
     expect(session.selection).toMatchObject({
-      publications: true,
       stateDir: "/private/original",
       environment: { TNL_TOKEN: "captured-private" },
     });
@@ -216,9 +225,7 @@ test("local named publication uses framework registration and rejects policy ove
 test("native publication passes supplied material only through private registration and renewal", async () => {
   const { calls, request } = fixture();
   const server = await listener();
-  const remote = createClient({ project: "acme/shop", token: "private-authority" }).deployment(
-    "production",
-  );
+  const local = createClient({ services: {} }).deployment("local");
   let material = { certificatePEM: "public-chain-one", privateKeyPEM: "PRIVATE KEY ONE" };
   const renewed = Promise.withResolvers<void>();
   native.request.mockImplementation(async (...args: Parameters<typeof request>) => {
@@ -228,7 +235,7 @@ test("native publication passes supplied material only through private registrat
   });
   let clock: ReturnType<typeof vi.spyOn> | undefined;
   try {
-    const publication = await remote.publish("web", server, { certificate: () => material });
+    const publication = await local.publish(server, { certificate: () => material });
     expect(calls.find((call) => call.operation === "publications/register")?.body).toMatchObject({
       certificate: { certificate_pem: "public-chain-one", private_key_pem: "PRIVATE KEY ONE" },
     });
@@ -241,14 +248,14 @@ test("native publication passes supplied material only through private registrat
       certificate: { certificate_pem: "public-chain-two", private_key_pem: "PRIVATE KEY TWO" },
     });
     await publication.close();
-    await remote.close();
+    await local.close();
     for (const call of calls.filter(
       (call) => !["publications/register", "renew"].includes(call.operation),
     ))
       expect(JSON.stringify(call.body) ?? "").not.toContain("PRIVATE KEY");
   } finally {
     clock?.mockRestore();
-    await remote.close();
+    await local.close();
   }
 });
 
@@ -347,9 +354,7 @@ test.each([false, true])(
   "temporary connector-only publication checks exposure (public endpoint: %s)",
   async (publicEndpoint) => {
     const { calls, sessions } = fixture({ publicEndpoint });
-    const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-      "production",
-    );
+    const deployment = createClient({ services: {} }).deployment("local");
     try {
       const started = deployment.publish(() => new Response("owned"), { public: false });
       if (publicEndpoint) {
@@ -384,9 +389,7 @@ test("permanent cleanup during startup closes Fetch without replaying the alloca
     }
     return result;
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   await expect(deployment.publish(() => new Response("owned"))).rejects.toBe(cleanup);
   const registered = calls.filter((call) => call.operation === "publications/register");
   expect(registered).toHaveLength(1);
@@ -409,9 +412,7 @@ test("lost reply and permanent cleanup retain both failures while closing Fetch"
     if (name === "unregister") throw cleanup;
     return value;
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   await expect(deployment.publish(() => new Response("owned"))).rejects.toMatchObject({
     code: "sdk.cleanup_failed",
     errors: [operation, cleanup],
@@ -433,9 +434,7 @@ test.each(["node", "fetch"])(
       if (operation === "unregister") throw cleanup;
       return result;
     });
-    const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-      "production",
-    );
+    const deployment = createClient({ services: {} }).deployment("local");
     const server = kind === "node" ? await listener() : undefined;
     const handle = await deployment.publish(server ?? (() => new Response("owned")));
     const target = payload.parse(
@@ -462,9 +461,7 @@ test("Fetch returns only when routable and joins its owned adapter", async () =>
     }
     return request(endpoint, operation, body);
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   let returned = false;
   const pending = deployment
     .publish(() => new Response("fetch app"))
@@ -503,9 +500,7 @@ test("close joins a committed late reply and its native drain", async () => {
     }
     return value;
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   const pending = deployment.publish(await listener());
   const rejected = expect(pending).rejects.toMatchObject({ code: "sdk.client_closed" });
   await committed.promise;
@@ -534,9 +529,7 @@ test("lost initial reply recovers exact intent; failed startup cleanup remains r
     }
     return value;
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   await expect(deployment.publish(() => new Response("retained"))).rejects.toMatchObject({
     code: "sdk.cleanup_failed",
   });
@@ -565,9 +558,7 @@ test("retained startup cleanup retires Fetch when transient deletion becomes per
     if (operation === "unregister") throw terminal;
     return value;
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   await expect(deployment.publish(() => new Response("retained"))).rejects.toMatchObject({
     code: "sdk.cleanup_failed",
   });
@@ -592,9 +583,7 @@ test("permanent cleanup leaves a supplied Bun server app-owned and restores stop
   });
   const stop = vi.fn(async () => {});
   const server: BunHTTPServer = { url: new URL("http://127.0.0.1:3000"), port: 3000, stop };
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   const publication = await deployment.publish(server);
   await expect(publication.close()).rejects.toMatchObject({
     code: "sdk.publication_cleanup_failed",
@@ -608,9 +597,9 @@ test("Bun stop is shared and restored without closing application-owned listener
   fixture();
   const stop = vi.fn(async () => {});
   const server: BunHTTPServer = { url: new URL("http://127.0.0.1:3000"), port: 3000, stop };
-  const client = createClient({ project: "acme/shop", token: "private" });
-  const a = client.deployment("first"),
-    b = client.deployment("second");
+  const client = createClient({ services: {} });
+  const a = client.deployment("local"),
+    b = client.deployment("local");
   const first = await a.publish(server),
     second = await b.publish(server);
   expect(server.stop).not.toBe(stop);
@@ -629,9 +618,7 @@ test("ready cleanup retry closes owned Fetch and preserves the first failure", a
     if (operation === "unregister" && failing) throw new TnlError("sdk.request_rejected");
     return request(endpoint, operation, body);
   });
-  const deployment = createClient({ project: "acme/shop", token: "private" }).deployment(
-    "production",
-  );
+  const deployment = createClient({ services: {} }).deployment("local");
   const handle = await deployment.publish(() => new Response("retained"));
   const target = payload.parse(
     calls.find((call) => call.operation === "publications/register")?.body,

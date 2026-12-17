@@ -311,7 +311,11 @@ func TestAdHocRegisterRejectsRetiredCredentialsBeforeNamespaceSelection(t *testi
 	if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/ad-hoc/register", request, nil); !errors.As(err, &retired) || retired.Status != 404 {
 		t.Fatalf("retired registration endpoint is still served: %v", err)
 	}
-	for field, value := range map[string]string{"enrollment_key": "old-secret", "publisher_identity_id": "pub_0123456789abcdefghijkl", "publisher_credential_file": "/private/publisher.json", "enrolled_service": "orders"} {
+	for field, value := range map[string]any{
+		"enrollment_key": "old-secret", "publisher_identity_id": "pub_0123456789abcdefghijkl",
+		"publisher_credential_file": "/private/publisher.json", "enrolled_service": "orders",
+		"deployment": map[string]string{"project": "acme/shop", "name": "production", "credential": "retired"},
+	} {
 		legacy := map[string]any{"version": 1, "invocation_id": id, "owner": request.Owner, "pid": 1, "target": request.Target, field: value}
 		var response *publisherprotocol.ResponseError
 		if err := publisherprotocol.Call(t.Context(), endpoint, "POST", "/v1/publications/register", legacy, nil); !errors.As(err, &response) || response.Code != "runtime.request_invalid" || calls.Load() != 1 {

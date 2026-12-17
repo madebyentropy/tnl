@@ -41,7 +41,6 @@ class _PublisherRuntime(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         if service is not None or invocation_id is None:

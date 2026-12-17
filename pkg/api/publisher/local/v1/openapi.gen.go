@@ -366,21 +366,6 @@ type Invocation struct {
 	// Certificate A PEM certificate chain and matching private key supplied by the caller.
 	Certificate *SuppliedServiceCertificateMaterial `json:"certificate,omitempty"`
 
-	// Deployment Private captured selection. Omit service for a temporary service; named publication retains saved visitor policy and limits.
-	Deployment *struct {
-		// Credential The private credential required by this operation.
-		Credential string `json:"credential"`
-
-		// Name The deployment configuration key.
-		Name string `json:"name"`
-
-		// Project The project key selected by the captured deployment credential.
-		Project string `json:"project"`
-
-		// Service The service key used in project configuration.
-		Service string `json:"service,omitempty"`
-	} `json:"deployment,omitempty"`
-
 	// InvocationId The ID of the CLI invocation that owns this publication.
 	InvocationId string `json:"invocation_id"`
 
@@ -922,9 +907,9 @@ type ClientInterface interface {
 
 	// RegisterInvocationWithBody Register a CLI publication
 	//
-	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 	//
-	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 	//
 	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 	//
@@ -935,9 +920,9 @@ type ClientInterface interface {
 
 	// RegisterInvocation Register a CLI publication
 	//
-	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 	//
-	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 	//
 	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 	//
@@ -1244,9 +1229,9 @@ func (c *Client) ExportInvocationCertificate(ctx context.Context, body ExportInv
 
 // RegisterInvocationWithBody Register a CLI publication
 //
-// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 //
-// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 //
 // Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 //
@@ -1267,9 +1252,9 @@ func (c *Client) RegisterInvocationWithBody(ctx context.Context, contentType str
 
 // RegisterInvocation Register a CLI publication
 //
-// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 //
-// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 //
 // Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 //
@@ -2074,9 +2059,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterInvocationWithBodyWithResponse Register a CLI publication
 	//
-	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 	//
-	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 	//
 	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 	//
@@ -2087,9 +2072,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterInvocationWithResponse Register a CLI publication
 	//
-	// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+	// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 	//
-	// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+	// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 	//
 	// Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 	//
@@ -2902,9 +2887,9 @@ func (c *ClientWithResponses) ExportInvocationCertificateWithResponse(ctx contex
 
 // RegisterInvocationWithBodyWithResponse Register a CLI publication
 //
-// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 //
-// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 //
 // Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 //
@@ -2921,9 +2906,9 @@ func (c *ClientWithResponses) RegisterInvocationWithBodyWithResponse(ctx context
 
 // RegisterInvocationWithResponse Register a CLI publication
 //
-// Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+// Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 //
-// Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+// A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 //
 // Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
 //

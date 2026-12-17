@@ -38,7 +38,6 @@ class FakeNative(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         self.events.append("endpoint")

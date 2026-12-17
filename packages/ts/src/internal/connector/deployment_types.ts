@@ -24,8 +24,16 @@ export type HTTPNames<Services extends ServiceFacts> = string extends keyof Serv
         [Name in ServiceNames<Services>]: Services[Name]["protocol"] extends "http" ? Name : never;
       }[ServiceNames<Services>];
 declare const deploymentTypes: unique symbol;
-export interface Deployment<Services extends ServiceFacts, Registry> {
-  readonly [deploymentTypes]: { readonly services: Services; readonly connections: Registry };
+export interface Deployment<
+  Services extends ServiceFacts,
+  Registry,
+  Local extends boolean = boolean,
+> {
+  readonly [deploymentTypes]: {
+    readonly services: Services;
+    readonly connections: Registry;
+    readonly local: Local;
+  };
   close(): Promise<void>;
 }
 
@@ -49,15 +57,15 @@ export type DriverClient<Registry> = <
   options?: ConnectOptions,
 ) => TnlClientFactory<Client>;
 
-export interface Publish<Registry, Server = never> {
+export interface Publish<Registry, Server = never, Local extends boolean = boolean> {
   <Services extends ServiceFacts>(
-    owner: Deployment<Services, Registry>,
+    owner: Deployment<Services, Registry, Local>,
     name: HTTPNames<Services>,
     target: FetchHandler | Server,
     options?: NamedPublicationOptions,
   ): Promise<Publication>;
   <Services extends ServiceFacts>(
-    owner: Deployment<Services, Registry>,
+    owner: Deployment<Services, Registry, Local>,
     target: FetchHandler | Server,
     options?: TemporaryPublicationOptions,
   ): Promise<Publication>;

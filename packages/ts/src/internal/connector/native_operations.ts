@@ -2,6 +2,7 @@ import type { ServiceFacts, TnlClientOptions, TnlConnectionRegistry } from "../.
 import type { FetchHandler } from "../publisher/fetch_types.js";
 import type {
   NamedPublicationOptions,
+  Publication,
   TemporaryPublicationOptions,
 } from "../publisher/publication.js";
 import type { LocalHTTPServer } from "../publisher/register.js";
@@ -19,13 +20,13 @@ import type { ConnectOptions } from "./selection.js";
 type NativeRegistry = TnlConnectionRegistry | LocalConnectionRegistry;
 const owners = deploymentHandles<NativeOwner<ServiceFacts, boolean>>();
 
-export interface NativePublish<Server> extends Publish<NativeRegistry, Server> {
+export interface NativePublish<Server> extends Publish<LocalConnectionRegistry, Server, true> {
   (
     owner: Publisher,
     name: string,
     target: FetchHandler | Server,
     options?: NamedPublicationOptions,
-  ): ReturnType<Publish<NativeRegistry, Server>>;
+  ): Promise<Publication>;
 }
 
 export function deployment<
@@ -35,7 +36,8 @@ export function deployment<
   const owner = createClient(options).deployment(name);
   return owners.handle<
     Services,
-    Name extends "local" ? LocalConnectionRegistry : TnlConnectionRegistry
+    Name extends "local" ? LocalConnectionRegistry : TnlConnectionRegistry,
+    Name extends "local" ? true : false
   >(owner as NativeOwner<ServiceFacts, boolean>);
 }
 

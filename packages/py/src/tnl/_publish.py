@@ -1,4 +1,4 @@
-"""compose publication with an explicit deployment or publisher owner."""
+"""publish from a local environment or paired app publisher."""
 
 from typing import Literal, overload
 
@@ -6,14 +6,14 @@ from starlette.types import ASGIApp
 
 from ._asgi import AccessPolicy, Limits, Publication
 from ._certificate import ServiceCertificateSource
-from ._deployments import Deployment
+from ._deployments import Deployment, LocalEnvironment
 from ._protocol import TnlError
 from ._publisher import Publisher
 
 
 @overload
 async def publish(
-    owner: Deployment | Publisher,
+    owner: LocalEnvironment | Publisher,
     name: str,
     app: ASGIApp,
     *,
@@ -24,7 +24,7 @@ async def publish(
 
 @overload
 async def publish(
-    owner: Deployment,
+    owner: LocalEnvironment,
     name: ASGIApp,
     *,
     access: Literal["restricted", "anonymous"] | AccessPolicy | None = None,
@@ -48,7 +48,7 @@ async def publish(
     telemetry: bool = True,
     certificate: ServiceCertificateSource | None = None,
 ) -> Publication:
-    """publish a named service, or an approved temporary service on a deployment."""
+    """publish a named app or request a temporary URL using the local sign-in."""
     if isinstance(owner, Publisher):
         if (
             not isinstance(name, str)
@@ -57,6 +57,8 @@ async def publish(
         ):
             raise TnlError("sdk.configuration_invalid", "a paired publisher needs a named app")
         return await owner.publish(name, app, telemetry=telemetry, certificate=certificate)
+    if not isinstance(owner, LocalEnvironment):
+        raise TnlError("sdk.configuration_invalid", "use tnl.publisher for a remote app")
     return await owner.publish(
         name,
         app,

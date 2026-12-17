@@ -19,7 +19,7 @@ def test_cleanup_replays_captured_invocation_and_discovery_inputs() -> None:
             "version": 1,
             "owner": "owner",
             "target": "http://127.0.0.1:3000",
-            "deployment": {"credential": "original", "service": "web"},
+            "access_mode": "restricted",
             "limits": {"total": 7},
         }
         original = deepcopy(payload)
@@ -36,7 +36,6 @@ def test_cleanup_replays_captured_invocation_and_discovery_inputs() -> None:
                 service: str | None = None,
                 invocation_id: str | None = None,
                 state_dir: str | None = None,
-                publications: bool = False,
                 environment: Mapping[str, str] | None = None,
             ) -> Endpoint:
                 discoveries.append(deepcopy(environment))
@@ -72,7 +71,7 @@ def test_cleanup_replays_captured_invocation_and_discovery_inputs() -> None:
             environment=environment,
             target="http://127.0.0.1:3000",
         )
-        payload["deployment"] = {"credential": "changed"}
+        payload["access_mode"] = "anonymous"
         payload["limits"] = {"total": 99}
         environment["TNL_NO_TELEMETRY"] = "changed"
         await registration.discover()

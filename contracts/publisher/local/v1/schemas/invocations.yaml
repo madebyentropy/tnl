@@ -149,36 +149,6 @@ schemas:
         type: string
         maxLength: 4096
         description: The control server URL selected for this publication.
-      deployment:
-        type: object
-        additionalProperties: false
-        required:
-          - project
-          - name
-          - credential
-        properties:
-          project:
-            type: string
-            minLength: 3
-            maxLength: 256
-            description: The project key selected by the captured deployment credential.
-          name:
-            type: string
-            minLength: 1
-            maxLength: 128
-            description: The deployment configuration key.
-          service:
-            type: string
-            minLength: 1
-            maxLength: 32
-            x-go-type-skip-optional-pointer: true
-            description: The service key used in project configuration.
-          credential:
-            type: string
-            minLength: 1
-            maxLength: 32768
-            description: The private credential required by this operation.
-        description: Private captured selection. Omit service for a temporary service; named publication retains saved visitor policy and limits.
       assigned_service:
         type: string
         minLength: 1

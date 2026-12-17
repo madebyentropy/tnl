@@ -39,7 +39,6 @@ type Options struct {
 	Telemetry         *clienttelemetry.Collector
 	Directory         string
 	StateDir          string
-	Publications      bool
 	Snapshot          io.Reader
 	TargetResolver    target.TargetResolver
 	AttachPublication func(context.Context, publisherapp.Service, *publisherservice.RunConfig) error
@@ -75,12 +74,12 @@ func ResolveProject(ctx context.Context, options Options) (selected clientprojec
 	if err != nil {
 		return clientproject.Project{}, "", err
 	}
-	if options.Publications {
+	if options.sdkPublisher != nil {
 		if options.Snapshot != nil {
 			return clientproject.Project{}, "", errors.New("configuration-free publication cannot select a project snapshot")
 		}
-		// captured deployment authority arrives only through private invocation
-		// IPC. a separate journal coexists with configured local apps.
+		// the paired app publisher already owns its assignment. keep its private
+		// journal separate from the checkout's configured local apps.
 		runtime, err := publisherprotocol.RuntimeDir(root)
 		if err != nil {
 			return clientproject.Project{}, "", err
@@ -255,7 +254,7 @@ func OwnerEndpoint(ctx context.Context, options Options) (publisherprotocol.Endp
 }
 
 func Endpoint(ctx context.Context, options Options, service, invocationID string) (publisherprotocol.Endpoint, error) {
-	if options.Publications && (service != "" || invocationID == "") {
+	if options.sdkPublisher != nil && (service != "" || invocationID == "") {
 		return publisherprotocol.Endpoint{}, errors.New("configuration-free publication requires an invocation")
 	}
 	project, root, err := ResolveProject(ctx, options)

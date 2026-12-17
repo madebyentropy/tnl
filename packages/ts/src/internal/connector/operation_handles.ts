@@ -6,10 +6,12 @@ import type { Deployment } from "./deployment_types.js";
 export function deploymentHandles<Owner extends { close(): Promise<void> }>() {
   const owners = new WeakMap<object, Owner>();
   return {
-    handle<Services extends ServiceFacts, Registry>(owner: Owner): Deployment<Services, Registry> {
+    handle<Services extends ServiceFacts, Registry, Local extends boolean = boolean>(
+      owner: Owner,
+    ): Deployment<Services, Registry, Local> {
       const handle = Object.freeze({ close: () => owner.close() });
       owners.set(handle, owner);
-      return handle as Deployment<Services, Registry>;
+      return handle as Deployment<Services, Registry, Local>;
     },
     get(handle: object): Owner {
       const owner = owners.get(handle);

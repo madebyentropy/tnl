@@ -47,9 +47,9 @@ paths:
     post:
       operationId: registerInvocation
       description: |-
-        Requires an invocation capability. Publish a bound HTTP listener using a captured deployment credential or a local namespace publisher.
+        Requires an invocation capability. Publish a bound HTTP listener through a paired app publisher or the local developer's sign-in.
 
-        Selecting a deployment service uses its saved URL and limits. Omitting it allocates a temporary URL. The response confirms the listener; provisioning continues afterward.
+        A paired publisher requires `assigned_service` and uses the saved visitor policy and limits. A local publisher allocates a temporary service instead. The response confirms the listener; publication continues afterward.
 
         Use the registration renewal and stop endpoints to manage its lifetime. Credentials are kept out of status snapshots, project metadata, and logs.
       requestBody:

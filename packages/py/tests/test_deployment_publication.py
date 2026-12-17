@@ -1,4 +1,4 @@
-"""deployment publication composes the native monitor and a real ASGI listener."""
+"""local publication composes the native monitor and a real ASGI listener."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ from tnl._protocol import (
 class Session:
     endpoint: Endpoint
     environment: Mapping[str, str] | None
-    publications: bool
     registration: dict[str, object] = field(default_factory=dict)
     payloads: list[dict[str, object]] = field(default_factory=list)
     stopped: bool = False
@@ -67,7 +66,6 @@ class Native(NativeRuntime):
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         ident = str(len(self.sessions) + 1).zfill(32)
@@ -80,7 +78,7 @@ class Native(NativeRuntime):
             invocation_id=invocation_id,
         )
         self.sessions[endpoint.capability] = Session(
-            endpoint, environment, publications, run_number=self.run_number
+            endpoint, environment, run_number=self.run_number
         )
         return endpoint
 
@@ -200,7 +198,23 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> Native:
     return native
 
 
-def test_hard_cutover_captured_authority_and_independent_publications(
+def test_remote_connector_cannot_publish_or_fall_back_to_sign_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        native = setup(monkeypatch)
+        async with tnl.environment("production", project="acme/shop", token="private") as remote:
+            assert not hasattr(remote, "publish")
+            with pytest.raises(tnl.TnlError, match="tnl.publisher"):
+                await tnl.publish(remote, "web", tnl.handler(endpoint))  # type: ignore[call-overload]
+            with pytest.raises(tnl.TnlError, match="tnl.publisher"):
+                await tnl.publish(remote, tnl.handler(endpoint))  # type: ignore[call-overload]
+        assert not native.sessions
+
+    asyncio.run(scenario())
+
+
+def test_local_owners_capture_state_and_have_independent_publications(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert not hasattr(tnl, "open") and not hasattr(tnl, "Tunnel")
@@ -210,25 +224,16 @@ def test_hard_cutover_captured_authority_and_independent_publications(
         monkeypatch.setenv("TNL_TOKEN", "captured-private")
         monkeypatch.setenv("TNL_STATE_DIR", "/private/original")
         client = tnl.create_client(project="acme/shop")
-        a, b = client.deployment("production"), client.deployment("customer")
+        a, b = client.environment("local"), client.environment("local")
         monkeypatch.setenv("TNL_TOKEN", "other-tenant")
         monkeypatch.setenv("TNL_PUBLISHER_CREDENTIAL_FILE", "/wrong/file")
         named = await a.publish("web", tnl.handler(endpoint))
         temporary = await b.publish(tnl.handler(endpoint))
         first, second = native.sessions.values()
-        assert first.payloads[0]["deployment"] == {
-            "project": "acme/shop",
-            "name": "production",
-            "service": "web",
-            "credential": "captured-private",
-        }
-        assert second.payloads[0]["deployment"] == {
-            "project": "acme/shop",
-            "name": "customer",
-            "credential": "captured-private",
-        }
+        assert first.endpoint.service == "web" and second.endpoint.invocation_id
         for session in (first, second):
-            assert session.publications
+            assert "deployment" not in session.payloads[0]
+            assert "captured-private" not in repr(session.payloads)
             assert (
                 session.environment is not None
                 and session.environment["TNL_STATE_DIR"] == "/private/original"
@@ -371,9 +376,7 @@ def test_temporary_connector_only_publication_checks_exposure(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.private_http = not public_endpoint
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         try:
             if public_endpoint:
                 with pytest.raises(InvalidResponse):
@@ -398,9 +401,7 @@ def test_permanent_startup_cleanup_closes_asgi_without_replaying_allocation(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.initial_retired = True
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         with pytest.raises(PublicationCleanupFailed):
             await deployment.publish(tnl.handler(endpoint))
         session = next(iter(native.sessions.values()))
@@ -421,9 +422,7 @@ def test_lost_reply_and_permanent_cleanup_preserve_both_failures_and_close_asgi(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.lose_reply, native.retired_cleanup = True, True
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         with pytest.raises(ExceptionGroup) as failure:
             await deployment.publish(tnl.handler(endpoint))
         assert [
@@ -446,9 +445,7 @@ def test_permanent_cleanup_failure_closes_asgi_and_preserves_the_error(
 ) -> None:
     async def scenario() -> None:
         native = setup(monkeypatch)
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(tnl.handler(endpoint))
         session = next(iter(native.sessions.values()))
         native.retired_cleanup = True
@@ -508,9 +505,7 @@ def test_server_driven_shutdown_finishes_owned_resources_after_terminal_unregist
                 await send({"type": "http.response.start", "status": 200, "headers": []})
                 await send({"type": "http.response.body", "body": b"keep alive"})
 
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(app)
         native.retired_cleanup = True
         native.drained.clear()
@@ -603,9 +598,7 @@ def test_internal_shutdown_deadline_cancels_and_joins_a_hung_lifespan(
                 await send({"type": "http.response.start", "status": 200, "headers": []})
                 await send({"type": "http.response.body", "body": b"keep alive"})
 
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(app)
         native.retired_cleanup = True
         async with httpx.AsyncClient(trust_env=False) as client:
@@ -688,9 +681,7 @@ def test_lost_unregister_result_is_not_acknowledged_by_a_replacement_owner(
             return await original(endpoint, operation, payload)
 
         monkeypatch.setattr(native, "request", request)
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(tnl.handler(endpoint))
         with pytest.raises(NativeUnavailable):
             await publication.aclose()
@@ -719,9 +710,7 @@ def test_readiness_and_cancellation_join_late_registration_and_drain(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.routable.clear()
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publishing = asyncio.create_task(deployment.publish(tnl.handler(endpoint)))
         await native.status_entered.wait()
         assert not publishing.done()
@@ -757,9 +746,7 @@ def test_lost_reply_retains_exact_intent_and_retryable_start_cleanup(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.lose_reply, native.failed_cleanup = True, True
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         with pytest.raises(ExceptionGroup) as failure:
             await deployment.publish(tnl.handler(endpoint), access="anonymous")
         assert [
@@ -796,9 +783,7 @@ def test_retained_startup_cleanup_retires_asgi_after_permanent_authority_loss(
     async def scenario() -> None:
         native = setup(monkeypatch)
         native.lose_reply, native.failed_cleanup = True, True
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         with pytest.raises(ExceptionGroup):
             await deployment.publish(tnl.handler(endpoint))
         publication = next(iter(deployment._publications))
@@ -823,9 +808,7 @@ def test_publication_rejects_inherited_process_and_foreign_loop(
 ) -> None:
     async def scenario() -> None:
         setup(monkeypatch)
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(tnl.handler(endpoint))
         pid, loop = publication._pid, publication._loop
         publication._pid = pid + 1
@@ -852,9 +835,7 @@ def test_context_preserves_body_failure_and_retryable_cleanup(
 ) -> None:
     async def scenario() -> None:
         native = setup(monkeypatch)
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(tnl.handler(endpoint))
         primary = ValueError("application failure")
         native.failed_cleanup = True
@@ -921,9 +902,7 @@ def test_original_budget_forces_asgi_io_and_joins_native_without_waiting_for_app
                 await send({"type": "http.response.start", "status": 200, "headers": []})
                 await send({"type": "http.response.body", "body": b"late application"})
 
-        deployment = tnl.create_client(project="acme/shop", token="private").deployment(
-            "production"
-        )
+        deployment = tnl.environment("local", services={})
         publication = await deployment.publish(app)
         until = asyncio.get_running_loop().time() + 0.08
         monkeypatch.setattr(_asgi, "_shutdown_deadline", lambda: until)

@@ -88,7 +88,7 @@ func ServeSDKPublisher(ctx context.Context, options Options, selection SDKSelect
 			return err
 		}
 		defer func() { result = errors.Join(result, os.RemoveAll(scratch)) }()
-		options.Publications, options.StateDir = true, scratch
+		options.StateDir = scratch
 		options.sdkPublisher = &sdkPublisher{apps: apps, discovery: runtime.Control, ready: func(endpoint publisherprotocol.Endpoint) error {
 			return json.NewEncoder(output).Encode(sdkPublisherReady{"ready", apps.PublisherID, apps.EnvironmentID, server, endpoint})
 		}}
@@ -98,11 +98,15 @@ func ServeSDKPublisher(ctx context.Context, options Options, selection SDKSelect
 
 func (a *appRuntime) prepareAssignedInvocation(ctx context.Context, r publisherprotocol.Invocation) (result deployment.AppService, err error) {
 	owner := a.sdkPublisher
-	if owner == nil || r.AssignedService == "" || r.Deployment != nil || r.ServerUrl != nil || r.Public != nil ||
+	if owner == nil || r.AssignedService == "" || r.ServerUrl != nil || r.Public != nil ||
 		r.AccessMode != nil || r.Ip != nil || r.Limits != nil || r.RequirePostQuantum != nil {
 		return result, publisheridentity.ErrScope
 	}
 	target, err := targetsyntax.ParseCanonicalTarget(r.Target)
+	if err != nil {
+		return result, err
+	}
+	discovery, err := owner.discovery.Discovery(ctx)
 	if err != nil {
 		return result, err
 	}
@@ -120,10 +124,6 @@ func (a *appRuntime) prepareAssignedInvocation(ctx context.Context, r publisherp
 	}
 	if (target.Scheme == "https") != (trust != nil) {
 		return result, publisheridentity.ErrScope
-	}
-	discovery, err := owner.discovery.Discovery(ctx)
-	if err != nil {
-		return result, err
 	}
 	result.Config.Target, result.Config.Discovery = target.Host, &discovery
 	result.Config.BrowserLoginAvailable = new(discovery.BrowserLoginAvailable != nil && *discovery.BrowserLoginAvailable)

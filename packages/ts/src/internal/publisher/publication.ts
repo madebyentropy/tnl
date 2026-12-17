@@ -113,13 +113,6 @@ export interface Publication {
 export type PublicationSelection = (
   | { readonly kind: "local"; readonly service?: string }
   | { readonly kind: "assigned"; readonly service: string }
-  | {
-      readonly kind: "deployment";
-      readonly project: string;
-      readonly name: string;
-      readonly credential: string;
-      readonly service?: string;
-    }
 ) & {
   readonly environment?: NodeJS.ProcessEnv;
   readonly retainCleanup?: (cleanup: () => Promise<void>) => void;
@@ -217,16 +210,6 @@ async function publishServerUntraced(
             private_key_pem: certificate.privateKeyPEM,
           },
         }),
-    ...(publication?.kind !== "deployment"
-      ? {}
-      : {
-          deployment: {
-            project: publication.project,
-            name: publication.name,
-            credential: publication.credential,
-            ...(publication.service === undefined ? {} : { service: publication.service }),
-          },
-        }),
     ...(publication?.kind === "assigned" ? { assigned_service: publication.service } : {}),
     telemetry_disabled:
       options.telemetry === false || /^(1|true)$/i.test(environment.TNL_NO_TELEMETRY ?? ""),
@@ -263,7 +246,6 @@ async function publishServerUntraced(
   const selection = {
     ...(localService === undefined ? { invocationID } : { service: localService }),
     environment,
-    ...(publication?.kind === "deployment" ? { publications: true } : {}),
     ...(options.stateDir === undefined ? {} : { stateDir: options.stateDir }),
   };
   const native = new NativeRegistration(

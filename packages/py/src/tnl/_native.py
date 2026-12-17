@@ -97,12 +97,11 @@ class NativeRuntime:
         service: str | None = None,
         invocation_id: str | None = None,
         state_dir: str | None = None,
-        publications: bool = False,
         environment: Mapping[str, str] | None = None,
     ) -> Endpoint:
         try:
             captured = os.environ if environment is None else environment
-            mounted = None if publications else captured.get("TNL_APP_ENDPOINT")
+            mounted = captured.get("TNL_APP_ENDPOINT")
             if mounted is not None:
                 # an app can start before its publisher writes the scoped
                 # descriptor. only absence is retried; an unsafe or
@@ -137,8 +136,6 @@ class NativeRuntime:
                     args.extend(["--service", service])
                 if invocation_id is not None:
                     args.extend(["--invocation-id", invocation_id])
-                if publications:
-                    args.append("--publications")
                 child = await asyncio.create_subprocess_exec(
                     *args,
                     stdout=asyncio.subprocess.PIPE,

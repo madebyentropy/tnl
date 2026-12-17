@@ -27,7 +27,7 @@ func pythonFacade(configuration config.Project, configPath, project string) (map
 		return nil, errors.New("project configuration is required for declarations")
 	}
 	var source strings.Builder
-	source.WriteString(pythonGenerated + "from __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping\nfrom datetime import datetime\nfrom typing import Literal, Never, Protocol, cast, overload\n\nfrom starlette.types import ASGIApp\n\nimport tnl as _tnl\n\n")
+	source.WriteString(pythonGenerated + "from __future__ import annotations\n\nfrom collections.abc import Awaitable, Callable, Mapping\nfrom datetime import datetime\nfrom typing import Literal, Never, Protocol, Self, cast, overload\n\nfrom starlette.types import ASGIApp\n\nimport tnl as _tnl\n\n")
 	static := !strings.EqualFold(filepath.Ext(configPath), ".ts")
 	protocols, err := configuration.ServiceProtocols()
 	if err != nil {
@@ -67,17 +67,6 @@ func pythonFacade(configuration config.Project, configPath, project string) (map
 		"mysql": "_tnl.MySQLConnection | _tnl.LocalMySQLConnection", "tcp": "_tnl.TCPConnection | _tnl.LocalTCPConnection", "kubernetes": "_tnl.KubernetesConnection | _tnl.LocalKubernetesConnection",
 	}
 	source.WriteString("class Environment(Protocol):\n")
-	httpNames := "str"
-	if static {
-		httpNames = "Never"
-		if len(groups["http"]) > 0 {
-			httpNames = "Literal[" + strings.Join(groups["http"], ", ") + "]"
-		}
-	}
-	source.WriteString("    @overload\n")
-	fmt.Fprintf(&source, "    async def publish(self, first: %s, app: ASGIApp, *, telemetry: bool = True) -> _tnl.Publication: ...\n", httpNames)
-	source.WriteString("    @overload\n")
-	source.WriteString("    async def publish(self, first: ASGIApp, *, access: Literal[\"restricted\", \"anonymous\"] | _tnl.AccessPolicy | None = None, limits: _tnl.Limits | None = None, require_post_quantum: bool | None = None, telemetry: bool = True) -> _tnl.Publication: ...\n")
 	if len(ordered) == 0 {
 		nameType := "str"
 		if static {
@@ -99,15 +88,40 @@ func pythonFacade(configuration config.Project, configPath, project string) (map
 			fmt.Fprintf(&source, "    def client[T](self, name: Literal[%s], *, create: Callable[[%s], T | Awaitable[T]], close: Callable[[T], None | Awaitable[None]], drain: Callable[[T, datetime], None | Awaitable[None]] | None = None, publisher: str | None = None) -> _tnl.ClientFactory[T]: ...\n", strings.Join(groups[protocol], ", "), connectionTypes[protocol])
 		}
 	}
-	source.WriteString("    async def __aenter__(self) -> Environment: ...\n")
+	source.WriteString("    async def __aenter__(self) -> Self: ...\n")
 	source.WriteString("    async def __aexit__(self, _type: object, _value: object, _traceback: object) -> None: ...\n")
 	source.WriteString("    async def aclose(self) -> None: ...\n\n")
+	source.WriteString("class LocalEnvironment(Environment, Protocol):\n")
+	httpNames := "str"
+	if static {
+		httpNames = "Never"
+		var local []string
+		for _, name := range names {
+			if _, ok := configuration.Environments["local"].Services[name]; ok && protocols[name] == "http" {
+				local = append(local, typeScriptString(name))
+			}
+		}
+		if len(local) > 0 {
+			httpNames = "Literal[" + strings.Join(local, ", ") + "]"
+		}
+	}
+	source.WriteString("    @overload\n")
+	fmt.Fprintf(&source, "    async def publish(self, first: %s, app: ASGIApp, *, telemetry: bool = True) -> _tnl.Publication: ...\n", httpNames)
+	source.WriteString("    @overload\n")
+	source.WriteString("    async def publish(self, first: ASGIApp, *, access: Literal[\"restricted\", \"anonymous\"] | _tnl.AccessPolicy | None = None, limits: _tnl.Limits | None = None, require_post_quantum: bool | None = None, public: bool | None = None, telemetry: bool = True, certificate: _tnl.ServiceCertificateSource | None = None) -> _tnl.Publication: ...\n\n")
 	source.WriteString("Deployment = Environment\n\n")
+	source.WriteString("@overload\ndef deployment(client: _tnl.Client, name: Literal[\"local\"]) -> LocalEnvironment: ...\n")
+	source.WriteString("@overload\ndef deployment(client: _tnl.Client, name: str) -> Environment: ...\n")
 	source.WriteString("def deployment(client: _tnl.Client, name: str) -> Environment:\n")
 	source.WriteString("    return cast(Environment, client.environment(name))\n\n")
 	projectArg := "project: str | None = None"
 	if project != "" {
 		projectArg = "project: str = " + typeScriptString(project)
+	}
+	writeEnvironment := func(args string) {
+		source.WriteString("@overload\ndef environment(name: Literal[\"local\"], *, " + args + ", token: str | None = None) -> LocalEnvironment: ...\n")
+		source.WriteString("@overload\ndef environment(name: str, *, " + args + ", token: str | None = None) -> Environment: ...\n")
+		source.WriteString("def environment(name: str, *, " + args + ", token: str | None = None) -> Environment:\n")
 	}
 	if static {
 		source.WriteString("_bindings: dict[str, Services] = {\n")
@@ -120,13 +134,13 @@ func pythonFacade(configuration config.Project, configPath, project string) (map
 			source.WriteString("    },\n")
 		}
 		source.WriteString("}\n\n")
-		source.WriteString("def environment(name: str, *, " + projectArg + ", token: str | None = None) -> Environment:\n")
+		writeEnvironment(projectArg)
 		source.WriteString("    if name not in _bindings:\n        raise _tnl.TnlError(\"sdk.configuration_invalid\", \"select a declared environment\")\n")
 		source.WriteString("    return cast(Environment, _tnl.environment(name, project=project, services=_bindings[name], token=token))\n\n")
 		source.WriteString("def create_client(*, project: str, token: str | None = None) -> _tnl.Client:\n")
 		source.WriteString("    return _tnl.create_client(project=project, services=services, token=token)\n")
 	} else {
-		source.WriteString("def environment(name: str, *, project: str, services: Services, token: str | None = None) -> Environment:\n")
+		writeEnvironment("project: str, services: Services")
 		source.WriteString("    return cast(Environment, _tnl.environment(name, project=project, services=services, token=token))\n\n")
 		source.WriteString("def create_client(*, project: str, services: Services, token: str | None = None) -> _tnl.Client:\n")
 		source.WriteString("    return _tnl.create_client(project=project, services=services, token=token)\n")

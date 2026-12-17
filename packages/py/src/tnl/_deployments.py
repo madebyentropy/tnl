@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, Self, overload
 from urllib.parse import urlsplit
 
 from starlette.types import ASGIApp
@@ -121,7 +121,6 @@ class Deployment:
         if re.fullmatch(r"dpl_[A-Za-z0-9]{22}", name) is None:
             service_name(name)
         self._local = name == "local"
-        self._project, self._name, self._token = project, name, token
         self._environment = dict(os.environ)
         validate_path_selection(path_selection)
         if path_selection is not None:
@@ -144,7 +143,7 @@ class Deployment:
             str(Path.cwd().resolve()),
             mounted,
             deployment=None
-            if token is None
+            if self._local or token is None
             else {
                 "project": project,
                 "name": name,
@@ -343,98 +342,6 @@ class Deployment:
     async def connect(self, name: str, *, publisher: str | None = None) -> DeploymentConnection:
         return (await self._acquire(name, publisher))[1]
 
-    async def publish(
-        self,
-        first: str | ASGIApp,
-        app: ASGIApp | None = None,
-        *,
-        access: Literal["restricted", "anonymous"] | AccessPolicy | None = None,
-        limits: Limits | None = None,
-        require_post_quantum: bool | None = None,
-        public: bool | None = None,
-        telemetry: bool = True,
-        certificate: ServiceCertificateSource | None = None,
-    ) -> Publication:
-        if self._closed or self._pid != os.getpid():
-            raise _error("closed")
-        if not self._local and self._token is None:
-            raise TnlError(
-                "sdk.configuration_invalid", "publication requires a registered credential"
-            )
-        if len(self._publications) + len(self._publication_tasks) >= 64:
-            raise TnlError("sdk.client_capacity", "close an unused publication")
-        service = first if isinstance(first, str) else None
-        application = first if service is None else app
-        if not callable(application) or service is None and app is not None:
-            raise TnlError(
-                "sdk.configuration_invalid", "pass an ASGI app, optionally after a service name"
-            )
-        if require_post_quantum is not None and type(require_post_quantum) is not bool:
-            raise TnlError("sdk.configuration_invalid", "require_post_quantum must be a boolean")
-        if service is not None:
-            service_name(service)
-            if (
-                self._services
-                and self._services.get(service) != "http"
-                or access is not None
-                or limits is not None
-                or require_post_quantum is not None
-                or public is not None
-            ):
-                raise TnlError(
-                    "sdk.configuration_invalid",
-                    "named HTTP publication uses saved policy and limits",
-                )
-        selection = (
-            None
-            if self._local
-            else {"project": self._project, "name": self._name, "credential": self._token or ""}
-        )
-        if selection is not None and service is not None:
-            selection["service"] = service
-
-        async def create() -> Publication:
-            publication = await start_publication(
-                application,
-                directory=self._scope.directory,
-                state_dir=self._environment.get("TNL_STATE_DIR"),
-                access=access,
-                limits=limits,
-                require_post_quantum=require_post_quantum,
-                public=public,
-                telemetry=telemetry,
-                certificate=certificate,
-                deployment=selection,
-                service=service if self._local else None,
-                on_close=self._publications.discard,
-                on_start=self._publications.add,
-                environment=self._environment,
-                shutdown_deadline=lambda: self._shutdown_until,
-            )
-            if self._closed:
-                await publication.aclose()
-                raise _error("closed")
-            self._publications.add(publication)
-            return publication
-
-        work = asyncio.create_task(create())
-        self._publication_tasks.add(work)
-        work.add_done_callback(self._publication_tasks.discard)
-        try:
-            return await asyncio.shield(work)
-        except asyncio.CancelledError as primary:
-            work.cancel()
-            try:
-                publication = await _join_cleanup(work)
-                await _join_cleanup(asyncio.create_task(publication.aclose()))
-            except asyncio.CancelledError:
-                raise primary from None
-            except BaseException as cleanup:
-                raise BaseExceptionGroup(
-                    "publication cancellation and cleanup failed", [primary, cleanup]
-                ) from None
-            raise
-
     def client[T](
         self,
         name: str,
@@ -543,7 +450,7 @@ class Deployment:
             if closing.done() and self._closing is closing:
                 self._closing = None
 
-    async def __aenter__(self) -> Deployment:
+    async def __aenter__(self) -> Self:
         if self._pid != os.getpid() or self._closed:
             raise _error("closed")
         return self
@@ -555,6 +462,92 @@ class Deployment:
             if isinstance(primary, BaseException):
                 raise BaseExceptionGroup(
                     "deployment operation and cleanup failed", [primary, cleanup]
+                ) from None
+            raise
+
+
+class LocalEnvironment(Deployment):
+    """a local app can register a listener or request a signed-in temporary URL."""
+
+    async def publish(
+        self,
+        first: str | ASGIApp,
+        app: ASGIApp | None = None,
+        *,
+        access: Literal["restricted", "anonymous"] | AccessPolicy | None = None,
+        limits: Limits | None = None,
+        require_post_quantum: bool | None = None,
+        public: bool | None = None,
+        telemetry: bool = True,
+        certificate: ServiceCertificateSource | None = None,
+    ) -> Publication:
+        if self._closed or self._pid != os.getpid():
+            raise _error("closed")
+        if not self._local:
+            raise TnlError("sdk.configuration_invalid", "use tnl.publisher for a remote app")
+        if len(self._publications) + len(self._publication_tasks) >= 64:
+            raise TnlError("sdk.client_capacity", "close an unused publication")
+        service = first if isinstance(first, str) else None
+        application = first if service is None else app
+        if not callable(application) or service is None and app is not None:
+            raise TnlError(
+                "sdk.configuration_invalid", "pass an ASGI app, optionally after a service name"
+            )
+        if require_post_quantum is not None and type(require_post_quantum) is not bool:
+            raise TnlError("sdk.configuration_invalid", "require_post_quantum must be a boolean")
+        if service is not None:
+            service_name(service)
+            if (
+                self._services
+                and self._services.get(service) != "http"
+                or access is not None
+                or limits is not None
+                or require_post_quantum is not None
+                or public is not None
+            ):
+                raise TnlError(
+                    "sdk.configuration_invalid",
+                    "named HTTP publication uses saved policy and limits",
+                )
+
+        async def create() -> Publication:
+            publication = await start_publication(
+                application,
+                directory=self._scope.directory,
+                state_dir=self._environment.get("TNL_STATE_DIR"),
+                access=access,
+                limits=limits,
+                require_post_quantum=require_post_quantum,
+                public=public,
+                telemetry=telemetry,
+                certificate=certificate,
+                service=service,
+                on_close=self._publications.discard,
+                on_start=self._publications.add,
+                environment=self._environment,
+                shutdown_deadline=lambda: self._shutdown_until,
+            )
+            if self._closed:
+                await publication.aclose()
+                raise _error("closed")
+            self._publications.add(publication)
+            return publication
+
+        work = asyncio.create_task(create())
+        self._publication_tasks.add(work)
+        work.add_done_callback(self._publication_tasks.discard)
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError as primary:
+            work.cancel()
+            try:
+                publication = await _join_cleanup(work)
+                await _join_cleanup(asyncio.create_task(publication.aclose()))
+            except asyncio.CancelledError:
+                raise primary from None
+            except BaseException as cleanup:
+                raise BaseExceptionGroup(
+                    "publication cancellation and cleanup failed", [primary, cleanup]
                 ) from None
             raise
 
@@ -602,10 +595,40 @@ class Client:
     def __repr__(self) -> str:
         return "<tnl client (private)>"
 
+    @overload
+    def environment(self, name: Literal["local"]) -> LocalEnvironment: ...
+
+    @overload
+    def environment(self, name: str) -> Deployment: ...
+
     def environment(self, name: str) -> Deployment:
+        if name == "local":
+            return LocalEnvironment(self._project, name, None, self._services, self._path_selection)
         return Deployment(self._project, name, self._token, self._services, self._path_selection)
 
     deployment = environment
+
+
+@overload
+def environment(
+    name: Literal["local"],
+    *,
+    project: str | None = None,
+    services: Mapping[str, Mapping[str, Protocol]] | None = None,
+    token: str | None = None,
+    path_selection: PathSelection | None = None,
+) -> LocalEnvironment: ...
+
+
+@overload
+def environment(
+    name: str,
+    *,
+    project: str | None = None,
+    services: Mapping[str, Mapping[str, Protocol]] | None = None,
+    token: str | None = None,
+    path_selection: PathSelection | None = None,
+) -> Deployment: ...
 
 
 def environment(
@@ -620,7 +643,7 @@ def environment(
     if project is None:
         if name != "local" or services is None:
             raise TnlError("sdk.configuration_invalid", "select TEAM/PROJECT")
-        return Deployment("", name, None, _service_protocols(services), path_selection)
+        return LocalEnvironment("", name, None, _service_protocols(services), path_selection)
     return Client(
         project=project, services=services, token=token, path_selection=path_selection
     ).environment(name)

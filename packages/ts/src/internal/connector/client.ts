@@ -464,9 +464,7 @@ export function createClient<const Services extends ServiceFacts = Record<never,
           if (closed) throw closedError;
           if (publications.size + failedPublications.size + pending.size >= 64)
             throw new TnlError("sdk.client_capacity");
-          // provider and borrowed connector authority remains connect-only.
-          if (name !== "local" && token === undefined)
-            throw new TnlError("sdk.configuration_invalid");
+          if (name !== "local") throw new TnlError("sdk.configuration_invalid");
           const service = typeof first === "string" ? first : undefined;
           const server = (service === undefined ? first : second) as LocalHTTPServer | FetchHandler;
           const options =
@@ -484,35 +482,16 @@ export function createClient<const Services extends ServiceFacts = Record<never,
             const { publicationCleanupFailed } = await import("../publisher/registration.js");
             if (closed) throw closedError;
             validatePublicationOptions(options, service !== undefined);
-            const selection: PublicationSelection =
-              name === "local"
-                ? {
-                    kind: "local",
-                    environment,
-                    shutdownDeadline: () =>
-                      shutdownUntil === undefined
-                        ? undefined
-                        : new Date(shutdownUntil).toISOString(),
-                    retainCleanup: (cleanup) => {
-                      failedPublications.add(cleanup);
-                    },
-                    ...(service === undefined ? {} : { service }),
-                  }
-                : {
-                    kind: "deployment",
-                    project: project ?? "",
-                    name,
-                    credential: token ?? "",
-                    environment,
-                    shutdownDeadline: () =>
-                      shutdownUntil === undefined
-                        ? undefined
-                        : new Date(shutdownUntil).toISOString(),
-                    retainCleanup: (cleanup) => {
-                      failedPublications.add(cleanup);
-                    },
-                    ...(service === undefined ? {} : { service }),
-                  };
+            const selection: PublicationSelection = {
+              kind: "local",
+              environment,
+              shutdownDeadline: () =>
+                shutdownUntil === undefined ? undefined : new Date(shutdownUntil).toISOString(),
+              retainCleanup: (cleanup) => {
+                failedPublications.add(cleanup);
+              },
+              ...(service === undefined ? {} : { service }),
+            };
             const signal =
               options.signal === undefined
                 ? publicationLifetime.signal

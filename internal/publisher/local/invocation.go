@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientserver "github.com/madebyentropy/tnl/internal/client/server"
@@ -82,10 +81,8 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		}
 		return publisherprotocol.Registration{Version: 1, RegistrationID: service.RegistrationID, Owner: request.Owner, Target: request.Target}, nil
 	}
-	var native *publisheridentity.Native
 	var saved controlv1.Service
 	var cfg publisherservice.RunConfig
-	var credentialExpiry time.Time
 	var assignment context.Context
 	// cleanup is installed before allocation: an uncertain response still owns
 	// recovery of the exact invocation, even if cancellation wins registration.
@@ -124,19 +121,8 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		native, saved, cfg, assignment = selection.Native, selection.Service, selection.Config, selection.Authority
-		server = native.ControlURL()
-	} else if request.Deployment != nil {
-		var selection deploymentInvocation
-		selection, err = a.prepareDeploymentInvocation(ctx, request, options)
-		cleanup = selection.cleanup
-		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		native, saved = selection.native, selection.service
-		credentialExpiry = selection.expiresAt
-		server = native.ControlURL()
-		cfg = selection.config
+		saved, cfg, assignment = selection.Service, selection.Config, selection.Authority
+		server = selection.Native.ControlURL()
 	} else {
 		server = valueOrEmpty(a.project.Config.Server)
 		if request.ServerUrl != nil {
@@ -157,7 +143,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		native, err = publisheradhoc.PrepareNamespace(ctx, a.state, profile, publisheradhoc.NamespaceOptions{
+		native, err := publisheradhoc.PrepareNamespace(ctx, a.state, profile, publisheradhoc.NamespaceOptions{
 			Server: server, ProjectTeam: valueOrEmpty(a.project.Config.Team),
 		})
 		if err != nil {
@@ -166,7 +152,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		options.ControlURL, options.State, options.Publisher = server, profile, native
 		prepared, err := publisheradhoc.Prepare(ctx, options)
 		if prepared != nil {
-			cleanup = invocationCleanup(prepared.Cleanup, time.Time{}, deadline)
+			cleanup = invocationCleanup(prepared.Cleanup, prepared.Service.ExpiresAt, deadline)
 		}
 		if err != nil {
 			return publisherprotocol.Registration{}, err
@@ -222,8 +208,8 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 			return publisherprotocol.Registration{}, err
 		}
 	}
-	expires := credentialExpiry
-	if saved.ExpiresAt != nil && (expires.IsZero() || saved.ExpiresAt.Before(expires)) {
+	var expires time.Time
+	if saved.ExpiresAt != nil {
 		expires = *saved.ExpiresAt
 	}
 	publication := a.invocationPublication(service, cfg, address, expires, assignment)
@@ -251,8 +237,7 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 	return publisherprotocol.Registration{Version: 1, RegistrationID: id, Owner: request.Owner, Target: request.Target}, nil
 }
 
-// both allocation authorities receive the same app-selected options. adhoc owns
-// request construction, target trust, saved-fact validation, and native cleanup.
+// adhoc owns the allocation request, target trust, saved facts and cleanup.
 func invocationOptions(request publisherprotocol.Invocation) (publisheradhoc.Options, error) {
 	limits, err := requestlimit.ParseLimits(request.Limits)
 	if err != nil {
@@ -427,8 +412,12 @@ func (a *appRuntime) invocationPublication(service publisherapp.Service, base pu
 }
 
 // retain one exact allocation for transient retries. permanent authority loss or
-// the captured grant deadline retires only local ownership, never remote state.
-func invocationCleanup(remove func(context.Context) error, expiresAt time.Time, deadline func() time.Time) func(context.Context) error {
+// the saved service deadline retires only local ownership, never remote state.
+func invocationCleanup(remove func(context.Context) error, expires *time.Time, deadline func() time.Time) func(context.Context) error {
+	var expiresAt time.Time
+	if expires != nil {
+		expiresAt = *expires
+	}
 	if deadline == nil {
 		deadline = sync.OnceValue(func() time.Time { return time.Now().Add(10 * time.Second) })
 	}
@@ -445,7 +434,7 @@ func invocationCleanup(remove func(context.Context) error, expiresAt time.Time, 
 			return permanent
 		}
 		if !expiresAt.IsZero() && !time.Now().Before(expiresAt) {
-			permanent = errors.Join(publisherapp.ErrCleanupPermanent, auth.ErrDeploymentCredential)
+			permanent = errors.Join(publisherapp.ErrCleanupPermanent, context.DeadlineExceeded)
 			return permanent
 		}
 		// the manager supplies the current operation's bound, including a later

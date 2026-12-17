@@ -13,6 +13,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
 	"github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	"github.com/jackc/pgx/v5"
+	"github.com/madebyentropy/tnl/internal/control/activation"
+	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"golang.org/x/sync/errgroup"
 )
 
 func checkLabProtection(t *testing.T, client *ecs.Client, name string, tasks ...string) {
@@ -242,6 +246,38 @@ func setLabCount(t *testing.T, client *ecs.Client, name string, desired int32) {
 	}
 }
 
+// deliver duplicate activation requests to the approved launcher while an
+// independent scale-out changes desired count from one to two. bypass control's
+// coalescing in this fixture so the launcher sees both requests.
+func scaleOutWithLabDemand(t *testing.T, f *privateSeparatedFixture, client *ecs.Client, name string) {
+	t.Helper()
+	ctx := t.Context()
+	var d controlstate.PublisherDemand
+	err := f.inspect.QueryRowContext(ctx, `SELECT a.id,proof.id,proof.launcher_arn,i.region
+		FROM control.integrations i
+		JOIN control.integration_installations proof ON i.installation_id=proof.id
+		JOIN control.integration_assignments a ON a.integration_id=i.id
+		WHERE proof.requested_name=$1 AND a.revoked_at IS NULL`, name).
+		Scan(&d.AssignmentID, &d.Reference, &d.LauncherARN, &d.Region)
+	if err != nil {
+		t.Fatal("read approved launcher", err)
+	}
+	d.ActivationID, err = opaqueid.New(opaqueid.ActivationPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.LaunchBefore = time.Now().Add(20 * time.Second)
+	launcher := activation.New()
+	var g errgroup.Group
+	for range 2 {
+		g.Go(func() error { return launcher.Dispatch(ctx, d) })
+	}
+	out, updateErr := client.UpdateService(ctx, &ecs.UpdateServiceInput{Cluster: &name, Service: &name, DesiredCount: aws.Int32(2)})
+	if err := errors.Join(updateErr, g.Wait()); err != nil || out == nil || out.Service == nil || out.Service.DesiredCount != 2 {
+		t.Fatal("scale out alongside duplicate activations", err)
+	}
+}
+
 func exerciseLabScale(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, service string, connect func(string) (*pgx.Conn, func())) {
 	t.Helper()
 	client := ecs.NewFromConfig(cfg)
@@ -254,8 +290,9 @@ func exerciseLabScale(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, 
 	if err := f.inspect.QueryRowContext(ctx, ready, service, "").Scan(&original, &first); err != nil {
 		t.Fatal("read primary task", err)
 	}
-	setLabCount(t, client, name, 2)
+	scaleOutWithLabDemand(t, f, client, name)
 	waitLabService(t, cfg, name, 2)
+	t.Log("two tasks running after concurrent activation requests and scale-out")
 	labWait(t, time.Minute, "additional publisher", func(ctx context.Context) (bool, error) {
 		err := f.inspect.QueryRowContext(ctx, ready, service, original).Scan(&extra, &pin)
 		if errors.Is(err, sql.ErrNoRows) {

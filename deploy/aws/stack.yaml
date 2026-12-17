@@ -224,7 +224,7 @@ Resources:
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
               - Effect: Allow
-                Action: ecs:DescribeServices
+                Action: [ecs:DescribeServices, ecs:UpdateService]
                 Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${Cluster}/${Integration}"
   Launcher:
     Type: AWS::Lambda::Function
@@ -428,35 +428,6 @@ Resources:
       ScalableDimension: ecs:service:DesiredCount
       ServiceNamespace: ecs
       RoleARN: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_ECSService"
-  Wake:
-    Type: AWS::ApplicationAutoScaling::ScalingPolicy
-    Condition: OnDemand
-    Properties:
-      PolicyName: !Sub "${Integration}-wake"
-      PolicyType: StepScaling
-      ScalingTargetId: !Ref Capacity
-      StepScalingPolicyConfiguration:
-        AdjustmentType: ChangeInCapacity
-        Cooldown: 60
-        MetricAggregationType: Maximum
-        StepAdjustments:
-          - MetricIntervalLowerBound: 0
-            ScalingAdjustment: 1
-  WakeAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Condition: OnDemand
-    Properties:
-      Namespace: tnl/Publisher
-      MetricName: Wake
-      Dimensions:
-        - { Name: Service, Value: !Ref Integration }
-      Period: 10
-      Statistic: Maximum
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref Wake]
   Scaling:
     Type: AWS::ApplicationAutoScaling::ScalingPolicy
     Properties:

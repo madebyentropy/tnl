@@ -9,9 +9,11 @@ repository when comparing builds.
 ## What the timers include
 
 The visitor test starts an authenticated PostgreSQL connection and a verified
-HTTPS request together, before a task exists. It uses the stack's activation
-function and scaling policies. Later it closes all sockets, keeps the local
-listener, waits for ECS to reach zero, deploys at zero and connects again.
+HTTPS request together, before a task exists. The stack's activation Lambda
+asks ECS for one task when desired count is zero. The fixture also sends two
+duplicate activation requests while increasing capacity from one to two.
+Later it closes all sockets, keeps the local listener, waits for Service Auto
+Scaling to reach zero, deploys at zero and connects again.
 
 The direct test removes the scaling policies. For each `ecs_start`, time zero
 is just before the fixture calls `UpdateService` to go from zero to one.
@@ -49,7 +51,7 @@ Median request to task creation was 5.375 s, creation to image pull 11.954 s,
 image pull 1.624 s and running to first query 2.152 s. Most of the wait
 preceded image pull. Extra CPU did not consistently shorten startup.
 
-### Visitor-triggered start and idle scale-in
+### CloudWatch startup experiment
 
 In `us-west-2` run `f958acd18047` (0.25 vCPU, 512 MiB), the first
 authenticated PostgreSQL query took 72.558 s and HTTPS took 73.378 s.
@@ -63,6 +65,22 @@ and 6% memory. Application Auto Scaling set desired capacity to zero at
 21:16:55 UTC, about 19½ minutes after the last test connections closed.
 ECS reported zero running tasks during `STOPPING`. The fixture checked for
 withdrawal too early, so this run did not measure the second start.
+
+Two more cold starts with the alarm took 89.087 s (`289b828f7298`) and
+85.874 s (`063503298f8d`) to the first authenticated query. The first
+`Wake` sample preceded the scaling action by 55.668 s and 57.331 s
+respectively. The launcher now calls ECS directly. The `PeakVisitors`,
+CPU and memory metrics still drive ongoing scaling.
+
+In `289b828f7298`, ECS reported zero running tasks after 18 min 44 s.
+The connector observed withdrawal and the task reached `STOPPED` after
+19 min 23 s. A deployment at zero left the service idle. A new socket on
+the original listener reached PostgreSQL in 39.382 s.
+
+In `063503298f8d`, the deployer added and removed RDS instance, RDS cluster
+and EKS cluster permissions with a transaction open. The role ID, task
+definition, deployment, desired count, service run and backend PID stayed
+the same.
 
 ## Capacity
 

@@ -347,8 +347,6 @@ const template = parseDocument(readFileSync("deploy/aws/stack.yaml", "utf8"));
 if (template.errors.length) throw new Error("invalid publisher template");
 if (samples) {
   // the fixture is the only desired-count writer during these measurements.
-  template.deleteIn(["Resources", "WakeAlarm"]);
-  template.deleteIn(["Resources", "Wake"]);
   template.deleteIn(["Resources", "Scaling"]);
   template.deleteIn(["Resources", "Capacity"]);
   template.setIn(["Resources", "Service", "Properties", "DesiredCount"], 0);

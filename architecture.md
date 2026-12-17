@@ -203,7 +203,8 @@ catalog lets CloudFormation select builds by deployment region. Control reads
 regional artifact pins at startup and serves setup downloads from the same
 sources. The pairing function reports the stack
 to control. Only an authorized visitor selection can ask the customer launcher
-to wake an idle ECS service. Service Auto Scaling controls the task count.
+to wake an idle ECS service. The launcher sets the desired count from zero
+to one. Service Auto Scaling adjusts it after that, including back to zero.
 Each Fargate task proves its identity, serves assignments through
 `publisher/deployment` and watches its own service for replacement.
 
@@ -312,8 +313,9 @@ Some boundaries worth knowing:
   imports HTTP handlers. Ingress and relay use control API clients, not state.
 - `control/state` coalesces demand across the environments sharing an integration.
   After commit, `control/activation` calls the customer's AWS launcher using
-  `transport/publisherwake`. The launcher can signal demand at zero. The
-  customer's stack fixes the image, role, network and scaling bounds.
+  `transport/publisherwake`. Control can invoke the approved function. Only
+  the customer launcher needs ECS access for startup. The customer's stack
+  fixes the image, role, network and scaling bounds.
 - `publisher/local` composes `app`, `localapi`, and `invocation`; the API does
   not call back into the process owner.
 - `publisher/service` composes `httpaccess`, `requestlimit`, and `service/stream`

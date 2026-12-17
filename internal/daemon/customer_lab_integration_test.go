@@ -212,7 +212,7 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 		t.Fatal("unexpected stack report", err)
 	}
 	// the driver observes CREATE_COMPLETE before approval. ECS can be
-	// steady at zero while the wake alarm is still being created.
+	// steady at zero while the scaling policy is still being created.
 	waitLabStack(t, cfg, "ready")
 	waitLabService(t, cfg, name, 0)
 	person, err := f.identity.authority.IdentityContext(ctx)

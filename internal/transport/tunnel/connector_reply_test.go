@@ -45,12 +45,12 @@ func TestConnectorReplyEndRequiresPreCleanupSessionEvidence(t *testing.T) {
 			if test.ended {
 				close(s.done)
 			}
-			if got := connectorReplySessionEnded(s, test.operation); got != test.want {
+			if got := connectorSessionEndedNormally(s, test.operation); got != test.want {
 				t.Fatalf("pre-cleanup evidence=%t, want %t", got, test.want)
 			}
 			if !test.ended {
 				// later owned cleanup cannot change the captured observation.
-				before := connectorReplySessionEnded(s, test.operation)
+				before := connectorSessionEndedNormally(s, test.operation)
 				close(s.done)
 				if before {
 					t.Fatal("local close manufactured earlier session-end evidence")
@@ -62,17 +62,17 @@ func TestConnectorReplyEndRequiresPreCleanupSessionEvidence(t *testing.T) {
 
 func TestConnectorReplyEndEvidenceBelongsToExactResult(t *testing.T) {
 	cause := errors.Join(muxsession.ErrClosed, &quic.ApplicationError{Remote: true})
-	observed := connectorReplyResult(cause, true)
-	if !ConnectorReplyEndedNormally(observed) || !errors.Is(observed, cause) {
+	observed := connectorExchangeResult(cause, true)
+	if !ConnectorExchangeEndedNormally(observed) || !errors.Is(observed, cause) {
 		t.Fatal("exact reply result lost its evidence or cause", observed)
 	}
 	for _, err := range []error{
-		nil, cause, connectorReplyResult(cause, false),
+		nil, cause, connectorExchangeResult(cause, false),
 		fmt.Errorf("unowned operation: %w", observed),
 		errors.Join(observed), errors.Join(observed, errors.New("independent failure")),
 		&SessionCleanupError{Err: observed},
 	} {
-		if ConnectorReplyEndedNormally(err) {
+		if ConnectorExchangeEndedNormally(err) {
 			t.Fatal("reply evidence escaped into an unrelated or failed-cleanup result", err)
 		}
 	}

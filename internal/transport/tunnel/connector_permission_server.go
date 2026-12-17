@@ -124,6 +124,7 @@ func ServeConnectorPermissionControl(ctx context.Context, stream muxsession.Stre
 	}
 	responder := &ConnectorPermissionResponder{ctx: life, stream: stream, gate: make(chan struct{}, 1), fail: fail, suspension: suspension}
 	suspension.mu.Lock()
+	suspension.permission = true
 	suspension.failed = func(err error) { fail(&ConnectorControlFailure{Origin: ConnectorControlWriterFailure, Err: err}) }
 	suspension.mu.Unlock()
 	resetDone := make(chan struct{})

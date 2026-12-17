@@ -22,7 +22,11 @@ func connectorPermissionFixture() tunnelv1.ConnectorPermissionUpdate {
 
 func permissionControlPair(t *testing.T, client, server muxsession.Session, streams ...int) (*ConnectorPermissionWriter, muxsession.Stream) {
 	t.Helper()
-	ctx := tunnelContext(t)
+	return permissionControlPairContext(t, tunnelContext(t), client, server, streams...)
+}
+
+func permissionControlPairContext(t *testing.T, ctx context.Context, client, server muxsession.Session, streams ...int) (*ConnectorPermissionWriter, muxsession.Stream) {
+	t.Helper()
 	accepted := tunnelWorker(t, func() { _ = server.Close() }, func() muxsession.Stream {
 		stream, err := AcceptConnectorPermissionControl(ctx, server)
 		if err != nil {

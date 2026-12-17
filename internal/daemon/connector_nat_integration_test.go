@@ -246,7 +246,7 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		t.Fatal(err)
 	}
 	var recorded *rebindingControl
-	if scenario.Exercise == "ip-family" {
+	if scenario.Exercise == "ip-family" || scenario.Name == "nightly-concurrent-rebind" {
 		// retain the binding phase log and check that recovery never selected
 		// another service run, even if the original target stayed open.
 		recorded = &rebindingControl{Control: control, t: t}
@@ -263,7 +263,7 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		Control: control, IdentityID: person.Identity.Id, Connectivity: observation.options(t, "connector"), PathSelection: scenario.PathSelection})
 	defer stop()
 	if scenario.Exercise == "concurrent" {
-		runConcurrentNAT(t, ctx, scenario, listener.Addr().String(), &network)
+		runConcurrentNAT(t, ctx, scenario, listener.Addr().String(), &network, recorded)
 		return
 	}
 	if scenario.Fault == "postgres" {

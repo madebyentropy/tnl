@@ -763,17 +763,18 @@ func TestConnectorLegCloseStopsTransportAndRetainsEachFailure(t *testing.T) {
 	}
 }
 
-// this fixture serves real control frames but can end the whole session at one
-// response read. ending the session and physically closing it are separate events.
+// this fixture can end the session during activation or a reply read.
+// ending the session and physically closing it are separate events.
 type legOriginScript struct {
-	phase       connectorAttemptStage
-	operation   error
-	ended       bool
-	sessionErr  error
-	closeErr    error
-	reply       tunnelv1.ErrorCode
-	finishCause error
-	waitExpiry  bool
+	phase               connectorAttemptStage
+	failActivationWrite bool
+	operation           error
+	ended               bool
+	sessionErr          error
+	closeErr            error
+	reply               tunnelv1.ErrorCode
+	finishCause         error
+	waitExpiry          bool
 }
 
 type legOriginSession struct {
@@ -842,6 +843,11 @@ func newLegOriginSession(t *testing.T, call context.Context, cancel context.Canc
 			ConnectionSlot: 0, SourceIP: "192.0.2.1", ObservedAt: time.Now().UTC().Truncate(time.Microsecond), ExpiresAt: pair.ExpiresAt}
 		if s.serveErr = tunnelv1.WriteControl(remote, tunnelv1.Message{Type: tunnelv1.HelloAccepted,
 			ProtocolVersion: tunnelv1.Version, ConnectorPairLegAccepted: &receipt}); s.serveErr != nil {
+			return
+		}
+		if script.failActivationWrite {
+			close(s.atResponse)
+			<-s.done
 			return
 		}
 		request, err := tunnelv1.ReadControl(remote)
@@ -988,6 +994,9 @@ func (s *legOriginControl) Read(p []byte) (int, error) {
 
 func (s *legOriginControl) Write(p []byte) (int, error) {
 	s.owner.writes.Add(1)
+	if s.activation && s.owner.script.failActivationWrite {
+		return 0, s.owner.failResponse()
+	}
 	return s.Conn.Write(p)
 }
 func (*legOriginControl) CloseWrite() error    { return nil }
@@ -1075,6 +1084,10 @@ func assertLegOriginResult(t *testing.T, s *legOriginSession, err error, wantRet
 		if !errors.As(err, &protocol) || protocol.Code != s.script.reply || s.reads.Load() != 0 {
 			t.Error("received protocol response was confused with a failed raw read", err)
 		}
+	} else if s.script.failActivationWrite {
+		if s.reads.Load() != 0 || s.raw != s.script.operation || s.writes.Load() != 3 {
+			t.Error("failed activation write was replayed or followed by a reply read")
+		}
 	} else if s.reads.Load() != 1 || s.raw != s.script.operation {
 		t.Error("fixture did not retain exactly one raw physical response failure")
 	}
@@ -1147,7 +1160,15 @@ func TestConnectorLegHelloNormalEndRequiresPreCloseEvidence(t *testing.T) {
 }
 
 func TestConnectorLegActivationNormalEndRequiresCompleteResult(t *testing.T) {
-	for _, test := range legOriginCases() {
+	cases := legOriginCases()
+	for _, test := range cases {
+		if test.script.reply == "" {
+			test.name = "write/" + test.name
+			test.script.failActivationWrite = true
+			cases = append(cases, test)
+		}
+	}
+	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				budget, stop := context.WithTimeout(t.Context(), 5*time.Second)
@@ -1177,11 +1198,17 @@ func TestConnectorLegActivationNormalEndRequiresCompleteResult(t *testing.T) {
 					(!errors.As(err, &diagnostic) || diagnostic.Code != tunnelv1.Unavailable) {
 					t.Error("activation discarded its existing local diagnostic", err)
 				}
-				if calls[0].Load() != 1 || calls[1].Load() != 0 || session.writes.Load() != 4 {
+				if calls[0].Load() != 1 || calls[1].Load() != 0 {
 					t.Error("lost activation replayed a physical control or started another candidate")
 				}
 				<-session.served
-				if session.serveErr != nil || len(session.hello) != 1 || len(session.activation) != 1 {
+				if script.failActivationWrite {
+					if session.serveErr != nil || len(session.hello) != 1 || len(session.activation) != 0 {
+						t.Fatal("write failure did not occur between hello and activation", session.serveErr)
+					}
+					return
+				}
+				if session.serveErr != nil || len(session.hello) != 1 || len(session.activation) != 1 || session.writes.Load() != 4 {
 					t.Fatal("fixture did not receive the real hello and activation", session.serveErr)
 				}
 				binding := <-session.activation

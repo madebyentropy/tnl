@@ -299,11 +299,11 @@ func (e *connectorLegAttemptError) disposition(authenticated bool) reconnectDisp
 		if candidate.canceled {
 			continue
 		}
-		normalReplyEnd := (candidate.stage == connectorAttemptHello || candidate.stage == connectorAttemptActivation) &&
-			tunnel.ConnectorReplyEndedNormally(candidate.cause)
+		normalEnd := (candidate.stage == connectorAttemptHello || candidate.stage == connectorAttemptActivation) &&
+			tunnel.ConnectorExchangeEndedNormally(candidate.cause)
 		if connectorReconnectError(candidate.cause) == rebindConnection {
 			stale = true
-		} else if connectorAttemptTemporary(candidate.cause) || normalReplyEnd {
+		} else if connectorAttemptTemporary(candidate.cause) || normalEnd {
 			retry = true
 		} else if candidate.stage != connectorAttemptConnect || !connectorSingleConnectFailure(candidate.cause) {
 			return terminateConnection

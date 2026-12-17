@@ -84,7 +84,7 @@ func (s *Session) activateConnectorLeg(ctx context.Context, requestID string, ac
 		}
 		return err
 	}
-	replyEndedNormally := false
+	endedNormally := false
 	var stoppedBy error
 	defer func() {
 		finishErr := finish(err == nil)
@@ -96,17 +96,17 @@ func (s *Session) activateConnectorLeg(ctx context.Context, requestID string, ac
 			err = errors.Join(err, context.DeadlineExceeded)
 			stopped = false
 		}
-		// the local unavailable diagnostic is not the failed read. first check
+		// the local unavailable diagnostic is not the failed i/o. first check
 		// the complete operation and finish result, without promoting a received
 		// rejection, a live-stream reset, or a later locally-created session end.
-		replyEndedNormally = replyEndedNormally && muxsession.NormalSessionCloseOnly(err)
+		endedNormally = endedNormally && muxsession.NormalSessionCloseOnly(err)
 		if err != nil {
 			var classified *ProtocolError
 			if !errors.As(err, &classified) || classified == nil {
 				err = errors.Join(&ProtocolError{Code: tunnelv1.Unavailable}, err)
 			}
 		}
-		err = connectorReplyResult(err, replyEndedNormally)
+		err = connectorExchangeResult(err, endedNormally)
 		if stopped {
 			err = &connectorControlInterruption{err: err, cause: stoppedBy, phase: connectorStopActivation}
 		}
@@ -117,12 +117,15 @@ func (s *Session) activateConnectorLeg(ctx context.Context, requestID string, ac
 	binding := activation.Binding()
 	if err := tunnelv1.WriteControl(s.control, tunnelv1.Message{Type: tunnelv1.ConnectorLegActivate, ProtocolVersion: tunnelv1.Version,
 		RequestID: requestID, Role: tunnelv1.Connector, ConnectorLegBinding: &binding}); err != nil {
+		// a relay can lose its publisher after hello and close the candidate
+		// before activation reaches it. only a fresh candidate may try again.
+		endedNormally = connectorSessionEndedNormally(s.transport, err)
 		stoppedBy = interrupted.operationCause(err)
 		return err
 	}
 	response, err := tunnelv1.ReadControl(s.control)
 	if err != nil {
-		replyEndedNormally = connectorReplySessionEnded(s.transport, err)
+		endedNormally = connectorSessionEndedNormally(s.transport, err)
 		stoppedBy = interrupted.operationCause(err)
 		return err
 	}

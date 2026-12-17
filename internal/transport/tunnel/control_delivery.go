@@ -10,7 +10,10 @@ import (
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
-const controlDeliverySuspensionLimit = 30 * time.Second
+const (
+	controlDeliverySuspensionLimit = 30 * time.Second
+	permissionDeliveryBudget       = 10 * time.Second
+)
 
 // ControlDelivery suspends control delivery while a retained session's
 // packet binding is staged. it never changes authority or QUIC idle deadlines.
@@ -18,14 +21,15 @@ const controlDeliverySuspensionLimit = 30 * time.Second
 // permission, admission, and terminal owners supply their own frames and
 // authority deadlines. this owner only serializes delivery and fences pauses.
 type ControlDelivery struct {
-	mu       sync.Mutex
-	changed  chan struct{}
-	pausedAt time.Time
-	until    time.Time
-	paused   time.Duration
-	err      error
-	writing  *controlWrite
-	failed   func(error)
+	mu         sync.Mutex
+	changed    chan struct{}
+	pausedAt   time.Time
+	until      time.Time
+	paused     time.Duration
+	err        error
+	writing    *controlWrite
+	failed     func(error)
+	permission bool
 }
 
 type controlWrite struct {
@@ -57,8 +61,25 @@ func (g *ControlDelivery) errorLocked(now time.Time) error {
 	return g.err
 }
 
+// permission frames can stall before path loss is detected. after a binding
+// change, inner QUIC may still be backing off when delivery resumes. bound
+// each interrupted write or ACK wait from its original start, never from
+// activation. the caller's authority and any shorter suspension still win.
+func (g *ControlDelivery) permissionDeadlineLocked(started time.Time, paused time.Duration) time.Time {
+	if !g.until.IsZero() {
+		return minTime(g.until, started.Add(controlDeliverySuspensionLimit))
+	}
+	if g.paused > paused {
+		return started.Add(controlDeliverySuspensionLimit)
+	}
+	return started.Add(permissionDeliveryBudget)
+}
+
 func (g *ControlDelivery) writeDeadlineLocked(now time.Time) time.Time {
 	w := g.writing
+	if g.permission {
+		return minTime(w.authority, g.permissionDeadlineLocked(w.started, w.paused))
+	}
 	deadline := w.started.Add(2*time.Second + g.pausedLocked(now) - w.paused)
 	if !g.until.IsZero() {
 		deadline = g.until
@@ -220,20 +241,16 @@ func (g *ControlDelivery) acknowledged(ctx context.Context, result <-chan error)
 		}
 		now := time.Now()
 		err, suspended, changed := g.errorLocked(now), !g.until.IsZero(), g.changed
-		until := started.Add(10*time.Second + g.pausedLocked(now) - paused)
-		budgetExpired := !until.After(now)
-		if suspended {
-			until = g.until
-		}
+		until := g.permissionDeadlineLocked(started, paused)
 		g.mu.Unlock()
 		if err != nil {
 			return true, err
 		}
+		if !until.After(now) {
+			return false, context.DeadlineExceeded
+		}
 		if !suspended && accepted {
 			return false, context.Cause(ctx)
-		}
-		if budgetExpired || !until.After(now) {
-			return false, context.DeadlineExceeded
 		}
 		timer := time.NewTimer(time.Until(until))
 		select {

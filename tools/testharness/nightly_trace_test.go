@@ -36,12 +36,8 @@ func TestFamilyTransitionsAreNightlyOnly(t *testing.T) {
 			t.Fatal("family transitions require a routed IPv6 preflight", c)
 		}
 	}
-	if !reflect.DeepEqual(sides, map[string]int{"connector": 1, "publisher": 1, "both": 1}) {
+	if !reflect.DeepEqual(sides, map[string]int{"connector": 1, "publisher": 2, "both": 1}) {
 		t.Fatal("missing independent or simultaneous family changes", sides)
-	}
-	inflight, err := planNATCases("", "nightly-ip-family-inflight", harnessArguments{})
-	if err != nil || len(inflight) != 1 || inflight[0].Fault != "publisher" || inflight[0].Exercise != "ip-family" {
-		t.Fatal("lost the in-flight publisher reproducer", err)
 	}
 	for _, inventory := range []string{"all", "ingress"} {
 		cases, err := planNATCases("", inventory, harnessArguments{})
@@ -56,25 +52,31 @@ func TestFamilyTransitionsAreNightlyOnly(t *testing.T) {
 	}
 }
 
-func TestConcurrentRebindRequiresExplicitSelection(t *testing.T) {
-	for _, suite := range []string{"", "concurrent"} {
-		plan, err := planNATCases("", "nightly", harnessArguments{NetworkSuite: suite})
-		if err != nil {
-			t.Fatal(err)
+func TestNightlyRetainedSessions(t *testing.T) {
+	for name, suite := range map[string]string{
+		"nightly-concurrent":         "concurrent",
+		"nightly-concurrent-rebind":  "concurrent",
+		"nightly-ip-family-inflight": "ip-family",
+	} {
+		single, err := planNATCases("", name, harnessArguments{})
+		if err != nil || len(single) != 1 || single[0].Exercise != suite {
+			t.Fatal("cannot select", name, err)
 		}
-		found := false
-		for _, c := range plan {
-			if c.Name == "nightly-concurrent-rebind" {
-				t.Fatal("scheduled a known failing reproducer")
+		for _, group := range []string{"", suite} {
+			plan, err := planNATCases("", "nightly", harnessArguments{NetworkSuite: group})
+			if err != nil {
+				t.Fatal(err)
 			}
-			found = found || c.Name == "nightly-concurrent"
+			var matches []connectorNATCase
+			for _, c := range plan {
+				if c.Name == name {
+					matches = append(matches, c)
+				}
+			}
+			if !reflect.DeepEqual(matches, single) {
+				t.Fatal("expected one matching case", name, group, matches)
+			}
 		}
-		if !found {
-			t.Fatal("lost concurrent handoff")
-		}
-	}
-	if cases, err := planNATCases("", "nightly-concurrent-rebind", harnessArguments{}); err != nil || len(cases) != 1 || cases[0].Exercise != "concurrent" {
-		t.Fatal("lost the source change reproducer", err)
 	}
 }
 

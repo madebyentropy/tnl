@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -14,67 +13,7 @@ import (
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	"github.com/madebyentropy/tnl/internal/config"
 	"github.com/madebyentropy/tnl/internal/failure"
-	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
-	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
-
-func TestNamedPrivatePublishDispatchesPublisherCredentialFileBeforeOwnerOrPersonState(t *testing.T) {
-	root := t.TempDir()
-	server := "https://control.example.test"
-	address := config.Target("127.0.0.1:4000")
-	project := projectConfiguration{Project: clientproject.Project{Root: root, Config: config.TNL{Services: config.Services{
-		"api": {Target: &config.ServiceTarget{Type: "address", Address: &address}},
-	}}}}
-	flags := publishCommand{Target: "api", PublisherCredentialFile: filepath.Join(root, "missing-publisher.json"), Output: publishOutputHuman,
-		remoteFlags: remoteFlags{ServerURL: server, StateDir: filepath.Join(root, "state")}}
-	if err := project.applyPublish(&flags); err != nil {
-		t.Fatal(err)
-	}
-	if err := runPublish(t.Context(), flags, io.Discard, io.Discard); !errors.Is(err, credentialfile.ErrInvalid) {
-		t.Fatalf("named private credential dispatch = %v", err)
-	}
-	if _, err := os.Stat(flags.StateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("invalid scoped credential opened person or owner state: %v", err)
-	}
-}
-
-func TestNamedPublisherCredentialFileRejectsAnotherServerWithoutPersonFallback(t *testing.T) {
-	id, _ := opaqueid.New(opaqueid.PublisherIdentityPrefix)
-	keyID, _ := opaqueid.New(opaqueid.PublisherIdentityKeyPrefix)
-	grant, _ := opaqueid.New(opaqueid.PublisherGrantPrefix)
-	serviceID, _ := opaqueid.New(opaqueid.ServicePrefix)
-	_, private, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := authorityv1.PublisherEnrollmentResult{ClientId: id, KeyId: keyID, GrantId: grant, TeamId: "team", Kind: "service", ServiceId: &serviceID}
-	file, err := credentialfile.New("https://credential.example.test", identity, private)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	path := filepath.Join(root, "publisher.json")
-	if err := credentialfile.Write(path, file); err != nil {
-		t.Fatal(err)
-	}
-	address := config.Target("127.0.0.1:4000")
-	project := projectConfiguration{Project: clientproject.Project{Root: root, Config: config.TNL{Services: config.Services{
-		"api": {Target: &config.ServiceTarget{Type: "address", Address: &address}},
-	}}}}
-	flags := publishCommand{Target: "api", PublisherCredentialFile: path, Output: publishOutputHuman, remoteFlags: remoteFlags{ServerURL: "https://other.example.test", StateDir: filepath.Join(root, "state")}}
-	if err := project.applyPublish(&flags); err != nil {
-		t.Fatal(err)
-	}
-	if err := runPublish(t.Context(), flags, io.Discard, io.Discard); !errors.Is(err, publisheridentity.ErrScope) {
-		t.Fatalf("publisher file changed control server: %v", err)
-	}
-	if _, err := os.Stat(flags.StateDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("mismatched scoped credential opened person state: %v", err)
-	}
-}
 
 func TestNamedServerOverrideRequiresAnExplicitReplacementTeam(t *testing.T) {
 	server, team := "https://configured.example.test", "configured"

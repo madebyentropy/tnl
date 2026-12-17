@@ -51,9 +51,9 @@ func (a *commandApp) newRuntimeJobCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "job", Hidden: true, Args: cobra.NoArgs}
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		return background.RunChild(cmd.Context(), func(ctx context.Context, spec background.Bootstrap) error {
-			var inv backgroundInvocation
-			if err := json.Unmarshal(spec.Payload, &inv); err != nil {
-				return errors.New("invalid background operation")
+			inv, err := decodeBackgroundInvocation(spec.Payload)
+			if err != nil {
+				return err
 			}
 			serving := commandApp{flags: &cli{}, out: a.out, errOut: a.errOut, factories: a.factories}
 			root := serving.root()

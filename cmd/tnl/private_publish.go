@@ -10,7 +10,6 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/client/background"
 	"github.com/madebyentropy/tnl/internal/clioutput"
-	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/security/targettrust"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -52,9 +51,7 @@ func runPrivatePublish(ctx context.Context, flags publishCommand, output, diagno
 
 func privatePresentation(ctx context.Context, flags publishCommand, output, diagnostics io.Writer) *invocation.ServicePresentation {
 	return &invocation.ServicePresentation{
-		Installed: func(jobs []installedjobs.Job, selected string) error {
-			return writeInstalledPublicationReceipt(output, jobs, selected)
-		},
+		Installation: installationPresentation(output, diagnostics),
 		Event: func(event invocation.ServiceEvent) error {
 			var address string
 			var connect []string
@@ -127,7 +124,7 @@ func publishedConnectArgs(ctx context.Context, flags publishCommand, selector st
 }
 
 func privateOptions(flags publishCommand) invocation.ServiceOptions {
-	return invocation.ServiceOptions{PublicOptions: publicOptions(flags), Protocol: flags.Protocol, ConfiguredPrivate: flags.service, TargetTLS: flags.TargetTLS, EnrollmentKey: flags.EnrollmentKey, PublisherIdentityID: flags.PublisherIdentityID, PublisherCredentialFile: flags.PublisherCredentialFile, EnrollmentInput: os.Stdin, Install: flags.Install, System: flags.System, ServiceName: flags.ServiceName, SystemStateDir: flags.SystemStateDir, ServerCAFile: flags.ServerCAFile, Traffic: flags.traffic}
+	return invocation.ServiceOptions{PublicOptions: publicOptions(flags), Protocol: flags.Protocol, TargetTLS: flags.TargetTLS, Install: flags.Install, System: flags.System, ServiceName: flags.ServiceName, SystemStateDir: flags.SystemStateDir, ServerCAFile: flags.ServerCAFile, Traffic: flags.traffic}
 }
 
 func captureServiceTargetTrust(ctx context.Context, flags publishCommand, protocol controlv1.ServiceProtocol, target string) (*targettrust.Snapshot, error) {

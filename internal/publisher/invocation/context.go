@@ -2,8 +2,6 @@ package invocation
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -83,9 +81,4 @@ func currentProjectRoot(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return worktree.Root, nil
-}
-
-func RetainedScope(target string) string {
-	digest := sha256.Sum256([]byte(target))
-	return "foreground:" + hex.EncodeToString(digest[:])
 }

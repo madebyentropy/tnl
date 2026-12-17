@@ -1,12 +1,7 @@
 package invocation
 
 import (
-	"errors"
-	"io"
-	"strings"
-
 	"github.com/madebyentropy/tnl/internal/config"
-	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -21,20 +16,6 @@ func privatePublishProtocol(value string) (controlv1.ServiceProtocol, error) {
 		return "", publisherCLIError("private protocol must be http, tcp, mysql, or postgres")
 	}
 	return protocol, nil
-}
-
-func EnrollmentKeyInput(value string, input io.Reader) (string, error) {
-	if value == "-" {
-		b, err := io.ReadAll(io.LimitReader(input, 257))
-		if err != nil {
-			return "", err
-		}
-		value = strings.TrimSpace(string(b))
-	}
-	if len(value) == 0 || len(value) > 256 || strings.ContainsAny(value, " \t\r\n") {
-		return "", failure.Wrap("read enrollment key", failure.PublisherEnrollmentInput, errors.New("invalid enrollment input"))
-	}
-	return value, nil
 }
 
 func randomIdempotencyKey() (string, error) { return opaqueid.New(opaqueid.IdempotencyPrefix) }

@@ -11,7 +11,6 @@ func commandHelpConstraints(cmd *cobra.Command) []string {
 		"Foreground supports human or NDJSON. Background supports human or JSON.",
 		"--install requires a configured service and human output. It keeps its definition across restarts.",
 		"--system, --service-name, --system-state-dir, and --server-ca-file require --install.",
-		"--bg cannot read an enrollment key from stdin. Use --publisher-identity or --publisher-credential-file.",
 	}
 }
 

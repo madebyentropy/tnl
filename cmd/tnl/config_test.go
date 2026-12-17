@@ -196,7 +196,7 @@ func TestPublishRootNameDoesNotOverrideNamedServiceHostname(t *testing.T) {
 	}
 }
 
-func TestEnrolledPublishDoesNotInheritProjectVisitorPolicy(t *testing.T) {
+func TestAdHocPublishDoesNotInheritProjectVisitorPolicy(t *testing.T) {
 	name := "project-service"
 	access := &config.Access{Mode: "anonymous"}
 	ephemeral := true
@@ -204,12 +204,12 @@ func TestEnrolledPublishDoesNotInheritProjectVisitorPolicy(t *testing.T) {
 	project := projectConfiguration{Project: clientproject.Project{Config: config.TNL{
 		Services: config.Services{"api": {}, "web": {Name: &name, Public: new(true), Ephemeral: &ephemeral, HTTP: &config.HTTPService{Access: access, Limits: &config.WorkLimits{Concurrency: &limit}}}},
 	}}}
-	flags := publishCommand{PublisherIdentityID: "pub_0123456789abcdefghijkl", Protocol: "http"}
+	flags := publishCommand{Target: "3000", Protocol: "http"}
 	if err := project.applyPublish(&flags); err != nil {
 		t.Fatal(err)
 	}
-	if flags.Service != "" || flags.Target != "" || flags.Name != "" || flags.PublicURL != "" || flags.access != nil || flags.Ephemeral || flags.Concurrency != nil {
-		t.Fatalf("enrolled publish inherited another service's visitor policy: %#v", flags)
+	if flags.Service != "" || flags.Target != "3000" || flags.Name != "" || flags.PublicURL != "" || flags.access != nil || flags.Ephemeral || flags.Concurrency != nil {
+		t.Fatalf("ad-hoc publish inherited another service's visitor policy: %#v", flags)
 	}
 }
 
@@ -555,10 +555,6 @@ func TestProjectServiceKeepsTargetTLSInPublisherFlags(t *testing.T) {
 	}
 	if err := validateTCPPublishOptions(flags, "postgres"); err != nil {
 		t.Fatal(err)
-	}
-	fileBacked := publishCommand{Target: "orders", PublisherCredentialFile: "publisher.json", remoteFlags: remoteFlags{ServerURL: "https://control.example"}}
-	if err := project.applyPublish(&fileBacked); err != nil || fileBacked.Service != "orders" || fileBacked.Target != string(target) || fileBacked.Protocol != "postgres" || fileBacked.Name != "" {
-		t.Fatalf("file-backed configured service = %+v, %v", fileBacked, err)
 	}
 }
 

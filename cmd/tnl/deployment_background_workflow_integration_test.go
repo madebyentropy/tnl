@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -97,7 +99,7 @@ func TestIntegrationCLIPairedHostSurvivesRenames(t *testing.T) {
 			}
 			defer response.Body.Close()
 			data, _ := io.ReadAll(response.Body)
-			return string(data) == "deployment replica"
+			return response.StatusCode == http.StatusOK && string(data) == "deployment replica"
 		})
 		cancel()
 		<-joined
@@ -105,6 +107,14 @@ func TestIntegrationCLIPairedHostSurvivesRenames(t *testing.T) {
 		<-stopped
 		if len(readLocal().Processes) != 0 {
 			t.Fatal("local status reported a stopped publisher")
+		}
+		var auth struct{ Status, Source string }
+		data := cliCall(t, t.Context(), []string{"--no-config", "auth", "status", "--state-dir", host.StateDir, "--server", f.url, "--output=json"})
+		if json.Unmarshal(data, &auth) != nil || auth.Status != "unauthenticated" || auth.Source != "none" {
+			t.Fatal("paired host acquired a person session")
+		}
+		if _, err := os.Stat(filepath.Join(host.StateDir, ".tnl", "local", "project.json")); !os.IsNotExist(err) {
+			t.Fatal("paired publisher entered browser preparation", err)
 		}
 	}
 	if f.deploymentEnrollmentRequests.Load() != 0 {

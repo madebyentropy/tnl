@@ -40,7 +40,7 @@ func TestPrivateInstallPreflightPrecedesClientAndSupervisorState(t *testing.T) {
 	for _, command := range [][]string{
 		{"connect", "orders", "--install"},
 		{"publish", "127.0.0.1:5432", "--protocol=postgres", "--name=orders", "--install"},
-		{"publish", "127.0.0.1:22", "--protocol=tcp", "--publisher-identity=pub_missing", "--server=https://control.example", "--system", "--install"},
+		{"publish", "127.0.0.1:22", "--protocol=tcp", "--name=ssh", "--server=https://control.example", "--system", "--install"},
 	} {
 		t.Run(command[0]+"/"+command[1], func(t *testing.T) {
 			root := t.TempDir()

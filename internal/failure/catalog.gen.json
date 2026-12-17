@@ -425,8 +425,8 @@
       "code": "TNL_CLIENT_INSTALLED_PUBLISHER_SELECTION_MISSING",
       "slug": "installed-publisher-selection-missing",
       "class": "not_found",
-      "message": "this service has no saved scoped publisher grant",
-      "action": "select or create the saved service, enroll a publisher for it, then retry --install with --enroll-key"
+      "message": "this service has no installed publisher",
+      "action": "sign in and retry tnl publish SERVICE --install, or run tnl publisher serve --install on a paired host"
     },
     {
       "code": "TNL_CLIENT_INSTALLED_PUBLISH_RUN_PENDING",
@@ -440,7 +440,7 @@
       "slug": "installed-service-identity-unavailable",
       "class": "unavailable",
       "message": "tnl could not determine the configured service's exact public hostname and team",
-      "action": "sign in to resolve the service's selected team and domain, or select its scoped publisher explicitly"
+      "action": "sign in to resolve the service's selected team and domain"
     },
     {
       "code": "TNL_CLIENT_INSTALLED_TARGET_MISSING",
@@ -642,15 +642,15 @@
       "code": "TNL_CLIENT_PUBLISHER_ENROLLMENT_INPUT",
       "slug": "publisher-enrollment-input",
       "class": "invalid",
-      "message": "one publisher enrollment key is required",
-      "action": "pass one enrollment key or use --enroll-key - to read it from stdin"
+      "message": "publisher enrollment keys are no longer accepted",
+      "action": "pair the host with tnl publisher pair NAME --team TEAM"
     },
     {
       "code": "TNL_CLIENT_PUBLISHER_ENROLLMENT_REQUIRED",
       "slug": "publisher-enrollment-required",
       "class": "unauthenticated",
-      "message": "this publisher needs a new enrollment key",
-      "action": "restore the original private publisher state or obtain a new enrollment key from the service administrator"
+      "message": "this publisher needs an approved installation",
+      "action": "pair the host with tnl publisher pair NAME --team TEAM and approve it in the browser"
     },
     {
       "code": "TNL_CLIENT_PUBLISHER_GRANT_MISMATCH",
@@ -713,7 +713,7 @@
       "slug": "publisher-selection-invalid",
       "class": "invalid",
       "message": "scoped publisher selection conflicts with publication options",
-      "action": "select one --enroll-key, --publisher-identity, or --publisher-credential-file; its grant selects the URL and team"
+      "action": "use tnl publish with your sign-in, or run tnl publisher serve on a paired host"
     },
     {
       "code": "TNL_CLIENT_SERVER_CONFLICT",

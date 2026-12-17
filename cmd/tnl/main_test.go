@@ -79,6 +79,10 @@ func TestCLIExposesTeamDomainRouteAndFinalAdminCommands(t *testing.T) {
 		{"publisher", "serve", "--identity-file", "replica.json"},
 		{"publisher", "serve", "--enroll-key", "-"},
 		{"publisher", "serve", "--bg"},
+		{"publish", "3000", "--enroll-key", "-"},
+		{"publish", "3000", "--enrolled"},
+		{"publish", "3000", "--publisher-identity", "pub_example"},
+		{"publish", "api", "--publisher-credential-file", "publisher.json"},
 	} {
 		if _, err := parser(args); err == nil {
 			t.Fatalf("obsolete arguments were accepted: %v", args)
@@ -303,22 +307,15 @@ func TestPublishResumePrintsHostnameFlag(t *testing.T) {
 	}
 }
 
-func TestPublishFromEnrollmentEnvironmentWithoutProjectConfig(t *testing.T) {
-	t.Setenv("TNL_TARGET", "")
-	t.Setenv("TNL_HOSTNAME", "")
-	t.Setenv("TNL_ENROLL_KEY", "pen_0123456789abcdefghijkl.example")
-	var flags cli
-	parser := commandForTest(&flags, io.Discard)
-	parsed, err := parser([]string{"publish"})
-	if err != nil {
-		t.Fatal(err)
+func TestPublisherImageRequiresAnImmutableDigest(t *testing.T) {
+	for _, value := range []string{"ghcr.io/tnldotdev/tnl:latest", "ghcr.io/tnldotdev/tnl@sha256:short", "user:secret@registry.example/tnl@sha256:" + strings.Repeat("a", 64)} {
+		t.Setenv("TNL_IMAGE", value)
+		if err := (&commandApp{}).runHost(t.Context(), runHostCommand{}); err == nil || !strings.Contains(err.Error(), "TNL_IMAGE") {
+			t.Fatal("mutable or invalid image accepted", err)
+		}
 	}
-	if commandID(parsed) != "publish <service-or-target>" || flags.Publish.Target != "" ||
-		flags.Publish.PublicURL != "" || flags.Publish.EnrollmentKey != "pen_0123456789abcdefghijkl.example" {
-		t.Fatalf("environment publish command %q = %#v", commandID(parsed), flags.Publish)
-	}
-	if err := (projectConfiguration{}).applyPublish(&flags.Publish); err != nil || flags.Publish.Name != "" {
-		t.Fatalf("publish without project configuration = %#v, %v", flags.Publish, err)
+	if !pinnedPublisherImage.MatchString("ghcr.io/tnldotdev/tnl@sha256:" + strings.Repeat("a", 64)) {
+		t.Fatal("digest-pinned image rejected")
 	}
 }
 

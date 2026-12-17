@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -188,7 +190,12 @@ func (a *commandApp) hostStatus(ctx context.Context, flags hostFlags, output sta
 	return writeResult(a.out, fields, clioutput.Table([]string{"PUBLISHER", "STATUS", "READY"}, rows, "No local publishers running."))
 }
 
+var pinnedPublisherImage = regexp.MustCompile(`^[a-z0-9][a-z0-9._/:-]*@sha256:[a-f0-9]{64}$`)
+
 func (a *commandApp) runHost(ctx context.Context, f runHostCommand) error {
+	if image := os.Getenv("TNL_IMAGE"); image != "" && (len(image) > 512 || !pinnedPublisherImage.MatchString(image)) {
+		return publisherCLIError("TNL_IMAGE must be a published immutable image@sha256 digest")
+	}
 	host, err := f.host()
 	if err != nil {
 		return err

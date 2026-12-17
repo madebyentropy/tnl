@@ -292,7 +292,7 @@ func flagMetavar(f *pflag.Flag, meta cliflags.Help) string {
 	switch {
 	case meta.Path || strings.HasSuffix(name, "-dir"):
 		return "PATH"
-	case strings.HasSuffix(name, "-id") || name == "publisher-identity":
+	case strings.HasSuffix(name, "-id"):
 		return "ID"
 	case f.Value.Type() == "duration":
 		return "DURATION"
@@ -320,7 +320,7 @@ func flagMetavar(f *pflag.Flag, meta cliflags.Help) string {
 		return "PROVIDER:REGION"
 	case "access-token":
 		return "TOKEN"
-	case "enroll-key", "project-key", "idempotency-key":
+	case "project-key", "idempotency-key":
 		return "KEY"
 	case "service-name", "namespace", "kube-user", "client":
 		return "NAME"
@@ -340,7 +340,7 @@ func flagMetavar(f *pflag.Flag, meta cliflags.Help) string {
 
 var helpFlagGroups = []string{
 	"Flags", "Publication", "Connection", "Visitor access", "Traffic limits",
-	"Target TLS", "Kubernetes", "Run mode", "Publisher credentials",
+	"Target TLS", "Kubernetes", "Run mode",
 	"Server and team", "Output", "Global flags",
 }
 
@@ -359,8 +359,6 @@ func flagGroup(cmd *cobra.Command, f *pflag.Flag) string {
 			return "Output"
 		case "foreground", "bg", "background", "install", "system", "system-state-dir", "server-ca-file", "service-name":
 			return "Run mode"
-		case "enroll-key", "enrolled", "publisher-credential-file", "publisher-identity":
-			return "Publisher credentials"
 		case "anonymous", "ip", "allow-classical-visitor-tls", "require-post-quantum":
 			return "Visitor access"
 		case "requests", "rate-requests", "rate-burst", "rate-per", "concurrency":

@@ -17,15 +17,12 @@ import (
 	"testing"
 	"time"
 
-	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
+	"github.com/madebyentropy/tnl/internal/client/auth"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/config"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/publishingtest"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	publisherproxy "github.com/madebyentropy/tnl/internal/publisher/proxy"
-	"github.com/madebyentropy/tnl/internal/testutil"
-	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/madebyentropy/tnl/internal/publisher/setup"
 )
 
 func appWorkflowTLSTarget(t *testing.T) (string, string, <-chan struct{}) {
@@ -108,56 +105,20 @@ func TestAppWorkflowStaticMountPreservesTargetAndTLSName(t *testing.T) {
 	}
 }
 
-func TestAppWorkflowEnrolledPreflightPreservesTLSName(t *testing.T) {
-	if !testutil.IsolatedPublishingTest(t) {
-		return
-	}
+func TestAppWorkflowInstallPreflightPreservesTLSName(t *testing.T) {
 	target, ca, verified := appWorkflowTLSTarget(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	f := publishingtest.New(t, testutil.PublishingHooks{})
-	material, err := os.ReadFile(ca)
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := f.SavedService(ctx, "enrolled-tls", controlv1.ProjectServiceConfiguration{Target: "app", Public: new(true),
-		TargetTls: &controlv1.ProjectTargetTLS{Hostname: "target.internal", CaPem: new(string(material))}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	owner, err := f.Owner()
-	if err != nil {
-		t.Fatal(err)
-	}
-	enrollment, err := owner.CreatePublisherEnrollment(ctx, controlv1.CreatePublisherEnrollmentRequest{TeamId: service.TeamId, ServiceId: &service.Id, Name: "tls", Kind: "installed"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := clientstate.Open(ctx, filepath.Join(t.TempDir(), "state"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile, _ := state.Server(ctx, f.URL)
-	authority, _ := clientauthority.New(f.URL, f.HTTP, "")
-	_, identity, err := publisheridentity.EnrollNative(ctx, profile, publisheridentity.NativeControl{Services: owner}, authority, enrollment.EnrollmentKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := state.Root()
-	_ = state.Close()
-	original := http.DefaultTransport
-	http.DefaultTransport = testutil.HTTPClient(t, invocationTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Scheme+"://"+r.URL.Host == f.URL {
-			return f.HTTP.Transport.RoundTrip(r)
-		}
-		return original.RoundTrip(r)
-	})).Transport
-	defer func() { http.DefaultTransport = original }()
-	options := invocation.EnrolledOptions{PublicOptions: invocation.PublicOptions{Target: target, TargetTLSName: "target.internal", ServerURL: f.URL, StateDir: root, TargetCAFile: ca, InspectionMode: "none"}}
-	err = invocation.PublishEnrolled(ctx, options, invocation.EnrolledSelection{PublisherIdentityID: identity.ClientId}, &invocation.Presentation{}, nil)
+	options := invocation.InstallationOptions{PublicOptions: invocation.PublicOptions{
+		Target: target, TargetTLSName: "target.internal", ServerURL: "https://control.example", StateDir: filepath.Join(t.TempDir(), "state"), TargetCAFile: ca,
+		Authenticate: func(context.Context, *clientstate.Database, string, string) (*auth.Client, error) {
+			return nil, context.Canceled
+		},
+	}}
+	err := invocation.InstallHTTP(ctx, options, setup.Presentation{})
 	select {
 	case <-verified:
 	default:
-		t.Fatalf("enrolled publisher never passed target TLS preflight: %v", err)
+		t.Fatalf("installed publisher never passed target TLS preflight: %v", err)
 	}
 }

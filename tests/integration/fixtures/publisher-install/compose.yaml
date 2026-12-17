@@ -1,16 +1,11 @@
 services:
   publisher:
     image: ${TNL_IMAGE:?set the source-built fixture image}
-    user: "0:0"
-    command: [publish, --enrolled, --foreground, --inspection-mode=none, --output=ndjson]
+    command: ["publisher", "serve"]
     environment:
       TNL_NO_TELEMETRY: "1"
-      TNL_SERVER: ${TNL_SERVER:?set the fixture control URL}
-      TNL_TARGET: ${TNL_TARGET:?set the fixture target}
-      TNL_ENROLL_KEY: ${TNL_ENROLL_KEY:-}
-      TNL_STATE_DIR: /var/lib/tnl/publisher
     volumes:
-      - publisher-state:/var/lib/tnl
+      - publisher-state:/state
     restart: unless-stopped
     stop_grace_period: 45s
     cap_drop: [ALL]

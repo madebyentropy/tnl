@@ -312,7 +312,7 @@ var definitions = map[Reason]Definition{
 	},
 	PublisherSelectionInvalid: {
 		Class: Invalid, Message: "scoped publisher selection conflicts with publication options",
-		Action: "select one --enroll-key, --publisher-identity, or --publisher-credential-file; its grant selects the URL and team", Retry: RetryAfterChange,
+		Action: "use tnl publish with your sign-in, or run tnl publisher serve on a paired host", Retry: RetryAfterChange,
 	},
 	PublisherGrantMismatch: {
 		Class: Invalid, Message: "the selected publisher grant does not match this publication",
@@ -323,8 +323,8 @@ var definitions = map[Reason]Definition{
 		Action: "remove anonymous, access, IP, and ephemeral overrides; change policy on the saved URL", Retry: RetryAfterChange,
 	},
 	PublisherEnrollmentInput: {
-		Class: Invalid, Message: "one publisher enrollment key is required",
-		Action: "pass one enrollment key or use --enroll-key - to read it from stdin", Retry: RetryAfterChange,
+		Class: Invalid, Message: "publisher enrollment keys are no longer accepted",
+		Action: "pair the host with tnl publisher pair NAME --team TEAM", Retry: RetryAfterChange,
 	},
 	PublisherNamespaceOptions: {
 		Class: Invalid, Message: "namespace publication requires an HTTP target",
@@ -417,8 +417,8 @@ var definitions = map[Reason]Definition{
 		Action: "restore the publisher's certificate storage before restarting it", Retry: RetryAfterChange,
 	},
 	PublisherEnrollmentRequired: {
-		Class: Unauthenticated, Message: "this publisher needs a new enrollment key",
-		Action: "restore the original private publisher state or obtain a new enrollment key from the service administrator", Retry: RetryAfterChange,
+		Class: Unauthenticated, Message: "this publisher needs an approved installation",
+		Action: "pair the host with tnl publisher pair NAME --team TEAM and approve it in the browser", Retry: RetryAfterChange,
 	},
 	InstalledPublishRunPending: {
 		Class: Unavailable, Message: "the saved service's previous service run is still closing",
@@ -433,12 +433,12 @@ var definitions = map[Reason]Definition{
 		Action: "log into your user session and run tnl service install, or run sudo tnl service install --system for headless publications", Retry: RetryAfterChange,
 	},
 	InstalledPublisherSelectionMissing: {
-		Class: NotFound, Message: "this service has no saved scoped publisher grant",
-		Action: "select or create the saved service, enroll a publisher for it, then retry --install with --enroll-key", Retry: RetryAfterChange,
+		Class: NotFound, Message: "this service has no installed publisher",
+		Action: "sign in and retry tnl publish SERVICE --install, or run tnl publisher serve --install on a paired host", Retry: RetryAfterChange,
 	},
 	InstalledServiceIdentityUnavailable: {
 		Class: Unavailable, Message: "tnl could not determine the configured service's exact public hostname and team",
-		Action: "sign in to resolve the service's selected team and domain, or select its scoped publisher explicitly", Retry: RetryAfterChange,
+		Action: "sign in to resolve the service's selected team and domain", Retry: RetryAfterChange,
 	},
 	ServicePublisherUnavailable: {
 		Class: Unavailable, Message: "the private TCP publisher is not connected to the relay service yet",

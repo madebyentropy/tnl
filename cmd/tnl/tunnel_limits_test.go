@@ -58,24 +58,18 @@ func TestRetiredRequestLimitFlagIsNotAccepted(t *testing.T) {
 	}
 }
 
-func TestEnrolledPublishNeverInheritsAnotherServiceLimits(t *testing.T) {
+func TestAdHocPublishNeverInheritsAnotherServiceLimits(t *testing.T) {
 	httpTotal, burst := 80, 3
 	count, period := 2, config.Duration(time.Second)
 	project := projectConfiguration{Project: clientproject.Project{Config: config.TNL{Services: config.Services{
 		"web": {HTTP: &config.HTTPService{Limits: &config.WorkLimits{Total: &httpTotal, Rate: &config.Rate{Count: &count, Per: &period, Burst: &burst}}}},
 	}}}}
-	flags := publishCommand{PublisherIdentityID: "pub_example"}
+	flags := publishCommand{Target: "127.0.0.1:5432", Protocol: "postgres"}
 	if err := project.applyPublish(&flags); err != nil {
-		t.Fatal(err)
-	}
-	if flags.Requests != nil {
-		t.Fatal("unknown enrolled protocol inherited the HTTP lifetime cap")
-	}
-	if err := applyProtocolLimits(&flags.tunnelFlags, "postgres"); err != nil {
 		t.Fatal(err)
 	}
 	limits := flags.limits()
 	if limits.Requests != 0 || limits.RateRequests != 0 || limits.RatePer != 0 || limits.RateBurst != 0 {
-		t.Fatalf("raw enrolled publication inherited another service's HTTP limits: %+v", limits)
+		t.Fatalf("ad-hoc publication inherited another service's HTTP limits: %+v", limits)
 	}
 }

@@ -159,12 +159,18 @@ func TestJobCommandsUseBackgroundAndInstalledStateWithoutProject(t *testing.T) {
 
 func installStatusFixture(t *testing.T, registry *installedjobs.Registry) installedjobs.Job {
 	t.Helper()
+	return installJobFixture(t, registry, installedjobs.Job{Protocol: "http", Target: "http://127.0.0.1:3000"})
+}
+
+func installJobFixture(t *testing.T, registry *installedjobs.Registry, job installedjobs.Job) installedjobs.Job {
+	t.Helper()
 	_, key, err := publisherproof.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	job := installedjobs.Job{Kind: installedjobs.KindService, Name: "orders", Server: "https://control.example", ServiceID: "svc_0123456789abcdefghijkl",
-		PublisherIdentityID: "pub_0123456789abcdefghijkl", GrantID: "pgrant_0123456789abcdefghijkl", TrustRevision: 1, Protocol: "http", Target: "http://127.0.0.1:3000"}
+	job.Kind, job.Name, job.Server = installedjobs.KindService, "orders", "https://control.example"
+	job.ServiceID, job.TrustRevision = "svc_0123456789abcdefghijkl", 1
+	job.PublisherIdentityID, job.GrantID = "pub_0123456789abcdefghijkl", "pgrant_0123456789abcdefghijkl"
 	identity := authorityv1.PublisherEnrollmentResult{Kind: authorityv1.Service, ClientId: job.PublisherIdentityID, GrantId: job.GrantID,
 		ServiceId: &job.ServiceID, KeyId: "pkey_0123456789abcdefghijkl", TeamId: "team"}
 	job, err = registry.Install(t.Context(), job, identity, key)

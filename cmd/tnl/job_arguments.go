@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 
 	"github.com/madebyentropy/tnl/internal/client/background"
@@ -36,6 +38,18 @@ type backgroundInvocation struct {
 	Connect     *connectStartCommand
 }
 
+// reject older launchers' credential selectors instead of silently starting
+// a publication under the signed-in user.
+func decodeBackgroundInvocation(payload json.RawMessage) (backgroundInvocation, error) {
+	var inv backgroundInvocation
+	decoder := json.NewDecoder(bytes.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&inv); err != nil {
+		return backgroundInvocation{}, errors.New("invalid background operation")
+	}
+	return inv, nil
+}
+
 func parsedBackgroundInvocation(f *cli, cmd *cobra.Command, kind background.Kind) backgroundInvocation {
 	inv := backgroundInvocation{Cwd: f.Cwd, ConfigPath: f.ConfigPath, NoConfig: f.NoConfig, NoProgress: f.NoProgress, NoTelemetry: f.NoTelemetry}
 	inv.AllowClassicalControlTLS = f.AllowClassicalControlTLS
@@ -62,7 +76,7 @@ func (inv backgroundInvocation) restore(f *cli, kind background.Kind, root strin
 	switch kind {
 	case background.KindPublish:
 		if inv.Publish != nil && inv.Connect == nil &&
-			!inv.Publish.Background && !inv.Publish.Foreground && !inv.Publish.Install && inv.Publish.EnrollmentKey != "-" {
+			!inv.Publish.Background && !inv.Publish.Foreground && !inv.Publish.Install {
 			f.Publish = *inv.Publish
 			f.Publish.StateDir, f.Publish.Output = root, publishOutputHuman
 			return []string{"publish"}, nil

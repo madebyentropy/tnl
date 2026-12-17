@@ -69,10 +69,9 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 		flags.AllowPlaintextTarget != nil || flags.AllowClassicalTargetTLS != nil ||
 		flags.TargetTLS != nil || flags.TargetTLSName != "" || flags.TargetCAFile != "" || flags.Requests != nil || flags.Concurrency != nil || flags.RateRequests != nil || flags.RatePer != "" || flags.RateBurst != nil || flags.inspectionModeFromCLI
 	service := ""
-	enrolled := flags.Enrolled || flags.EnrollmentKey != "" || flags.PublisherIdentityID != "" || flags.PublisherCredentialFile != ""
 	if _, found := c.Config.Services[flags.Target]; found && flags.Target != "" {
 		service, flags.Target = flags.Target, ""
-	} else if flags.Target == "" && !enrolled {
+	} else if flags.Target == "" {
 		var err error
 		service, err = resolve.DefaultService(c.Config.Services)
 		if err != nil {
@@ -93,11 +92,7 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 	}
 	flags.project = c
 	flags.projectRoot = c.Root
-	credential := flags.AccessToken
-	if enrolled && credential == "" {
-		credential = "publisher selection"
-	}
-	flags.ServerURL, flags.serverFromConfig, err = resolve.Server(flags.ServerURL, effective.Server, credential)
+	flags.ServerURL, _, err = resolve.Server(flags.ServerURL, effective.Server, flags.AccessToken)
 	if err != nil {
 		return err
 	}
@@ -140,19 +135,15 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 	if usingConfiguredTarget && flags.TargetTLSName == "" && local.TargetTLSName != nil {
 		flags.TargetTLSName = *local.TargetTLSName
 	}
-	if !enrolled {
-		applyServiceConfiguration(&flags.tunnelFlags, effective.Service)
-		if service == "" && flags.PublicURL == "" && flags.Name == "" && c.Config.Name != nil {
-			flags.Name = *c.Config.Name
-		}
-	} else if service != "" && effective.HTTP != nil {
-		flags.httpLimits = effective.HTTP.Limits
+	applyServiceConfiguration(&flags.tunnelFlags, effective.Service)
+	if service == "" && flags.PublicURL == "" && flags.Name == "" && c.Config.Name != nil {
+		flags.Name = *c.Config.Name
 	}
 	applyInspection(&flags.tunnelFlags, effective)
 	if !private && effective.HTTP != nil {
 		applyOpenConfiguration(&flags.openOptions, effective.HTTP)
 	}
-	if !private && !enrolled && !config.NonHTTPProtocol(flags.Protocol) {
+	if !private && !config.NonHTTPProtocol(flags.Protocol) {
 		if service == "" {
 			if flags.PublicURL == "" && flags.Name == "" && !flags.Ephemeral {
 				flags.fallbackName = clientproject.ServiceWorktreeLabel("", c.Worktree)
@@ -161,13 +152,9 @@ func (c projectConfiguration) applyPublish(flags *publishCommand) error {
 			applyBuiltInHostname(&flags.tunnelFlags, service, c.Worktree)
 		}
 	}
-	if flags.Target == "" && service == "" && !enrolled {
+	if flags.Target == "" && service == "" {
 		return failure.Wrap("select target", failure.MissingTarget,
 			errors.New("pass a target or select a configured service"))
-	}
-	if enrolled && flags.Protocol == "" {
-		// the saved service selects the protocol before its limits are applied.
-		return nil
 	}
 	protocol, err := publishProtocol(flags.Protocol)
 	if err != nil {
@@ -208,11 +195,17 @@ func (c projectConfiguration) applyInstalledService(flags *publishCommand) error
 	flags.service = definition.Public == nil || !*definition.Public
 	flags.ServiceName = service
 	flags.Target = ""
-	selected, _, err := resolve.Server(flags.ServerURL, effective.Server, "")
+	selected, _, err := resolve.Server(flags.ServerURL, effective.Server, flags.AccessToken)
 	if err != nil {
 		return err
 	}
 	flags.ServerURL = selected
+	if flags.Team == "" {
+		flags.selectedTeam, err = resolve.TeamForServer(selected, effective.Server, effective.Team)
+		if err != nil {
+			return err
+		}
+	}
 	local := config.ServicePublish(definition)
 	if err := validateConfiguredTargetTrust(*flags, local); err != nil {
 		return err

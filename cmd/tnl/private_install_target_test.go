@@ -11,36 +11,39 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/config"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
-	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	targetplan "github.com/madebyentropy/tnl/internal/publisher/target"
-	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-func TestScopedPrivateInstallCapturesTargetTrustForRuntime(t *testing.T) {
-	registry, authority, base, selection := backgroundFixture(t)
+func newInstallRegistry(t *testing.T) *installedjobs.Registry {
+	t.Helper()
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: filepath.Join(parent, "system"), TestOwnerUID: new(os.Geteuid())})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	return registry
+}
+
+func TestPrivateInstallCapturesTargetTrustForRuntime(t *testing.T) {
+	registry := newInstallRegistry(t)
 	target := httptest.NewTLSServer(nil)
 	defer target.Close()
 	ca := filepath.Join(t.TempDir(), "target.pem")
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	authority.identity.Kind = authorityv1.Service
 	flags := publishCommand{Target: target.Listener.Addr().String(), Protocol: "tcp", TargetTLSName: target.Certificate().DNSNames[0], tunnelFlags: tunnelFlags{TargetCAFile: ca, InspectionMode: config.InspectionNone}}
 	flags.ServerURL = "https://control.example"
 	trust, err := captureServiceTargetTrust(t.Context(), flags, controlv1.Tcp, flags.Target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	base.service.Name, base.service.Protocol = "database", controlv1.Tcp
-	base.service.TargetTls = publisheridentity.ServiceTargetTLS(trust)
-	base.service.Endpoint = &controlv1.ServiceEndpoint{Hostname: "database.worktree.member.example.test", Port: 25443}
-	clients := func(installedjobs.Job) (installedjobs.PublisherClients, publisheridentity.EnrollmentAuthority, error) {
-		return backgroundClients(base), authority, nil
-	}
-	if err := installBackgroundJob(t.Context(), registry, flags, selection, backgroundPublishFlags{Install: true}, strings.NewReader(""), clients, nil); err != nil {
-		t.Fatal(err)
-	}
+	installJobFixture(t, registry, installedjobs.Job{Protocol: config.ProtocolTCP, Target: flags.Target, Trust: trust})
 	if err := os.Remove(ca); err != nil {
 		t.Fatal(err)
 	}

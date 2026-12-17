@@ -89,6 +89,13 @@ func TestConnectorRenewalDenialKeepsAcknowledgmentFailureAfterCarrierClosure(t *
 		if disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed); disposition != retryAttempt || err != nil || p.terminalDenied != nil {
 			t.Fatal("redundant renewal entered the relay exchange before pair expiry", disposition, err)
 		}
+		originalLeg := leg.until
+		p.drainUntil = p.until
+		leg.until = p.until.Add(-time.Microsecond)
+		if disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed); disposition != retryAttempt || err != nil || p.terminalDenied != nil {
+			t.Fatal("a shorter relay clock started a renewal at forced cutoff", disposition, err)
+		}
+		p.drainUntil, leg.until = time.Time{}, originalLeg
 		p.until = original
 		disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed)
 		var cleanup *tunnel.SessionCleanupError

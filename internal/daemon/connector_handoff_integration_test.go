@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -85,6 +87,15 @@ func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployme
 
 func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context) func() error {
 	t.Helper()
+	process := runAssignedPublisher(t, f, r, parent, nil)
+	return func() error {
+		process.cancel()
+		return process.wait()
+	}
+}
+
+func runAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context, expectedStop func(error) bool) runtimeProcess {
+	t.Helper()
 	// the topology joins visitors before publishers, then stops the relays.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(parent))
 	ready := make(chan struct{})
@@ -105,12 +116,16 @@ func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployme
 	join := sync.OnceValue(func() error {
 		select {
 		case err := <-done:
+			if expectedStop != nil && expectedStop(err) {
+				return nil
+			}
 			return err
 		case <-time.After(15 * time.Second):
-			return context.DeadlineExceeded
+			return errors.New("assigned publisher did not join")
 		}
 	})
-	f.owner.publishers = append(f.owner.publishers, runtimeProcess{name: "assigned publisher", cancel: cancel, wait: join})
+	process := runtimeProcess{name: "assigned publisher", cancel: cancel, wait: join}
+	f.owner.publishers = append(f.owner.publishers, process)
 	select {
 	case <-ready:
 	case err := <-failed:
@@ -121,10 +136,7 @@ func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployme
 	case <-time.After(20 * time.Second):
 		t.Fatal("assigned publisher never became ready")
 	}
-	return func() error {
-		cancel()
-		return join()
-	}
+	return process
 }
 
 func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
@@ -278,7 +290,15 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 		return second.visitors.Load() == 0, nil
 	})
 	withdrawThird := make(chan time.Time, 1)
-	startAssignedPublisher(t, f, publisher, &third, withdrawThird)
+	var cutoff time.Time
+	source := publisher
+	source.Protection, source.Withdraw = &third, withdrawThird
+	// only this publisher may run out of time during shutdown. the connector
+	// can also disconnect it first, allowing it to finish normally.
+	sourceProcess := runAssignedPublisher(t, f, source, context.Background(), func(err error) bool {
+		return !cutoff.IsZero() && !time.Now().Before(cutoff) && errors.Is(err, context.DeadlineExceeded) &&
+			failure.OnlyAny(err, context.DeadlineExceeded, context.Canceled)
+	})
 	var publishers, orders int
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(DISTINCT r.publisher_identity_id),count(DISTINCT o.id)
 		FROM control.service_runs r LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id=$1`, service.Id).Scan(&publishers, &orders); err != nil || publishers != 3 || orders != 1 {
@@ -300,7 +320,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	held := newPostgresContinuityProbe(t, ctx, c)
 	held.check(t, ctx)
 	startAssignedPublisher(t, f, publisher, &fourth, nil)
-	cutoff := time.Now().Add(12 * time.Second)
+	cutoff = time.Now().Add(12 * time.Second)
 	withdrawThird <- cutoff
 	select {
 	case until := <-withdrawn:
@@ -325,8 +345,14 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("pgx did not finish cancellation")
 	}
-	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
-		return fourth.visitors.Load() == 1, nil
+	if err := sourceProcess.wait(); err != nil {
+		t.Fatal("source cleanup at cutoff", err)
+	}
+	privateWait(t, 5*time.Second, func(call context.Context) (bool, error) {
+		var aborted bool
+		err := f.inspect.QueryRowContext(call, `SELECT pg_xact_status($1::text::xid8)='aborted'
+			AND NOT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$2)`, strconv.FormatInt(held.txid, 10), held.pid).Scan(&aborted)
+		return aborted && third.visitors.Load() == 0 && fourth.visitors.Load() == 1, err
 	})
 	last.check(t, ctx)
 	last.commit(t, ctx)

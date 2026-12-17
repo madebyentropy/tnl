@@ -53,12 +53,6 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 			return CertificatePlan{}, err
 		}
 	}
-	dedicated := config.ValidPublisherCertificateScope(service.CertificateHostname, service.RunAliasParent, scope)
-	// a portable credential may select only one service. only the assigned
-	// integration can share the environment wildcard across those services.
-	if kind == DeploymentCredentialGrant && !assigned && !dedicated {
-		scope = service.CertificateHostname
-	}
 	if scope != service.CertificateHostname {
 		var allowed bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1
@@ -111,11 +105,8 @@ func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant 
 	var assignment string
 	err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
 		WHERE publisher_identity_id=$1 AND grant_id=$2`, publisher, grant).Scan(&assignment)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return plan, nil
-	}
 	if err != nil {
-		return CertificatePlan{}, err
+		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
 	key := plan.CacheKey
 	if len(plan.Identifiers) == 1 && plan.Identifiers[0] == "*."+plan.Scope {

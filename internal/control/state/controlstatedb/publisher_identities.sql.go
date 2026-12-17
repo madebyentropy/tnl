@@ -215,8 +215,8 @@ func (q *Queries) InsertPublisherAccess(ctx context.Context, arg InsertPublisher
 }
 
 const insertPublisherAllocation = `-- name: InsertPublisherAllocation :exec
-INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, deployment_id, required_temporary_approval, requested_expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, required_temporary_approval, requested_expires_at)
+VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type InsertPublisherAllocationParams struct {
@@ -224,7 +224,6 @@ type InsertPublisherAllocationParams struct {
 	PublisherIdentityID       string
 	PublisherGrantID          string
 	InvocationID              string
-	DeploymentID              pgtype.Text
 	RequiredTemporaryApproval string
 	RequestedExpiresAt        pgtype.Timestamptz
 }
@@ -235,7 +234,6 @@ func (q *Queries) InsertPublisherAllocation(ctx context.Context, arg InsertPubli
 		arg.PublisherIdentityID,
 		arg.PublisherGrantID,
 		arg.InvocationID,
-		arg.DeploymentID,
 		arg.RequiredTemporaryApproval,
 		arg.RequestedExpiresAt,
 	)
@@ -610,6 +608,8 @@ SELECT EXISTS (
            (g.kind = 'service' AND EXISTS(
                SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,$3))) OR
            (g.kind = 'namespace' AND p.kind <> 'guest' AND d.state = 'ready' AND d.released_at IS NULL
+            AND NOT EXISTS(SELECT 1 FROM control.publisher_grants registered
+                WHERE registered.publisher_identity_id=p.id AND registered.kind='deployment_credential')
             AND (d.kind = 'managed' OR d.team_id = p.team_id)))
 )::boolean
 `

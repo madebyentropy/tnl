@@ -29,8 +29,7 @@ type AllocateServiceRequest struct {
 	ExpiresAt     *time.Time
 }
 
-// normalize the caller's declaration, never operator-resolved defaults. both
-// allocation paths persist this exact protected intent and share service runs.
+// normalize the caller's declaration, never operator-resolved defaults.
 func normalizeServiceAllocation(r AllocateServiceRequest) (ProjectServiceConfiguration, string, error) {
 	var s ProjectServiceConfiguration
 	data, err := json.Marshal(r.Configuration)
@@ -142,7 +141,7 @@ func (d *Database) AllocatePublisherService(ctx context.Context, p PublisherIden
 	}
 	// SQL checks the stored namespace's current domain and owner independently
 	// of the issuing person's human management permissions.
-	result, err = d.allocateService(ctx, tx, current, "", domain.ID, current.Scope.Namespace, r, s, mode, clock)
+	result, err = d.allocateService(ctx, tx, current, r, s, mode, clock)
 	if err != nil {
 		return ServiceRecord{}, err
 	}
@@ -161,7 +160,7 @@ func (d *Database) AllocatePublisherService(ctx context.Context, p PublisherIden
 	return result, nil
 }
 
-func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherIdentity, deployment, domain, namespace string, r AllocateServiceRequest, s ProjectServiceConfiguration, mode string, clock authorizationClock) (ServiceRecord, error) {
+func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherIdentity, r AllocateServiceRequest, s ProjectServiceConfiguration, mode string, clock authorizationClock) (ServiceRecord, error) {
 	if err := lockCommonOperation(ctx, tx, "service-allocation", p.ID, p.GrantID, r.Invocation); err != nil {
 		return ServiceRecord{}, err
 	}
@@ -177,7 +176,7 @@ func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherId
 			return ServiceRecord{}, err
 		}
 		if row.DeletedAt.Valid || !row.Enabled || row.ExpiresAt.Valid && !row.ExpiresAt.Time.After(clock.current()) ||
-			existing.DeploymentID.String != deployment || !sameAllocationDeadline(optionalTime(existing.RequestedExpiresAt), requestedExpiry) {
+			existing.DeploymentID.Valid || !sameAllocationDeadline(optionalTime(existing.RequestedExpiresAt), requestedExpiry) {
 			return ServiceRecord{}, ErrServiceConflict
 		}
 		saved, err := d.serviceConfiguration(ctx, q, row.ID)
@@ -248,10 +247,10 @@ func (d *Database) allocateService(ctx context.Context, tx pgx.Tx, p PublisherId
 	if err = d.saveServiceConfiguration(ctx, tx, id, s); err != nil {
 		return ServiceRecord{}, err
 	}
-	if err = q.InsertPublisherAllocation(ctx, controlstatedb.InsertPublisherAllocationParams{ServiceID: id, PublisherIdentityID: p.ID, PublisherGrantID: p.GrantID, InvocationID: r.Invocation, DeploymentID: nullableText(deployment), RequiredTemporaryApproval: mode, RequestedExpiresAt: nullableTime(requestedExpiry)}); err != nil {
+	if err = q.InsertPublisherAllocation(ctx, controlstatedb.InsertPublisherAllocationParams{ServiceID: id, PublisherIdentityID: p.ID, PublisherGrantID: p.GrantID, InvocationID: r.Invocation, RequiredTemporaryApproval: mode, RequestedExpiresAt: nullableTime(requestedExpiry)}); err != nil {
 		return ServiceRecord{}, err
 	}
-	if err = allocateServiceEndpoint(ctx, tx, id, deployment, domain, namespace, projectServicePublic(s), clock.current()); err != nil {
+	if err = allocateServiceEndpoint(ctx, tx, id, p.Scope.DomainID, p.Scope.Namespace, projectServicePublic(s), clock.current()); err != nil {
 		return ServiceRecord{}, err
 	}
 	if err = auditPrivateMutation(ctx, tx, id, p.CreatorID, "service.create", id, clock.current()); err != nil {
@@ -281,7 +280,7 @@ func allocationDeadline(value *time.Time) *time.Time {
 // publisher deletion uses allocation ownership and current publication permission,
 // never human management authority or a hostname/deployment-name lookup.
 func (d *Database) DeletePublisherService(ctx context.Context, p PublisherIdentity, id string, now time.Time) (retErr error) {
-	if !opaqueid.Valid(id, opaqueid.ServicePrefix) || p.Scope.Kind != "namespace" && p.Scope.Kind != DeploymentCredentialGrant {
+	if !opaqueid.Valid(id, opaqueid.ServicePrefix) || p.Scope.Kind != "namespace" {
 		return ErrServiceAccess
 	}
 	clock := newAuthorizationClock(now)

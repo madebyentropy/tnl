@@ -10,7 +10,6 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -19,57 +18,12 @@ type ServiceAllocationControl interface {
 	DeletePublisherService(context.Context, string, string) error
 }
 
-type DeploymentAllocationControl interface {
-	ServiceControl
-	ServiceAllocationControl
-	AllocateDeploymentPublication(context.Context, string, string, string, string, controlv1.AllocateServiceRequest) (controlv1.Service, error)
-}
-
-// deployment allocation keeps the exact endpoint and fixed approval deadline.
-// these immutable facts survive worker forks without changing the root grant.
-type deploymentAllocation struct {
-	control             DeploymentAllocationControl
-	project, deployment string
-	expiresAt           time.Time
-}
-
-// NewDeploymentAllocator prepares allocation authority without making an attempt.
-// named publication alone has no allocation capability. callers use AllocateService
-// and CleanupServiceAllocation with the original invocation and declaration.
-func NewDeploymentAllocator(control DeploymentAllocationControl, authority AssertionExchanger, approval controlv1.DeploymentCredential, private publisherproof.PrivateKey, deployment string) (*Native, error) {
-	if control == nil || authority == nil || !validSigningKey(private) || deployment == "" ||
-		!opaqueid.Valid(approval.ClientId, opaqueid.PublisherIdentityPrefix) ||
-		!opaqueid.Valid(approval.GrantId, opaqueid.PublisherGrantPrefix) ||
-		!opaqueid.Valid(approval.KeyId, opaqueid.PublisherIdentityKeyPrefix) ||
-		approval.TeamId == "" || approval.ProjectKey == "" || !approval.ExpiresAt.After(time.Now()) {
-		return nil, ErrScope
-	}
-	native, err := newNative(NativeControl{Services: control, Allocations: control}, authority, nativeScope{
-		clientID: approval.ClientId, keyID: approval.KeyId, grantID: approval.GrantId,
-		teamID: approval.TeamId, kind: "deployment_credential",
-	}, private)
-	if err != nil {
-		return nil, err
-	}
-	native.deploymentAllocation = &deploymentAllocation{control: control, project: approval.ProjectKey, deployment: deployment, expiresAt: approval.ExpiresAt}
-	return native, nil
-}
-
-// AllocationScope requires the actual allocation capability, not just a signed
-// service selection. deployment recovery never falls back to a namespace endpoint.
+// AllocationScope requires both namespace authority and an allocation client.
 func (n *Native) AllocationScope() error {
 	if n == nil || n.Allocations == nil {
 		return ErrScope
 	}
-	switch n.identity.kind {
-	case "namespace":
-		return nil
-	case "deployment_credential":
-		if n.deploymentAllocation != nil {
-			return nil
-		}
-	}
-	return ErrScope
+	return n.NamespaceScope()
 }
 
 // allocation preserves the actual grant and selects only the service
@@ -87,8 +41,6 @@ func (n *Native) AllocateService(ctx context.Context, body controlv1.AllocateSer
 	if err := n.checkAllocationInvocation(body.InvocationId); err != nil {
 		return controlv1.Service{}, err
 	}
-	ctx, cancel := n.allocationContext(ctx)
-	defer cancel()
 	if err := context.Cause(ctx); err != nil {
 		return controlv1.Service{}, err
 	}
@@ -97,7 +49,7 @@ func (n *Native) AllocateService(ctx context.Context, body controlv1.AllocateSer
 		return controlv1.Service{}, err
 	}
 	n.allocationInvocation = body.InvocationId
-	service, err := n.requestServiceAllocation(ctx, token, body)
+	service, err := n.Allocations.AllocatePublisherService(ctx, token, body)
 	if err != nil {
 		return controlv1.Service{}, allocationRecoveryError(body.InvocationId, err)
 	}
@@ -126,8 +78,6 @@ func (n *Native) DeleteAllocatedService(ctx context.Context, id string) error {
 	if n.allocatedServiceID == "" || n.allocatedServiceID != id {
 		return ErrScope
 	}
-	ctx, cancel := n.allocationContext(ctx)
-	defer cancel()
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
@@ -154,8 +104,6 @@ func (n *Native) CleanupServiceAllocation(ctx context.Context, body controlv1.Al
 	if n.allocationFinished {
 		return nil
 	}
-	ctx, cancel := n.allocationContext(ctx)
-	defer cancel()
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
@@ -167,7 +115,7 @@ func (n *Native) CleanupServiceAllocation(ctx context.Context, body controlv1.Al
 		return err
 	}
 	if n.allocatedServiceID == "" {
-		service, err := n.requestServiceAllocation(ctx, token, body)
+		service, err := n.Allocations.AllocatePublisherService(ctx, token, body)
 		if err != nil {
 			return allocationRecoveryError(body.InvocationId, err)
 		}
@@ -178,23 +126,7 @@ func (n *Native) CleanupServiceAllocation(ctx context.Context, body controlv1.Al
 	return n.deleteServiceAllocation(ctx, token)
 }
 
-func (n *Native) requestServiceAllocation(ctx context.Context, token string, body controlv1.AllocateServiceRequest) (controlv1.Service, error) {
-	if selection := n.deploymentAllocation; selection != nil {
-		return selection.control.AllocateDeploymentPublication(ctx, token, n.identity.teamID, selection.project, selection.deployment, body)
-	}
-	return n.Allocations.AllocatePublisherService(ctx, token, body)
-}
-
-func (n *Native) allocationContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if selection := n.deploymentAllocation; selection != nil {
-		return context.WithDeadline(ctx, selection.expiresAt)
-	}
-	return ctx, func() {}
-}
-
 func (n *Native) deleteServiceAllocation(ctx context.Context, token string) error {
-	ctx, cancel := n.allocationContext(ctx)
-	defer cancel()
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
@@ -231,16 +163,8 @@ func (n *Native) validateAllocatedService(service controlv1.Service) error {
 	if err != nil || hostname != service.Endpoint.Hostname {
 		return ErrScope
 	}
-	switch n.identity.kind {
-	case "namespace":
-		depth, within := naming.ChildDepth(hostname, n.identity.namespace)
-		if *service.DomainId != n.identity.domainID || !within || depth != 1 {
-			return ErrScope
-		}
-	case "deployment_credential":
-		// the allocation endpoint checks the immutable deployment and exact
-		// root grant. its signed credential has no namespace enrollment.
-	default:
+	depth, within := naming.ChildDepth(hostname, n.identity.namespace)
+	if *service.DomainId != n.identity.domainID || !within || depth != 1 {
 		return ErrScope
 	}
 	return nil

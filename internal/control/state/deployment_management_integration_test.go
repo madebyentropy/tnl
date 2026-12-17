@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
+	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
@@ -103,6 +104,16 @@ func TestIntegrationDeploymentManagementScopeAndRecovery(t *testing.T) {
 		t.Fatal("narrow mutation changed unrelated binding", current, err)
 	}
 	// management neither publishes a private service nor allocates public URLs.
+	start := PublisherRuntimeRequest{PublisherIdentityID: credential.ClientID, ScopeID: credential.GrantID, Action: "start",
+		ProcessRunID: "0123456789abcdef0123456789abcdef", SourceIP: "127.0.0.1", Audience: publisherTestAudience, Now: now}
+	start.Assertion, err = publisherproof.Sign(credential.ClientID, credential.KeyID,
+		publisherproof.RuntimeScope(start.ScopeID, start.Action, start.ProcessRunID, 0, ""), start.Audience, private, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.PublisherRuntime(t.Context(), start); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("registered credential started a publisher", err)
+	}
 	if _, err = d.GetServiceForPublisher(t.Context(), production.Services["db"].ID, access.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("management implied publish", err)
 	}
@@ -529,11 +540,23 @@ func TestIntegrationDeploymentManagementCombinedIdentityLockOrder(t *testing.T) 
 			membership = m
 		}
 	}
-	// an administrator, not the runtime token, independently approves publication
-	// for the same signing identity. neither capability implies the other.
+	// even a team administrator cannot turn a management key into a publisher.
 	_, err = d.CreatePublisherGrant(t.Context(), CreatePublisherGrantRequest{PublisherIdentityID: credential.ClientID, Scope: PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: production.Services["web"].ID}, EditorID: r.ActorID, EditorMembershipID: membership.ID, PolicyRevision: uint64(membership.PolicyRevision), Now: now})
+	if !errors.Is(err, ErrProjectManaged) {
+		t.Fatal("added an exact service to a registered key", err)
+	}
+	// a grant attached before upgrade is still present during lock ordering.
+	prior, err := controlstatedb.New(d.pool).InsertPublisherGrant(t.Context(), controlstatedb.InsertPublisherGrantParams{
+		ID: mustOpaqueID(t, opaqueid.PublisherGrantPrefix), PublisherIdentityID: credential.ClientID, CreatedByIdentityID: text(r.ActorID),
+		Kind: "service", ServiceID: text(production.Services["web"].ID), Protocols: []string{"http"}, CreatedAt: timestamptz(now),
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	stale := access.PublisherIdentity
+	stale.GrantID, stale.Scope = prior.ID, PublisherScope{TeamID: r.TeamID, Kind: "service", ServiceID: production.Services["web"].ID}
+	if _, err := d.GetServiceForPublisher(t.Context(), stale.Scope.ServiceID, stale, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("registered key used a historical service grant", err)
 	}
 	scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, AccessToken: access.Token}
 	customer, err := d.CreateDeployment(t.Context(), CreateDeploymentRequest{DeploymentScope: scope, Name: "customer", IdempotencyKey: "customer", Targets: map[string]DeploymentTarget{"db": {Address: "customer.internal:5432"}}, Now: now})

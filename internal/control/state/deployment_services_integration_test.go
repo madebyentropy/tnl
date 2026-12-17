@@ -36,14 +36,14 @@ func TestIntegrationDeploymentExactHostnameIsNotAnAllocationNamespace(t *testing
 		t.Fatal(err)
 	}
 	f := deploymentPublicationFixture{d: d, now: now, project: r, production: production}
-	_, _, access, _ := f.approve(t, nil, "restricted")
-	u, err := d.AllocateDeploymentPublication(t.Context(), f.allocation(t, access))
+	access := f.namespace(t)
+	u, err := d.AllocatePublisherService(t.Context(), access.PublisherIdentity, temporaryRequest(t), now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, namespace, _ := strings.Cut(u.Endpoint.Hostname, ".")
 	endpoint := production.Services["web"].Endpoint
-	if namespace != applied.Deployments[0].Namespace || strings.HasSuffix(u.Endpoint.Hostname, ".www.custom.example.test") || endpoint == nil || endpoint.Hostname != "www.custom.example.test" || !endpoint.Public || endpoint.Port != 443 {
+	if namespace != access.Scope.Namespace || namespace == applied.Deployments[0].Namespace || strings.HasSuffix(u.Endpoint.Hostname, ".www.custom.example.test") || endpoint == nil || endpoint.Hostname != "www.custom.example.test" || !endpoint.Public || endpoint.Port != 443 {
 		t.Fatal("exact saved hostname became the allocation namespace")
 	}
 	service, err := d.GetService(t.Context(), production.Services["web"].ID, r.ActorID)
@@ -309,9 +309,9 @@ func TestIntegrationDeploymentExposureChangesPreserveRegisteredRunsAndTrust(t *t
 	f := newDeploymentPublicationFixture(t)
 	d, ctx, now := f.d, t.Context(), f.now
 	_, _, _, leases := publishRunPrerequisitesInDatabase(t, d, now, nil)
-	_, credential, access, _ := f.approve(t, map[string][]string{"publish": {"web", "api"}}, "")
-	web := startDeploymentServiceRun(t, f, access, "production", "web", "exposure-web")
-	sibling := startDeploymentServiceRun(t, f, access, "production", "api", "exposure-api")
+	access := f.host.access(t, d, f.project, true)
+	web := startDeploymentServiceRun(t, f, access, f.production.Services["web"].ID, "exposure-web")
+	sibling := startDeploymentServiceRun(t, f, access, f.production.Services["api"].ID, "exposure-api")
 	readyDeploymentServiceRun(t, d, web, leases, now)
 	current, err := d.GetProjectConfiguration(ctx, f.project.TeamID, f.project.ProjectKey, f.project.ActorID, "production")
 	if err != nil {
@@ -325,7 +325,7 @@ func TestIntegrationDeploymentExposureChangesPreserveRegisteredRunsAndTrust(t *t
 	if _, err := d.ApplyProjectConfiguration(ctx, request); err != nil {
 		t.Fatal(err)
 	}
-	selected, err := d.GetDeploymentPublication(ctx, f.scope(access), "production", "web", now)
+	selected, err := d.GetServiceForPublisher(ctx, web.service.ID, access.PublisherIdentity, now)
 	if err != nil || selected.ID != web.service.ID || selected.Endpoint == nil || selected.Endpoint.Public ||
 		selected.Endpoint.Hostname != web.service.Endpoint.Hostname || selected.EndpointRevision <= web.service.EndpointRevision || selected.TrustRevision != web.service.TrustRevision {
 		t.Fatal("endpoint disablement changed service identity or target trust", err)
@@ -336,7 +336,7 @@ func TestIntegrationDeploymentExposureChangesPreserveRegisteredRunsAndTrust(t *t
 		}
 	}
 	var grants int
-	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1 AND id=$2 AND revoked_at IS NULL`, credential.ClientID, credential.GrantID).Scan(&grants); err != nil || grants != 1 {
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1 AND id=$2 AND revoked_at IS NULL`, access.ID, access.GrantID).Scan(&grants); err != nil || grants != 1 {
 		t.Fatal("endpoint exposure replaced or revoked the registered grant", grants, err)
 	}
 }
@@ -366,37 +366,20 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 				t.Fatal(err)
 			}
 			_, _, _, leases := publishRunPrerequisitesInDatabase(t, d, now, nil)
-			registration, key := managementRegistration(t, scope, now)
-			registration.Permissions = map[string][]string{"publish": {"web", "api"}}
-			registration.TemporaryPublication = "restricted"
-			credential, err := d.RegisterDeploymentCredential(ctx, registration)
-			if err != nil {
-				t.Fatal(err)
-			}
-			access := managementAccess(t, d, credential, key, now)
-			start := func(deployment, service, attempt string) deploymentServiceRunFixture {
-				t.Helper()
-				return startDeploymentServiceRun(t, f, access, deployment, service, attempt)
-			}
-			old := start("production", "web", "original")
+			access := f.host.access(t, d, r, false)
+			app := f.host.access(t, d, r, true)
+			stage := r
+			stage.Deployment = "staging"
+			staging := f.host.access(t, d, stage, true)
+			old := startDeploymentServiceRun(t, f, access, f.production.Services["web"].ID, "original")
 			readyDeploymentServiceRun(t, d, old, leases, now)
-			siblingService, siblingDeployment := start("production", "api", "sibling-service"), start("staging", "web", "sibling-deployment")
+			siblingService := startDeploymentServiceRun(t, f, app, f.production.Services["api"].ID, "sibling-service")
+			siblingDeployment := startDeploymentServiceRun(t, f, staging, f.staging.Services["web"].ID, "sibling-deployment")
 			ingress, err := d.RegisterIngress(ctx, IngressRegistration{IngressID: "binding-change", IngressRunID: mustOpaqueID(t, opaqueid.IngressRunPrefix), ProtocolVersion: 1, HTTPS: true, ConnectionCapacity: 64, IngressPoolID: PrimaryIngressPoolID}, now, time.Minute)
 			if err != nil {
 				t.Fatal(err)
 			}
-			temporaryService, err := d.AllocateDeploymentPublication(ctx, f.allocation(t, access))
-			if err != nil {
-				t.Fatal(err)
-			}
-			temporaryPreparation, err := d.PrepareServiceRun(ctx, temporaryService.ID, access.PublisherIdentity, "temporary", now, ServiceRunRequest{Metadata: temporaryService.ServiceMetadata})
-			if err != nil {
-				t.Fatal(err)
-			}
-			temporary, err := d.StartServiceRun(ctx, temporaryService.ID, temporaryPreparation.RunID, temporaryPreparation.RunNumber, access.PublisherIdentity, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			temporary := startAllocatedServiceRun(t, f, f.namespace(t)).run
 			r.ExpectedRevision = applied.Revision
 			if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
 				t.Fatal("unchanged apply failed", err)
@@ -431,7 +414,7 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 			}
 			q := controlstatedb.New(d.pool)
 			retired, err := q.LockServiceRun(ctx, controlstatedb.LockServiceRunParams{ID: old.run.RunID, ServiceID: old.run.ServiceID})
-			if err != nil || !retired.ClosedAt.Valid || retired.State != "closed" || retired.PublisherGrantID != credential.GrantID {
+			if err != nil || !retired.ClosedAt.Valid || retired.State != "closed" || retired.PublisherGrantID != access.GrantID {
 				t.Fatal("binding mutation retained the old credential run", err)
 			}
 			var openSlots, closures int
@@ -473,12 +456,11 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 				t.Fatal("binding mutation retired the independent temporary allocation", err)
 			}
 			var approved bool
-			if err := d.pool.QueryRow(ctx, `SELECT approval.revoked_at IS NULL AND selected.revoked_at IS NULL
-				FROM control.publisher_grants approval JOIN control.deployment_management_services selected ON selected.grant_id=approval.id
-				WHERE approval.id=$1 AND selected.capability='publish' AND selected.service='web'`, credential.GrantID).Scan(&approved); err != nil || !approved {
+			if err := d.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.integration_publisher_environment($1,$2,$3)
+				WHERE environment_id=$4)`, access.ID, access.GrantID, now, f.production.ID).Scan(&approved); err != nil || !approved {
 				t.Fatal("binding mutation revoked reusable publication approval", err)
 			}
-			publication, err := d.GetDeploymentPublication(ctx, f.scope(access), "production", "web", now)
+			publication, err := d.GetServiceForPublisher(ctx, old.service.ID, access.PublisherIdentity, now)
 			if err != nil || publication.ID != old.service.ID || publication.TrustRevision != old.service.TrustRevision || !reflect.DeepEqual(publication.TLS, old.service.TLS) {
 				t.Fatal("named publication did not return the updated binding", err)
 			}
@@ -492,7 +474,7 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 			if mutation == "apply-post-quantum" && !publication.RequirePostQuantum {
 				t.Fatal("named publication did not retain the new policy")
 			}
-			replacement := start("production", "web", "replacement")
+			replacement := startDeploymentServiceRun(t, f, access, old.service.ID, "replacement")
 			if replacement.run.RunID == old.run.RunID || replacement.run.RunNumber != old.run.RunNumber+1 || replacement.prepared.RequirePostQuantum != publication.RequirePostQuantum {
 				t.Fatal("reusable approval did not start the next run with its saved visitor TLS requirement")
 			}
@@ -500,7 +482,7 @@ func TestIntegrationDeploymentBindingChangesRetireCredentialRunsWithoutRevokingA
 				t.Fatal("replacement run was not current", err)
 			}
 			var grants int
-			if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, credential.ClientID).Scan(&grants); err != nil || grants != 1 || replacement.prepared.PublisherGrantID != credential.GrantID {
+			if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.publisher_grants WHERE publisher_identity_id=$1`, access.ID).Scan(&grants); err != nil || grants != 2 || replacement.prepared.PublisherGrantID != access.GrantID {
 				t.Fatal("binding change or replacement added or substituted the registered grant", grants, err)
 			}
 		})

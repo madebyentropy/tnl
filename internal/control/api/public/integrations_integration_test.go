@@ -15,6 +15,7 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
+	"github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
@@ -28,7 +29,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	session := f.basic("owner")
 	team := session.Identity.Memberships[0].TeamId
 	origin := f.server.URL
-	h, err := NewHandler(Config{ControlURL: origin, ManagedURLMode: naming.ManagedURLModeGenerated}, DatabaseStores(f.d), f.d, nil)
+	h, err := NewHandler(Config{ControlURL: origin, ManagedURLMode: naming.ManagedURLModeGenerated, DNSAutomation: true}, DatabaseStores(f.d), f.d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +131,8 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"orders": protocol}, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{},
 			Webhooks: map[string]controlv1.ProjectWebhook{}, Services: map[string]controlv1.ProjectServiceConfiguration{"orders": {Protocol: &protocol, Target: "orders.internal:5432"}}}}
 	save.ServiceDeclarations["web"] = controlv1.ServiceProtocolHTTP
-	save.Configuration.Services["web"] = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "app"}
+	save.Configuration.Services["web"] = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "app", Public: new(true),
+		Http: &controlv1.ProjectServiceHTTP{Access: &controlv1.ProjectHTTPAccess{Mode: new(controlv1.Anonymous)}, Limits: &controlv1.ProjectHTTPApplicationLimits{Total: new(10)}}}
 	saved, err := owner.ApplyProjectConfiguration(ctx, "sample", save)
 	if err != nil {
 		t.Fatal("assign", err)
@@ -206,6 +208,29 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err != nil || apps.AssignmentId != *saved.AssignmentId || len(apps.Services) != 1 || apps.Services[0].Service != "web" {
 		t.Fatal("app publisher must receive just the app listener", err)
 	}
+	web := apps.Services[0].ServiceId
+	native, err := identity.NewAssignedService(publisher, authority, appKey, team, appLease.PublisherIdentityId, appLease.KeyId, appLease.Assignments[0].GrantId, web)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := native.SavedService(ctx)
+	if err != nil || service.Ephemeral || service.HttpLimits == nil || service.HttpLimits.Total == nil || *service.HttpLimits.Total != 10 {
+		t.Fatal("app lost its saved limits", err)
+	}
+	other := env.Services[0].ServiceId
+	if _, _, err := native.ForService(ctx, other); !errors.Is(err, identity.ErrScope) {
+		t.Fatal("app selected a socket service", err)
+	}
+	if _, err := publisher.GetPublisherService(ctx, other, appToken); !errors.Is(err, clientcontrol.ErrNotFound) {
+		t.Fatal("control exposed a socket service to an app", err)
+	}
+	if _, err := publisher.GetPublisherService(ctx, web, token); !errors.Is(err, clientcontrol.ErrNotFound) {
+		t.Fatal("control exposed an app to a socket publisher", err)
+	}
+	if err := native.DeleteAllocatedService(ctx, web); !errors.Is(err, identity.ErrScope) {
+		t.Fatal("app deleted a saved service", err)
+	}
+	checkNativePublicationPolicy(t, f, native, service, true)
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, request(now.Add(time.Second), host, appKey)); err == nil {
 		t.Fatal("renewal broadened the app key into a host publisher")
 	}

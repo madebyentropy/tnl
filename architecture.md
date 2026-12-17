@@ -183,6 +183,11 @@ the environment's `via` name to an integration in control. The assignment
 follows that integration across renames. Reassigning the environment retires
 the old assignment and its service runs.
 
+Registered keys can manage or connect to selected services. They cannot
+publish. A temporary HTTP service belongs to the signed-in developer's
+namespace. Retrying its invocation recovers the same service; only its
+original publisher and namespace grant can clean it up.
+
 `tnl status` reads saved observations. `tnl connect` asks control to select
 a service run. A publisher display ID restricts selection to one process;
 it also prevents cold starts and automatic handoff to another process.

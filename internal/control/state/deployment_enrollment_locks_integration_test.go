@@ -10,11 +10,21 @@ import (
 )
 
 func TestIntegrationDeploymentEnrollmentDoesNotLockCredentialPublications(t *testing.T) {
-	f := newDeploymentPublicationFixture(t)
+	f := publicationEnvironments(t, false)
 	d, now := f.d, f.now
 	publishRunPrerequisitesInDatabase(t, d, now, nil)
-	_, _, access, _ := f.approve(t, map[string][]string{"manage": {"db"}, "publish": {"web"}}, "")
-	publication := startDeploymentServiceRun(t, f, access, "production", "web", "enrollment-independent")
+	_, _, access := f.approve(t, map[string][]string{"manage": {"db"}, "connect": {"web"}})
+	enrolled, err := testDeploymentPublisherEnrollment(d, t.Context(), f.project.TeamID, f.project.ProjectKey, "production", f.project.ActorID, 1, time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replica := enrollAppliedDeployment(t, d, f.project, enrolled, now)
+	apps, err := d.GetDeploymentPublisherAppAssignments(t.Context(), replica.lease.AccessToken, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := deploymentAssignmentAccess(t, d, replica, appliedEndpointAssignment(t, apps, "web"), now)
+	publication := startDeploymentServiceRun(t, f, web, f.production.Services["web"].ID, "enrollment-independent")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	held, err := d.pool.Begin(ctx)
@@ -47,7 +57,7 @@ func TestIntegrationDeploymentEnrollmentDoesNotLockCredentialPublications(t *tes
 		DeploymentScope: f.scope(access), Selector: f.production.ID, Services: []string{"web"},
 		IdempotencyKey: "no-management-escalation", MaxMembers: 1, Lifetime: time.Minute, Now: now,
 	}); err != ErrDeploymentAccess {
-		t.Fatal("publication approval became management authority", err)
+		t.Fatal("connection approval became management authority", err)
 	}
 }
 

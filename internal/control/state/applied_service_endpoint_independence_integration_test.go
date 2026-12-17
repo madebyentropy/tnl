@@ -31,6 +31,7 @@ type appliedEndpointFixture struct {
 	run       ServiceRunState
 	access    PublisherAccess
 	replicas  []enrolledDeploymentReplica
+	hosts     []PublisherAccess
 	connector connectorPairFixture
 	pair      ConnectorPeerPair
 	ingress   IngressLease
@@ -98,6 +99,10 @@ func newAppliedEndpointFixture(t *testing.T, protocol string, registered, public
 		},
 	}
 	r = selectedProjectRequest(r, "production")
+	var host publicationHost
+	if registered {
+		host = pairPublicationHost(t, d, &r)
+	}
 	applied, err := d.ApplyProjectConfiguration(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -107,33 +112,27 @@ func newAppliedEndpointFixture(t *testing.T, protocol string, registered, public
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", actor, 2, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replicas := []enrolledDeploymentReplica{
-		enrollAppliedDeployment(t, d, r, enrollment, now),
-		enrollAppliedDeployment(t, d, r, enrollment, now),
-	}
+	var replicas []enrolledDeploymentReplica
+	var hosts []PublisherAccess
 	access := PublisherAccess{}
 	siblingAccess := PublisherAccess{}
 	if registered {
-		registration, key := managementRegistration(t, scope, now)
-		registration.Permissions = map[string][]string{"publish": {"api", "sibling"}}
-		registration.AllDeployments, registration.DeploymentIDs = false, []string{deployment.ID}
-		credential, err := d.RegisterDeploymentCredential(t.Context(), registration)
-		if err != nil {
-			t.Fatal(err)
-		}
-		access = managementAccess(t, d, credential, key, now)
-		selected, err := d.GetDeploymentPublication(t.Context(), DeploymentScope{
-			TeamID: r.TeamID, ProjectKey: r.ProjectKey, AccessToken: access.Token,
-		}, "production", "api", now)
+		hosts = []PublisherAccess{host.access(t, d, r, false), host.access(t, d, r, false)}
+		access = hosts[0]
+		selected, err := d.GetServiceForPublisher(t.Context(), deployment.Services["api"].ID, access.PublisherIdentity, now)
 		if err != nil || selected.ID != deployment.Services["api"].ID {
-			t.Fatal("registered approval did not select the applied service", err)
+			t.Fatal("assignment did not select the applied service", err)
 		}
 		siblingAccess = access
 	} else {
+		enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "production", actor, 2, time.Hour, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replicas = []enrolledDeploymentReplica{
+			enrollAppliedDeployment(t, d, r, enrollment, now),
+			enrollAppliedDeployment(t, d, r, enrollment, now),
+		}
 		access = deploymentAssignmentAccess(t, d, replicas[0], appliedEndpointAssignment(t, replicas[0].assignments, "api"), now)
 		siblingAccess = deploymentAssignmentAccess(t, d, replicas[0], appliedEndpointAssignment(t, replicas[0].assignments, "sibling"), now)
 	}
@@ -180,7 +179,7 @@ func newAppliedEndpointFixture(t *testing.T, protocol string, registered, public
 	pair := connector.create(t)
 	f := appliedEndpointFixture{
 		d: d, now: now, request: r, applied: applied, service: service, sibling: siblingRun,
-		prepared: prepared, run: run, access: access, replicas: replicas, connector: connector,
+		prepared: prepared, run: run, access: access, replicas: replicas, hosts: hosts, connector: connector,
 		pair: pair, ingress: ingress,
 	}
 	if public {
@@ -218,13 +217,19 @@ func (f appliedEndpointFixture) nextRequest(t *testing.T) ApplyProjectConfigurat
 
 func (f appliedEndpointFixture) authority(t *testing.T) []byte {
 	t.Helper()
-	publishers := []string{f.access.ID, f.replicas[0].member.PublisherIdentityID, f.replicas[1].member.PublisherIdentityID}
+	var publishers []string
+	for _, host := range f.hosts {
+		publishers = append(publishers, host.ID)
+	}
+	for _, replica := range f.replicas {
+		publishers = append(publishers, replica.member.PublisherIdentityID)
+	}
 	var saved []byte
 	err := f.d.pool.QueryRow(t.Context(), `SELECT jsonb_build_object(
 	    'grants',(SELECT jsonb_agg(to_jsonb(g) ORDER BY g.id) FROM control.publisher_grants g WHERE publisher_identity_id=ANY($1::text[])),
 	    'keys',(SELECT jsonb_agg(to_jsonb(k) ORDER BY k.id) FROM control.publisher_identity_keys k WHERE publisher_identity_id=ANY($1::text[])),
-	    'approvals',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.grant_id,a.capability,a.service) FROM control.deployment_management_services a
-	        WHERE grant_id IN(SELECT id FROM control.publisher_grants WHERE publisher_identity_id=ANY($1::text[]))),
+	    'assignments',(SELECT jsonb_agg(to_jsonb(a) ORDER BY a.grant_id) FROM control.integration_publisher_scopes a
+	        WHERE publisher_identity_id=ANY($1::text[])),
 	    'enrollment',(SELECT jsonb_agg(to_jsonb(e) ORDER BY e.enrollment_id,e.service) FROM control.deployment_publisher_enrollment_services e
 	        WHERE enrollment_id IN(SELECT enrollment_id FROM control.deployment_publisher_members WHERE publisher_identity_id=ANY($1::text[]))),
 	    'visitor',(SELECT jsonb_agg(to_jsonb(v) ORDER BY v.id) FROM control.visitor_grants v WHERE service_id=$2),
@@ -237,9 +242,9 @@ func (f appliedEndpointFixture) authority(t *testing.T) []byte {
 	return saved
 }
 
-func appliedEndpointWorkerDefinitions(t *testing.T, assignments DeploymentPublisherAssignments) []byte {
+func appliedEndpointWorkerDefinitions(t *testing.T, services []DeploymentPublisherServiceAssignment) []byte {
 	t.Helper()
-	data, err := json.Marshal(assignments.Services)
+	data, err := json.Marshal(services)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +256,7 @@ func appliedEndpointWorkerDefinitions(t *testing.T, assignments DeploymentPublis
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, assignment := range assignments.Services {
+	for _, assignment := range services {
 		if assignment.Configuration.Public != nil || assignment.Configuration.Hostname != "" || assignment.Configuration.DomainID != "" {
 			t.Fatal("endpoint desired settings leaked into the worker definition")
 		}
@@ -273,9 +278,16 @@ func assertAppliedEndpointMove(t *testing.T, f appliedEndpointFixture, domain, h
 	t.Helper()
 	ctx := t.Context()
 	before, pairBefore := f.authority(t), connectorPairSavedAuthority(t, f.d, f.pair.ID)
-	definitions := make([][]byte, len(f.replicas))
+	definitions := make([][]byte, len(f.replicas)+len(f.hosts))
 	for i, replica := range f.replicas {
-		definitions[i] = appliedEndpointWorkerDefinitions(t, replica.assignments)
+		definitions[i] = appliedEndpointWorkerDefinitions(t, replica.assignments.Services)
+	}
+	for i, host := range f.hosts {
+		env, err := f.d.AssignedEnvironment(ctx, host.Token, f.now)
+		if err != nil || len(env.Services) != 2 || env.AssignmentID != f.applied.AssignmentID {
+			t.Fatal("initial assigned environment", err)
+		}
+		definitions[i] = appliedEndpointWorkerDefinitions(t, env.Services)
 	}
 	r := f.nextRequest(t)
 	binding := r.Configuration.Services["api"]
@@ -307,8 +319,15 @@ func assertAppliedEndpointMove(t *testing.T, f appliedEndpointFixture, domain, h
 			assignments.ConfigurationHash == replica.assignments.ConfigurationHash {
 			t.Fatal("desired endpoint edit did not advance the assignment envelope", err)
 		}
-		if !bytes.Equal(definitions[i], appliedEndpointWorkerDefinitions(t, assignments)) {
+		if !bytes.Equal(definitions[i], appliedEndpointWorkerDefinitions(t, assignments.Services)) {
 			t.Fatal("endpoint edit replaced the serialized publication worker definition")
+		}
+	}
+	for i, host := range f.hosts {
+		env, err := f.d.AssignedEnvironment(ctx, host.Token, r.Now)
+		if err != nil || env.AssignmentID != f.applied.AssignmentID || env.Revision <= f.applied.Revision ||
+			!bytes.Equal(definitions[i], appliedEndpointWorkerDefinitions(t, env.Services)) {
+			t.Fatal("endpoint edit changed assignment or worker definitions, or missed the revision", err)
 		}
 	}
 	retry, err := f.d.ApplyProjectConfiguration(ctx, r)
@@ -348,9 +367,14 @@ func assertAppliedEndpointMove(t *testing.T, f appliedEndpointFixture, domain, h
 	}
 	// a different already-enrolled publisher can capture the new endpoint through
 	// ordinary run creation. this is not automatic recertification of the old run.
-	replica := f.replicas[1]
-	assignment := appliedEndpointAssignment(t, replica.assignments, "api")
-	access := deploymentAssignmentAccess(t, f.d, replica, assignment, r.Now)
+	var access PublisherAccess
+	if len(f.hosts) != 0 {
+		access = f.hosts[1]
+	} else {
+		replica := f.replicas[1]
+		assignment := appliedEndpointAssignment(t, replica.assignments, "api")
+		access = deploymentAssignmentAccess(t, f.d, replica, assignment, r.Now)
+	}
 	_, matching := readyEndpointDNSServiceRun(t, f.d, service, f.connector.leases, access.PublisherIdentity, "matching-endpoint", r.Now)
 	work, found, err := f.d.ClaimServiceEndpointDNSWork(ctx, "apply-matching-endpoint", r.Now, time.Minute)
 	if err != nil || !found || work.ServiceID != service.ID || work.Hostname != hostname || work.DomainID != domain {

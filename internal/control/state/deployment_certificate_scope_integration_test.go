@@ -91,7 +91,7 @@ func TestIntegrationExplicitDeploymentCertificateScope(t *testing.T) {
 		t.Fatal("enrolling a sibling changed the first publisher's policy bookmark", err)
 	}
 	registration, key := managementRegistration(t, scope, now)
-	registration.Permissions = map[string][]string{"publish": {"api"}}
+	registration.Permissions = map[string][]string{"connect": {"api"}}
 	registration.AllDeployments, registration.DeploymentIDs = false, []string{deployment.ID}
 	credential, err := d.RegisterDeploymentCredential(ctx, registration)
 	if err != nil {

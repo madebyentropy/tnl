@@ -10,14 +10,18 @@ import (
 )
 
 func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
-	f := newDeploymentPublicationFixture(t)
+	f := publicationEnvironments(t, false)
 	d, project := f.d, f.project
-	_, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "")
 	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), project.TeamID, project.ProjectKey, "production", project.ActorID, 1, time.Hour, f.now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	member := enrollAppliedDeployment(t, d, project, enrollment, f.now)
+	apps, err := d.GetDeploymentPublisherAppAssignments(t.Context(), member.lease.AccessToken, f.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	access := deploymentAssignmentAccess(t, d, member, appliedEndpointAssignment(t, apps, "web"), f.now)
 	held, err := d.pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +48,7 @@ func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
 	t.Run("publication", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		defer cancel()
-		got, err := d.GetDeploymentPublication(ctx, f.scope(access), "production", "web", f.now)
+		got, err := d.GetServiceForPublisher(ctx, service, access.PublisherIdentity, f.now)
 		if err != nil || got.ID != service {
 			t.Fatal("named publication during sibling work", got.ID, err)
 		}
@@ -77,7 +81,7 @@ func TestIntegrationDeploymentReadersShareParents(t *testing.T) {
 }
 
 func TestIntegrationDeploymentReadersWaitForTeamMutation(t *testing.T) {
-	f := newDeploymentPublicationFixture(t)
+	f := publicationEnvironments(t, false)
 	d, project := f.d, f.project
 	enrollment, err := testDeploymentPublisherEnrollment(d, t.Context(), project.TeamID, project.ProjectKey, "production", project.ActorID, 1, time.Hour, f.now)
 	if err != nil {

@@ -9,7 +9,7 @@ import (
 
 // allocation provenance is the durable allocation plus its real namespace.
 // HTTP shares 443 and never reserves a service port or invents a worktree.
-func allocateServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment, domain, namespace string, public bool, now time.Time) error {
+func allocateServiceEndpoint(ctx context.Context, tx pgx.Tx, service, domain, namespace string, public bool, now time.Time) error {
 	hostname, err := newEphemeralHostname(namespace)
 	if err != nil {
 		return err
@@ -23,5 +23,5 @@ func allocateServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment
 		service_port=443,ingress_pool_id=$4,public=$5 WHERE id=$1`, service, domain, hostname, pool, public); err != nil {
 		return err
 	}
-	return reconcileServiceEndpoint(ctx, tx, serviceEndpoint{ServiceID: service, DeploymentID: deployment, DomainID: domain, Hostname: hostname, Namespace: namespace, PoolID: pool, Public: public, Automation: public}, now)
+	return reconcileServiceEndpoint(ctx, tx, serviceEndpoint{ServiceID: service, DomainID: domain, Hostname: hostname, Namespace: namespace, PoolID: pool, Public: public, Automation: public}, now)
 }

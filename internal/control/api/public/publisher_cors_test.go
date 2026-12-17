@@ -28,10 +28,9 @@ func TestPublisherCORSExactOperationAllowlist(t *testing.T) {
 	for _, operation := range []struct {
 		method, path, headers string
 	}{
-		{"GET", "/v1/projects/shop/deployments/staging/services/web/publication", "authorization"},
-		{"POST", "/v1/projects/shop/deployments/staging/services", "authorization, content-type"},
+		{"POST", "/v1/publisher/integrations", "content-type"},
+		{"GET", "/v1/publisher/environment", "authorization"},
 		{"GET", "/v1/publisher/services/" + publisherCORSService, "authorization"},
-		{"DELETE", "/v1/publisher/services/" + publisherCORSService, "authorization"},
 		{"POST", "/v1/services/" + publisherCORSService + "/runs", "authorization, content-type, idempotency-key"},
 		{"POST", publisherCORSRunPath + "/start", "authorization, content-type"},
 		{"POST", publisherCORSRunPath + "/renew", "authorization, content-type"},
@@ -77,6 +76,9 @@ func TestPublisherCORSExactOperationAllowlist(t *testing.T) {
 		method, path, headers string
 	}{
 		{"POST", "/v1/publisher/services", "authorization, content-type"},
+		{"DELETE", "/v1/publisher/services/" + publisherCORSService, "authorization"},
+		{"GET", "/v1/projects/shop/deployments/staging/services/web/publication", "authorization"},
+		{"POST", "/v1/projects/shop/deployments/staging/services", "authorization, content-type"},
 		{"POST", "/v1/projects/shop/deployment-credentials", "authorization, content-type"},
 		{"POST", "/v1/publisher/deployments/enroll", "authorization"},
 		{"POST", "/v1/publisher/deployments/lease", "authorization"},
@@ -113,7 +115,6 @@ func TestPublisherCORSExactOperationAllowlist(t *testing.T) {
 
 type publisherCORSPreparationStore struct {
 	PublisherIdentityStore
-	DeploymentPublicationStore
 	ServiceStore
 	ServiceRunStore
 	t                *testing.T
@@ -133,45 +134,12 @@ func (s *publisherCORSPreparationStore) AuthenticatePublisherAccess(_ context.Co
 	return s.principal, nil
 }
 
-func (s *publisherCORSPreparationStore) checkScope(scope controlstate.DeploymentScope, deployment string) {
-	s.t.Helper()
-	if scope.TeamID != "team_1" || scope.ProjectKey != "shop" || scope.ActorID != "" ||
-		scope.AccessToken != "pta_explicit-publisher" || deployment != "staging" {
-		s.t.Fatal("publication changed its explicit credential scope")
-	}
-	s.calls++
-}
-
-func (s *publisherCORSPreparationStore) GetDeploymentPublication(_ context.Context, scope controlstate.DeploymentScope, deployment, service string, _ time.Time) (controlstate.ServiceRecord, error) {
-	s.checkScope(scope, deployment)
-	if service != "web" {
-		s.t.Fatal("named publication changed its selected service")
-	}
-	return controlstate.ServiceRecord{ID: publisherCORSService}, s.err
-}
-
-func (s *publisherCORSPreparationStore) AllocateDeploymentPublication(_ context.Context, request controlstate.AllocateDeploymentPublicationRequest) (controlstate.ServiceRecord, error) {
-	s.checkScope(request.DeploymentScope, request.Deployment)
-	if request.Invocation != "ivk_1234567890123456789012" || request.Configuration.Target != "app" {
-		s.t.Fatal("temporary publication changed its captured allocation")
-	}
-	return controlstate.ServiceRecord{ID: publisherCORSService}, s.err
-}
-
 func (s *publisherCORSPreparationStore) GetServiceForPublisher(_ context.Context, service string, principal controlstate.PublisherIdentity, _ time.Time) (controlstate.ServiceRecord, error) {
 	if service != publisherCORSService || principal != s.principal {
 		s.t.Fatal("publisher read lost its exact service or credential grant")
 	}
 	s.calls++
 	return controlstate.ServiceRecord{ID: service}, s.err
-}
-
-func (s *publisherCORSPreparationStore) DeletePublisherService(_ context.Context, principal controlstate.PublisherIdentity, service string, _ time.Time) error {
-	if service != publisherCORSService || principal != s.principal {
-		s.t.Fatal("temporary cleanup lost its original service or credential grant")
-	}
-	s.calls++
-	return s.err
 }
 
 func (s *publisherCORSPreparationStore) PrepareServiceRun(_ context.Context, service string, principal controlstate.PublisherIdentity, key string, now time.Time, request controlstate.ServiceRunRequest) (controlstate.ServiceRunPreparation, error) {
@@ -190,10 +158,7 @@ func TestPublisherCORSPreparationKeepsPublisherGrantAndScope(t *testing.T) {
 		status, denied     int
 		deniedErr          error
 	}{
-		{"GET", "/v1/projects/shop/deployments/staging/services/web/publication?team_id=team_1", "", 200, 403, controlstate.ErrDeploymentAccess},
-		{"POST", "/v1/projects/shop/deployments/staging/services?team_id=team_1", `{"invocation_id":"ivk_1234567890123456789012","configuration":{"protocol":"http","target":"app"}}`, 201, 403, controlstate.ErrDeploymentAccess},
 		{"GET", "/v1/publisher/services/" + publisherCORSService, "", 200, 404, controlstate.ErrServiceAccess},
-		{"DELETE", "/v1/publisher/services/" + publisherCORSService, "", 204, 401, controlstate.ErrPublisherIdentity},
 		{"POST", "/v1/services/" + publisherCORSService + "/runs", `{"protocol":"http","trust_revision":"7"}`, 201, 404, controlstate.ErrServiceAccess},
 	} {
 		t.Run(operation.method+" "+operation.path, func(t *testing.T) {
@@ -211,9 +176,9 @@ func TestPublisherCORSPreparationKeepsPublisherGrantAndScope(t *testing.T) {
 			} {
 				t.Run(authentication.name, func(t *testing.T) {
 					store := &publisherCORSPreparationStore{t: t, principal: controlstate.PublisherIdentity{
-						ID: "pub_1234567890123456789012", GrantID: "pgr_1234567890123456789012", KeyID: "pky_1234567890123456789012", Scope: authentication.scope,
+						Kind: "run", ID: "pub_1234567890123456789012", GrantID: "pgr_1234567890123456789012", KeyID: "pky_1234567890123456789012", Scope: authentication.scope,
 					}, err: authentication.err}
-					h := testHandler(t, Config{DNSAutomation: true}, nil, nil, nil, Stores{PublisherIdentities: store, DeploymentPublication: store, Services: store, ServiceRuns: store})
+					h := testHandler(t, Config{DNSAutomation: true}, nil, nil, nil, Stores{PublisherIdentities: store, Services: store, ServiceRuns: store})
 					r := httptest.NewRequest(operation.method, operation.path, strings.NewReader(operation.body))
 					r.Header.Set("Origin", "https://arbitrary.example")
 					r.Header.Set("Content-Type", "application/json")
@@ -244,23 +209,20 @@ func TestPublisherCORSPreparationKeepsPublisherGrantAndScope(t *testing.T) {
 	}
 }
 
-func TestPublisherCORSDeploymentSelectionDoesNotBroadenGrantKindOrTeam(t *testing.T) {
-	for _, scope := range []controlstate.PublisherScope{
-		{TeamID: "other-team", Kind: controlstate.DeploymentCredentialGrant},
-		{TeamID: "team_1", Kind: "namespace"},
-		{TeamID: "team_1", Kind: "service", ServiceID: publisherCORSService},
+func TestPublisherRetiredCredentialOperationsAreAbsent(t *testing.T) {
+	for _, operation := range []struct{ method, path string }{
+		{"GET", "/v1/projects/shop/deployments/staging/services/web/publication?team_id=team_1"},
+		{"POST", "/v1/projects/shop/deployments/staging/services?team_id=team_1"},
 	} {
-		store := &publisherCORSPreparationStore{t: t, principal: controlstate.PublisherIdentity{Scope: scope}}
-		h := testHandler(t, Config{}, nil, nil, nil, Stores{PublisherIdentities: store, DeploymentPublication: store})
-		r := httptest.NewRequest(http.MethodGet, "/v1/projects/shop/deployments/staging/services/web/publication?team_id=team_1", nil)
-		r.Header.Set("Origin", "https://arbitrary.example")
+		store := &publisherCORSPreparationStore{t: t}
+		h := testHandler(t, Config{}, nil, nil, nil, Stores{PublisherIdentities: store})
+		r := httptest.NewRequest(operation.method, operation.path, nil)
 		r.Header.Set("Authorization", "Bearer pta_explicit-publisher")
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden || store.authCalls != 1 || store.calls != 0 {
-			t.Fatal("CORS admitted a different team or publisher grant kind", w.Code, store.authCalls, store.calls)
+		if w.Code != http.StatusNotFound || store.authCalls != 0 || store.calls != 0 {
+			t.Fatal("retired publication operation reached control", operation, w.Code, store.authCalls, store.calls)
 		}
-		assertPublisherCORSResponse(t, w)
 	}
 }
 

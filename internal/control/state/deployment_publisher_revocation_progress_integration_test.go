@@ -5,9 +5,6 @@ import (
 	"errors"
 	"testing"
 	"time"
-
-	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
 func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *testing.T) {
@@ -56,34 +53,19 @@ func TestIntegrationDeploymentPublisherRevocationAllowsSiblingRunProgress(t *tes
 				}
 				management := managementAccess(t, d, credential, private, now)
 				scope.ActorID, scope.AccessToken = "untrusted-actor", management.Token
-				managerService, err := d.CreateServiceAt(t.Context(), project.TeamID, actor, "manager-live", "manager-live",
-					ServicePlacement{}, now, ServiceMetadata{}, &ProjectServiceConfiguration{Target: "localhost:3000"})
+				managed := project
+				managed.ProjectKey = "manager-live"
+				host := pairPublicationHost(t, d, &managed)
+				applied, err := d.ApplyProjectConfiguration(t.Context(), managed)
 				if err != nil {
 					t.Fatal(err)
 				}
-				member, err := controlstatedb.New(d.pool).GetTeamActorContext(t.Context(),
-					controlstatedb.GetTeamActorContextParams{TeamID: project.TeamID, IdentityID: actor})
+				publication := host.access(t, d, managed, false)
+				service, err := d.GetServiceForPublisher(t.Context(), applied.Services[0].ServiceID, publication.PublisherIdentity, now)
 				if err != nil {
 					t.Fatal(err)
 				}
-				grant, err := d.CreatePublisherGrant(t.Context(), CreatePublisherGrantRequest{
-					PublisherIdentityID: credential.ClientID,
-					Scope:               PublisherScope{TeamID: project.TeamID, Kind: "service", ServiceID: managerService.ID},
-					EditorID:            actor, EditorMembershipID: member.ActorMembershipID,
-					PolicyRevision: uint64(member.PolicyRevision), Now: now,
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				proof, err := publisherproof.Sign(credential.ClientID, credential.KeyID, grant, publisherTestAudience, private, now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				publication, err := d.ExchangePublisherAssertion(t.Context(), credential.ClientID, grant, publisherTestAudience, proof, "", now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				managerRun := servicePublicationFixture{database: d, now: now, service: managerService,
+				managerRun := servicePublicationFixture{database: d, now: now, service: service,
 					publisher: publication.PublisherIdentity, leases: reporting.leases}
 				managerRun.start(t, "manager-independent-publication", now)
 				continuing = append(continuing, readyPublisherAuditFixture(t, managerRun))

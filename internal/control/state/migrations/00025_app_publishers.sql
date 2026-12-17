@@ -12,6 +12,41 @@ ALTER TABLE control.integration_publishers
 -- revision cannot carry an app authorization over to a new socket target.
 ALTER TABLE control.applied_project_services ADD COLUMN app_revision bigint;
 
+-- ingress caches positive permission checks. an assignment can change
+-- without changing the service, grant or signing key. invalidate on that
+-- edit, and keep frequent VM transitions local to the activation or service.
+CREATE TRIGGER invalidate_ingress_assignment AFTER INSERT OR UPDATE OR DELETE ON control.integration_assignments
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress');
+CREATE TRIGGER invalidate_ingress_integration AFTER UPDATE OF installation_id,removed_at OR DELETE ON control.integrations
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress');
+CREATE TRIGGER invalidate_ingress_process AFTER UPDATE OR DELETE ON control.integration_publishers
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','publisher_identity_id');
+CREATE TRIGGER invalidate_ingress_scope AFTER UPDATE OR DELETE ON control.integration_publisher_scopes
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','grant_id');
+CREATE TRIGGER invalidate_ingress_activation AFTER UPDATE OF microvm_id,draining_at,terminated_at OR DELETE ON control.microvm_activations
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','id');
+CREATE TRIGGER invalidate_ingress_demand AFTER UPDATE ON control.microvm_service_demand
+    FOR EACH ROW WHEN (OLD.activation_id IS DISTINCT FROM NEW.activation_id)
+    EXECUTE FUNCTION control.invalidate_read_dependency('ingress','service_id');
+CREATE TRIGGER invalidate_ingress_demand_delete AFTER DELETE ON control.microvm_service_demand
+    FOR EACH ROW EXECUTE FUNCTION control.invalidate_read_dependency('ingress','service_id');
+
+-- old publication approvals cannot authenticate as registered keys, even
+-- when combined with another permission. integration grants have their own
+-- assignment and lease check, independent of registered keys.
+-- +goose StatementBegin
+CREATE OR REPLACE FUNCTION control.deployment_credential_available(approval text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT EXISTS(SELECT 1 FROM control.deployment_management_grants g
+        WHERE g.grant_id=approval AND g.temporary_publication='')
+    AND EXISTS(SELECT 1 FROM control.deployment_management_services scope WHERE scope.grant_id=approval)
+    AND NOT EXISTS(SELECT 1 FROM control.deployment_management_services scope
+        LEFT JOIN control.project_services declaration ON declaration.team_id=scope.team_id AND declaration.project_key=scope.project_key
+        AND declaration.name=scope.service AND declaration.protocol=scope.protocol
+        WHERE scope.grant_id=approval AND (scope.capability NOT IN ('manage','connect')
+            OR scope.revoked_at IS NOT NULL OR declaration.name IS NULL))
+$$;
+-- +goose StatementEnd
+
 -- check the process and the binding together wherever control checks a run,
 -- including older serving processes and certificate workers.
 -- +goose StatementBegin
@@ -65,6 +100,12 @@ BEGIN
           AND binding.app_assignment_id IS NOT DISTINCT FROM binding.required_app_assignment
           AND (binding.activation_id IS NULL OR EXISTS(SELECT 1 FROM control.microvm_service_demand demand
                WHERE demand.service_id=selected_service_id AND demand.activation_id=binding.activation_id));
+    ELSIF binding.grant_kind='deployment_credential' OR EXISTS(
+        SELECT 1 FROM control.publisher_grants registered
+        WHERE registered.publisher_identity_id=selected_publisher_id AND registered.kind='deployment_credential') THEN
+        -- an older administrator could attach a second grant to a registered
+        -- key. it still belongs to automation, even after the key expires.
+        RETURN;
     ELSIF binding.grant_kind='service' THEN
         RETURN QUERY SELECT binding.deadline
         WHERE binding.granted_service_id=selected_service_id
@@ -102,38 +143,6 @@ BEGIN
                                 ELSE binding.namespace IN (
                                     reservation.member_slug||'.'||binding.team_name||'.'||domain.canonical_domain,
                                     reservation.member_slug||'.'||binding.team_label||'.'||domain.canonical_domain) END)))));
-    ELSIF binding.grant_kind='deployment_credential' THEN
-        RETURN QUERY SELECT binding.deadline
-        WHERE binding.ownership='team' AND binding.protocol='http'
-            AND ((binding.ephemeral AND EXISTS(SELECT 1 FROM control.publisher_namespace_allocations allocation
-                JOIN control.deployment_management_grants approval ON approval.grant_id=allocation.publisher_grant_id
-                JOIN control.applied_projects project ON project.team_id=approval.team_id AND project.project_key=approval.project_key
-                JOIN control.deployments deployment ON deployment.id=allocation.deployment_id
-                    AND deployment.team_id=approval.team_id AND deployment.project_key=approval.project_key AND deployment.deleted_at IS NULL
-                JOIN control.service_namespace_claims claim ON claim.deployment_id=deployment.id AND claim.namespace=deployment.namespace
-                    AND claim.domain_id=deployment.domain_id AND claim.retired_at IS NULL
-                JOIN control.service_endpoints endpoint ON endpoint.service_id=selected_service_id AND endpoint.hostname=binding.certificate_hostname
-                    AND endpoint.deployment_id=deployment.id AND endpoint.namespace=claim.namespace AND endpoint.domain_id=claim.domain_id AND endpoint.retired_at IS NULL
-                WHERE allocation.service_id=selected_service_id AND allocation.publisher_identity_id=selected_publisher_id
-                    AND allocation.publisher_grant_id=selected_grant_id AND approval.team_id=binding.team_id
-                    AND binding.domain_id=deployment.domain_id
-                    AND (approval.temporary_publication='anonymous' OR approval.temporary_publication='restricted' AND allocation.required_temporary_approval='restricted')
-                    AND (approval.all_deployments OR EXISTS(SELECT 1 FROM control.deployment_management_deployments allowed
-                        WHERE allowed.grant_id=approval.grant_id AND allowed.deployment_id=deployment.id))))
-        OR (control.deployment_credential_available(selected_grant_id)
-            AND EXISTS(SELECT 1 FROM control.deployment_management_grants approval
-                JOIN control.applied_projects project ON project.team_id=approval.team_id AND project.project_key=approval.project_key
-                JOIN control.deployment_management_services selected ON selected.grant_id=approval.grant_id
-                    AND selected.capability='publish' AND selected.revoked_at IS NULL AND selected.protocol=binding.protocol
-                JOIN control.project_services declaration ON declaration.team_id=approval.team_id
-                    AND declaration.project_key=approval.project_key AND declaration.name=selected.service AND declaration.protocol=selected.protocol
-                JOIN control.applied_project_services realized ON realized.team_id=approval.team_id
-                    AND realized.project_key=approval.project_key AND realized.service=selected.service AND realized.service_id=selected_service_id
-                JOIN control.deployments deployment ON deployment.id=realized.deployment_id AND deployment.team_id=approval.team_id
-                    AND deployment.project_key=approval.project_key AND deployment.deleted_at IS NULL
-                WHERE approval.grant_id=selected_grant_id AND approval.team_id=binding.team_id
-                AND (approval.all_deployments OR EXISTS(SELECT 1 FROM control.deployment_management_deployments allowed
-                    WHERE allowed.grant_id=approval.grant_id AND allowed.deployment_id=deployment.id)))));
     END IF;
 END;
 $$;

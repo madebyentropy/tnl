@@ -71,8 +71,8 @@ SELECT * FROM control.publisher_access_tokens WHERE access_token_digest = sqlc.a
 SELECT * FROM control.domains WHERE id = sqlc.arg(id) AND state = 'ready' AND released_at IS NULL AND (kind = 'managed' OR team_id = sqlc.arg(team_id));
 
 -- name: InsertPublisherAllocation :exec
-INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, deployment_id, required_temporary_approval, requested_expires_at)
-VALUES (sqlc.arg(service_id), sqlc.arg(publisher_identity_id), sqlc.arg(publisher_grant_id), sqlc.arg(invocation_id), sqlc.narg(deployment_id), sqlc.arg(required_temporary_approval), sqlc.narg(requested_expires_at));
+INSERT INTO control.publisher_namespace_allocations(service_id, publisher_identity_id, publisher_grant_id, invocation_id, required_temporary_approval, requested_expires_at)
+VALUES (sqlc.arg(service_id), sqlc.arg(publisher_identity_id), sqlc.arg(publisher_grant_id), sqlc.arg(invocation_id), sqlc.arg(required_temporary_approval), sqlc.narg(requested_expires_at));
 
 -- name: GetPublisherAllocation :one
 SELECT * FROM control.publisher_namespace_allocations WHERE service_id = sqlc.arg(service_id);
@@ -108,5 +108,7 @@ SELECT EXISTS (
            (g.kind = 'service' AND EXISTS(
                SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,sqlc.arg(now)))) OR
            (g.kind = 'namespace' AND p.kind <> 'guest' AND d.state = 'ready' AND d.released_at IS NULL
+            AND NOT EXISTS(SELECT 1 FROM control.publisher_grants registered
+                WHERE registered.publisher_identity_id=p.id AND registered.kind='deployment_credential')
             AND (d.kind = 'managed' OR d.team_id = p.team_id)))
 )::boolean;

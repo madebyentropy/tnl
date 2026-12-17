@@ -14,7 +14,9 @@ var ErrProjectManaged = errors.New("resource is managed by project configuration
 
 func rejectDeploymentPublisherGrantMutation(ctx context.Context, tx pgx.Tx, publisher string) error {
 	var member bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.deployment_publisher_members WHERE publisher_identity_id=$1)`, publisher).Scan(&member); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.deployment_publisher_members WHERE publisher_identity_id=$1)
+		OR EXISTS(SELECT 1 FROM control.integration_publishers WHERE publisher_identity_id=$1)
+		OR EXISTS(SELECT 1 FROM control.publisher_grants WHERE publisher_identity_id=$1 AND kind='deployment_credential')`, publisher).Scan(&member); err != nil {
 		return err
 	}
 	if member {

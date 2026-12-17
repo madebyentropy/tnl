@@ -7,7 +7,7 @@ info:
 
     - **Manage a deployment:** [apply project configuration](#tag/projects/PUT/v1/projects/{project_key}/configuration), then [create a deployment](#tag/deployments/POST/v1/projects/{project_key}/deployments). See the [worked SDK example](https://tnl.dev/docs/control-api).
     - **Share a preview:** [list previews](#tag/previews/GET/v1/previews), then [create a share](#tag/shares/POST/v1/previews/{preview_id}/shares).
-    - **Build a publisher:** [create an enrollment](#tag/publisher-identities/POST/v1/publisher-enrollments), [exchange credentials](https://tnl.dev/docs/api/authority/v1#tag/publishers/POST/v1/publisher-enrollments/redeem), then [prepare a service run](#tag/service-runs/POST/v1/services/{service_id}/runs).
+    - **Publish an environment:** [register a publisher](#tag/integrations/POST/v1/publisher/integrations) with its paired installation, [read its assigned services](#tag/integrations/GET/v1/publisher/environment), then [prepare a service run](#tag/service-runs/POST/v1/services/{service_id}/runs).
     - **Find measurement origins:** [get server capabilities](#tag/discovery/GET/v1/discovery), then use the advertised ingress or relay origins. Ingress measurement is experimental and must be enabled by the operator.
 
     For hosted tnl, use `https://control.tnl.dev`. For self-hosted tnl, use your control URL. Start with [device sign-in](https://tnl.dev/docs/api/authority/v1#tag/sign-in/POST/v1/auth/device) to obtain a control-session access token. Publishing and server operations use the credentials named beside each operation.
@@ -175,10 +175,6 @@ paths:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1publisher~1watch"
   /v1/services/{service_id}/runs/{service_run_id}:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}"
-  /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication:
-    $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1publication"
-  /v1/projects/{project_key}/deployments/{deployment}/services:
-    $ref: "./paths/deployment-publication.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services"
   /v1/projects/{project_key}/deployment-credentials:
     $ref: "./paths/deployment-credentials.yaml#/paths/~1v1~1projects~1{project_key}~1deployment-credentials"
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select:
@@ -567,12 +563,6 @@ components:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceSelection"
     DeploymentCredentialServiceProtocols:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceProtocols"
-    DeploymentPublishSelection:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentPublishSelection"
-    DeploymentPublishApproval:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentPublishApproval"
-    DeploymentTemporaryPublication:
-      $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentTemporaryPublication"
     CreateDeploymentPublisherEnrollmentRequest:
       $ref: "./schemas/deployment-publishers.yaml#/schemas/CreateDeploymentPublisherEnrollmentRequest"
     DeploymentPublisherEnrollment:

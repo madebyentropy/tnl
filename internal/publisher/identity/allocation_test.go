@@ -33,22 +33,16 @@ func (a *allocationSelectionAuthority) ExchangePublisherAssertion(ctx context.Co
 
 type allocationControl struct {
 	*privateScopeControl
-	allocated                                   controlv1.Service
-	readErr, allocationErr, cleanupErr          error
-	allocations, cleanups                       int
-	namespaceAllocations, deploymentAllocations int
-	cleanupID, cleanupAccess                    string
-	onRead                                      func()
-	checkAllocation                             func(context.Context, string, controlv1.AllocateServiceRequest)
-	checkCleanup                                func(context.Context)
+	allocated                          controlv1.Service
+	readErr, allocationErr, cleanupErr error
+	allocations, cleanups              int
+	cleanupID, cleanupAccess           string
+	onRead                             func()
+	checkAllocation                    func(context.Context, string, controlv1.AllocateServiceRequest)
+	checkCleanup                       func(context.Context)
 }
 
 func (c *allocationControl) AllocatePublisherService(ctx context.Context, access string, body controlv1.AllocateServiceRequest) (controlv1.Service, error) {
-	c.namespaceAllocations++
-	return c.allocate(ctx, access, body)
-}
-
-func (c *allocationControl) allocate(ctx context.Context, access string, body controlv1.AllocateServiceRequest) (controlv1.Service, error) {
 	if access != "access" {
 		return controlv1.Service{}, ErrScope
 	}
@@ -57,14 +51,6 @@ func (c *allocationControl) allocate(ctx context.Context, access string, body co
 		c.checkAllocation(ctx, access, body)
 	}
 	return c.allocated, c.allocationErr
-}
-
-func (c *allocationControl) AllocateDeploymentPublication(ctx context.Context, access, team, project, deployment string, body controlv1.AllocateServiceRequest) (controlv1.Service, error) {
-	c.deploymentAllocations++
-	if team != c.service.TeamId || project != "project" || deployment != "production" {
-		return controlv1.Service{}, ErrScope
-	}
-	return c.allocate(ctx, access, body)
 }
 
 func (c *allocationControl) GetPublisherService(ctx context.Context, service, access string) (controlv1.Service, error) {
@@ -109,18 +95,6 @@ func allocationFixture(t *testing.T) (*Native, *allocationControl, *publicationA
 		t.Fatal(err)
 	}
 	return native, control, authority, controlv1.AllocateServiceRequest{InvocationId: invocation, Configuration: controlv1.ProjectServiceConfiguration{Target: "localhost:3000"}}
-}
-
-func deploymentAllocationFixture(t *testing.T) (*Native, *allocationControl, *publicationAuthority, controlv1.AllocateServiceRequest) {
-	t.Helper()
-	original, control, authority, body := allocationFixture(t)
-	approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key,
-		TeamId: original.identity.teamID, ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
-	native, err := NewDeploymentAllocator(control, authority, approval, authority.private, "production")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return native, control, authority, body
 }
 
 func TestAllocateServiceRetainsExactObservedCleanupOwnership(t *testing.T) {
@@ -296,34 +270,14 @@ func TestAllocateServiceResponseLossRequiresOriginalInvocationRecovery(t *testin
 	}
 }
 
-func TestDeploymentAllocationRetainsCleanupOwnerOnFailure(t *testing.T) {
-	native, control, authority, body := allocationFixture(t)
-	primary, cleanupErr := errors.New("selection unavailable"), errors.New("delete unavailable")
-	control.readErr, control.cleanupErr = primary, cleanupErr
-	approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key, TeamId: native.identity.teamID, ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
-	owner, err := NewDeploymentAllocator(control, authority, approval, authority.private, "production")
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := owner.AllocateService(t.Context(), body)
-	if !errors.Is(err, primary) || !errors.Is(err, cleanupErr) ||
-		service.Id != control.allocated.Id || owner.selectedServiceID != "" ||
-		owner.identity.kind != "deployment_credential" || owner.PublisherGrantID() != approval.GrantId || control.cleanupID != service.Id {
-		t.Fatal("registered allocation lost its original cleanup owner or returned a ready selection", err)
-	}
-	control.cleanupErr = nil
-	if err := owner.DeleteAllocatedService(t.Context(), service.Id); err != nil {
-		t.Fatal("registered caller could not finish cleanup", err)
-	}
-}
-
-func TestDeploymentAllocationPreservesUncertainOwnerForOriginalRetry(t *testing.T) {
+func TestNamespaceAllocationPreservesUncertainOwnerForOriginalRetry(t *testing.T) {
 	for _, boundary := range []string{"lost-reply", "invalid-id", "wrong-team", "saved-service"} {
 		t.Run(boundary, func(t *testing.T) {
-			native, control, authority, body := allocationFixture(t)
-			approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key,
-				TeamId: native.identity.teamID, ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
+			owner, control, authority, body := allocationFixture(t)
+			scope := owner.identity
 			body.ExpiresAt = new(time.Now().Add(time.Minute))
+			ctx, cancel := context.WithDeadline(t.Context(), *body.ExpiresAt)
+			defer cancel()
 			body.Configuration.Traffic = &controlv1.TrafficSelection{Connections: new(7)}
 			original, err := json.Marshal(body)
 			if err != nil {
@@ -333,15 +287,15 @@ func TestDeploymentAllocationPreservesUncertainOwnerForOriginalRetry(t *testing.
 				t.Helper()
 				document, err := json.Marshal(got)
 				deadline, bounded := ctx.Deadline()
-				if err != nil || !bytes.Equal(document, original) || access != "access" || !bounded || !deadline.Equal(approval.ExpiresAt) {
-					t.Fatal("deployment retry changed the original invocation, request, access, or context", err)
+				if err != nil || !bytes.Equal(document, original) || access != "access" || !bounded || !deadline.Equal(*body.ExpiresAt) {
+					t.Fatal("retry changed the original invocation, request, access, or context", err)
 				}
 			}
 			valid := control.allocated
 			primary := error(ErrScope)
 			switch boundary {
 			case "lost-reply":
-				primary = errors.New("deployment allocation reply lost")
+				primary = errors.New("allocation reply lost")
 				control.allocationErr = primary
 			case "invalid-id":
 				control.allocated.Id = "fabricated-service"
@@ -350,21 +304,15 @@ func TestDeploymentAllocationPreservesUncertainOwnerForOriginalRetry(t *testing.
 			case "saved-service":
 				control.allocated.Ephemeral = false
 			}
-			owner, err := NewDeploymentAllocator(control, authority, approval, authority.private, "production")
-			if err != nil {
-				t.Fatal(err)
-			}
-			service, err := owner.AllocateService(t.Context(), body)
+			service, err := owner.AllocateService(ctx, body)
 			if !errors.Is(err, primary) || service.Id != "" || !strings.Contains(err.Error(), body.InvocationId) {
-				t.Fatal("uncertain deployment allocation lost its native owner or exposed an unvalidated service", err)
+				t.Fatal("uncertain allocation lost its native owner or exposed an unvalidated service", err)
 			}
 			assertOriginalIdentity := func(owner *Native) {
 				t.Helper()
-				if owner.identity.kind != "deployment_credential" || owner.identity.clientID != approval.ClientId ||
-					owner.identity.grantID != approval.GrantId || owner.identity.keyID != approval.KeyId || owner.identity.teamID != approval.TeamId ||
-					owner.identity.serviceID != "" || owner.identity.domainID != "" || owner.identity.namespace != "" ||
+				if owner.identity != scope || owner.identity.kind != "namespace" ||
 					owner.allocationInvocation != body.InvocationId || !bytes.Equal(owner.private, authority.private) {
-					t.Fatal("deployment allocation changed the original invocation, grant, key, or authority family")
+					t.Fatal("allocation changed the original invocation, grant, key, or authority family")
 				}
 			}
 			assertOriginalIdentity(owner)
@@ -385,19 +333,19 @@ func TestDeploymentAllocationPreservesUncertainOwnerForOriginalRetry(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			service, err = recovered.AllocateService(t.Context(), body)
+			service, err = recovered.AllocateService(ctx, body)
 			if err != nil || service.Id != valid.Id {
 				t.Fatal("same approval and original request could not recover the authoritative allocation", err)
 			}
 			assertOriginalIdentity(recovered)
 			if recovered.selectedServiceID != valid.Id || recovered.allocatedServiceID != valid.Id ||
 				control.allocations != 2 || control.reads != 1 || control.cleanups != 0 || authority.calls != 3 {
-				t.Fatal("deployment retry selected or owned a different allocation")
+				t.Fatal("retry selected or owned a different allocation")
 			}
 			if err := recovered.DeleteAllocatedService(t.Context(), service.Id); err != nil || control.cleanupID != valid.Id ||
 				control.cleanupAccess != "access" || control.cleanups != 1 || control.allocations != 2 || authority.calls != 4 ||
-				recovered.allocatedServiceID != "" || !recovered.allocationFinished || control.namespaceAllocations != 0 || control.deploymentAllocations != 2 {
-				t.Fatal("recovered deployment could not delete its exact observed allocation", err)
+				recovered.allocatedServiceID != "" || !recovered.allocationFinished {
+				t.Fatal("recovered owner could not delete its exact observed allocation", err)
 			}
 		})
 	}
@@ -415,56 +363,27 @@ func (a *failedAllocationExchange) ExchangePublisherAssertion(ctx context.Contex
 	return "", a.err
 }
 
-func TestDeploymentAllocationDoesNotAttemptBeforeSignedAccess(t *testing.T) {
-	for _, boundary := range []string{"signed-exchange", "expired-approval"} {
-		t.Run(boundary, func(t *testing.T) {
-			native, control, authority, body := allocationFixture(t)
-			approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key,
-				TeamId: native.identity.teamID, ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
-			exchanger := AssertionExchanger(authority)
-			primary := error(ErrScope)
-			exchanges := 0
-			if boundary == "signed-exchange" {
-				primary = errors.New("publisher assertion exchange failed")
-				exchanger = &failedAllocationExchange{publicationAuthority: authority, err: primary}
-				exchanges = 1
-			} else {
-				approval.ExpiresAt = time.Now().Add(-time.Second)
-			}
-			owner, err := NewDeploymentAllocator(control, exchanger, approval, authority.private, "production")
-			if boundary == "signed-exchange" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, err = owner.AllocateService(t.Context(), body)
-				if cleanup := owner.CleanupServiceAllocation(t.Context(), body); cleanup != nil {
-					t.Fatal("pre-attempt cleanup made another attempt", cleanup)
-				}
-			} else if owner != nil {
-				t.Fatal("expired approval created an allocator")
-			}
-			if !errors.Is(err, primary) || control.allocations != 0 ||
-				control.reads != 0 || control.cleanups != 0 || authority.calls != exchanges {
-				t.Fatal("pre-attempt failure exposed allocation ownership or performed an allocation", err)
-			}
-		})
+func TestNamespaceAllocationDoesNotAttemptBeforeSignedAccess(t *testing.T) {
+	owner, control, authority, body := allocationFixture(t)
+	primary := errors.New("publisher assertion exchange failed")
+	owner.authority = &failedAllocationExchange{publicationAuthority: authority, err: primary}
+	_, err := owner.AllocateService(t.Context(), body)
+	if cleanup := owner.CleanupServiceAllocation(t.Context(), body); cleanup != nil {
+		t.Fatal("pre-attempt cleanup made another attempt", cleanup)
+	}
+	if !errors.Is(err, primary) || control.allocations != 0 || control.reads != 0 || control.cleanups != 0 || authority.calls != 1 {
+		t.Fatal("pre-attempt failure exposed allocation ownership or performed an allocation", err)
 	}
 }
 
-func TestDeploymentAllocationConfirmedCleanupIsTerminalAfterSelectionFailure(t *testing.T) {
+func TestNamespaceAllocationConfirmedCleanupIsTerminalAfterSelectionFailure(t *testing.T) {
 	for _, alreadyDeleted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "deleted", true: "not-found"}[alreadyDeleted], func(t *testing.T) {
-			native, control, authority, body := allocationFixture(t)
-			approval := controlv1.DeploymentCredential{ClientId: authority.client, GrantId: authority.grant, KeyId: authority.key,
-				TeamId: native.identity.teamID, ProjectKey: "project", ExpiresAt: time.Now().Add(time.Hour)}
-			primary := errors.New("deployment service selection failed")
+			owner, control, authority, body := allocationFixture(t)
+			primary := errors.New("service selection failed")
 			control.readErr = primary
 			if alreadyDeleted {
 				control.cleanupErr = clientcontrol.ErrNotFound
-			}
-			owner, err := NewDeploymentAllocator(control, authority, approval, authority.private, "production")
-			if err != nil {
-				t.Fatal(err)
 			}
 			service, err := owner.AllocateService(t.Context(), body)
 			if !errors.Is(err, primary) || service.Id != "" || !owner.allocationFinished || control.allocations != 1 || control.cleanups != 1 ||
@@ -725,22 +644,21 @@ func TestCleanupServiceAllocationRequiresCapturedAllocationAuthority(t *testing.
 	}
 }
 
-func TestDeploymentAllocationCleanupRecoversWithoutPublicationSelection(t *testing.T) {
+func TestNamespaceAllocationCleanupRecoversWithoutPublicationSelection(t *testing.T) {
 	for _, firstDelete := range []error{nil, clientcontrol.ErrNotFound, errors.Join(context.Canceled, errors.New("delete unavailable"))} {
 		t.Run(fmt.Sprint(firstDelete), func(t *testing.T) {
-			native, control, authority, body := deploymentAllocationFixture(t)
+			native, control, authority, body := allocationFixture(t)
 			body.ExpiresAt = new(time.Now().Add(time.Minute))
 			body.Configuration.Http = &controlv1.ProjectServiceHTTP{Limits: &controlv1.ProjectHTTPApplicationLimits{Total: new(7)}}
 			original, err := json.Marshal(body)
 			if err != nil {
 				t.Fatal(err)
 			}
-			control.checkAllocation = func(ctx context.Context, _ string, request controlv1.AllocateServiceRequest) {
+			control.checkAllocation = func(_ context.Context, _ string, request controlv1.AllocateServiceRequest) {
 				t.Helper()
 				document, err := json.Marshal(request)
-				deadline, bounded := ctx.Deadline()
-				if err != nil || !bytes.Equal(document, original) || !bounded || !deadline.Equal(native.deploymentAllocation.expiresAt) {
-					t.Fatal("recovery changed its captured endpoint, declaration, or approval deadline", err)
+				if err != nil || !bytes.Equal(document, original) {
+					t.Fatal("recovery changed its captured declaration", err)
 				}
 			}
 			lost := io.ErrUnexpectedEOF
@@ -763,8 +681,8 @@ func TestDeploymentAllocationCleanupRecoversWithoutPublicationSelection(t *testi
 				}
 				native.Services = control
 				fork, err := native.Fork()
-				if err != nil || fork.deploymentAllocation != native.deploymentAllocation {
-					t.Fatal("fork lost the captured deployment allocation authority", err)
+				if err != nil || fork.identity != native.identity || fork.Allocations != control {
+					t.Fatal("fork lost the captured allocation authority", err)
 				}
 				native = fork
 				control.cleanupErr = nil
@@ -784,21 +702,21 @@ func TestDeploymentAllocationCleanupRecoversWithoutPublicationSelection(t *testi
 			if firstDelete != nil && !errors.Is(firstDelete, clientcontrol.ErrNotFound) {
 				wantCleanups++
 			}
-			if control.namespaceAllocations != 0 || allocations != 2 || control.deploymentAllocations != 2 ||
+			if allocations != 2 ||
 				cleanups != wantCleanups || control.reads != 0 || control.cleanupID != control.allocated.Id ||
 				control.cleanupAccess != "access" || control.allocations != allocations || control.cleanups != cleanups ||
 				authority.calls != exchanges || native.allocatedServiceID != "" || !native.allocationFinished || native.selectedServiceID != "" {
-				t.Fatal("cleanup replayed a finished invocation, reselected publication, or used namespace authority",
+				t.Fatal("cleanup replayed a finished invocation or reselected publication",
 					control.allocations, control.cleanups, control.reads, authority.calls)
 			}
 		})
 	}
 }
 
-func TestDeploymentAllocationCleanupRetriesRecoveryFailuresOnOriginalOwner(t *testing.T) {
+func TestNamespaceAllocationCleanupRetriesRecoveryFailuresOnOriginalOwner(t *testing.T) {
 	for _, boundary := range []string{"signed-access", "allocation-replay", "invalid-response"} {
 		t.Run(boundary, func(t *testing.T) {
-			native, control, authority, body := deploymentAllocationFixture(t)
+			native, control, authority, body := allocationFixture(t)
 			control.allocationErr = io.ErrUnexpectedEOF
 			if _, err := native.AllocateService(t.Context(), body); !errors.Is(err, io.ErrUnexpectedEOF) {
 				t.Fatal(err)
@@ -823,18 +741,19 @@ func TestDeploymentAllocationCleanupRetriesRecoveryFailuresOnOriginalOwner(t *te
 			native.authority, control.allocated, control.allocationErr = authority, valid, nil
 			control.onRead = func() { t.Error("cleanup reselected publication") }
 			if err := native.CleanupServiceAllocation(t.Context(), body); err != nil || !native.allocationFinished ||
-				control.namespaceAllocations != 0 || control.cleanups != 1 || control.cleanupID != valid.Id {
-				t.Fatal("original deployment invocation could not recover cleanup", err)
+				control.cleanups != 1 || control.cleanupID != valid.Id {
+				t.Fatal("original invocation could not recover cleanup", err)
 			}
 		})
 	}
 }
 
-func TestDeploymentAllocationDeadlineIsCapturedAndTerminalCleanupSurvivesExpiry(t *testing.T) {
+func TestNamespaceAllocationTerminalCleanupSurvivesExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for _, completed := range []bool{false, true} {
-			native, control, authority, body := deploymentAllocationFixture(t)
-			expires := native.deploymentAllocation.expiresAt
+			native, control, authority, body := allocationFixture(t)
+			expires := time.Now().Add(time.Minute)
+			body.ExpiresAt = &expires
 			if completed {
 				if _, err := native.AllocateService(t.Context(), body); err != nil {
 					t.Fatal(err)
@@ -850,8 +769,7 @@ func TestDeploymentAllocationDeadlineIsCapturedAndTerminalCleanupSurvivesExpiry(
 			}
 			allocations, cleanups, exchanges := control.allocations, control.cleanups, authority.calls
 			time.Sleep(time.Until(expires))
-			// a replacement caller deadline cannot extend the captured approval.
-			body.ExpiresAt = new(time.Now().Add(time.Hour))
+			// the caller's deadline cannot extend the service lifetime.
 			ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
 			err := native.CleanupServiceAllocation(ctx, body)
 			cancel()

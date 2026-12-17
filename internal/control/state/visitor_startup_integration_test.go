@@ -265,8 +265,8 @@ func TestIntegrationServiceReadersProgressDuringSiblingPreparation(t *testing.T)
 func TestIntegrationDeploymentPublicationProgressDuringSiblingPreparation(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
 	d := f.d
-	_, _, access, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "")
-	_, _, startup, _ := f.approve(t, map[string][]string{"publish": {"web"}}, "")
+	access := f.host.access(t, d, f.project, true)
+	startup := f.host.access(t, d, f.project, true)
 	serviceID := f.production.Services["web"].ID
 	publisher := startup.PublisherIdentity
 	service, err := d.GetService(t.Context(), serviceID, f.project.ActorID)
@@ -294,7 +294,7 @@ func TestIntegrationDeploymentPublicationProgressDuringSiblingPreparation(t *tes
 	waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), prepared)
 	call, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	got, err := d.GetDeploymentPublication(call, f.scope(access), "production", "web", time.Now())
+	got, err := d.GetServiceForPublisher(call, serviceID, access.PublisherIdentity, time.Now())
 	if err != nil || got.ID != serviceID {
 		t.Fatal("preparation excluded deployment publication selection", got.ID, err)
 	}

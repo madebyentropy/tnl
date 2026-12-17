@@ -34,6 +34,14 @@ func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *t
 			}
 			foreign := appliedEndpointDomain(t, f.d, foreignTeam.ID, f.request.ActorID, "foreign.example.test", f.now)
 			before, pairBefore := f.authority(t), connectorPairSavedAuthority(t, f.d, f.pair.ID)
+			var assigned []AssignedEnvironment
+			for _, host := range f.hosts {
+				env, err := f.d.AssignedEnvironment(ctx, host.Token, f.now)
+				if err != nil || env.AssignmentID != f.applied.AssignmentID || len(env.Services) != 2 {
+					t.Fatal("initial assigned environment", err)
+				}
+				assigned = append(assigned, env)
+			}
 			for _, test := range []struct {
 				name, domain, hostname, deploymentDomain string
 				want                                     error
@@ -74,8 +82,14 @@ func TestIntegrationAppliedServiceEndpointRejectsUnauthorizedMoveAtomically(t *t
 						assignments, err := f.d.GetDeploymentPublisherAssignments(ctx, replica.lease.AccessToken, r.Now)
 						if err != nil || assignments.Revision != replica.assignments.Revision ||
 							assignments.ConfigurationHash != replica.assignments.ConfigurationHash ||
-							!bytes.Equal(appliedEndpointWorkerDefinitions(t, assignments), appliedEndpointWorkerDefinitions(t, replica.assignments)) {
+							!bytes.Equal(appliedEndpointWorkerDefinitions(t, assignments.Services), appliedEndpointWorkerDefinitions(t, replica.assignments.Services)) {
 							t.Fatal("denied apply changed an enrolled publication assignment", err)
+						}
+					}
+					for i, host := range f.hosts {
+						env, err := f.d.AssignedEnvironment(ctx, host.Token, r.Now)
+						if err != nil || !reflect.DeepEqual(env, assigned[i]) {
+							t.Fatal("denied apply changed the assigned environment", err)
 						}
 					}
 				})

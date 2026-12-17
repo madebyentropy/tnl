@@ -51,7 +51,7 @@ func TestHandlerUsesOnlyAssignedAppAndReleasesItsSlot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, boundary := range []string{"missing handler", "missing endpoint", "invalid endpoint", "target trust", "public", "private"} {
+		for _, boundary := range []string{"missing handler", "missing endpoint", "invalid endpoint", "target trust", "protocol", "public", "private"} {
 			f.mu.Lock()
 			f.saved = func(service *controlv1.Service) {
 				service.Endpoint = &controlv1.ServiceEndpoint{Hostname: "web.example.test", Port: 443, Public: boundary != "private"}
@@ -62,6 +62,8 @@ func TestHandlerUsesOnlyAssignedAppAndReleasesItsSlot(t *testing.T) {
 					service.Endpoint.Port = 0
 				case "target trust":
 					service.TargetTls = identity.ServiceTargetTLS(&trust)
+				case "protocol":
+					service.Protocol = controlv1.Postgres
 				}
 			}
 			f.mu.Unlock()

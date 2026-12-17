@@ -12,7 +12,7 @@ import (
 func TestIntegrationCommonDeploymentMutationWaitPreservesSiblingRenewal(t *testing.T) {
 	for _, operation := range []string{"create", "update", "delete", "register", "allocate", "rename", "rename-namespace"} {
 		t.Run(operation, func(t *testing.T) {
-			f := newDeploymentPublicationFixture(t)
+			f := publicationEnvironments(t, false)
 			d, r, now := f.d, f.project, f.now
 			sibling := commonDeploymentRenewingSibling(t, f)
 			scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
@@ -21,10 +21,11 @@ func TestIntegrationCommonDeploymentMutationWaitPreservesSiblingRenewal(t *testi
 				t.Fatal(err)
 			}
 			registration, _ := managementRegistration(t, scope, now)
-			var allocation AllocateDeploymentPublicationRequest
+			var allocation AllocateServiceRequest
+			var publisher PublisherIdentity
 			if operation == "allocate" {
-				_, _, access, _ := f.approve(t, nil, "restricted")
-				allocation = f.allocation(t, access)
+				publisher = f.namespace(t).PublisherIdentity
+				allocation = temporaryRequest(t)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
@@ -36,6 +37,11 @@ func TestIntegrationCommonDeploymentMutationWaitPreservesSiblingRenewal(t *testi
 			if _, err := controlstatedb.New(gate).LockAppliedProject(ctx,
 				controlstatedb.LockAppliedProjectParams{TeamID: r.TeamID, ProjectKey: r.ProjectKey}); err != nil {
 				t.Fatal(err)
+			}
+			if operation == "allocate" {
+				if err := lockCommonOperation(ctx, gate, "service-allocation", publisher.ID, publisher.GrantID, allocation.Invocation); err != nil {
+					t.Fatal(err)
+				}
 			}
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
@@ -58,7 +64,7 @@ func TestIntegrationCommonDeploymentMutationWaitPreservesSiblingRenewal(t *testi
 				case "register":
 					_, err = d.RegisterDeploymentCredential(ctx, registration)
 				case "allocate":
-					_, err = d.AllocateDeploymentPublication(ctx, allocation)
+					_, err = d.AllocatePublisherService(ctx, publisher, allocation, now)
 				case "rename":
 					_, err = d.RenameDeployment(ctx, r.TeamID, r.ProjectKey, "production", "renamed", r.ActorID, current.Revision, now)
 				case "rename-namespace":

@@ -134,8 +134,12 @@ func (d *Database) PublisherRuntime(ctx context.Context, r PublisherRuntimeReque
 		if r.Deployment != nil {
 			return result, ErrPublisherIdentity
 		}
-		if _, _, err = d.livePublisher(ctx, q, i.ID, r.ScopeID, "", clock.current()); err != nil {
+		p, _, err := d.livePublisher(ctx, q, i.ID, r.ScopeID, "", clock.current())
+		if err != nil {
 			return result, err
+		}
+		if p.Scope.Kind == DeploymentCredentialGrant && p.Kind != "run" {
+			return result, ErrPublisherIdentity
 		}
 	}
 	kid, err := publisherproof.KeyID(r.Assertion)

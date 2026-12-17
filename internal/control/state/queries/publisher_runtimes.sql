@@ -31,10 +31,9 @@ AND (EXISTS(SELECT 1 FROM control.deployment_publisher_members m JOIN control.de
   LEFT JOIN control.domains d ON d.id=COALESCE(g.domain_id,s.domain_id)
  WHERE g.id=r.scope_id AND g.publisher_identity_id=p.id AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>sqlc.arg(now))
   AND ((g.kind='service' AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,sqlc.arg(now))))
-     OR (g.kind='deployment_credential' AND EXISTS (
-         SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,sqlc.arg(now))))
-     OR (g.kind='deployment_credential' AND control.deployment_credential_available(g.id)
-        AND EXISTS(SELECT 1 FROM control.services selected WHERE EXISTS(
-            SELECT 1 FROM control.publisher_service_permission(p.id,g.id,selected.id,sqlc.arg(now)))))
+    OR (g.kind='deployment_credential' AND EXISTS (
+        SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,sqlc.arg(now))))
     OR (g.kind='namespace' AND d.state='ready' AND d.released_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM control.publisher_grants registered
+            WHERE registered.publisher_identity_id=p.id AND registered.kind='deployment_credential')
         AND (d.kind='managed' OR d.team_id=p.team_id))))))::boolean;

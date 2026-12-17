@@ -103,6 +103,16 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		{"all_deployments", false}, {"deployment_ids", []string{}}, {"expires_in", 9223372036854775807},
 		{"permissions", map[string]any{"manage": []string{"db", "db"}}}, {"permissions", map[string]any{"connect": []string{"undeclared"}}}, {"public_key", "invalid"},
 		{"permissions", map[string]any{}}, {"permissions", map[string]any{"manage": []string{}}}, {"permissions", map[string]any{"publish": []string{"web"}}}, {"services", []string{"db"}},
+		{"permissions", json.RawMessage(`{"publish":{}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":[]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["web","web"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["unapproved"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"public"}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"restricted","anonymous":true}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"services":["web"]}}`)},
+		{"permissions", json.RawMessage(`{"publish":{"temporary":"anonymous"}}`)},
+		{"permissions", json.RawMessage(`{"connect":["db"],"publish":{"temporary":"restricted"}}`)},
+		{"permissions", json.RawMessage(`{"manage":["web"],"publish":{"services":["web"]}}`)},
 	} {
 		invalid := maps.Clone(valid)
 		invalid[test.field] = test.value

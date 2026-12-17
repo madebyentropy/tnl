@@ -26,7 +26,6 @@ type RegisterDeploymentCredentialRequest struct {
 	Name, IdempotencyKey string
 	PublicKey            publisherproof.PublicKey
 	Permissions          map[string][]string
-	TemporaryPublication string
 	DeploymentIDs        []string
 	AllDeployments       bool
 	Lifetime             time.Duration
@@ -48,14 +47,8 @@ type DeploymentCredential struct {
 type deploymentCredentialScope struct{ team string }
 
 type DeploymentCredentialPermissions struct {
-	Manage  map[string]string          `json:"manage,omitempty"`
-	Connect map[string]string          `json:"connect,omitempty"`
-	Publish *DeploymentPublishApproval `json:"publish,omitempty"`
-}
-
-type DeploymentPublishApproval struct {
-	Services  map[string]string `json:"services,omitempty"`
-	Temporary string            `json:"temporary,omitempty"`
+	Manage  map[string]string `json:"manage,omitempty"`
+	Connect map[string]string `json:"connect,omitempty"`
 }
 
 func (s deploymentCredentialScope) publisherScope() PublisherScope {
@@ -70,12 +63,12 @@ func (deploymentCredentialScope) teamOwnedDefault() bool                 { retur
 func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterDeploymentCredentialRequest) (result DeploymentCredential, retErr error) {
 	clock := newAuthorizationClock(r.Now)
 	if r.AccessToken != "" || !naming.ValidServiceName(r.Name) || !validIdempotencyKey(r.IdempotencyKey) || len(r.PublicKey) != publisherproof.PublicKeySize ||
-		len(r.Permissions) == 0 && r.TemporaryPublication == "" || len(r.Permissions) > 3 || r.AllDeployments == (len(r.DeploymentIDs) > 0) || r.Lifetime < time.Minute || r.Lifetime > 30*24*time.Hour || r.TemporaryPublication != "" && r.TemporaryPublication != "restricted" && r.TemporaryPublication != "anonymous" {
+		len(r.Permissions) == 0 || r.AllDeployments == (len(r.DeploymentIDs) > 0) || r.Lifetime < time.Minute || r.Lifetime > 30*24*time.Hour {
 		return result, ErrProjectConfigurationInvalid
 	}
 	permissions := make(map[string][]string, len(r.Permissions))
 	for capability, names := range r.Permissions {
-		if capability != "manage" && capability != "connect" && capability != "publish" || len(names) < 1 {
+		if capability != "manage" && capability != "connect" || len(names) < 1 {
 			return result, ErrProjectConfigurationInvalid
 		}
 		names = slices.Clone(names)
@@ -102,8 +95,9 @@ func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterD
 		DeploymentIDs  []string
 		AllDeployments bool
 		Lifetime       time.Duration
-		Temporary      string
-	}{r.Name, r.PublicKey, r.Permissions, r.DeploymentIDs, r.AllDeployments, r.Lifetime, r.TemporaryPublication})
+		// keep the original digest for retries of existing manage/connect requests.
+		Temporary string
+	}{r.Name, r.PublicKey, r.Permissions, r.DeploymentIDs, r.AllDeployments, r.Lifetime, ""})
 	if err != nil {
 		return result, err
 	}
@@ -158,9 +152,9 @@ func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterD
 		for _, declaration := range declarations {
 			protocols[declaration.Name] = declaration.Protocol
 		}
-		for capability, names := range r.Permissions {
+		for _, names := range r.Permissions {
 			for _, name := range names {
-				if protocols[name] == "" || capability == "publish" && protocols[name] != "http" {
+				if protocols[name] == "" {
 					return result, ErrProjectConfigurationInvalid
 				}
 			}
@@ -170,8 +164,8 @@ func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterD
 		if err != nil {
 			return result, err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO control.deployment_management_grants(grant_id,team_id,project_key,all_deployments,created_by_identity_id,idempotency_key,request_digest,initial_key_id,temporary_publication)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, identity.GrantID, r.TeamID, r.ProjectKey, r.AllDeployments, r.ActorID, r.IdempotencyKey, digest[:], identity.KeyID, r.TemporaryPublication)
+		_, err = tx.Exec(ctx, `INSERT INTO control.deployment_management_grants(grant_id,team_id,project_key,all_deployments,created_by_identity_id,idempotency_key,request_digest,initial_key_id)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, identity.GrantID, r.TeamID, r.ProjectKey, r.AllDeployments, r.ActorID, r.IdempotencyKey, digest[:], identity.KeyID)
 		if err != nil {
 			return result, err
 		}
@@ -198,9 +192,6 @@ func (d *Database) RegisterDeploymentCredential(ctx context.Context, r RegisterD
 		return DeploymentCredential{}, ErrDeploymentCredentialUnavailable
 	}
 	result.Permissions = DeploymentCredentialPermissions{Manage: selected["manage"], Connect: selected["connect"]}
-	if len(selected["publish"]) > 0 || r.TemporaryPublication != "" {
-		result.Permissions.Publish = &DeploymentPublishApproval{Services: selected["publish"], Temporary: r.TemporaryPublication}
-	}
 	if err = commitDeployment(ctx, tx, r.DeploymentScope, clock, result.ExpiresAt); err != nil {
 		return DeploymentCredential{}, err
 	}
@@ -314,7 +305,7 @@ func (a deploymentAccess) recordUpdate(ctx context.Context, tx pgx.Tx, id, reque
 }
 
 // take identity locks after publication parents, but before any audit/routing
-// clock. an identity may also carry an independently approved publication grant.
+// clock. previously issued keys may still have runs to retire.
 // the commit check then spends elapsed waits without acquiring a new lock order.
 func (d *Database) lockDeploymentMutation(ctx context.Context, tx pgx.Tx, a deploymentAccess) error {
 	if a.grantID == "" {

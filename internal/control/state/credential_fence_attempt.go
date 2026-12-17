@@ -64,7 +64,7 @@ func lockPublisherKeyParents(ctx context.Context, tx pgx.Tx, team, publisher str
 			WHERE run.publisher_identity_id=$2 AND grant_record.kind<>'service' AND run.closed_at IS NULL
 		UNION SELECT binding.service_id FROM approvals approval
 			JOIN control.deployment_management_services selection ON selection.grant_id=approval.grant_id
-				AND selection.capability IN ('connect','publish') AND selection.revoked_at IS NULL
+				AND selection.capability='connect' AND selection.revoked_at IS NULL
 			JOIN control.applied_project_services binding ON binding.team_id=approval.team_id
 				AND binding.project_key=approval.project_key AND binding.service=selection.service
 	)

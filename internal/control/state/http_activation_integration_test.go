@@ -14,7 +14,7 @@ func TestIntegrationPublicHTTPActivation(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "http_demand")
 	ctx := t.Context()
 	r, saved, subject := testOnDemandEnvironment(t, d, now, "tunnels.example.test")
-	registerCertificatePlanRelays(t, d, now)
+	relays := registerCertificatePlanRelays(t, d, now)
 	lease := registerTestIngress(t, d, now)
 	read := func() []OnDemandHTTPService {
 		t.Helper()
@@ -99,6 +99,21 @@ func TestIntegrationPublicHTTPActivation(t *testing.T) {
 	if _, err := d.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now); !errors.As(err, &sibling) ||
 		sibling.ActivationID != first.ActivationID || sibling.LauncherARN != "" {
 		t.Fatal("private sibling did not join the same cold launch", err)
+	}
+	if err := d.RecordMicroVMLaunch(ctx, *first, fixtureVM); err != nil {
+		t.Fatal(err)
+	}
+	access := checkMicroVMPublisher(t, d, r, first, now)
+	run := startDeploymentServiceRun(t, deploymentPublicationFixture{d: d, now: now}, access, target.ServiceID, "cold-http")
+	readyDeploymentServiceRun(t, d, run, relays, now)
+	if _, err := readIngressServiceRun(ctx, d, lease.IngressLeaseIdentity, target.ServiceID, run.run.RunID, now); err != nil {
+		t.Fatal("activated HTTP service missing from ingress", err)
+	}
+	if err := d.FinishPublisherActivation(ctx, access.Token, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readIngressServiceRun(ctx, d, lease.IngressLeaseIdentity, target.ServiceID, run.run.RunID, now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("ingress retained a cached permission after VM drain", err)
 	}
 	if _, err := d.BeginIngressDrain(ctx, lease.IngressLeaseIdentity, now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)

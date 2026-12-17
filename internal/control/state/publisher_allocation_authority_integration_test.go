@@ -14,7 +14,7 @@ import (
 )
 
 func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t *testing.T) {
-	for _, kind := range []string{"namespace", "deployment"} {
+	for _, kind := range []string{"namespace", "assignment"} {
 		t.Run(kind, func(t *testing.T) {
 			var d *Database
 			var now time.Time
@@ -39,10 +39,9 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t 
 			} else {
 				f := newDeploymentPublicationFixture(t)
 				d, now = f.d, f.now
-				_, _, access, _ := f.approve(t, nil, "restricted")
-				root = access.PublisherIdentity
+				root = f.host.access(t, d, f.project, true).PublisherIdentity
 				var err error
-				service, err = d.AllocateDeploymentPublication(t.Context(), f.allocation(t, access))
+				service, err = d.GetServiceForPublisher(t.Context(), f.production.Services["web"].ID, root, now)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -123,24 +122,24 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceGrant(t *test
 }
 
 func TestIntegrationDeploymentAllocationDeadlineAfterDeferredConstraints(t *testing.T) {
-	testAllocationDeferredDeadline(t, false, false)
+	testAllocationDeferredDeadline(t, false, true)
 }
 
 func TestIntegrationPublisherAllocationDeadlineAfterDeferredConstraints(t *testing.T) {
-	testAllocationDeferredDeadline(t, true, false)
+	testAllocationDeferredDeadline(t, false, false)
 }
 
 func TestIntegrationPublisherAllocationDeletionDeadlineAfterDeferredConstraints(t *testing.T) {
-	for _, namespace := range []bool{false, true} {
-		name := "deployment"
-		if namespace {
-			name = "namespace"
+	for _, private := range []bool{false, true} {
+		name := "public"
+		if private {
+			name = "connector-only"
 		}
-		t.Run(name, func(t *testing.T) { testAllocationDeferredDeadline(t, namespace, true) })
+		t.Run(name, func(t *testing.T) { testAllocationDeferredDeadline(t, true, private) })
 	}
 }
 
-func testAllocationDeferredDeadline(t *testing.T, namespace, deletion bool) {
+func testAllocationDeferredDeadline(t *testing.T, deletion, private bool) {
 	t.Helper()
 	for _, boundary := range []string{"grant", "caller"} {
 		t.Run(boundary, func(t *testing.T) {
@@ -148,34 +147,12 @@ func testAllocationDeferredDeadline(t *testing.T, namespace, deletion bool) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			workers := newIntegrationWorkers(t, cancel)
 			defer workers.stop()
-			var publisher PublisherIdentity
-			var allocate func(AllocateServiceRequest) (ServiceRecord, error)
-			if namespace {
-				deployment, err := controlstatedb.New(f.d.pool).LockDeploymentByID(ctx, f.production.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				actor := serviceTestAuthority{TeamID: f.project.TeamID, ActingIdentityID: f.project.ActorID, DomainID: deployment.DomainID.String}
-				enrollment := publisherEnrollment(t, f.d, actor, PublisherScope{Kind: "namespace", TeamID: actor.TeamID, DomainID: actor.DomainID}, f.now)
-				public, _, err := publisherproof.GenerateKey(rand.Reader)
-				if err != nil {
-					t.Fatal(err)
-				}
-				publisher, err = f.d.RedeemPublisherEnrollment(ctx, enrollment.Key, public, f.now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				allocate = func(r AllocateServiceRequest) (ServiceRecord, error) {
-					return f.d.AllocatePublisherService(ctx, publisher, r, f.now)
-				}
-			} else {
-				_, _, access, _ := f.approve(t, nil, "restricted")
-				publisher = access.PublisherIdentity
-				allocate = func(r AllocateServiceRequest) (ServiceRecord, error) {
-					return f.d.AllocateDeploymentPublication(ctx, AllocateDeploymentPublicationRequest{DeploymentScope: f.scope(access), Deployment: f.production.ID, AllocateServiceRequest: r, Now: f.now})
-				}
+			publisher := f.namespace(t).PublisherIdentity
+			allocate := func(r AllocateServiceRequest) (ServiceRecord, error) {
+				return f.d.AllocatePublisherService(ctx, publisher, r, f.now)
 			}
-			request := AllocateServiceRequest{Invocation: mustOpaqueID(t, opaqueid.InvocationPrefix), Configuration: ProjectServiceConfiguration{Target: "localhost:3000"}}
+			request := temporaryRequest(t)
+			request.Configuration.Public = new(!private)
 			deadline := f.now.Add(200 * time.Millisecond)
 			if boundary == "caller" {
 				request.ExpiresAt = &deadline

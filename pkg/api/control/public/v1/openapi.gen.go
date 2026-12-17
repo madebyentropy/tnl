@@ -360,24 +360,6 @@ func (e DeploymentTargetStatusApp) Valid() bool {
 	}
 }
 
-// Defines values for DeploymentTemporaryPublication.
-const (
-	TemporaryPublicationAnonymous  DeploymentTemporaryPublication = "anonymous"
-	TemporaryPublicationRestricted DeploymentTemporaryPublication = "restricted"
-)
-
-// Valid indicates whether the value is a known member of the DeploymentTemporaryPublication enum.
-func (e DeploymentTemporaryPublication) Valid() bool {
-	switch e {
-	case TemporaryPublicationAnonymous:
-		return true
-	case TemporaryPublicationRestricted:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for FeedbackBearerVisitProofKind.
 const (
 	FeedbackVisitBearer FeedbackBearerVisitProofKind = "bearer"
@@ -3320,7 +3302,7 @@ type Deployment struct {
 
 // DeploymentCredential Public details of a team-owned signing identity and its separate permissions. Exchange signed assertions at `/v1/publisher-token`.
 //
-// Publishing is limited to approved HTTP services or temporary allocations. This credential cannot administer credentials or edit project declarations. Revoke it through publisher identity or grant management; separately enrolled publishers remain independent.
+// This credential cannot publish services, administer credentials or edit project declarations. To publish, assign an integration to the environment.
 type DeploymentCredential struct {
 	// AllDeployments Whether the credential covers all current and future deployments.
 	AllDeployments bool `json:"all_deployments"`
@@ -3340,16 +3322,13 @@ type DeploymentCredential struct {
 	// KeyId The identifier of the signing or verification key.
 	KeyId string `json:"key_id"`
 
-	// Permissions Independent permissions to manage, publish, or connect to deployment services.
+	// Permissions Independent permissions to manage or connect to deployment services.
 	Permissions struct {
 		// Connect The approved protocols for each selected service.
 		Connect *DeploymentCredentialServiceProtocols `json:"connect,omitempty"`
 
 		// Manage The approved protocols for each selected service.
 		Manage *DeploymentCredentialServiceProtocols `json:"manage,omitempty"`
-
-		// Publish Approved named-service protocols and optional temporary-service permission.
-		Publish *DeploymentPublishApproval `json:"publish,omitempty"`
 	} `json:"permissions"`
 
 	// ProjectKey The portable project key derived from its Git origin and configuration path.
@@ -3372,24 +3351,6 @@ type DeploymentPage struct {
 
 	// NextCursor Pass this value as the cursor for the next page. Omitted when there are no more results.
 	NextCursor *string `json:"next_cursor,omitempty"`
-}
-
-// DeploymentPublishApproval Approved named-service protocols and optional temporary-service permission.
-type DeploymentPublishApproval struct {
-	// Services The approved protocols for each selected service.
-	Services *DeploymentCredentialServiceProtocols `json:"services,omitempty"`
-
-	// Temporary Allow temporary services in the selected deployment namespaces. `restricted` requires visitor credentials; `anonymous` also allows an explicit request for anonymous access. New allocations default to restricted access. Custom saved hostnames do not become allocation namespaces.
-	Temporary *DeploymentTemporaryPublication `json:"temporary,omitempty"`
-}
-
-// DeploymentPublishSelection Approve named HTTP services, temporary allocations, or both. Named-service approval does not allow temporary allocation or changes to saved visitor policy. Temporary-only approval needs no service declarations.
-type DeploymentPublishSelection struct {
-	// Services The service names selected for a deployment permission.
-	Services *DeploymentCredentialServiceSelection `json:"services,omitempty"`
-
-	// Temporary Allow temporary services in the selected deployment namespaces. `restricted` requires visitor credentials; `anonymous` also allows an explicit request for anonymous access. New allocations default to restricted access. Custom saved hostnames do not become allocation namespaces.
-	Temporary *DeploymentTemporaryPublication `json:"temporary,omitempty"`
 }
 
 // DeploymentPublisher A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
@@ -3731,9 +3692,6 @@ type DeploymentTargetTLS struct {
 
 // DeploymentTargets Explicit target addresses and TLS settings, keyed by service name.
 type DeploymentTargets map[string]DeploymentTarget
-
-// DeploymentTemporaryPublication Allow temporary services in the selected deployment namespaces. `restricted` requires visitor credentials; `anonymous` also allows an explicit request for anonymous access. New allocations default to restricted access. Custom saved hostnames do not become allocation namespaces.
-type DeploymentTemporaryPublication string
 
 // DomainID An opaque resource identifier. Pass it unchanged between requests.
 type DomainID = ResourceID
@@ -5706,16 +5664,13 @@ type RegisterDeploymentCredentialRequest struct {
 	// Name A readable name for this signing identity.
 	Name string `json:"name"`
 
-	// Permissions Separate fixed service lists for management, connection, and publication. One permission does not imply another. Control saves current protocols; removing a service or changing its protocol permanently retires approval, even after rollback.
+	// Permissions Separate fixed service lists for management and connection. Neither permission allows publication. Control saves current protocols; removing a service or changing its protocol permanently retires approval, even after rollback.
 	Permissions struct {
 		// Connect The service names selected for a deployment permission.
 		Connect *DeploymentCredentialServiceSelection `json:"connect,omitempty"`
 
 		// Manage The service names selected for a deployment permission.
 		Manage *DeploymentCredentialServiceSelection `json:"manage,omitempty"`
-
-		// Publish Approve named HTTP services, temporary allocations, or both. Named-service approval does not allow temporary allocation or changes to saved visitor policy. Temporary-only approval needs no service declarations.
-		Publish *DeploymentPublishSelection `json:"publish,omitempty"`
 	} `json:"permissions"`
 
 	// PublicKey The 1952-byte ML-DSA-65 public key, encoded as unpadded base64url. The caller keeps the private key.
@@ -7734,18 +7689,6 @@ type GetDeploymentPublisherParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
-// AllocateDeploymentPublicationParams defines parameters for AllocateDeploymentPublication.
-type AllocateDeploymentPublicationParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
-// GetDeploymentPublicationParams defines parameters for GetDeploymentPublication.
-type GetDeploymentPublicationParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
 // SelectDeploymentServiceRunJSONBody defines parameters for SelectDeploymentServiceRun.
 type SelectDeploymentServiceRunJSONBody struct {
 	// Publisher The exact publisher display ID shown by `tnl status --env NAME`.
@@ -8051,9 +7994,6 @@ type CreateDeploymentPublisherEnrollmentJSONRequestBody = CreateDeploymentPublis
 
 // RenameDeploymentJSONRequestBody defines body for RenameDeployment for application/json ContentType.
 type RenameDeploymentJSONRequestBody = RenameDeploymentRequest
-
-// AllocateDeploymentPublicationJSONRequestBody defines body for AllocateDeploymentPublication for application/json ContentType.
-type AllocateDeploymentPublicationJSONRequestBody = AllocateServiceRequest
 
 // SelectDeploymentServiceRunJSONRequestBody defines body for SelectDeploymentServiceRun for application/json ContentType.
 type SelectDeploymentServiceRunJSONRequestBody SelectDeploymentServiceRunJSONBody
@@ -9190,37 +9130,6 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/rename (the `RenameDeployment` operationId).
 	RenameDeployment(ctx context.Context, projectKey string, deployment string, body RenameDeploymentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// AllocateDeploymentPublicationWithBody Create a temporary deployment service
-	//
-	// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-	//
-	// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-	AllocateDeploymentPublicationWithBody(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AllocateDeploymentPublication Create a temporary deployment service
-	//
-	// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-	//
-	// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-	AllocateDeploymentPublication(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, body AllocateDeploymentPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetDeploymentPublication Find a deployment service to publish
-	//
-	// Find a named HTTP service using a signed credential that permits publishing this service in this deployment. Management permission is not required.
-	//
-	// The result does not issue another grant or allow changes to the endpoint or visitor policy.
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication (the `GetDeploymentPublication` operationId).
-	GetDeploymentPublication(ctx context.Context, projectKey string, deployment string, service string, params *GetDeploymentPublicationParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// SelectDeploymentServiceRunWithBody Select a deployment service run
 	//
 	// Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
@@ -9583,7 +9492,9 @@ type ClientInterface interface {
 
 	// AllocatePublisherServiceWithBody Create a temporary publisher service
 	//
-	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+	//
+	// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9592,7 +9503,9 @@ type ClientInterface interface {
 
 	// AllocatePublisherService Create a temporary publisher service
 	//
-	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+	//
+	// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9601,7 +9514,7 @@ type ClientInterface interface {
 
 	// DeletePublisherService Delete a temporary publisher service
 	//
-	// Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
+	// Delete a temporary service with the same publisher identity and current namespace grant that allocated it. This endpoint cannot delete named services or other publishers' allocations.
 	//
 	// Corresponds with DELETE /v1/publisher/services/{service_id} (the `DeletePublisherService` operationId).
 	DeletePublisherService(ctx context.Context, serviceId ServiceID, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -11963,67 +11876,6 @@ func (c *Client) RenameDeployment(ctx context.Context, projectKey string, deploy
 	return c.Client.Do(req)
 }
 
-// AllocateDeploymentPublicationWithBody Create a temporary deployment service
-//
-// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-//
-// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-func (c *Client) AllocateDeploymentPublicationWithBody(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAllocateDeploymentPublicationRequestWithBody(c.Server, projectKey, deployment, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// AllocateDeploymentPublication Create a temporary deployment service
-//
-// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-//
-// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-func (c *Client) AllocateDeploymentPublication(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, body AllocateDeploymentPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAllocateDeploymentPublicationRequest(c.Server, projectKey, deployment, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetDeploymentPublication Find a deployment service to publish
-//
-// Find a named HTTP service using a signed credential that permits publishing this service in this deployment. Management permission is not required.
-//
-// The result does not issue another grant or allow changes to the endpoint or visitor policy.
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication (the `GetDeploymentPublication` operationId).
-func (c *Client) GetDeploymentPublication(ctx context.Context, projectKey string, deployment string, service string, params *GetDeploymentPublicationParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetDeploymentPublicationRequest(c.Server, projectKey, deployment, service, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // SelectDeploymentServiceRunWithBody Select a deployment service run
 //
 // Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
@@ -12766,7 +12618,9 @@ func (c *Client) StopPublisherRuntime(ctx context.Context, publisherIdentityId P
 
 // AllocatePublisherServiceWithBody Create a temporary publisher service
 //
-// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+//
+// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12785,7 +12639,9 @@ func (c *Client) AllocatePublisherServiceWithBody(ctx context.Context, contentTy
 
 // AllocatePublisherService Create a temporary publisher service
 //
-// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+//
+// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12804,7 +12660,7 @@ func (c *Client) AllocatePublisherService(ctx context.Context, body AllocatePubl
 
 // DeletePublisherService Delete a temporary publisher service
 //
-// Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
+// Delete a temporary service with the same publisher identity and current namespace grant that allocated it. This endpoint cannot delete named services or other publishers' allocations.
 //
 // Corresponds with DELETE /v1/publisher/services/{service_id} (the `DeletePublisherService` operationId).
 func (c *Client) DeletePublisherService(ctx context.Context, serviceId ServiceID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -17414,154 +17270,6 @@ func NewRenameDeploymentRequestWithBody(server string, projectKey string, deploy
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewAllocateDeploymentPublicationRequest calls the generic AllocateDeploymentPublication builder with application/json body
-func NewAllocateDeploymentPublicationRequest(server string, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, body AllocateDeploymentPublicationJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewAllocateDeploymentPublicationRequestWithBody(server, projectKey, deployment, params, "application/json", bodyReader)
-}
-
-// NewAllocateDeploymentPublicationRequestWithBody constructs an http.Request for the AllocateDeploymentPublication method, with any body, and a specified content type
-func NewAllocateDeploymentPublicationRequestWithBody(server string, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/services", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewGetDeploymentPublicationRequest constructs an http.Request for the GetDeploymentPublication method
-func NewGetDeploymentPublicationRequest(server string, projectKey string, deployment string, service string, params *GetDeploymentPublicationParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam2 string
-
-	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "service", service, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/services/%s/publication", pathParam0, pathParam1, pathParam2)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
 
 	return req, nil
 }
@@ -22744,39 +22452,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/rename (the `RenameDeployment` operationId).
 	RenameDeploymentWithResponse(ctx context.Context, projectKey string, deployment string, body RenameDeploymentJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameDeploymentResponse, error)
 
-	// AllocateDeploymentPublicationWithBodyWithResponse Create a temporary deployment service
-	//
-	// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-	//
-	// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-	AllocateDeploymentPublicationWithBodyWithResponse(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AllocateDeploymentPublicationResponse, error)
-
-	// AllocateDeploymentPublicationWithResponse Create a temporary deployment service
-	//
-	// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-	//
-	// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-	AllocateDeploymentPublicationWithResponse(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, body AllocateDeploymentPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*AllocateDeploymentPublicationResponse, error)
-
-	// GetDeploymentPublicationWithResponse Find a deployment service to publish
-	//
-	// Find a named HTTP service using a signed credential that permits publishing this service in this deployment. Management permission is not required.
-	//
-	// The result does not issue another grant or allow changes to the endpoint or visitor policy.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication (the `GetDeploymentPublication` operationId).
-	GetDeploymentPublicationWithResponse(ctx context.Context, projectKey string, deployment string, service string, params *GetDeploymentPublicationParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublicationResponse, error)
-
 	// SelectDeploymentServiceRunWithBodyWithResponse Select a deployment service run
 	//
 	// Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
@@ -23159,7 +22834,9 @@ type ClientWithResponsesInterface interface {
 
 	// AllocatePublisherServiceWithBodyWithResponse Create a temporary publisher service
 	//
-	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+	//
+	// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23168,7 +22845,9 @@ type ClientWithResponsesInterface interface {
 
 	// AllocatePublisherServiceWithResponse Create a temporary publisher service
 	//
-	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+	// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+	//
+	// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -23177,7 +22856,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeletePublisherServiceWithResponse Delete a temporary publisher service
 	//
-	// Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
+	// Delete a temporary service with the same publisher identity and current namespace grant that allocated it. This endpoint cannot delete named services or other publishers' allocations.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -26413,102 +26092,6 @@ func (r RenameDeploymentResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RenameDeploymentResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type AllocateDeploymentPublicationResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON201 the response for an HTTP 201 `application/json` response
-	JSON201 *Service
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON201 returns the response for an HTTP 201 `application/json` response
-func (r AllocateDeploymentPublicationResponse) GetJSON201() *Service {
-	return r.JSON201
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r AllocateDeploymentPublicationResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r AllocateDeploymentPublicationResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r AllocateDeploymentPublicationResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r AllocateDeploymentPublicationResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r AllocateDeploymentPublicationResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type GetDeploymentPublicationResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *Service
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetDeploymentPublicationResponse) GetJSON200() *Service {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetDeploymentPublicationResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetDeploymentPublicationResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetDeploymentPublicationResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetDeploymentPublicationResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetDeploymentPublicationResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31887,57 +31470,6 @@ func (c *ClientWithResponses) RenameDeploymentWithResponse(ctx context.Context, 
 	return ParseRenameDeploymentResponse(rsp)
 }
 
-// AllocateDeploymentPublicationWithBodyWithResponse Create a temporary deployment service
-//
-// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-//
-// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-func (c *ClientWithResponses) AllocateDeploymentPublicationWithBodyWithResponse(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AllocateDeploymentPublicationResponse, error) {
-	rsp, err := c.AllocateDeploymentPublicationWithBody(ctx, projectKey, deployment, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAllocateDeploymentPublicationResponse(rsp)
-}
-
-// AllocateDeploymentPublicationWithResponse Create a temporary deployment service
-//
-// Allocate an ephemeral HTTP service in the deployment's namespace. The credential must explicitly allow temporary services; publishing named services, managing services, and connecting to them are separate permissions. Anonymous visitor access also needs approval.
-//
-// An exact retry returns the original live service without extending its expiry. Delete it through the publisher service endpoint.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/services (the `AllocateDeploymentPublication` operationId).
-func (c *ClientWithResponses) AllocateDeploymentPublicationWithResponse(ctx context.Context, projectKey string, deployment string, params *AllocateDeploymentPublicationParams, body AllocateDeploymentPublicationJSONRequestBody, reqEditors ...RequestEditorFn) (*AllocateDeploymentPublicationResponse, error) {
-	rsp, err := c.AllocateDeploymentPublication(ctx, projectKey, deployment, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAllocateDeploymentPublicationResponse(rsp)
-}
-
-// GetDeploymentPublicationWithResponse Find a deployment service to publish
-//
-// Find a named HTTP service using a signed credential that permits publishing this service in this deployment. Management permission is not required.
-//
-// The result does not issue another grant or allow changes to the endpoint or visitor policy.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication (the `GetDeploymentPublication` operationId).
-func (c *ClientWithResponses) GetDeploymentPublicationWithResponse(ctx context.Context, projectKey string, deployment string, service string, params *GetDeploymentPublicationParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublicationResponse, error) {
-	rsp, err := c.GetDeploymentPublication(ctx, projectKey, deployment, service, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetDeploymentPublicationResponse(rsp)
-}
-
 // SelectDeploymentServiceRunWithBodyWithResponse Select a deployment service run
 //
 // Find a ready run for one named service in the selected deployment. The caller needs current visitor access; management permission alone is insufficient. Return visitor addresses and connection details, excluding targets and management data.
@@ -32548,7 +32080,9 @@ func (c *ClientWithResponses) StopPublisherRuntimeWithResponse(ctx context.Conte
 
 // AllocatePublisherServiceWithBodyWithResponse Create a temporary publisher service
 //
-// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+//
+// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -32563,7 +32097,9 @@ func (c *ClientWithResponses) AllocatePublisherServiceWithBodyWithResponse(ctx c
 
 // AllocatePublisherServiceWithResponse Create a temporary publisher service
 //
-// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership; no child grant or signing key is issued.
+// Allocate a temporary HTTP service under the current namespace grant. That grant retains ownership. Registered keys and integration publishers cannot allocate temporary services.
+//
+// Retry with the same invocation ID and declaration to recover the live service. Changing the declaration or replaying a deleted allocation returns a conflict.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -32578,7 +32114,7 @@ func (c *ClientWithResponses) AllocatePublisherServiceWithResponse(ctx context.C
 
 // DeletePublisherServiceWithResponse Delete a temporary publisher service
 //
-// Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
+// Delete a temporary service with the same publisher identity and current namespace grant that allocated it. This endpoint cannot delete named services or other publishers' allocations.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35745,72 +35281,6 @@ func ParseRenameDeploymentResponse(rsp *http.Response) (*RenameDeploymentRespons
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest AppliedProjectConfiguration
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAllocateDeploymentPublicationResponse parses an HTTP response from a AllocateDeploymentPublicationWithResponse call
-func ParseAllocateDeploymentPublicationResponse(rsp *http.Response) (*AllocateDeploymentPublicationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AllocateDeploymentPublicationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest Service
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetDeploymentPublicationResponse parses an HTTP response from a GetDeploymentPublicationWithResponse call
-func ParseGetDeploymentPublicationResponse(rsp *http.Response) (*GetDeploymentPublicationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetDeploymentPublicationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest Service
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
@@ -39021,12 +38491,6 @@ type ServerInterface interface {
 	// RenameDeployment Rename a deployment
 	// (POST /v1/projects/{project_key}/deployments/{deployment}/rename)
 	RenameDeployment(w http.ResponseWriter, r *http.Request, projectKey string, deployment string)
-	// AllocateDeploymentPublication Create a temporary deployment service
-	// (POST /v1/projects/{project_key}/deployments/{deployment}/services)
-	AllocateDeploymentPublication(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, params AllocateDeploymentPublicationParams)
-	// GetDeploymentPublication Find a deployment service to publish
-	// (GET /v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication)
-	GetDeploymentPublication(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, service string, params GetDeploymentPublicationParams)
 	// SelectDeploymentServiceRun Select a deployment service run
 	// (POST /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select)
 	SelectDeploymentServiceRun(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, service string, params SelectDeploymentServiceRunParams)
@@ -41170,117 +40634,6 @@ func (siw *ServerInterfaceWrapper) RenameDeployment(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenameDeployment(w, r, projectKey, deployment)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AllocateDeploymentPublication operation middleware
-func (siw *ServerInterfaceWrapper) AllocateDeploymentPublication(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params AllocateDeploymentPublicationParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AllocateDeploymentPublication(w, r, projectKey, deployment, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetDeploymentPublication operation middleware
-func (siw *ServerInterfaceWrapper) GetDeploymentPublication(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "service" -------------
-	var service string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "service", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetDeploymentPublicationParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetDeploymentPublication(w, r, projectKey, deployment, service, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -44411,8 +43764,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/renew", wrapper.RenewServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/watch", wrapper.WatchPublisherRuns)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}", wrapper.CloseServiceRun)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services/{service}/publication", wrapper.GetDeploymentPublication)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services", wrapper.AllocateDeploymentPublication)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployment-credentials", wrapper.RegisterDeploymentCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services/{service}/select", wrapper.SelectDeploymentServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments", wrapper.CreateDeploymentPublisherEnrollment)

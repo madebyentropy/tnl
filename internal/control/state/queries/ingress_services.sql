@@ -43,11 +43,13 @@ SELECT service.id AS service_id,run.id AS run_id,run.run_number,service.protocol
     (SELECT min(valid_until) FROM control.company_eligibility WHERE eligible AND valid_until>sqlc.arg(now))::timestamptz AS recheck_at,
     ARRAY[hashtext(service.id)&255,hashtext(run.id)&255,hashtext(run.publisher_identity_id)&255,
         hashtext(run.publisher_grant_id)&255,hashtext(run.publisher_key_id)&255,hashtext(COALESCE(service.guest_id,''))&255,
-        hashtext(service.certificate_hostname)&255,hashtext(run.run_hostname)&255,hashtext(run.run_alias_parent)&255]::integer[] AS buckets,
+        hashtext(service.certificate_hostname)&255,hashtext(run.run_hostname)&255,hashtext(run.run_alias_parent)&255,
+        hashtext(COALESCE(process.activation_id,''))&255]::integer[] AS buckets,
     CASE WHEN alias.dns_until IS NOT NULL THEN alias.hostname ELSE '' END::text AS alias_hostname,
     NULLIF(alias.dns_until,'infinity'::timestamptz)::timestamptz AS alias_dns_until
 FROM control.services service
 JOIN control.service_runs run ON run.service_id=service.id
+LEFT JOIN control.integration_publishers process ON process.publisher_identity_id=run.publisher_identity_id
 LEFT JOIN LATERAL (
     SELECT endpoint.hostname,control.publisher_alias_dns_until(endpoint,sqlc.arg(now)::timestamptz) AS dns_until
     FROM control.service_endpoints endpoint

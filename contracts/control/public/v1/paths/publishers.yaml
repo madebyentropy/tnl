@@ -108,7 +108,7 @@ paths:
       tags:
         - services
       summary: Delete a temporary publisher service
-      description: Delete the temporary service owned by this credential. Requires the saved allocation owner and current publishing permission. This endpoint cannot delete named services or other allocations.
+      description: Delete a temporary service with the same publisher identity and current namespace grant that allocated it. This endpoint cannot delete named services or other publishers' allocations.
       security:
         - publisherAuth: []
       parameters:

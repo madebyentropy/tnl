@@ -598,8 +598,8 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 	for _, mode := range []string{"restricted", "anonymous"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newDeploymentPublicationFixture(t)
-			_, _, access, _ := f.approve(t, nil, "anonymous")
-			request := f.allocation(t, access)
+			access := f.namespace(t)
+			request := temporaryRequest(t)
 			request.Configuration = ProjectServiceConfiguration{
 				Target: "https://app.internal:3000", TargetTLS: &ProjectTargetTLS{Hostname: "app.internal"},
 				RequirePostQuantum: new(true),
@@ -610,7 +610,7 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 				},
 			}
 			ctx := t.Context()
-			service, err := f.d.AllocateDeploymentPublication(ctx, request)
+			service, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -687,7 +687,7 @@ func TestIntegrationAllocatedServiceConfigurationIsImmutable(t *testing.T) {
 
 func TestIntegrationAllocatedServiceConfigurationFailsClosed(t *testing.T) {
 	f := newDeploymentPublicationFixture(t)
-	_, _, access, _ := f.approve(t, nil, "anonymous")
+	access := f.namespace(t)
 	for _, damage := range []string{
 		"missing", "corrupt", "malformed", "restricted-to-anonymous", "anonymous-to-restricted",
 		"local-owner", "deployment-owner",
@@ -695,11 +695,11 @@ func TestIntegrationAllocatedServiceConfigurationFailsClosed(t *testing.T) {
 		t.Run(damage, func(t *testing.T) {
 			ctx := t.Context()
 			q := controlstatedb.New(f.d.pool)
-			request := f.allocation(t, access)
+			request := temporaryRequest(t)
 			if damage == "anonymous-to-restricted" {
 				request.Configuration.HTTP = &config.HTTPService{Access: &config.Access{Mode: "anonymous"}}
 			}
-			service, err := f.d.AllocateDeploymentPublication(ctx, request)
+			service, err := f.d.AllocatePublisherService(ctx, access.PublisherIdentity, request, f.now)
 			if err != nil {
 				t.Fatal(err)
 			}

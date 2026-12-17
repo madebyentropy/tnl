@@ -2242,7 +2242,7 @@ type ApplyProjectConfigurationRequest struct {
 	// TeamId The stable ID of the team.
 	TeamId string `json:"team_id"`
 
-	// Via The team's paired integration for this environment. Requires permission to use it. Omit for local services.
+	// Via Required on every remote push, including retries. Name a paired integration you have permission to use. Omit for `local`.
 	Via *string `json:"via,omitempty"`
 }
 

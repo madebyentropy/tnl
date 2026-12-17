@@ -3,7 +3,6 @@ package public
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -21,50 +20,16 @@ import (
 	clientworkload "github.com/madebyentropy/tnl/internal/connector/workload"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil/managedcert"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
-func exerciseWorkloadConnectorPeerPair(t *testing.T, d *controlstate.Database, job *clientworkload.Client, server *httptest.Server, actor, team, service, credential, databaseURL string) {
+func exerciseWorkloadConnectorPeerPair(t *testing.T, d *controlstate.Database, job *clientworkload.Client, server *httptest.Server, access controlstate.PublisherAccess, service, credential, databaseURL string) {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC()
-	deployment, err := d.GetDeployment(ctx, controlstate.DeploymentScope{TeamID: team, ProjectKey: "example", ActorID: actor}, "production")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var services []string
-	for name, binding := range deployment.Services {
-		if binding.ID == service {
-			services = append(services, name)
-		}
-	}
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(ctx, controlstate.CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: controlstate.DeploymentScope{TeamID: team, ProjectKey: "example", ActorID: actor},
-		Selector:        deployment.ID, Services: services, MaxMembers: 1, Lifetime: time.Hour, Now: now, IdempotencyKey: "connector-publisher",
-	})
-	if err != nil {
-		t.Fatal("deployment enrollment", err)
-	}
-	pub, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := d.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, pub, now)
-	if err != nil {
-		t.Fatal("redeem deployment enrollment", err)
-	}
-	leaseProof, err := publisherproof.Sign(member.PublisherIdentityID, member.KeyID, member.DeploymentID, server.URL+"/v1/publisher/deployments/lease", key, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease, err := d.AcquireDeploymentPublisherLease(ctx, member.PublisherIdentityID, member.DeploymentID, leaseProof, server.URL+"/v1/publisher/deployments/lease", now)
-	if err != nil {
-		t.Fatal("deployment lease", err)
-	}
-	assignments, err := d.GetDeploymentPublisherAssignments(ctx, lease.AccessToken, now)
+	assignments, err := d.AssignedEnvironment(ctx, access.Token, now)
 	if err != nil {
 		t.Fatal("deployment assignments", err)
 	}
@@ -76,15 +41,6 @@ func exerciseWorkloadConnectorPeerPair(t *testing.T, d *controlstate.Database, j
 	}
 	if grant.GrantID == "" {
 		t.Fatal("missing workload service publisher assignment")
-	}
-	const audience = "https://control.example/v1/publisher-token"
-	proof, err := publisherproof.Sign(member.PublisherIdentityID, member.KeyID, grant.GrantID, audience, key, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	access, err := d.ExchangePublisherAssertion(ctx, member.PublisherIdentityID, grant.GrantID, audience, proof, "", now)
-	if err != nil {
-		t.Fatal("exchange publisher assertion", err)
 	}
 	relays := map[string]controlstate.RelayLease{}
 	for _, id := range []string{"workload-a", "workload-b"} {

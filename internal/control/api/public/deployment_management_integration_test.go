@@ -41,7 +41,8 @@ func TestIntegrationDeploymentManagementHTTPContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	team := session.Identity.Memberships[0].TeamID
-	_, err = d.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
+	_, err = d.PushEnvironment(ctx, controlstate.ApplyProjectConfigurationRequest{TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
+		Via:        controltest.PairHost(t, d, team, session.Identity.Identity.ID).Name,
 		Deployment: "production", ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
 		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{
 			"db": {Protocol: "postgres", Target: "db.internal:5432"}, "web": {Target: "web.internal:3000"},

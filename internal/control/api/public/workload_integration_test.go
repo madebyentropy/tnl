@@ -76,6 +76,8 @@ func TestIntegrationWorkloadHTTPAndNativeAdapter(t *testing.T) {
 		policies[name] = policy
 	}
 	body := controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"cluster": protocol}, TeamId: team, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Workloads: &policies, Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"cluster": {Protocol: &protocol, Target: "", TargetDiscovery: &controlv1.ProjectTargetDiscovery{Type: controlv1.Eks, Region: "us-east-1", Cluster: new("production")}}}, Webhooks: map[string]controlv1.ProjectWebhook{}}}
+	ecs := controltest.PairECS(t, d, team, human.Identity.Identity.ID, "us-east-1")
+	body.Via = &ecs.Name
 	applied, err := owner.ApplyProjectConfiguration(ctx, "example", body)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +127,7 @@ func TestIntegrationWorkloadHTTPAndNativeAdapter(t *testing.T) {
 		t.Fatal("native workload TLS adapter", err)
 	}
 	t.Run("connector peer pair", func(t *testing.T) {
-		exerciseWorkloadConnectorPeerPair(t, d, job, server, human.Identity.Identity.ID, team, service, session.Credential, databaseURL)
+		exerciseWorkloadConnectorPeerPair(t, d, job, server, ecs.Publisher(t, d, "example", deployment), service, session.Credential, databaseURL)
 		if t.Failed() {
 			return
 		}
@@ -242,7 +244,7 @@ func TestIntegrationWorkloadHTTPAndNativeAdapter(t *testing.T) {
 	if _, err = authority.IdentityContext(ctx); !errors.Is(err, clientauthority.ErrUnauthenticated) {
 		t.Fatal("workload became a human control session", err)
 	}
-	if _, err = workloadControl.GetDeploymentPublisherAssignments(ctx, session.Credential); err == nil {
+	if _, err = workloadControl.GetAssignedEnvironment(ctx, session.Credential); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("workload became a publisher")
 	}
 	// verify actual response bodies contain no assertion, provider selector or

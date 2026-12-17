@@ -42,7 +42,8 @@ func rejectProjectManagedGrant(ctx context.Context, tx pgx.Tx, id string) error 
 	var managed bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.applied_project_services WHERE visitor_grant_id=$1)
 	    OR EXISTS(SELECT 1 FROM control.local_project_services WHERE visitor_grant_id=$1)
-	    OR EXISTS(SELECT 1 FROM control.deployment_publisher_service_grants WHERE grant_id=$1)`, id).Scan(&managed)
+	    OR EXISTS(SELECT 1 FROM control.deployment_publisher_service_grants WHERE grant_id=$1)
+	    OR EXISTS(SELECT 1 FROM control.integration_publisher_scopes WHERE grant_id=$1)`, id).Scan(&managed)
 	if err != nil {
 		return err
 	}

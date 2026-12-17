@@ -20,7 +20,6 @@ import (
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/security/credentials"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	"github.com/madebyentropy/tnl/internal/testutil"
 	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -102,6 +101,18 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 		t.Fatal("local wire configuration retained publisher integration handlers or lost shared services", localApplied, err)
 	}
 	body.ExpectedRevision = localApplied.Revision
+	checkMissingVia := func(request controlv1.ApplyProjectConfigurationRequest) {
+		t.Helper()
+		request.Via = nil
+		_, err := owner.ApplyProjectConfiguration(ctx, project, request)
+		var problem *clientcontrol.ProblemError
+		if !errors.As(err, &problem) || problem.Status != http.StatusBadRequest || problem.Problem.Code != controlv1.InvalidRequest {
+			t.Fatal("remote push without via", err)
+		}
+	}
+	checkMissingVia(body)
+	host := controltest.PairHost(t, d, team, session.Identity.Identity.ID)
+	body.Via = &host.Name
 	applied, err := owner.ApplyProjectConfiguration(ctx, project, body)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +157,8 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err = reader.GetProjectStatus(ctx, project, controlv1.GetProjectStatusParams{TeamId: "other-team"}); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("project status crossed teams", err)
 	}
-	replay := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Deployment: deployment, ServiceDeclarations: discovered.ServiceDeclarations, Configuration: discovered.Configuration}
+	replay := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Deployment: deployment, Via: discovered.Via, ServiceDeclarations: discovered.ServiceDeclarations, Configuration: discovered.Configuration}
+	checkMissingVia(replay)
 	if result, err := reader.ApplyProjectConfiguration(ctx, project, replay); err != nil || result.Revision != discovered.Revision || result.SourceFingerprint != resolved.SourceFingerprint {
 		t.Fatal("same-content replay required a caller fingerprint or changed the saved source", err)
 	}
@@ -263,18 +275,10 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if err != nil || unknownReply.StatusCode() != 400 || bytes.Contains(unknownReply.Body, []byte(secret)) {
 		t.Fatal("webhook source secret was accepted or exposed", err)
 	}
-	member, private := historicalDeploymentMember(t, d, controlstate.DeploymentScope{TeamID: team, ProjectKey: project, ActorID: session.Identity.Identity.ID}, deployment, "web", "public")
-	proof, err := publisherproof.Sign(member.PublisherIdentityId, member.KeyId, member.DeploymentId, server.URL+"/v1/publisher/deployments/lease", private, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lease, err := anonymous.AcquireDeploymentPublisherLease(ctx, controlv1.DeploymentPublisherLeaseRequest{PublisherIdentityId: member.PublisherIdentityId, DeploymentId: member.DeploymentId, Assertion: proof})
-	if err != nil {
-		t.Fatal(err)
-	}
-	assignments, err := anonymous.GetDeploymentPublisherAssignments(ctx, lease.AccessToken)
-	if err != nil {
-		t.Fatal(err)
+	member := host.Publisher(t, d, project, deployment)
+	assignments, err := anonymous.GetAssignedEnvironment(ctx, member.Token)
+	if err != nil || applied.AssignmentId == nil || assignments.AssignmentId != *applied.AssignmentId || assignments.Revision != 1 {
+		t.Fatal("missing environment assignment or wrong revision", err)
 	}
 	byService := map[string]controlv1.DeploymentPublisherServiceAssignment{}
 	for _, assignment := range assignments.Services {
@@ -301,8 +305,8 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertManaged(owner.DeleteService(ctx, web.ServiceId, controlv1.DeleteServiceParams{ExpectedServiceRevision: &managedService.ServiceRevision}))
-	assertManaged(owner.RevokePublisherGrant(ctx, team, member.PublisherIdentityId, web.GrantId))
-	_, managedErr = owner.CreatePublisherGrant(ctx, member.PublisherIdentityId, controlv1.CreatePublisherGrantRequest{TeamId: team, ServiceId: &web.ServiceId})
+	assertManaged(owner.RevokePublisherGrant(ctx, team, member.ID, web.GrantId))
+	_, managedErr = owner.CreatePublisherGrant(ctx, member.ID, controlv1.CreatePublisherGrantRequest{TeamId: team, ServiceId: &web.ServiceId})
 	assertManaged(managedErr)
 	projection, err := owner.GetProjectPublicMetadata(ctx, team, project)
 	if err != nil || len(projection.Services) != 1 {
@@ -382,15 +386,17 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if pub.Configuration.Target != "192.0.2.5:8443" {
 		t.Fatal("assigned wire configuration lost its target address")
 	}
-	if err = anonymous.AcknowledgeDeploymentPublisherConfiguration(ctx, lease.AccessToken, controlv1.DeploymentPublisherAcknowledgement{Revision: assignments.Revision, ConfigurationHash: assignments.ConfigurationHash, Healthy: true}); err != nil {
-		t.Fatal(err)
-	}
 	current, err := owner.GetProjectConfiguration(ctx, team, project, deployment)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(current.Members) != 1 || current.Members[0].ObservedRevision != 1 || !current.Members[0].Healthy {
-		t.Fatal("wire status lost acknowledgement")
+	if len(current.Members) != 0 || current.Publishers == nil || len(*current.Publishers) != 2 {
+		t.Fatal("wire status lost the publisher's two socket targets")
+	}
+	for _, observation := range *current.Publishers {
+		if observation.State != "preparing" {
+			t.Fatal("registration reported readiness without a run", observation.State)
+		}
 	}
 	if current.Configuration.Oauth || len(current.Configuration.Webhooks) != 0 || current.Revision != applied.Revision {
 		t.Fatal("remote wire status borrowed local state or invalid metadata changed the revision")
@@ -401,10 +407,10 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 		t.Fatal("remote apply changed local root state", localStatus, err)
 	}
 	// a publisher lease is not a person's session, and a session is not a publisher lease.
-	if _, err = anonymous.GetDeploymentPublisherAssignments(ctx, session.AccessToken.String()); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+	if _, err = anonymous.GetAssignedEnvironment(ctx, session.AccessToken.String()); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("person session accepted as publisher lease", err)
 	}
-	publisherAsPerson, err := clientcontrol.New(server.URL, server.Client(), credentials.AccessToken(lease.AccessToken))
+	publisherAsPerson, err := clientcontrol.New(server.URL, server.Client(), credentials.AccessToken(member.Token))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +420,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err = publisherAsPerson.SelectServiceRun(ctx, local.ServiceId, device.Id); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("publisher lease selected a person's native run", err)
 	}
-	if err = publisherAsPerson.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+	if err = publisherAsPerson.RevokePublisherIdentity(ctx, team, member.ID); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("publisher lease revoked a member as a person", err)
 	}
 	namespaceRequest := controlv1.RenameDeploymentNamespaceRequest{TeamId: team, NamespaceLabel: "live", ExpectedRevision: current.Revision, IdempotencyKey: "namespace-http"}
@@ -437,11 +443,11 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err := owner.RenameDeploymentNamespace(ctx, project, deployment, namespaceRequest); !errors.Is(err, clientcontrol.ErrStatusConflict) {
 		t.Fatal("namespace POST key accepted changed body", err)
 	}
-	if err = owner.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); err != nil {
+	if err = owner.RevokePublisherIdentity(ctx, team, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = anonymous.GetDeploymentPublisherAssignments(ctx, lease.AccessToken); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
-		t.Fatal("revoked deployment publisher retained HTTP lease", err)
+	if _, err = anonymous.GetAssignedEnvironment(ctx, member.Token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("revoked process retained its assignment", err)
 	}
 	retirement := controlv1.RetireProjectJSONRequestBody{TeamId: team, ExpectedRevision: renamed.Revision}
 	if _, err = anonymous.RetireProject(ctx, project, retirement); !errors.Is(err, clientcontrol.ErrUnauthenticated) {

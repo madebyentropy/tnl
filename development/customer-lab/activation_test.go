@@ -56,7 +56,7 @@ func TestIntegrationMicroVMDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	access := &state.ProjectServiceAccess{Team: true}
-	project, err := db.ApplyProjectConfiguration(ctx, state.ApplyProjectConfigurationRequest{
+	project, err := db.PushEnvironment(ctx, state.ApplyProjectConfigurationRequest{
 		TeamID: member.TeamID, ActorID: member.IdentityID, ProjectKey: "lab", SourceFingerprint: strings.Repeat("a", 64),
 		Deployment: "development", Via: proof.Name, Now: now, ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
 		Configuration: state.ProjectConfiguration{Settings: &state.DeploymentSettings{}, Services: map[string]state.ProjectServiceConfiguration{

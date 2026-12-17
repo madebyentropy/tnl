@@ -116,7 +116,8 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployment := "remote"
-	applied, err := owner.ApplyProjectConfiguration(ctx, "egress", controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http", "db": "postgres"}, TeamId: m.TeamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432", Protocol: new(controlv1.Postgres)}}}})
+	host := controltest.PairHost(t, d, m.TeamID, session.Identity.Identity.ID)
+	applied, err := owner.ApplyProjectConfiguration(ctx, "egress", controlv1.ApplyProjectConfigurationRequest{Deployment: deployment, Via: &host.Name, ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http", "db": "postgres"}, TeamId: m.TeamID, Source: &testProjectSource, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{}, Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432", Protocol: new(controlv1.Postgres)}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,8 +158,12 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 	if _, err = deploymentClient.Verify(ctx, member, key); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = deploymentClient.Lease(ctx, member, key); err != nil {
+	previous, err := deploymentClient.Lease(ctx, member, key)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err = deploymentClient.Assignments(ctx, previous.AccessToken); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("old deployment grant reached an assigned environment", err)
 	}
 	if !reflect.DeepEqual(read(member.PublisherIdentityId), first) {
 		t.Fatal("operator verification/preflight overwrote replica")
@@ -234,51 +239,20 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 	if s := read(member.PublisherIdentityId); s.Active || s.StoppedAt == nil {
 		t.Fatal("stop not visible", s)
 	}
-	// the deployment publisher owns one runtime for its services and joins their shutdown.
+	// one disposable process owns both bindings, including after a rename.
 	transport.set(proxy, "10.0.0.2:1234", "8.8.8.8")
-	deploymentCtx, cancel := context.WithCancel(ctx)
-	started := make(chan struct{}, 2)
-	observed := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	go func() {
-		done <- (publisherdeployment.Runtime{Control: deploymentClient, Member: member, Private: key, PollInterval: time.Second, Observe: func(int64, bool) error {
-			select {
-			case observed <- struct{}{}:
-			default:
-			}
-			return nil
-		}, Publish: func(ctx context.Context, _ controlv1.DeploymentPublisherServiceAssignment, health func(bool), _ func() time.Time) error {
-			started <- struct{}{}
-			health(true)
-			<-ctx.Done()
-			return nil
-		}}).Serve(deploymentCtx)
-	}()
-	for range 2 {
-		select {
-		case <-started:
-		case <-time.After(10 * time.Second):
-			cancel()
-			t.Fatal("deployment publisher did not start both assignments")
+	task := host.Publisher(t, d, "egress", "live")
+	env, err := client.GetAssignedEnvironment(ctx, task.Token)
+	if err != nil || env.Name != "live" || applied.AssignmentId == nil || env.AssignmentId != *applied.AssignmentId || len(env.Services) != 2 {
+		t.Fatal("replacement lost a target or changed assignment", err)
+	}
+	for _, service := range env.Services {
+		if service.GrantId != task.GrantID {
+			t.Fatal("replacement did not own both targets")
 		}
 	}
-	deploymentStatus := read(member.PublisherIdentityId)
-	if deploymentStatus.Epoch != 2 || !deploymentStatus.Active {
-		cancel()
-		t.Fatal("deployment publisher did not own one replacement epoch")
-	}
-	select {
-	case <-observed:
-	case <-time.After(10 * time.Second):
-		cancel()
-		t.Fatal("deployment publisher did not acknowledge its assignments")
-	}
-	cancel()
-	if err = <-done; err != nil {
-		t.Fatal(err)
-	}
-	if s := read(member.PublisherIdentityId); s.Active || s.Epoch != 2 {
-		t.Fatal("deployment publisher stop", s)
+	if s := read(member.PublisherIdentityId); s.Active || s.Epoch != 1 {
+		t.Fatal("replacement resumed the old runtime", s)
 	}
 
 	// an HTTP service's installed identity uses the same signed lifecycle. the

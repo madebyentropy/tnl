@@ -227,7 +227,12 @@ func NormalizeProjectConfiguration(input ProjectConfiguration) (ProjectConfigura
 
 func appliedProjectContext(team, key string) string { return "applied-project/" + team + "/" + key }
 
-func (d *Database) ApplyProjectConfiguration(ctx context.Context, r ApplyProjectConfigurationRequest) (AppliedProjectConfiguration, error) {
+// PushEnvironment checks the selection before opening a transaction, including
+// for empty environments and same-content retries. retirement uses local.
+func (d *Database) PushEnvironment(ctx context.Context, r ApplyProjectConfigurationRequest) (AppliedProjectConfiguration, error) {
+	if (r.Deployment == "local") != (r.Via == "") {
+		return AppliedProjectConfiguration{}, ErrProjectConfigurationInvalid
+	}
 	clock := newAuthorizationClock(r.Now)
 	return retryWorkloadPolicyApply(ctx, func() (AppliedProjectConfiguration, error) {
 		return d.applyProjectConfigurationAttempt(ctx, r, clock)
@@ -255,7 +260,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, ErrProjectConfigurationInvalid
 		}
 	}
-	if r.Deployment == "local" && (r.Via != "" || r.Configuration.Settings != nil || len(r.Configuration.Workloads) != 0) ||
+	if r.Deployment == "local" && (r.Configuration.Settings != nil || len(r.Configuration.Workloads) != 0) ||
 		r.Deployment != "local" && (r.Configuration.Settings == nil || r.Configuration.OAuth || len(r.Configuration.Webhooks) != 0) {
 		return result, ErrProjectConfigurationInvalid
 	}

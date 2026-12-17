@@ -17,7 +17,7 @@ type ProjectConfigurationStore interface {
 	RetireProject(context.Context, string, string, string, int64, time.Time) (controlstate.AppliedProjectConfiguration, error)
 	GetProjectStatus(context.Context, string, string, string, string, time.Time) (controlstate.ProjectStatus, error)
 	ListProjects(context.Context, string, string, string) (controlstate.ProjectPage, error)
-	ApplyProjectConfiguration(context.Context, controlstate.ApplyProjectConfigurationRequest) (controlstate.AppliedProjectConfiguration, error)
+	PushEnvironment(context.Context, controlstate.ApplyProjectConfigurationRequest) (controlstate.AppliedProjectConfiguration, error)
 	GetProjectConfiguration(context.Context, string, string, string, string) (controlstate.AppliedProjectConfiguration, error)
 }
 
@@ -179,7 +179,7 @@ func (h *handler) ApplyProjectConfiguration(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	result, err := store.ApplyProjectConfiguration(r.Context(), controlstate.ApplyProjectConfigurationRequest{
+	result, err := store.PushEnvironment(r.Context(), controlstate.ApplyProjectConfigurationRequest{
 		Deployment: body.Deployment, Via: body.Via, ServiceDeclarations: body.ServiceDeclarations,
 		TeamID: body.TeamID, ProjectKey: project, Source: body.Source, ProjectLabel: body.ProjectLabel,
 		ActorID: actor, ExpectedRevision: *body.ExpectedRevision, Configuration: *body.Configuration,

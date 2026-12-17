@@ -47,6 +47,9 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "assignments")
 	ctx := t.Context()
 	r := selectedProjectRequest(appliedProjectRequest(t, d, now), "production")
+	if _, err := d.PushEnvironment(ctx, r); !errors.Is(err, ErrProjectConfigurationInvalid) {
+		t.Fatal("created an unassigned environment", err)
+	}
 	proof := testInstallation(r, "aws-production", "ecs")
 	r.Via = proof.Name
 	pending, err := d.CreateIntegration(ctx, r.TeamID, r.ActorID, proof.IntegrationSpec, now)
@@ -80,9 +83,21 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 	if err != nil || first.ID != pending.ID {
 		t.Fatal("pairing changed identity", err)
 	}
-	initial, err := d.ApplyProjectConfiguration(ctx, r)
+	initial, err := d.PushEnvironment(ctx, r)
 	if err != nil || !opaqueid.Valid(initial.AssignmentID, opaqueid.IntegrationAssignmentPrefix) || initial.Via != proof.Name {
 		t.Fatal("initial assignment", err)
+	}
+	missing := r
+	missing.Via = ""
+	missing.ExpectedRevision = initial.Revision
+	for _, services := range []map[string]ProjectServiceConfiguration{r.Configuration.Services, {}} {
+		missing.Configuration.Services = services
+		if _, err := d.PushEnvironment(ctx, missing); !errors.Is(err, ErrProjectConfigurationInvalid) {
+			t.Fatal("missing integration permitted replay or removal", err)
+		}
+	}
+	if _, err := d.PushEnvironment(ctx, selectedProjectRequest(r, "local")); !errors.Is(err, ErrProjectConfigurationInvalid) {
+		t.Fatal("local push accepted an integration", err)
 	}
 	if err := d.RemoveIntegration(ctx, r.TeamID, r.ActorID, first.ID, now); !errors.Is(err, ErrIntegrationInUse) {
 		t.Fatal("removed assigned integration", err)

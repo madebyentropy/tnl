@@ -57,7 +57,7 @@ func TestIntegrationGeneratedManagementHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = d.ApplyProjectConfiguration(ctx, controlstate.ApplyProjectConfigurationRequest{
+	_, err = d.PushEnvironment(ctx, controlstate.ApplyProjectConfigurationRequest{
 		Deployment: "production", Via: office.Name, ServiceDeclarations: map[string]string{"db": "postgres", "web": "http"},
 		TeamID: team, ActorID: session.Identity.Identity.ID, ProjectKey: "example", SourceFingerprint: strings.Repeat("a", 64), Now: now,
 		Configuration: controlstate.ProjectConfiguration{Settings: &controlstate.DeploymentSettings{}, Services: map[string]controlstate.ProjectServiceConfiguration{

@@ -14,6 +14,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/control/oidc"
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/testutil/controltest"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -110,7 +111,8 @@ func serviceFixture(t *testing.T) (*companyHTTPFixture, authorityv1.ControlSessi
 
 func serviceActorNamedService(t *testing.T, f *companyHTTPFixture, team, actor string) controlstate.ServiceRecord {
 	t.Helper()
-	applied, err := f.d.ApplyProjectConfiguration(t.Context(), controlstate.ApplyProjectConfigurationRequest{
+	applied, err := f.d.PushEnvironment(t.Context(), controlstate.ApplyProjectConfigurationRequest{
+		Via:    controltest.PairHost(t, f.d, team, actor).Name,
 		TeamID: team, ActorID: actor, ProjectKey: "service-role-boundary",
 		SourceFingerprint: strings.Repeat("b", 64), Now: f.now,
 		Deployment: "production", ServiceDeclarations: map[string]string{"shared": "http"},

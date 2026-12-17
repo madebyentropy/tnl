@@ -220,8 +220,8 @@ paths:
       operationId: completePreviewBrowserLogin
       tags:
         - browser-access
-      description: Verify the pending login state and authorization code, then redirect to a one-use publisher handoff. This callback uses the browser sign-in flow, rather than a bearer token.
-      summary: Complete preview sign-in
+      description: Verify the pending login state and authorization code, then redirect to a one-use publisher handoff or the original integration setup page. This callback uses the browser sign-in flow, rather than a bearer token.
+      summary: Complete browser sign-in
       security: []
       parameters:
         - name: state
@@ -229,7 +229,7 @@ paths:
           required: true
           schema:
             type: string
-          description: The state value from the pending preview sign-in attempt.
+          description: The state value from the pending browser sign-in attempt.
         - name: code
           in: query
           required: true
@@ -238,6 +238,6 @@ paths:
           description: The authorization code returned by the identity provider.
       responses:
         "303":
-          description: Redirect to a one-time handoff on the service endpoint
+          description: Redirect to a one-time service handoff or the integration setup page
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"

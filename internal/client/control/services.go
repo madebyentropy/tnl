@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/madebyentropy/tnl/internal/region"
 
@@ -29,9 +30,35 @@ func (c *Client) RevokeVisitorDevice(ctx context.Context, id string) error {
 }
 
 func (c *Client) SelectServiceRun(ctx context.Context, serviceID, deviceID string) (controlv1.ServiceSelection, error) {
-	return requestWithAccess[controlv1.ServiceSelection](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.SelectServiceRun(ctx, serviceID, controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}, editors...)
+	return awaitPublisher(ctx, func(ctx context.Context) (controlv1.ServiceSelection, error) {
+		return requestWithAccess[controlv1.ServiceSelection](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
+			return c.api.SelectServiceRun(ctx, serviceID, controlv1.SelectServiceRunJSONRequestBody{DeviceId: deviceID}, editors...)
+		})
 	})
+}
+
+type publisherStarting struct{ after time.Duration }
+
+func (*publisherStarting) Error() string { return "publisher is starting" }
+func (*publisherStarting) Unwrap() error { return ErrUnavailable }
+
+// only repeat access-checked selection, before peer preparation or visitor
+// traffic. a full publisher, denied access or transport failure ends the wait.
+func awaitPublisher(ctx context.Context, selectRun func(context.Context) (controlv1.ServiceSelection, error)) (controlv1.ServiceSelection, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	for {
+		selected, err := selectRun(ctx)
+		var starting *publisherStarting
+		if !errors.As(err, &starting) {
+			return selected, err
+		}
+		select {
+		case <-ctx.Done():
+			return controlv1.ServiceSelection{}, context.Cause(ctx)
+		case <-time.After(starting.after):
+		}
+	}
 }
 
 // a person's control session may create the saved service and issue an exact

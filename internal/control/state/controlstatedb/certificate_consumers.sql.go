@@ -16,7 +16,7 @@ SELECT issuance.id
 FROM control.acme_orders issuance
 JOIN control.service_runs origin ON origin.id=issuance.service_run_id
 JOIN control.service_runs departing ON departing.id=$1
-WHERE origin.publisher_identity_id=departing.publisher_identity_id
+WHERE (origin.publisher_identity_id=departing.publisher_identity_id OR starts_with(issuance.certificate_cache_key,'assignment/'))
     AND origin.team_id IS NOT DISTINCT FROM departing.team_id
     AND origin.guest_id IS NOT DISTINCT FROM departing.guest_id
     AND issuance.certificate_cache_key=departing.certificate_cache_key
@@ -69,7 +69,7 @@ WITH retired AS (
             JOIN control.domains domain ON domain.id=consumer.certificate_domain_id
                 AND domain.state='ready' AND domain.released_at IS NULL
                 AND (domain.kind='managed' OR domain.team_id=consumer.team_id)
-            WHERE consumer.publisher_identity_id=origin.publisher_identity_id
+            WHERE (consumer.publisher_identity_id=origin.publisher_identity_id OR starts_with(issuance.certificate_cache_key,'assignment/'))
                 AND consumer.team_id IS NOT DISTINCT FROM origin.team_id
                 AND consumer.guest_id IS NOT DISTINCT FROM origin.guest_id
                 AND consumer.certificate_cache_key=issuance.certificate_cache_key

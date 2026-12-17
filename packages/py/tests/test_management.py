@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import json
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -56,6 +57,75 @@ def http_control(
         return real_client(transport=httpx.MockTransport(reply))
 
     monkeypatch.setattr(_control.httpx, "AsyncClient", client)
+
+
+def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = {"name": "office", "provider": "host", "compute": "host"}
+    record = {
+        "integration_id": "int_office",
+        "team_id": "tm_selected",
+        "spec": spec,
+        "paired": False,
+        "can_use": False,
+    }
+    calls: list[tuple[str, str]] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        path, method = request.url.path, request.method
+        calls.append((method, path))
+        assert request.headers["authorization"] == "Bearer explicit"
+        assert request.url.params["team_id"] == "tm_selected"
+        if path == "/v1/integrations":
+            if method == "POST":
+                assert json.loads(request.content) == spec
+                return httpx.Response(201, json=record)
+            assert request.url.params["cursor"] == "a+b/c"
+            return httpx.Response(200, json={"integrations": [record]})
+        if path == "/v1/integration-setups/setup_one":
+            if method == "GET":
+                return httpx.Response(
+                    200,
+                    json={
+                        "spec": spec,
+                        "resource_id": "host",
+                        "runtime_identity": "key",
+                        "approve_before": "2026-12-20T00:00:00Z",
+                    },
+                )
+            assert method == "POST"
+            return httpx.Response(200, json={**record, "paired": True, "can_use": True})
+        if path == "/v1/integrations/int_office/use":
+            assert method == "PUT" and json.loads(request.content) == {
+                "membership_id": "member",
+                "allow": True,
+            }
+        else:
+            assert path == "/v1/integrations/int_office"
+            assert (
+                method == "DELETE"
+                or method == "PATCH"
+                and json.loads(request.content) == {"name": "shared"}
+            )
+        return httpx.Response(204)
+
+    http_control(monkeypatch, reply)
+    integrations = tnl.control(auth="explicit").integrations(team_id="tm_selected")
+
+    async def run() -> None:
+        pending = await integrations.create(spec)
+        assert not pending.paired
+        assert (await integrations.list(cursor="a+b/c")).integrations == [pending]
+        assert (await integrations.get_setup("setup_one")).spec == pending.spec
+        approved = await integrations.approve("setup_one")
+        assert approved.paired and approved.can_use
+        await integrations.set_use(approved.integration_id, "member", allow=True)
+        await integrations.rename(approved.integration_id, "shared")
+        await integrations.remove(approved.integration_id)
+        with pytest.raises(tnl.TnlError):
+            await integrations.approve("../other")
+
+    asyncio.run(run())
+    assert len(calls) == 7
 
 
 def test_explicit_control_wire_contract(monkeypatch: pytest.MonkeyPatch) -> None:

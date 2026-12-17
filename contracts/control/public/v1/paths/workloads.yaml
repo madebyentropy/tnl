@@ -14,7 +14,10 @@ paths:
       summary: Select a service run for a workload
       security:
         - workloadAuth: []
-      description: Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
+      description: |-
+        Check the workload credential and its current service access, then select a ready run. `pair_ready` appears only when two connections are ready on different live relay services. It provides details for signing a connection request, not access permission or a pair key.
+
+        For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
       responses:
         "200":
           description: Current publisher selection for the workload subject

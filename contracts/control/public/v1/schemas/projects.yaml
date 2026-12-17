@@ -224,6 +224,10 @@ schemas:
       - expected_revision
       - configuration
     properties:
+      via:
+        type: string
+        pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+        description: The team's paired integration for this environment. Requires permission to use it. Omit for local services.
       team_id:
         type: string
         description: The stable ID of the team.
@@ -493,7 +497,6 @@ schemas:
     additionalProperties: false
     required:
       - type
-      - region
     properties:
       type:
         type: string
@@ -503,8 +506,9 @@ schemas:
         description: Whether the publisher resolves an EKS cluster or an RDS database.
       region:
         type: string
+        x-go-type-skip-optional-pointer: true
         maxLength: 64
-        description: The region in which this resource is located.
+        description: Defaults to the assigned AWS integration's region. If provided, it must match. Required without an integration.
       cluster:
         type: string
         maxLength: 100
@@ -855,6 +859,12 @@ schemas:
       - services
       - members
     properties:
+      via:
+        type: string
+        description: The current name of the integration assigned to this environment. Omitted when unassigned.
+      assignment_id:
+        type: string
+        description: The immutable assignment ID. Changing integrations creates a new assignment, even when returning to a previous integration.
       retired_at:
         type: string
         format: date-time

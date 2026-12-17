@@ -66,7 +66,8 @@ func newCompanyHTTPFixture(t *testing.T, name string) *companyHTTPFixture {
 	grants := map[string]url.Values{}
 	issuerMux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
 	issuerMux.HandleFunc("POST /authorize", func(w http.ResponseWriter, r *http.Request) {
-		if r.ParseForm() != nil || r.PostForm.Get("code_challenge_method") != "S256" || r.PostForm.Get("redirect_uri") != f.server.URL+"/v1/auth/device/callback" {
+		if r.ParseForm() != nil || r.PostForm.Get("code_challenge_method") != "S256" ||
+			(r.PostForm.Get("redirect_uri") != f.server.URL+"/v1/auth/device/callback" && r.PostForm.Get("redirect_uri") != f.server.URL+browserCallbackPath) {
 			http.Error(w, "invalid authorization", 400)
 			return
 		}

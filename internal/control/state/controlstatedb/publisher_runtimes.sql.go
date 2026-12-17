@@ -53,7 +53,9 @@ AND (EXISTS(SELECT 1 FROM control.deployment_publisher_members m JOIN control.de
   LEFT JOIN control.domains d ON d.id=COALESCE(g.domain_id,s.domain_id)
  WHERE g.id=r.scope_id AND g.publisher_identity_id=p.id AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at>$4)
   AND ((g.kind='service' AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.id,g.id,s.id,$4)))
-    OR (g.kind='deployment_credential' AND control.deployment_credential_available(g.id)
+     OR (g.kind='deployment_credential' AND EXISTS (
+         SELECT 1 FROM control.integration_publisher_environment(p.id,g.id,$4)))
+     OR (g.kind='deployment_credential' AND control.deployment_credential_available(g.id)
         AND EXISTS(SELECT 1 FROM control.services selected WHERE EXISTS(
             SELECT 1 FROM control.publisher_service_permission(p.id,g.id,selected.id,$4))))
     OR (g.kind='namespace' AND d.state='ready' AND d.released_at IS NULL

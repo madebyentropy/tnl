@@ -5,6 +5,112 @@ export type ClientOptions = {
 };
 
 /**
+ * Integration settings
+ *
+ * Choose the infrastructure once for the team. Projects refer to it by name.
+ */
+export type IntegrationSpec = {
+  /**
+   * A name unique among the team's active integrations.
+   */
+  name: string;
+  /**
+   * Where publishers run.
+   */
+  provider: "aws" | "host";
+  /**
+   * Use microvm for on-demand AWS publishers, ecs for warm AWS tasks, or host for a self-managed host.
+   */
+  compute: "microvm" | "ecs" | "host";
+  /**
+   * AWS account that owns the infrastructure. Required for AWS. Omit for a host.
+   */
+  account_id?: string;
+  /**
+   * AWS region of the infrastructure and its discovered targets. Required for AWS. Omit for a host.
+   */
+  region?: string;
+};
+
+/**
+ * Team integration
+ *
+ * One team's reusable infrastructure registration. Pairing and permission to use it are separate.
+ */
+export type Integration = {
+  /**
+   * The stable identity of this registration. A new registration under the same name receives a different ID.
+   */
+  integration_id: string;
+  /**
+   * The team that owns the integration.
+   */
+  team_id: string;
+  spec: IntegrationSpec;
+  /**
+   * Whether the team has approved a verified installation. This does not mean a publisher is running.
+   */
+  paired: boolean;
+  /**
+   * Whether the caller's current membership can assign this integration when pushing an environment.
+   */
+  can_use: boolean;
+};
+
+/**
+ * Team integrations
+ *
+ * Up to 100 visible integrations in name order.
+ */
+export type IntegrationPage = {
+  /**
+   * Registrations visible to the caller.
+   */
+  integrations: Array<Integration>;
+  /**
+   * Pass this value unchanged to read the next page. Omitted on the last page.
+   */
+  next_cursor?: string;
+};
+
+/**
+ * Verified installation
+ *
+ * Infrastructure details verified by control for a team administrator to review before approval.
+ */
+export type IntegrationSetup = {
+  spec: IntegrationSpec;
+  /**
+   * The pending integration to pair. Omitted when the infrastructure was created first.
+   */
+  integration_id?: string;
+  /**
+   * The verified installation, such as a CloudFormation stack ARN.
+   */
+  resource_id: string;
+  /**
+   * The identity that can run publishers, such as an AWS execution role ARN.
+   */
+  runtime_identity: string;
+  /**
+   * The customer-owned Lambda function for on-demand launches. Only present for MicroVMs.
+   */
+  launcher_arn?: string;
+  /**
+   * Approval must finish before this time. After expiry the installation must verify again.
+   */
+  approve_before: string;
+  /**
+   * AWS ECS service or MicroVM image ARN. Omitted for a host.
+   */
+  compute_resource?: string;
+  /**
+   * Immutable AWS role ID. Recreating the role under the same name does not transfer approval.
+   */
+  runtime_role_id?: string;
+};
+
+/**
  * Deployment Target TLS
  *
  * TLS verification settings for the publisher's connection to the target. Use `system` certificate authorities by default, `aws-rds`, or PEM-encoded certificates.
@@ -307,9 +413,9 @@ export type ProjectTargetDiscovery = {
    */
   type: "eks" | "rds";
   /**
-   * The region in which this resource is located.
+   * Defaults to the assigned AWS integration's region. If provided, it must match. Required without an integration.
    */
-  region: string;
+  region?: string;
   /**
    * The selected Kubernetes or database cluster name.
    */
@@ -533,6 +639,9 @@ export type ProblemCode =
   | "policy_revision_stale"
   | "dns_setup_pending"
   | "placement_unavailable"
+  | "publisher_starting"
+  | "publisher_capacity"
+  | "publisher_unavailable"
   | "member_hostname_depth_exceeded"
   | "issuance_retry";
 
@@ -584,6 +693,271 @@ export type Problem = {
  * The stable ID of the team.
  */
 export type TeamIdQuery = ResourceId;
+
+export type GetIntegrationSetupData = {
+  body?: never;
+  path: {
+    /**
+     * The nonsecret reference returned after infrastructure verification.
+     */
+    reference: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integration-setups/{reference}";
+};
+
+export type GetIntegrationSetupErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type GetIntegrationSetupError = GetIntegrationSetupErrors[keyof GetIntegrationSetupErrors];
+
+export type GetIntegrationSetupResponses = {
+  /**
+   * Verified infrastructure awaiting approval
+   */
+  200: IntegrationSetup;
+};
+
+export type GetIntegrationSetupResponse =
+  GetIntegrationSetupResponses[keyof GetIntegrationSetupResponses];
+
+export type ApproveIntegrationData = {
+  body?: never;
+  path: {
+    /**
+     * The nonsecret reference of the verified installation.
+     */
+    reference: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integration-setups/{reference}";
+};
+
+export type ApproveIntegrationErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type ApproveIntegrationError = ApproveIntegrationErrors[keyof ApproveIntegrationErrors];
+
+export type ApproveIntegrationResponses = {
+  /**
+   * Paired integration
+   */
+  200: Integration;
+};
+
+export type ApproveIntegrationResponse =
+  ApproveIntegrationResponses[keyof ApproveIntegrationResponses];
+
+export type ListIntegrationsData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+    /**
+     * Resume the previous listing for this team and caller using its next_cursor.
+     */
+    cursor?: string;
+  };
+  url: "/v1/integrations";
+};
+
+export type ListIntegrationsErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type ListIntegrationsError = ListIntegrationsErrors[keyof ListIntegrationsErrors];
+
+export type ListIntegrationsResponses = {
+  /**
+   * Visible integrations
+   */
+  200: IntegrationPage;
+};
+
+export type ListIntegrationsResponse = ListIntegrationsResponses[keyof ListIntegrationsResponses];
+
+export type CreateIntegrationData = {
+  body: IntegrationSpec;
+  path?: never;
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integrations";
+};
+
+export type CreateIntegrationErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type CreateIntegrationError = CreateIntegrationErrors[keyof CreateIntegrationErrors];
+
+export type CreateIntegrationResponses = {
+  /**
+   * Pending integration
+   */
+  201: Integration;
+};
+
+export type CreateIntegrationResponse =
+  CreateIntegrationResponses[keyof CreateIntegrationResponses];
+
+export type RemoveIntegrationData = {
+  body?: never;
+  path: {
+    /**
+     * The stable ID returned when the integration was created.
+     */
+    integration_id: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integrations/{integration_id}";
+};
+
+export type RemoveIntegrationErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type RemoveIntegrationError = RemoveIntegrationErrors[keyof RemoveIntegrationErrors];
+
+export type RemoveIntegrationResponses = {
+  /**
+   * Integration removed
+   */
+  204: void;
+};
+
+export type RemoveIntegrationResponse =
+  RemoveIntegrationResponses[keyof RemoveIntegrationResponses];
+
+export type RenameIntegrationData = {
+  /**
+   * The replacement name.
+   */
+  body: {
+    /**
+     * A name not already used by another integration on this team.
+     */
+    name: string;
+  };
+  path: {
+    /**
+     * The stable ID returned when the integration was created.
+     */
+    integration_id: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integrations/{integration_id}";
+};
+
+export type RenameIntegrationErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type RenameIntegrationError = RenameIntegrationErrors[keyof RenameIntegrationErrors];
+
+export type RenameIntegrationResponses = {
+  /**
+   * Integration renamed
+   */
+  204: void;
+};
+
+export type RenameIntegrationResponse =
+  RenameIntegrationResponses[keyof RenameIntegrationResponses];
+
+export type SetIntegrationUseData = {
+  /**
+   * Permission for one specific team membership.
+   */
+  body: {
+    /**
+     * The membership ID. Leaving and rejoining creates a different membership.
+     */
+    membership_id: string;
+    /**
+     * Set to true to grant use or false to revoke it.
+     */
+    allow: boolean;
+  };
+  path: {
+    /**
+     * The stable ID of a paired integration.
+     */
+    integration_id: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+  };
+  url: "/v1/integrations/{integration_id}/use";
+};
+
+export type SetIntegrationUseErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type SetIntegrationUseError = SetIntegrationUseErrors[keyof SetIntegrationUseErrors];
+
+export type SetIntegrationUseResponses = {
+  /**
+   * Permission saved
+   */
+  204: void;
+};
+
+export type SetIntegrationUseResponse =
+  SetIntegrationUseResponses[keyof SetIntegrationUseResponses];
 
 export type ListDeploymentsData = {
   body?: never;

@@ -60,20 +60,97 @@ function mockTransport(implementation: FetchCall) {
 }
 
 describe("HTTP management entry point", () => {
-  it("exports only transport configuration and the nine approved operations", () => {
+  it("exports only transport configuration and approved management operations", () => {
     expect(Object.keys(http).sort()).toEqual([
+      "approveIntegration",
       "control",
       "createConfig",
       "createDeployment",
+      "createIntegration",
       "createPublisherEnrollment",
       "deleteDeployment",
       "getDeployment",
+      "getIntegrationSetup",
       "getPublisher",
       "listDeployments",
+      "listIntegrations",
       "listPublishers",
+      "removeIntegration",
+      "renameIntegration",
       "revokePublisher",
+      "setIntegrationUse",
       "updateDeployment",
     ]);
+  });
+
+  it("manages integrations with team authority outside a project", async () => {
+    const spec: http.IntegrationSpec = {
+      name: "office",
+      provider: "aws",
+      compute: "ecs",
+      account_id: "123456789012",
+      region: "us-west-2",
+    };
+    const pending = {
+      integration_id: "int_office",
+      team_id: query.team_id,
+      spec,
+      paired: false,
+      can_use: false,
+    };
+    const transport = mockTransport(async (input) => {
+      const request = fetchRequest(input);
+      const url = new URL(request.url);
+      expect(url.searchParams.get("team_id")).toBe(query.team_id);
+      expect(request.headers.get("authorization")).toBe("Bearer explicit");
+      switch (`${request.method} ${url.pathname}`) {
+        case "POST /v1/integrations":
+          expect(await request.json()).toEqual(spec);
+          return json(pending, 201);
+        case "GET /v1/integrations":
+          expect(url.searchParams.get("cursor")).toBe("a+b/c");
+          return json({ integrations: [pending] });
+        case "GET /v1/integration-setups/setup_one":
+          return json({
+            spec,
+            resource_id: "stack",
+            runtime_identity: "role",
+            approve_before: "2026-12-20T00:00:00Z",
+          });
+        case "POST /v1/integration-setups/setup_one":
+          return json({ ...pending, paired: true, can_use: true });
+        case "PUT /v1/integrations/int_office/use":
+          expect(await request.json()).toEqual({ membership_id: "member", allow: true });
+          break;
+        case "PATCH /v1/integrations/int_office":
+          expect(await request.json()).toEqual({ name: "shared" });
+          break;
+        case "DELETE /v1/integrations/int_office":
+          break;
+        default:
+          throw new Error("unexpected operation");
+      }
+      return new Response(null, { status: 204 });
+    });
+    const options = {
+      client: control({ fetch: transport, auth: "explicit" }),
+      query,
+      throwOnError: true as const,
+    };
+    expect((await http.createIntegration({ ...options, body: spec })).data).toEqual(pending);
+    expect(
+      (await http.listIntegrations({ ...options, query: { ...query, cursor: "a+b/c" } })).data
+        .integrations,
+    ).toEqual([pending]);
+    const review = { ...options, path: { reference: "setup_one" } };
+    expect((await http.getIntegrationSetup(review)).data.spec).toEqual(spec);
+    const { data } = await http.approveIntegration(review);
+    expect(data.can_use).toBe(true);
+    const selected = { ...options, path: { integration_id: data.integration_id } };
+    await http.setIntegrationUse({ ...selected, body: { membership_id: "member", allow: true } });
+    await http.renameIntegration({ ...selected, body: { name: "shared" } });
+    await http.removeIntegration(selected);
+    expect(transport).toHaveBeenCalledTimes(7);
   });
 
   it("uses the hosted origin for new clients and the generated client", async () => {

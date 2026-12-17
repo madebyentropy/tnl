@@ -1,0 +1,237 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private, disposable tnl customer-lab control, relays and PostgreSQL
+Parameters:
+  Image:
+    Type: String
+    AllowedPattern: "[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9-]+@sha256:[0-9a-f]{64}"
+  Artifacts:
+    Type: String
+  Run:
+    Type: String
+    AllowedPattern: "[a-z0-9]{6,12}"
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.84.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Network
+      CidrBlock: 10.84.0.0/24
+  Internet:
+    Type: AWS::EC2::InternetGateway
+  Attach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Network
+      InternetGatewayId: !Ref Internet
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Network
+  Associate:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref Routes
+  Egress:
+    Type: AWS::EC2::Route
+    DependsOn: Attach
+    Properties:
+      RouteTableId: !Ref Routes
+      GatewayId: !Ref Internet
+      DestinationCidrBlock: 0.0.0.0/0
+  # the lab pairing function lives inside the private network. it must
+  # return its CloudFormation response to S3 without a public address.
+  Storage:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Network
+      RouteTableIds: [!Ref Routes]
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+  DNS:
+    Type: AWS::Route53::HostedZone
+    Properties:
+      Name: private.integration.test.
+      VPCs:
+        - VPCId: !Ref Network
+          VPCRegion: !Ref AWS::Region
+  Clients:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Network
+      GroupDescription: Publisher and pairing access to the fixture
+  Server:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Network
+      GroupDescription: Only accept the lab clients
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref Clients
+        - IpProtocol: tcp
+          FromPort: 5432
+          ToPort: 5432
+          SourceSecurityGroupId: !Ref Clients
+        - IpProtocol: tcp
+          FromPort: 9444
+          ToPort: 9445
+          SourceSecurityGroupId: !Ref Clients
+        - IpProtocol: udp
+          FromPort: 9444
+          ToPort: 9445
+          SourceSecurityGroupId: !Ref Clients
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 3
+  Cluster:
+    Type: AWS::ECS::Cluster
+  Pull:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Runner
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+                Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/tnl-integration-lab"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+  Fixture:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Exercise
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource: !Sub "arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:tnl-vm-${Run}-Launcher-*"
+              - Effect: Allow
+                Action: [ecs:UpdateService, ecs:DescribeServices]
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/tnl-ecs-${Run}/tnl-ecs-${Run}"
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "arn:aws:s3:::${Artifacts}/fixture/${Run}.json"
+  Test:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RuntimePlatform: { CpuArchitecture: ARM64, OperatingSystemFamily: LINUX }
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "1024"
+      Memory: "2048"
+      TaskRoleArn: !GetAtt Fixture.Arn
+      ExecutionRoleArn: !GetAtt Pull.Arn
+      Volumes:
+        - Name: socket
+        - Name: target
+      ContainerDefinitions:
+        - Name: target-certificate
+          Image: !Ref Image
+          User: "0"
+          Essential: false
+          Command:
+            - -test.run=^TestIntegrationAWSTargetCertificate$
+            - -tnl-test-tier=customer-lab
+          MountPoints:
+            - SourceVolume: target
+              ContainerPath: /database-fixture
+        - Name: postgres
+          # ARM64 manifest from the test harness's postgres:17.10-alpine index.
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/tnl-integration-lab@sha256:b797483593b82cbea9a7ee41c88f324a90d10d9c2504d40e755d91c75456366d"
+          Essential: true
+          EntryPoint: ["/bin/sh", "-ec"]
+          Command:
+            - |
+              export POSTGRES_PASSWORD="$(cat /proc/sys/kernel/random/uuid)"
+              chown postgres:postgres /database-fixture/server.key
+              exec docker-entrypoint.sh postgres -c ssl=on -c ssl_min_protocol_version=TLSv1.3 \
+                -c ssl_cert_file=/database-fixture/server.pem -c ssl_key_file=/database-fixture/server.key
+          DependsOn:
+            - ContainerName: target-certificate
+              Condition: SUCCESS
+          MountPoints:
+            - SourceVolume: socket
+              ContainerPath: /var/run/postgresql
+            - SourceVolume: target
+              ContainerPath: /database-fixture
+          HealthCheck:
+            Command: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+            Interval: 5
+            Timeout: 3
+            Retries: 6
+        - Name: fixture
+          Image: !Ref Image
+          Essential: true
+          SystemControls:
+            - Namespace: net.ipv4.ip_unprivileged_port_start
+              Value: "443"
+          DependsOn:
+            - ContainerName: postgres
+              Condition: HEALTHY
+          MountPoints:
+            - SourceVolume: socket
+              ContainerPath: /var/run/postgresql
+              ReadOnly: true
+            - SourceVolume: target
+              ContainerPath: /database-fixture
+              ReadOnly: true
+          Command:
+            - -test.v
+            - -test.run=^TestIntegrationAWSPostgres$
+            - -test.timeout=35m
+            - -tnl-test-tier=customer-lab
+            - -tnl-test-postgres-url=postgres://postgres@localhost/postgres?host=/var/run/postgresql&sslmode=disable
+            - !Sub "-tnl-lab-run=${Run}"
+            - !Sub "-tnl-lab-bucket=${Artifacts}"
+            - !Sub "-tnl-lab-account=${AWS::AccountId}"
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: test
+Outputs:
+  Cluster:
+    Value: !Ref Cluster
+  Task:
+    Value: !Ref Test
+  Vpc:
+    Value: !Ref Network
+  Subnet:
+    Value: !Ref Subnet
+  Server:
+    Value: !Ref Server
+  Clients:
+    Value: !Ref Clients
+  Zone:
+    Value: !Ref DNS
+  Logs:
+    Value: !Ref Logs

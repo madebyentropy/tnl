@@ -1,0 +1,329 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/madebyentropy/tnl/internal/client/awsdiscovery"
+	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/clioutput"
+	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/naming"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+)
+
+type integrationCommand struct {
+	Create       integrationCreateCommand
+	Pair         pairHostCommand
+	Run          runHostCommand
+	List         integrationFlags
+	Show, Remove integrationSelection
+	Rename       struct {
+		integrationSelection `embed:""`
+		NewName              string `arg:"" name:"new-name" help:"New integration name."`
+	}
+	Grant, Revoke integrationUseCommand
+}
+
+type integrationFlags struct {
+	scopedTeamFlags `embed:""`
+	Output          statusOutputMode `name:"output" enum:"human,json" default:"human"`
+}
+
+type integrationSelection struct {
+	integrationFlags `embed:""`
+	Name             string `arg:"" name:"name" help:"Integration name on the selected team."`
+}
+
+type integrationUseCommand struct {
+	integrationSelection `embed:""`
+	MembershipID         string `arg:"" name:"membership-id" help:"Membership ID from tnl team members."`
+}
+
+type integrationCreateCommand struct {
+	integrationFlags `embed:""`
+	Name             string `arg:"" name:"name" optional:"" help:"Name to use in project configuration."`
+	Provider         string `name:"provider" enum:"aws,host" help:"Where publishers run: ${enum}."`
+	Compute          string `name:"compute" enum:"microvm,ecs" help:"AWS compute: microvm starts on demand; ecs keeps publishers warm."`
+	Profile          string `name:"profile" help:"AWS profile for account and region discovery."`
+	Account          string `name:"account" help:"Expected AWS account number. With --region, setup can start without an AWS profile."`
+	Region           string `name:"region" help:"AWS region. Defaults to the profile's region."`
+	NoOpen           bool   `name:"no-open" help:"Print the setup URL without opening a browser."`
+}
+
+func integrationInput(message string) error {
+	return &commandGuidance{error: failure.Wrap("select integration", failure.InvalidCommand, errors.New(message)), message: message}
+}
+
+func (f integrationCreateCommand) specification(ctx context.Context, input io.Reader, interactive bool, diagnostics io.Writer) (controlv1.IntegrationSpec, error) {
+	var spec controlv1.IntegrationSpec
+	scanner := bufio.NewScanner(input)
+	prompt := func(question string, choices ...string) (string, error) {
+		blocks := []clioutput.Block{clioutput.Text(question)}
+		for i, choice := range choices {
+			blocks = append(blocks, clioutput.Line("  "+strconv.Itoa(i+1)+". "+choice))
+		}
+		if err := writeResult(diagnostics, blocks...); err != nil {
+			return "", err
+		}
+		if !scanner.Scan() {
+			return "", integrationInput("Setup canceled.")
+		}
+		return strings.TrimSpace(scanner.Text()), nil
+	}
+	if !interactive && (f.Name == "" || f.Provider == "") {
+		return spec, integrationInput("Supply an integration name and --provider aws or --provider host.")
+	}
+	if f.Provider == "" {
+		answer, err := prompt("Where should publishers run?", "AWS", "Self-managed host")
+		if err != nil {
+			return spec, err
+		}
+		switch strings.ToLower(answer) {
+		case "1", "aws":
+			f.Provider = "aws"
+		case "2", "host":
+			f.Provider = "host"
+		default:
+			return spec, integrationInput("Choose AWS or a self-managed host.")
+		}
+	}
+	spec.Provider = controlv1.IntegrationSpecProvider(f.Provider)
+	switch f.Provider {
+	case "host":
+		if f.Compute != "" || f.Profile != "" || f.Account != "" || f.Region != "" {
+			return spec, integrationInput("Use --compute, --profile, --account and --region only with --provider aws.")
+		}
+		spec.Compute = "host"
+	case "aws":
+		if !interactive && f.Compute == "" {
+			return spec, integrationInput("Choose --compute microvm for on-demand publishers or --compute ecs for warm publishers.")
+		}
+		if interactive && f.Profile == "" && f.Account == "" {
+			profiles := awsdiscovery.Profiles(ctx)
+			answer, err := prompt("AWS profile (press Enter for the current profile)", profiles...)
+			if err != nil {
+				return spec, err
+			}
+			if n, err := strconv.Atoi(answer); err == nil && n > 0 && n <= len(profiles) {
+				answer = profiles[n-1]
+			}
+			f.Profile = answer
+		}
+		account, err := awsdiscovery.Select(ctx, f.Profile, awsdiscovery.Account{ID: f.Account, Region: f.Region})
+		if errors.Is(err, awsdiscovery.ErrRegion) && interactive {
+			f.Region, err = prompt("AWS region")
+			if err != nil {
+				return spec, err
+			}
+			account, err = awsdiscovery.Select(ctx, f.Profile, awsdiscovery.Account{ID: f.Account, Region: f.Region})
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return spec, ctx.Err()
+			}
+			return spec, integrationInput(err.Error() + ".")
+		}
+		spec.AccountId, spec.Region = account.ID, account.Region
+		if interactive {
+			if err := writeResult(diagnostics, clioutput.Line("AWS "+account.ID+"  "+account.Region)); err != nil {
+				return spec, err
+			}
+		}
+		if f.Compute == "" {
+			answer, err := prompt("How should publishers run?", "On demand - Lambda MicroVMs start on first use and stop when idle.", "Always on - ECS keeps publishers warm and scales with traffic.")
+			if err != nil {
+				return spec, err
+			}
+			switch strings.ToLower(answer) {
+			case "1", "microvm":
+				f.Compute = "microvm"
+			case "2", "ecs":
+				f.Compute = "ecs"
+			default:
+				return spec, integrationInput("Choose microvm or ecs.")
+			}
+		}
+		spec.Compute = controlv1.IntegrationSpecCompute(f.Compute)
+	default:
+		return spec, integrationInput("Choose --provider aws or --provider host.")
+	}
+	if f.Name == "" {
+		name, err := prompt("Integration name")
+		if err != nil {
+			return spec, err
+		}
+		f.Name = name
+	}
+	if !naming.ValidServiceName(f.Name) {
+		return spec, integrationInput("Choose a lowercase integration name, such as aws-production.")
+	}
+	spec.Name = f.Name
+	return spec, nil
+}
+
+func (a *commandApp) newIntegrationCommand() *cobra.Command {
+	f := &a.flags.Integration
+	group := &cobra.Command{Use: "integration", Short: "Pair and manage infrastructure for your team.", GroupID: "deploy"}
+	add := func(name, short string, options any, flags *integrationFlags, selection *integrationSelection) {
+		cmd := &cobra.Command{Use: name, Short: short}
+		a.leaf(cmd, options, func(call commandCall) error {
+			return a.runIntegration(call.ctx, name, *flags, selection)
+		})
+		group.AddCommand(cmd)
+	}
+	add("create", "Start setup and get a URL to finish pairing.", &f.Create, &f.Create.integrationFlags, nil)
+	add("list", "List your team's integrations.", &f.List, &f.List, nil)
+	add("show", "Show compute, pairing status and your access.", &f.Show, &f.Show.integrationFlags, &f.Show)
+	add("rename", "Change an integration's name.", &f.Rename, &f.Rename.integrationFlags, &f.Rename.integrationSelection)
+	add("remove", "Remove an unassigned integration from tnl.", &f.Remove, &f.Remove.integrationFlags, &f.Remove)
+	add("grant", "Allow a team member to assign environments to an integration.", &f.Grant, &f.Grant.integrationFlags, &f.Grant.integrationSelection)
+	add("revoke", "Revoke a member's permission to assign environments.", &f.Revoke, &f.Revoke.integrationFlags, &f.Revoke.integrationSelection)
+	pair := &cobra.Command{Use: "pair", Short: "Request team approval from this self-managed host."}
+	a.leaf(pair, &f.Pair, func(call commandCall) error { return a.pairHost(call.ctx, f.Pair) })
+	run := &cobra.Command{Use: "run", Short: "Serve assigned environments from this host."}
+	a.leaf(run, &f.Run, func(call commandCall) error { return a.runHost(call.ctx, f.Run) })
+	group.AddCommand(pair, run)
+	return group
+}
+
+func (a *commandApp) runIntegration(ctx context.Context, action string, flags integrationFlags, selection *integrationSelection) error {
+	f := &a.flags.Integration
+	interactive := flags.Output != statusOutputJSON && term.IsTerminal(int(os.Stdin.Fd()))
+	var spec controlv1.IntegrationSpec
+	var err error
+	if action == "create" {
+		spec, err = f.Create.specification(ctx, os.Stdin, interactive, a.errOut)
+		if err != nil {
+			return err
+		}
+	}
+	s, err := openTeamSession(ctx, flags.selection(), "tnl integration "+action, a.errOut)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	current, err := s.Current(ctx)
+	if err != nil {
+		return err
+	}
+	team, client := current.Team(), s.Authenticated().Control
+	var item controlv1.Integration
+	if selection != nil {
+		item, err = client.IntegrationByName(ctx, team.Id, selection.Name)
+		if errors.Is(err, clientcontrol.ErrNotFound) {
+			return &commandGuidance{error: err, message: "Integration not found on this team.", help: []string{"tnl", "integration", "list"}}
+		}
+		if err != nil {
+			return err
+		}
+	}
+	var message string
+	switch action {
+	case "list":
+		items, err := client.IntegrationInventory(ctx, team.Id)
+		if err != nil {
+			return err
+		}
+		if flags.Output == statusOutputJSON {
+			return json.NewEncoder(a.out).Encode(controlv1.IntegrationPage{Integrations: items})
+		}
+		return writeIntegrationList(a.out, items)
+	case "create", "show":
+		if action == "create" {
+			item, err = client.CreateIntegration(ctx, team.Id, spec)
+			if err != nil {
+				return err
+			}
+		}
+		setup := ""
+		if !item.Paired {
+			setup = s.Authenticated().ServerEndpoint + "/setup/" + string(item.Spec.Provider) + "/" + item.IntegrationId
+		}
+		if flags.Output == statusOutputJSON {
+			return json.NewEncoder(a.out).Encode(struct {
+				controlv1.Integration
+				SetupURL string `json:"setup_url,omitempty"`
+			}{item, setup})
+		}
+		if err := writeIntegration(a.out, team.DisplayName, item, setup); err != nil {
+			return err
+		}
+		if action == "create" && interactive && !f.Create.NoOpen && setup != "" {
+			if err := openBrowser(setup); err != nil {
+				return writeResult(a.errOut, clioutput.Text("Open the setup URL above to continue."))
+			}
+		}
+		return nil
+	case "rename":
+		err = client.RenameIntegration(ctx, team.Id, item.IntegrationId, f.Rename.NewName)
+		message = "Renamed " + item.Spec.Name + " to " + f.Rename.NewName + "."
+	case "remove":
+		err = client.RemoveIntegration(ctx, team.Id, item.IntegrationId)
+		message = "Removed " + item.Spec.Name + " from tnl."
+	case "grant", "revoke":
+		member := f.Grant.MembershipID
+		message = "Granted permission to use " + item.Spec.Name + "."
+		if action == "revoke" {
+			member = f.Revoke.MembershipID
+			message = "Revoked permission to use " + item.Spec.Name + "."
+		}
+		err = client.SetIntegrationUse(ctx, team.Id, item.IntegrationId, member, action == "grant")
+	}
+	if err != nil {
+		return err
+	}
+	if flags.Output == statusOutputJSON {
+		return json.NewEncoder(a.out).Encode(struct {
+			ID     string `json:"integration_id"`
+			Action string `json:"action"`
+		}{item.IntegrationId, action})
+	}
+	return writeResult(a.out, clioutput.Line(message))
+}
+
+func integrationStatus(i controlv1.Integration) (string, string) {
+	if !i.Paired {
+		return "pending", "-"
+	}
+	if i.CanUse {
+		return "paired", "yes"
+	}
+	return "paired", "no"
+}
+
+func writeIntegrationList(w io.Writer, items []controlv1.Integration) error {
+	rows := make([][]string, 0, len(items))
+	for _, i := range items {
+		status, use := integrationStatus(i)
+		region := i.Spec.Region
+		if region == "" {
+			region = "-"
+		}
+		rows = append(rows, []string{i.Spec.Name, string(i.Spec.Provider), string(i.Spec.Compute), region, status, use})
+	}
+	return writeResult(w, clioutput.Table([]string{"NAME", "PROVIDER", "COMPUTE", "REGION", "STATUS", "CAN USE"}, rows, "No integrations on this team."))
+}
+
+func writeIntegration(w io.Writer, team string, i controlv1.Integration, setup string) error {
+	status, use := integrationStatus(i)
+	fields := []clioutput.Field{{Label: "name", Value: i.Spec.Name}, {Label: "team", Value: team}, {Label: "provider", Value: string(i.Spec.Provider)}}
+	if i.Spec.Provider == "aws" {
+		fields = append(fields, clioutput.Field{Label: "compute", Value: string(i.Spec.Compute)}, clioutput.Field{Label: "account", Value: i.Spec.AccountId}, clioutput.Field{Label: "region", Value: i.Spec.Region})
+	}
+	fields = append(fields, clioutput.Field{Label: "status", Value: status})
+	if i.Paired {
+		fields = append(fields, clioutput.Field{Label: "can use", Value: use})
+	} else {
+		fields = append(fields, clioutput.Field{Label: "setup", Value: setup})
+	}
+	return writeResult(w, clioutput.Fields(fields...))
+}

@@ -8,13 +8,26 @@ from dataclasses import dataclass, field
 import httpx
 
 from ._management.operations_gen import OPERATIONS
-from ._management_client import Deployments, Publishers, _invalid_management, _management_problem
+from ._management_client import (
+    Deployments,
+    Integrations,
+    Publishers,
+    _invalid_management,
+    _management_problem,
+)
 from ._protocol import TnlError
 from ._publisher import _valid_control_url
 
 _default_origin = "https://control.tnl.dev"
 _max_body = 2 << 20
 _operations = {
+    "integrations.create": "createIntegration",
+    "integrations.list": "listIntegrations",
+    "integrations.rename": "renameIntegration",
+    "integrations.remove": "removeIntegration",
+    "integrations.set_use": "setIntegrationUse",
+    "integrations.get_setup": "getIntegrationSetup",
+    "integrations.approve": "approveIntegration",
     "deployments.create": "createDeployment",
     "deployments.list": "listDeployments",
     "deployments.get": "getDeployment",
@@ -28,18 +41,22 @@ _operations = {
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class _ProjectAPI:
+class _ControlAPI:
     base_url: str
     team_id: str
-    project_key: str
     auth: str | None = field(repr=False)
+    project_key: str | None = None
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.team_id):
+            raise TnlError("sdk.configuration_invalid", "select a control team ID")
 
     async def request(self, operation: str, **inputs: object) -> dict[str, object]:
         if self.auth is None:
             raise TnlError("sdk.authentication_required", "supply an explicit control bearer token")
         method, path, status = OPERATIONS[_operations[operation]]
         parameters: dict[str, object] = {"project_key": self.project_key, **inputs}
-        for name in ("project_key", "deployment", "publisher"):
+        for name in ("project_key", "deployment", "publisher", "integration_id", "reference"):
             slot = "{" + name + "}"
             if slot not in path:
                 continue
@@ -66,8 +83,9 @@ class _ProjectAPI:
                     )
                 headers[header] = value
         query = {"team_id": self.team_id}
-        if inputs.get("after"):
-            query["after"] = str(inputs["after"])
+        for key in ("after", "cursor"):
+            if inputs.get(key):
+                query[key] = str(inputs[key])
         if "limit" in inputs:
             query["limit"] = str(inputs["limit"])
         try:
@@ -126,10 +144,12 @@ class Control:
     _auth: str | None = field(repr=False)
 
     def project(self, project_key: str, *, team_id: str) -> ControlProject:
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", team_id):
-            raise TnlError("sdk.configuration_invalid", "select a control team ID")
-        api = _ProjectAPI(self.base_url, team_id, project_key, self._auth)
+        api = _ControlAPI(self.base_url, team_id, self._auth, project_key)
         return ControlProject(Deployments(api), Publishers(api))
+
+    def integrations(self, *, team_id: str) -> Integrations:
+        """manage the team's infrastructure independently of a project."""
+        return Integrations(_ControlAPI(self.base_url, team_id, self._auth))
 
 
 def control(*, auth: str | None = None, base_url: str = _default_origin) -> Control:

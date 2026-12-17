@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"sync"
-	"time"
 )
 
 // only returned before reserving a use, touching local or opening a stream.
@@ -96,7 +95,7 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			unavailable(errWithdrawn)
 			return
 		}
-		setup, stop := context.WithTimeout(s.ctx, 30*time.Second)
+		setup, stop := context.WithTimeout(s.ctx, connectorSetupTimeout)
 		// replacement setup and peer failure are local stops. borrow the
 		// installed connector's cleanup budget only on an actual shutdown.
 		config.cleanup = newConnectorCleanup(s.ctx, func() context.Context {

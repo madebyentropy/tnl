@@ -356,6 +356,9 @@ func (e Engine) attempt(ctx context.Context, job Job, attempts uint64, runtime *
 	if err := validateJob(&job); err != nil {
 		return false, err
 	}
+	if job.Kind == KindIntegration {
+		return e.serveHost(ctx, job, attempts)
+	}
 	if job.Kind == KindDeployment {
 		if e.Deployment == nil || !e.Registry.user && !e.Registry.fixedDeployments {
 			return false, ErrScope

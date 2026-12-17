@@ -42,6 +42,9 @@ func (h *handler) SelectDeploymentServiceRun(w http.ResponseWriter, r *http.Requ
 	}
 	selected, err := h.dependencies.DeploymentConnect.SelectDeploymentServiceRun(ctx, params.TeamId, project, deployment, service, source, time.Now())
 	if err != nil {
+		if h.publisherSelectionProblem(w, r, err) {
+			return
+		}
 		writeVisitorTokenProblem(r.Context(), w, err)
 		return
 	}

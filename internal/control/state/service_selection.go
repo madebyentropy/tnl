@@ -139,6 +139,10 @@ const routableServiceRunSQL = `SELECT run.id,run.run_number,LEAST(run.publisher_
 	        CASE WHEN $3::bigint>0 AND run.run_number<=$3 THEN 1 ELSE 0 END,run.run_number LIMIT 1`
 
 func (d *Database) SelectVisitorServiceRun(ctx context.Context, serviceID string, subject VisitorSubject, now time.Time) (result ServiceSelection, retErr error) {
+	return d.selectVisitorServiceRun(ctx, serviceID, subject, now, time.Time{})
+}
+
+func (d *Database) selectVisitorServiceRun(ctx context.Context, serviceID string, subject VisitorSubject, now, sourceUntil time.Time) (result ServiceSelection, retErr error) {
 	clock := newAuthorizationClock(now)
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
@@ -152,27 +156,15 @@ func (d *Database) SelectVisitorServiceRun(ctx context.Context, serviceID string
 	if err != nil {
 		return result, err
 	}
+	if !sourceUntil.IsZero() {
+		until = minTime(until, sourceUntil)
+	}
+	if subject.Kind == tunnelv1.VisitorWorkloadSession || subject.Kind == tunnelv1.VisitorRegisteredKey {
+		until = minTime(until, now.Add(90*time.Second))
+	}
 	service, err := controlstatedb.New(tx).GetService(ctx, serviceID)
 	if err != nil {
 		return result, err
-	}
-	// count only admitted streams with a current hard deadline. no established
-	// stream moves, and expired authority cannot retain capacity indefinitely.
-	selected, err := readConnectorRunSelection(ctx, tx, routableServiceRunSQL, serviceID, clock.current(), int64(0), int64(0), "")
-	if errors.Is(err, pgx.ErrNoRows) {
-		return result, ErrServiceAccess
-	}
-	if err != nil {
-		return result, err
-	}
-	result.ServiceID, result.IdentityID, result.DeviceID = serviceID, subject.IdentityID, subject.DeviceID
-	result.Subject = subject
-	result.ServiceRunID, result.RunNumber, result.PairReady = selected.id, selected.number, selected.pair
-	result.ExpiresAt = minTime(selected.until, until)
-	if subject.Kind == tunnelv1.VisitorWorkloadSession || subject.Kind == tunnelv1.VisitorRegisteredKey {
-		// a credential observed after a service/session wait cannot borrow a
-		// later selection budget, even if another request renewed it meanwhile.
-		result.ExpiresAt = minTime(result.ExpiresAt, now.Add(90*time.Second))
 	}
 	result.ServiceMetadata, err = checkedServiceMetadata(service)
 	if err != nil {
@@ -181,6 +173,26 @@ func (d *Database) SelectVisitorServiceRun(ctx context.Context, serviceID string
 	if result.Endpoint == nil {
 		return result, ErrServiceMetadata
 	}
+	// count only admitted streams with a current hard deadline. no established
+	// stream moves, and expired authority cannot retain capacity indefinitely.
+	selected, err := readConnectorRunSelection(ctx, tx, routableServiceRunSQL, serviceID, clock.current(), int64(0), int64(0), "")
+	if errors.Is(err, pgx.ErrNoRows) {
+		demand, err := requestMicroVM(ctx, tx, serviceID, subject, clock, until)
+		if err != nil {
+			return result, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return result, err
+		}
+		return result, demand
+	}
+	if err != nil {
+		return result, err
+	}
+	result.ServiceID, result.IdentityID, result.DeviceID = serviceID, subject.IdentityID, subject.DeviceID
+	result.Subject = subject
+	result.ServiceRunID, result.RunNumber, result.PairReady = selected.id, selected.number, selected.pair
+	result.ExpiresAt = minTime(selected.until, until)
 	result.Endpoint.Hostname = selected.hostname
 	if result.Protocol == "kubernetes" {
 		result.KubernetesAuth, err = d.visitorKubernetesAuth(ctx, controlstatedb.New(tx), serviceID)

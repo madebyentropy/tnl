@@ -143,6 +143,20 @@ directory or `client/state/s3certificates` provides conditional writes. Each
 process owns its runtime identity. Service TLS private keys stay in the
 customer's store.
 
+An installation proves ownership before a team administrator pairs it.
+`security/integrationproof` builds and verifies the same signed requests for
+the customer and control. AWS confirms the role session and stack or task;
+a self-managed host signs with its installation key. Control binds each
+process key to the approved installation and returns its current assignments.
+An assignment authorizes publication in one environment.
+
+`deploy/aws` owns the CloudFormation template and its Pulumi and Terraform
+wrappers. Control reads regional artifact pins at startup and serves setup
+downloads from those embedded sources. The pairing function reports the stack
+to control. Only an authorized visitor selection can ask the customer launcher
+to start a MicroVM. ECS tasks start independently and watch their own service
+for replacement. Both runtimes use `publisher/deployment` to serve assignments.
+
 External ingress and relay processes enroll directly with private control using
 keys restricted to one role, region, and ingress pool or relay service. Control
 trusts key holders to supply process facts within that scope; no cloud identity
@@ -246,6 +260,11 @@ Some boundaries worth knowing:
 
 - `control/state` owns transactional permission checks and updates; it never
   imports HTTP handlers. Ingress and relay use control API clients, not state.
+- `control/state` records on-demand work for one assigned environment. After
+  commit, `control/activation` calls the customer's AWS launcher. The launcher
+  chooses the image, role and network. It confirms termination before control
+  can replace a MicroVM early. `transport/microvm` defines the launcher and
+  run hook messages shared by control and customer infrastructure.
 - `publisher/local` composes `app`, `localapi`, and `invocation`; the API does
   not call back into the process owner.
 - `publisher/service` composes `httpaccess`, `requestlimit`, and `service/stream`
@@ -257,6 +276,9 @@ Some boundaries worth knowing:
   never import installed-process code.
 - Project configuration types belong to `config`; evaluation and resolution
   belong to `client/project`. CLI commands supply arguments and prompts.
+- `client/awsdiscovery` reads the implementer's AWS profile during authoring.
+  Control checks provider evidence separately. Publishers resolve targets
+  with their own role, without the implementer's profile.
 
 The dependency tests in `internal/daemon/package_dependencies_test.go` enforce
 these directions. Keep detailed behavior, package comments, and tests with their

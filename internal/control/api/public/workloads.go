@@ -90,6 +90,9 @@ func (h *handler) SelectWorkloadServiceRun(w http.ResponseWriter, r *http.Reques
 	}
 	result, err := store.SelectWorkloadServiceRun(r.Context(), token, service, time.Now())
 	if err != nil {
+		if h.publisherSelectionProblem(w, r, err) {
+			return
+		}
 		workloadVisitorProblem(r.Context(), w, err)
 		return
 	}

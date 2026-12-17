@@ -119,6 +119,10 @@ func (h *handler) CompletePreviewBrowserLogin(response http.ResponseWriter, requ
 	response = failureproblem.BrowserResponse(response, request)
 	response.Header().Set("Referrer-Policy", "no-referrer")
 	response.Header().Set("Cache-Control", "no-store")
+	if strings.HasPrefix(params.State, integrationStatePrefix) {
+		h.completeIntegrationLogin(response, request, params)
+		return
+	}
 	if h.browserAccess == nil || h.browserOIDC == nil || h.browserAuthority == nil || params.Code == "" || len(params.Code) > 4096 {
 		writeProblem(response, http.StatusBadRequest, controlv1.InvalidRequest, "invalid browser sign-in")
 		return
@@ -144,41 +148,21 @@ func (h *handler) CompletePreviewBrowserLogin(response http.ResponseWriter, requ
 		return
 	}
 	http.SetCookie(response, serverhttp.ControlCookie(h.config.ControlURL, http.Cookie{Name: browserLoginCookieName, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}))
-	identity, err := h.browserOIDC.Redeem(request.Context(), params.Code, attempt.Nonce, attempt.Verifier)
-	if errors.Is(err, oidc.ErrUnavailable) {
-		writeUnavailableProblem(request.Context(), response, "verify browser identity", "identity provider is unavailable", failure.ServerIdentityProviderUnavailable, err)
-		return
-	}
-	if err != nil {
-		writeProblem(response, http.StatusUnauthorized, controlv1.Unauthenticated, "invalid browser sign-in")
-		return
-	}
-	sessionStore, ok := h.dependencies.BrowserSessions, h.dependencies.BrowserSessions != nil
+	issued, ok := h.browserSignIn(response, request, params.Code, attempt, h.config.AccessTokenLifetime, h.config.RefreshTokenLifetime, now)
 	if !ok {
-		writeProblem(response, http.StatusServiceUnavailable, controlv1.Unavailable, "browser sign-in is unavailable")
 		return
 	}
-	issued, err := sessionStore.CreateOIDCControlSession(request.Context(), h.config.ManagedDomain, controlstate.OIDCIdentity{Issuer: identity.Issuer, Subject: identity.Subject, DisplayName: identity.DisplayName, NormalizedEmail: identity.NormalizedEmail, EmailVerified: identity.EmailVerified, AssertionDigest: identity.AssertionDigest, AssertionExpiry: identity.ExpiresAt, TeamContexts: identity.TeamContexts, Nonce: identity.Nonce, ClientID: identity.ClientID, IssuedAt: identity.IssuedAt, CompanyIntent: attempt.CompanyIntent, AuthenticatedAt: identity.AuthenticatedAt, TenantID: identity.TenantID, HostedDomain: identity.HostedDomain, Groups: identity.Groups}, h.config.AccessTokenLifetime, h.config.RefreshTokenLifetime, now)
-	if err != nil {
-		if errors.Is(err, clientauthority.ErrUnauthenticated) || errors.Is(err, controlstate.ErrControlAuthentication) {
-			writeProblem(response, http.StatusUnauthorized, controlv1.Unauthenticated, "browser sign-in failed")
-		} else {
-			writeUnavailableProblem(request.Context(), response, "save browser sign-in", "browser sign-in could not be saved", failure.ServerAuthorityUnavailable, err)
-		}
-		return
-	}
-	validated := issued
 	retained := false
 	defer func() {
 		if !retained {
 			logoutCtx, cancel := context.WithTimeout(context.WithoutCancel(request.Context()), 5*time.Second)
 			defer cancel()
-			if err := h.browserAuthority.LogoutWithAccessToken(logoutCtx, credentials.AccessToken(validated.AccessToken)); err != nil {
+			if err := h.browserAuthority.LogoutWithAccessToken(logoutCtx, issued.AccessToken); err != nil {
 				operatorlog.Report("discard browser session", failure.ServerAuthorityUnavailable, "", err)
 			}
 		}
 	}()
-	principal, err := h.authorizer.AuthorizeControlReads(request.Context(), validated.AccessToken.String())
+	principal, err := h.authorizer.AuthorizeControlReads(request.Context(), issued.AccessToken.String())
 	if errors.Is(err, authorization.ErrUnavailable) || errors.Is(err, clientauthority.ErrUnavailable) {
 		writeUnavailableProblem(request.Context(), response, "authorize browser identity", "browser authorization is unavailable", failure.ServerAuthorityUnavailable, err)
 		return
@@ -189,8 +173,8 @@ func (h *handler) CompletePreviewBrowserLogin(response http.ResponseWriter, requ
 	}
 	handoff, err := h.browserAccess.IssueBrowserHandoff(request.Context(), attempt, controlstate.BrowserAccessSession{
 		IdentityID: principal.identityID, DisplayName: principal.displayName,
-		AccessToken: validated.AccessToken.String(), RefreshToken: validated.RefreshToken.String(),
-		AccessExpiresAt: validated.AccessExpiresAt, ExpiresAt: validated.RefreshExpiresAt,
+		AccessToken: issued.AccessToken.String(), RefreshToken: issued.RefreshToken.String(),
+		AccessExpiresAt: issued.AccessExpiresAt, ExpiresAt: issued.RefreshExpiresAt,
 	}, now)
 	if err != nil {
 		writeControlStateProblem(request.Context(), response, "save browser sign-in", err)
@@ -198,6 +182,33 @@ func (h *handler) CompletePreviewBrowserLogin(response http.ResponseWriter, requ
 	}
 	retained = true
 	http.Redirect(response, request, handoff.Origin+"/__tnl/team/handoff/"+handoff.Token, http.StatusSeeOther)
+}
+
+func (h *handler) browserSignIn(response http.ResponseWriter, request *http.Request, code string, attempt controlstate.BrowserLoginAttempt, access, refresh time.Duration, now time.Time) (controlstate.ControlSession, bool) {
+	identity, err := h.browserOIDC.Redeem(request.Context(), code, attempt.Nonce, attempt.Verifier)
+	if errors.Is(err, oidc.ErrUnavailable) {
+		writeUnavailableProblem(request.Context(), response, "verify browser identity", "identity provider is unavailable", failure.ServerIdentityProviderUnavailable, err)
+		return controlstate.ControlSession{}, false
+	}
+	if err != nil {
+		writeProblem(response, http.StatusUnauthorized, controlv1.Unauthenticated, "invalid browser sign-in")
+		return controlstate.ControlSession{}, false
+	}
+	sessionStore, ok := h.dependencies.BrowserSessions, h.dependencies.BrowserSessions != nil
+	if !ok {
+		writeProblem(response, http.StatusServiceUnavailable, controlv1.Unavailable, "browser sign-in is unavailable")
+		return controlstate.ControlSession{}, false
+	}
+	issued, err := sessionStore.CreateOIDCControlSession(request.Context(), h.config.ManagedDomain, controlstate.OIDCIdentity{Issuer: identity.Issuer, Subject: identity.Subject, DisplayName: identity.DisplayName, NormalizedEmail: identity.NormalizedEmail, EmailVerified: identity.EmailVerified, AssertionDigest: identity.AssertionDigest, AssertionExpiry: identity.ExpiresAt, TeamContexts: identity.TeamContexts, Nonce: identity.Nonce, ClientID: identity.ClientID, IssuedAt: identity.IssuedAt, CompanyIntent: attempt.CompanyIntent, AuthenticatedAt: identity.AuthenticatedAt, TenantID: identity.TenantID, HostedDomain: identity.HostedDomain, Groups: identity.Groups}, access, refresh, now)
+	if err != nil {
+		if errors.Is(err, clientauthority.ErrUnauthenticated) || errors.Is(err, controlstate.ErrControlAuthentication) || errors.Is(err, controlstate.ErrOIDCAssertionReplay) {
+			writeProblem(response, http.StatusUnauthorized, controlv1.Unauthenticated, "browser sign-in failed")
+		} else {
+			writeUnavailableProblem(request.Context(), response, "save browser sign-in", "browser sign-in could not be saved", failure.ServerAuthorityUnavailable, err)
+		}
+		return controlstate.ControlSession{}, false
+	}
+	return issued, true
 }
 
 func (h *handler) refreshBrowserSignIn(ctx context.Context, scope visitorscope.Scope, token string, hostnames ...string) (controlstate.BrowserAccessSession, error) {

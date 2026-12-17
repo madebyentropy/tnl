@@ -1,0 +1,281 @@
+paths:
+  /v1/integrations:
+    get:
+      operationId: listIntegrations
+      summary: List integrations
+      description: Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: cursor
+          in: query
+          description: Resume the previous listing for this team and caller using its next_cursor.
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Visible integrations
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+    post:
+      operationId: createIntegration
+      summary: Create an integration
+      description: Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/IntegrationSpec"
+      responses:
+        "201":
+          description: Pending integration
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Integration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integrations/{integration_id}:
+    patch:
+      operationId: renameIntegration
+      summary: Rename an integration
+      description: Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: integration_id
+          in: path
+          required: true
+          description: The stable ID returned when the integration was created.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: The replacement name.
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  pattern: "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$"
+                  description: A name not already used by another integration on this team.
+      responses:
+        "204":
+          description: Integration renamed
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+    delete:
+      operationId: removeIntegration
+      summary: Remove an integration
+      description: Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: integration_id
+          in: path
+          required: true
+          description: The stable ID returned when the integration was created.
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Integration removed
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integrations/{integration_id}/use:
+    put:
+      operationId: setIntegrationUse
+      summary: Set integration use permission
+      description: Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: integration_id
+          in: path
+          required: true
+          description: The stable ID of a paired integration.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Permission for one specific team membership.
+              required:
+                - membership_id
+                - allow
+              properties:
+                membership_id:
+                  type: string
+                  description: The membership ID. Leaving and rejoining creates a different membership.
+                allow:
+                  type: boolean
+                  description: Set to true to grant use or false to revoke it.
+      responses:
+        "204":
+          description: Permission saved
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integration-setups:
+    post:
+      operationId: reportIntegrationInstallation
+      summary: Report an installation
+      description: Infrastructure proves ownership using its AWS pairing role or a host signing key. Control returns a setup reference immediately. A team administrator must approve it separately.
+      tags:
+        - integrations
+      security: []
+      requestBody:
+        required: true
+        description: Installation settings and proof bound to this control origin.
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/IntegrationInstallation"
+      responses:
+        "200":
+          description: The installation can be reviewed by a team administrator.
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationReference"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/publisher/integrations:
+    post:
+      operationId: registerIntegrationPublisher
+      summary: Register or renew a publisher
+      description: Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+      tags:
+        - integrations
+      security: []
+      requestBody:
+        required: true
+        description: Fresh evidence for this publisher and control origin.
+        content:
+          application/json:
+            schema:
+              $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherRequest"
+      responses:
+        "200":
+          description: The current lease and assigned environments.
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherLease"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/publisher/environment:
+    get:
+      operationId: getAssignedEnvironment
+      summary: Read an assigned environment
+      description: Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+      tags:
+        - integrations
+      security:
+        - publisherAuth: []
+      responses:
+        "200":
+          description: Services the publisher can prepare now.
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/AssignedEnvironment"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/publisher/activation/finish:
+    post:
+      operationId: finishPublisherActivation
+      summary: Finish a MicroVM activation
+      description: Use the current assignment token after all service runs have stopped. Control stops accepting work for this activation and waits for AWS to confirm termination before permitting another launch.
+      tags:
+        - integrations
+      security:
+        - publisherAuth: []
+      responses:
+        "204":
+          description: The publisher has relinquished its assignment.
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integration-setups/{reference}:
+    get:
+      operationId: getIntegrationSetup
+      summary: Review an installation
+      description: Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: reference
+          in: path
+          required: true
+          description: The nonsecret reference returned after infrastructure verification.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Verified infrastructure awaiting approval
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationSetup"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
+    post:
+      operationId: approveIntegration
+      summary: Approve an installation
+      description: A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: reference
+          in: path
+          required: true
+          description: The nonsecret reference of the verified installation.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paired integration
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/Integration"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"

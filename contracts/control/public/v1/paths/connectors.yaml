@@ -117,6 +117,8 @@ paths:
       description: |-
         Check current visitor access and choose a ready publisher run for an enrolled device. The caller does not supply an IP address.
 
+        For an on-demand service, selection can start a publisher. On `503 publisher_starting`, repeat selection after `Retry-After` seconds. Each attempt checks access again.
+
         `pair_ready` describes two ready connections on different live relay services. It is a hint for preparing a connection, not a credential, ticket, or pair key.
       security:
         - bearerAuth: []

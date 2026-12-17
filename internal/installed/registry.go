@@ -55,13 +55,15 @@ type OpenOptions struct {
 type Kind string
 
 const (
-	KindService    Kind = "service"
-	KindConnector  Kind = "connector"
-	KindDeployment Kind = "deployment"
+	KindService     Kind = "service"
+	KindConnector   Kind = "connector"
+	KindDeployment  Kind = "deployment"
+	KindIntegration Kind = "integration"
 )
 
 type Job struct {
-	AllowClassicalControlTLS bool `json:"allow_classical_control_tls,omitempty"`
+	AllowClassicalControlTLS bool              `json:"allow_classical_control_tls,omitempty"`
+	Integration              *HostInstallation `json:"integration,omitempty"`
 
 	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
 	PreferredRegions    []string                               `json:"preferred_regions,omitempty"`
@@ -308,6 +310,8 @@ func (job Job) binding() jobBinding {
 		return jobBinding{job.Kind, job.Server, job.ServiceID, job.IdentityID}
 	case KindDeployment:
 		return jobBinding{job.Kind, job.Server, job.DeploymentMember.DeploymentId, job.DeploymentInstance}
+	case KindIntegration:
+		return jobBinding{job.Kind, job.Server, job.Integration.Reference, ""}
 	default:
 		return jobBinding{job.Kind, job.Server, job.ServiceID, ""}
 	}
@@ -399,7 +403,7 @@ func (r *Registry) Remove(ctx context.Context, id string) error {
 					return err
 				}
 			}
-			if job.Kind != KindConnector && job.Kind != KindDeployment {
+			if job.Kind == KindService {
 				profile, err := r.database.Server(ctx, job.Server)
 				if err != nil {
 					return err
@@ -647,10 +651,12 @@ func validateJob(job *Job) error {
 	if len(job.Name) > 128 || strings.TrimSpace(job.Name) != job.Name || strings.ContainsAny(job.Name, "\x00\r\n") || job.Server == "" {
 		return ErrScope
 	}
-	if job.Kind != KindDeployment && job.DeploymentMember != nil ||
+	if job.Kind != KindIntegration && job.Integration != nil ||
+		job.Kind != KindDeployment && job.DeploymentMember != nil ||
 		job.Kind != KindDeployment && job.DeploymentInstance != "" ||
 		job.Kind != KindDeployment && job.IdentityDir != "" ||
-		job.Kind != KindConnector && (job.IdentityID != "" || job.StateDir != "") ||
+		job.Kind != KindConnector && job.IdentityID != "" ||
+		job.Kind != KindConnector && job.Kind != KindIntegration && job.StateDir != "" ||
 		job.Kind != KindService && job.Kind != KindConnector && job.Endpoint != nil ||
 		job.Kind != KindService && (job.Project != nil || job.ProjectService != "" || job.PublisherPool || job.TargetSecurity != (config.TargetSecurity{})) ||
 		job.Kind == KindDeployment && (job.Trust != nil || job.TrustRevision != 0) ||
@@ -658,6 +664,10 @@ func validateJob(job *Job) error {
 		return ErrScope
 	}
 	switch job.Kind {
+	case KindIntegration:
+		if !validHostJob(*job) {
+			return ErrScope
+		}
 	case KindDeployment:
 		if !naming.ValidServiceName(job.DeploymentInstance) {
 			return ErrScope
@@ -703,7 +713,7 @@ func validateJob(job *Job) error {
 	if err := ValidateTrust(job.ServerCAPEM); err != nil {
 		return err
 	}
-	if job.Kind == KindDeployment {
+	if job.Kind == KindDeployment || job.Kind == KindIntegration {
 		return nil
 	}
 	return validateTarget(job)

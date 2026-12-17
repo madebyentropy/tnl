@@ -32,6 +32,7 @@ const (
 	InstallationPrefix             = "inst_"
 	IntegrationPrefix              = "int_"
 	IntegrationAssignmentPrefix    = "ia_"
+	IntegrationSetupPrefix         = "setup_"
 	ActivationPrefix               = "act_"
 	InvitationPrefix               = "ivt_"
 	InvocationPrefix               = "ivk_"

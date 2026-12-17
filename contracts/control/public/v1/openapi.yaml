@@ -22,6 +22,9 @@ tags:
   - name: projects
     x-displayName: Projects
     description: Save project configuration and find its services.
+  - name: integrations
+    x-displayName: Integrations
+    description: Pair customer-owned infrastructure with a team and choose who can assign it to environments.
   - name: services
     x-displayName: Services
     description: Create and manage saved services.
@@ -94,6 +97,7 @@ x-tagGroups:
   - name: Projects and services
     tags:
       - projects
+      - integrations
       - services
       - deployments
   - name: Preview sharing
@@ -123,6 +127,22 @@ x-tagGroups:
       - service-audit
       - guest-demos
 paths:
+  /v1/integrations:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations"
+  /v1/integrations/{integration_id}:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}"
+  /v1/integrations/{integration_id}/use:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}~1use"
+  /v1/integration-setups:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integration-setups"
+  /v1/integration-setups/{reference}:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integration-setups~1{reference}"
+  /v1/publisher/integrations:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1integrations"
+  /v1/publisher/environment:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1environment"
+  /v1/publisher/activation/finish:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1publisher~1activation~1finish"
   /v1/projects/resolve-source:
     $ref: "./paths/projects.yaml#/paths/~1v1~1projects~1resolve-source"
   /v1/projects/{project_key}/configuration:
@@ -491,6 +511,30 @@ components:
       $ref: "./schemas/projects.yaml#/schemas/RealizeLocalProjectServiceRequest"
     LocalProjectService:
       $ref: "./schemas/projects.yaml#/schemas/LocalProjectService"
+    IntegrationSpec:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationSpec"
+    Integration:
+      $ref: "./schemas/integrations.yaml#/schemas/Integration"
+    IntegrationPage:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPage"
+    IntegrationSetup:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationSetup"
+    IntegrationInstallation:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationInstallation"
+    IntegrationReference:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationReference"
+    IntegrationEvidence:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationEvidence"
+    AWSIntegrationProof:
+      $ref: "./schemas/integrations.yaml#/schemas/AWSIntegrationProof"
+    IntegrationPublisherRequest:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherRequest"
+    IntegrationPublisherLease:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherLease"
+    IntegrationPublisherAssignment:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherAssignment"
+    AssignedEnvironment:
+      $ref: "./schemas/integrations.yaml#/schemas/AssignedEnvironment"
     ApplyProjectConfigurationRequest:
       $ref: "./schemas/projects.yaml#/schemas/ApplyProjectConfigurationRequest"
     GitProjectSource:

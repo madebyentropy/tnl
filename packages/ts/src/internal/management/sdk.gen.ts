@@ -8,12 +8,18 @@ import type {
   TDataShape,
 } from "./client/index.js";
 import type {
+  ApproveIntegrationData,
+  ApproveIntegrationErrors,
+  ApproveIntegrationResponses,
   CreateDeploymentData,
   CreateDeploymentErrors,
   CreateDeploymentPublisherEnrollmentData,
   CreateDeploymentPublisherEnrollmentErrors,
   CreateDeploymentPublisherEnrollmentResponses,
   CreateDeploymentResponses,
+  CreateIntegrationData,
+  CreateIntegrationErrors,
+  CreateIntegrationResponses,
   DeleteDeploymentData,
   DeleteDeploymentErrors,
   DeleteDeploymentResponses,
@@ -23,28 +29,50 @@ import type {
   GetDeploymentPublisherErrors,
   GetDeploymentPublisherResponses,
   GetDeploymentResponses,
+  GetIntegrationSetupData,
+  GetIntegrationSetupErrors,
+  GetIntegrationSetupResponses,
   ListDeploymentPublishersData,
   ListDeploymentPublishersErrors,
   ListDeploymentPublishersResponses,
   ListDeploymentsData,
   ListDeploymentsErrors,
   ListDeploymentsResponses,
+  ListIntegrationsData,
+  ListIntegrationsErrors,
+  ListIntegrationsResponses,
+  RemoveIntegrationData,
+  RemoveIntegrationErrors,
+  RemoveIntegrationResponses,
+  RenameIntegrationData,
+  RenameIntegrationErrors,
+  RenameIntegrationResponses,
   RevokeDeploymentPublisherData,
   RevokeDeploymentPublisherErrors,
   RevokeDeploymentPublisherResponses,
+  SetIntegrationUseData,
+  SetIntegrationUseErrors,
+  SetIntegrationUseResponses,
   UpdateDeploymentData,
   UpdateDeploymentErrors,
   UpdateDeploymentResponses,
 } from "./types.gen.js";
 import {
+  approveIntegrationResponseSchema,
   createDeploymentPublisherEnrollmentResponseSchema,
   createDeploymentResponseSchema,
+  createIntegrationResponseSchema,
   deleteDeploymentResponseSchema,
   getDeploymentPublisherResponseSchema,
   getDeploymentResponseSchema,
+  getIntegrationSetupResponseSchema,
   listDeploymentPublishersResponseSchema,
   listDeploymentsResponseSchema,
+  listIntegrationsResponseSchema,
+  removeIntegrationResponseSchema,
+  renameIntegrationResponseSchema,
   revokeDeploymentPublisherResponseSchema,
+  setIntegrationUseResponseSchema,
   updateDeploymentResponseSchema,
 } from "./zod.gen.js";
 
@@ -68,6 +96,187 @@ export type Options<
      */
     meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
   };
+
+/**
+ * Review an installation
+ *
+ * Team administrators can review the verified infrastructure and publisher identity before pairing. A setup reference alone grants no access.
+ */
+export const getIntegrationSetup = <ThrowOnError extends boolean = false>(
+  options: Options<GetIntegrationSetupData, ThrowOnError>,
+): RequestResult<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError> =>
+  options.client.get<GetIntegrationSetupResponses, GetIntegrationSetupErrors, ThrowOnError>({
+    responseValidator: async (data) => await getIntegrationSetupResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integration-setups/{reference}",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
+  });
+
+/**
+ * Approve an installation
+ *
+ * A team administrator pairs the exact installation reviewed before its approval deadline. An installation deployed first creates a fresh integration. The approver receives permission to use it.
+ */
+export const approveIntegration = <ThrowOnError extends boolean = false>(
+  options: Options<ApproveIntegrationData, ThrowOnError>,
+): RequestResult<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError> =>
+  options.client.post<ApproveIntegrationResponses, ApproveIntegrationErrors, ThrowOnError>({
+    responseValidator: async (data) => await approveIntegrationResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integration-setups/{reference}",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
+  });
+
+/**
+ * List integrations
+ *
+ * Team administrators see all integrations, including pending registrations. Other members see only integrations they can use. Listing never starts a publisher.
+ */
+export const listIntegrations = <ThrowOnError extends boolean = false>(
+  options: Options<ListIntegrationsData, ThrowOnError>,
+): RequestResult<ListIntegrationsResponses, ListIntegrationsErrors, ThrowOnError> =>
+  options.client.get<ListIntegrationsResponses, ListIntegrationsErrors, ThrowOnError>({
+    responseValidator: async (data) => await listIntegrationsResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
+  });
+
+/**
+ * Create an integration
+ *
+ * Team administrators can reserve a name before deploying infrastructure. Returns immediately with a pending registration. The integration cannot serve environments until the team approves a verified installation.
+ */
+export const createIntegration = <ThrowOnError extends boolean = false>(
+  options: Options<CreateIntegrationData, ThrowOnError>,
+): RequestResult<CreateIntegrationResponses, CreateIntegrationErrors, ThrowOnError> =>
+  options.client.post<CreateIntegrationResponses, CreateIntegrationErrors, ThrowOnError>({
+    responseValidator: async (data) => await createIntegrationResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers),
+    },
+  });
+
+/**
+ * Remove an integration
+ *
+ * Team administrators can remove an unassigned integration. Reassign or remove its environments first. Removing the registration does not delete customer infrastructure.
+ */
+export const removeIntegration = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveIntegrationData, ThrowOnError>,
+): RequestResult<RemoveIntegrationResponses, RemoveIntegrationErrors, ThrowOnError> =>
+  options.client.delete<RemoveIntegrationResponses, RemoveIntegrationErrors, ThrowOnError>({
+    responseValidator: async (data) => await removeIntegrationResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations/{integration_id}",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
+  });
+
+/**
+ * Rename an integration
+ *
+ * Team administrators can change the name used in project configuration. Existing assignments keep their identity. Update the name in configuration before the next push.
+ */
+export const renameIntegration = <ThrowOnError extends boolean = false>(
+  options: Options<RenameIntegrationData, ThrowOnError>,
+): RequestResult<RenameIntegrationResponses, RenameIntegrationErrors, ThrowOnError> =>
+  options.client.patch<RenameIntegrationResponses, RenameIntegrationErrors, ThrowOnError>({
+    responseValidator: async (data) => await renameIntegrationResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations/{integration_id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers),
+    },
+  });
+
+/**
+ * Set integration use permission
+ *
+ * Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
+ */
+export const setIntegrationUse = <ThrowOnError extends boolean = false>(
+  options: Options<SetIntegrationUseData, ThrowOnError>,
+): RequestResult<SetIntegrationUseResponses, SetIntegrationUseErrors, ThrowOnError> =>
+  options.client.put<SetIntegrationUseResponses, SetIntegrationUseErrors, ThrowOnError>({
+    responseValidator: async (data) => await setIntegrationUseResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations/{integration_id}/use",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers),
+    },
+  });
 
 /**
  * List deployments

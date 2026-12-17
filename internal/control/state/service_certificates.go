@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -75,6 +76,26 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 	return CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, nil
 }
 
+const assignmentCertificatePrefix = "assignment/"
+
+// only control constructs a shared cache key. include the immutable assignment
+// so reassigning the same service back to a previous integration starts fresh.
+// the digest bounds the key even for a maximum-length hostname.
+func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant string, plan CertificatePlan) (CertificatePlan, error) {
+	var assignment string
+	err := tx.QueryRow(ctx, `SELECT assignment_id FROM control.integration_publisher_scopes
+		WHERE publisher_identity_id=$1 AND grant_id=$2`, publisher, grant).Scan(&assignment)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return plan, nil
+	}
+	if err != nil {
+		return CertificatePlan{}, err
+	}
+	digest := sha256.Sum256([]byte(plan.CacheKey))
+	plan.CacheKey = assignmentCertificatePrefix + assignment + "/" + hex.EncodeToString(digest[:])
+	return plan, nil
+}
+
 // the run captured this plan under publisher and namespace authority at
 // preparation. a public endpoint edit does not replace that connector identity;
 // current publisher permission and domain authority still bound every renewal.
@@ -92,6 +113,13 @@ func serviceRunCertificatePlan(ctx context.Context, tx pgx.Tx, run controlstated
 		return CertificatePlan{}, ErrServiceAccess
 	}
 	captured := certificatePlanWithRunAlias(CertificatePlan{CacheKey: plan.CacheKey, Scope: plan.Scope, Identifiers: slices.Clone(plan.Identifiers), ChallengeMethod: certificateidentity.ChallengeDNS01}, run.CertificateHostname, run.RunHostname)
+	if strings.HasPrefix(run.CertificateCacheKey, assignmentCertificatePrefix) {
+		var err error
+		captured, err = assignmentCertificatePlan(ctx, tx, run.PublisherIdentityID, run.PublisherGrantID, captured)
+		if err != nil {
+			return CertificatePlan{}, err
+		}
+	}
 	if captured.CacheKey != run.CertificateCacheKey || captured.Scope != run.CertificateScope ||
 		!slices.Equal(captured.Identifiers, run.CertificateIdentifiers) || !certificateidentity.Covers(captured.Identifiers, run.CertificateHostname) {
 		return CertificatePlan{}, ErrServiceAccess
@@ -147,7 +175,11 @@ func (d *Database) CreateServiceCertificateIssuance(ctx context.Context, service
 	if err != nil {
 		return result, publisherLookupError(err, ErrCertificateIssuanceInvalid)
 	}
-	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "managed-certificate/"+run.PublisherIdentityID+"/"+account.ID+"/"+hex.EncodeToString(csrDigest[:])); err != nil {
+	owner := run.PublisherIdentityID
+	if strings.HasPrefix(run.CertificateCacheKey, assignmentCertificatePrefix) {
+		owner = run.CertificateCacheKey
+	}
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "managed-certificate/"+owner+"/"+account.ID+"/"+hex.EncodeToString(csrDigest[:])); err != nil {
 		return result, err
 	}
 	digest := sha256.Sum256(append([]byte(service+"\x00"+runID+"\x00"+directory+"\x00"), der...))
@@ -330,7 +362,7 @@ func authorizeServiceCertificateOrder(ctx context.Context, tx pgx.Tx, run contro
 	if err := tx.QueryRow(ctx, `SELECT publisher_identity_id,team_id,guest_id FROM control.service_runs WHERE id=$1`, order.ServiceRunID).Scan(&publisher, &team, &guest); err != nil {
 		return publisherLookupError(err, ErrCertificateIssuanceInvalid)
 	}
-	if publisher != run.PublisherIdentityID || team != run.TeamID || guest != run.GuestID {
+	if team != run.TeamID || guest != run.GuestID || publisher != run.PublisherIdentityID && !strings.HasPrefix(run.CertificateCacheKey, assignmentCertificatePrefix) {
 		return ErrCertificateIssuanceInvalid
 	}
 	return nil

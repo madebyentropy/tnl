@@ -24,9 +24,11 @@ INSERT INTO control.service_certificate_requests(service_run_id,idempotency_key,
 VALUES(sqlc.arg(service_run_id),sqlc.arg(idempotency_key),sqlc.arg(request_digest),sqlc.arg(issuance_id));
 
 -- name: GetServiceCertificateOrderByCSR :one
+-- only assignment keys are shared between processes. the full key, plan,
+-- domain and CSR must match, including the assignment captured at preparation.
 SELECT issuance.* FROM control.acme_orders issuance
 JOIN control.service_runs source ON source.id=issuance.service_run_id
-WHERE source.publisher_identity_id=sqlc.arg(publisher_identity_id)
+WHERE (source.publisher_identity_id=sqlc.arg(publisher_identity_id) OR starts_with(issuance.certificate_cache_key,'assignment/'))
     AND issuance.account_id=sqlc.arg(account_id) AND issuance.csr_digest=sqlc.arg(csr_digest)
     AND issuance.certificate_cache_key=sqlc.arg(certificate_cache_key) AND issuance.certificate_scope=sqlc.arg(certificate_scope)
     AND issuance.certificate_identifiers=sqlc.arg(certificate_identifiers) AND issuance.certificate_domain_id=sqlc.arg(domain_id)

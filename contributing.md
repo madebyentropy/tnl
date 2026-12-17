@@ -225,6 +225,19 @@ Run `SHARD=1/16` through `SHARD=16/16` to cover each suite once.
 For a focused runtime check, use `runtime:shard:run SHARD=1/1 RUN=...`;
 it also accepts `COUNT` and `FLAGS`.
 
+To exercise a real ECS rollout and two on-demand MicroVMs, select a dedicated
+AWS lab profile and region. Use a private artifact bucket and a Docker login
+for the same account's `tnl-integration-lab` ECR repository. Mirror the ARM64
+PostgreSQL manifest pinned in `development/customer-lab/fixture.yaml` there first.
+
+```sh
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:postgres ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+```
+
+This creates billable resources. The task builds the Linux binaries, runs
+PostgreSQL through both publishers in an isolated VPC, checks termination,
+then removes its three stacks, retained certificate buckets and build artifacts.
+
 Measure shared peer and visitor memory in native Go and JS/WASM:
 
 ```sh

@@ -4,8 +4,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -31,8 +29,8 @@ import (
 	"github.com/madebyentropy/tnl/internal/client/state/s3certificates"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
-	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability/operatorlog"
+	"github.com/madebyentropy/tnl/internal/transport/microvm"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
@@ -65,42 +63,24 @@ func main() {
 			ID      string `json:"microvmId"`
 			Payload string `json:"runHookPayload"`
 		}
-		var demand struct {
-			Assignment string `json:"assignment_id"`
-			Activation string `json:"activation_id"`
-			ExpiresAt  int64  `json:"expires_at"`
-		}
+		var demand microvm.Activation
 		if json.UnmarshalRead(io.LimitReader(r.Body, 8192), &event) != nil || event.ID == "" ||
 			json.Unmarshal([]byte(event.Payload), &demand, json.RejectUnknownMembers(true)) != nil ||
-			!opaqueid.Valid(demand.Assignment, opaqueid.IntegrationAssignmentPrefix) ||
-			!opaqueid.Valid(demand.Activation, opaqueid.ActivationPrefix) ||
-			demand.ExpiresAt <= time.Now().Unix() || !started.CompareAndSwap(false, true) {
+			!demand.Valid(time.Now()) || !started.CompareAndSwap(false, true) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if err := identity(event.ID); err != nil {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		go probe(context.Background(), demand.Assignment)
+		go func() {
+			if err := identity(context.Background(), event.ID, demand.ID); err != nil {
+				log.Print("identity=failed")
+				return
+			}
+			probe(context.Background(), demand.AssignmentID)
+		}()
 	})
 	mux.HandleFunc("POST "+hooks+"terminate", func(http.ResponseWriter, *http.Request) { log.Print("terminating") })
 	server := http.Server{Addr: ":9000", Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
 	log.Fatal(server.ListenAndServe())
-}
-
-// never create a signing key or load execution credentials in the image.
-func identity(runtime string) error {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return err
-	}
-	pub, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
-	if err != nil {
-		return err
-	}
-	log.Printf("run runtime=%s identity=%x", runtime, sha256.Sum256(pub))
-	return nil
 }
 
 func probe(parent context.Context, assignment string) bool {

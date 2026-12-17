@@ -8,6 +8,13 @@ import { operationInventory, record, repositoryGraph, root } from "./api-contrac
 // this is the public runtime management boundary, not a second control contract.
 // the stock generator owns schema parsing, dependency pruning, and runtime code.
 export const managementOperations: ReadonlySet<string> = new Set([
+  "listIntegrations",
+  "createIntegration",
+  "renameIntegration",
+  "removeIntegration",
+  "setIntegrationUse",
+  "getIntegrationSetup",
+  "approveIntegration",
   "createDeployment",
   "listDeployments",
   "getDeployment",
@@ -97,8 +104,11 @@ export async function generateManagementSDK(): Promise<void> {
   // and canonical schema validators untouched.
   const sdkPath = resolve(output, "sdk.gen.ts");
   const source = await readFile(sdkPath, "utf8");
+  const bodies = operations.filter(({ path, method }) =>
+    Object.hasOwn(record(record(document.paths[path])[method]), "requestBody"),
+  ).length;
   const headerSpread = /\.\.\.options\.headers\b/g;
-  if ([...source.matchAll(headerSpread)].length !== 3) {
+  if ([...source.matchAll(headerSpread)].length !== bodies) {
     throw new Error("management SDK header generation changed");
   }
   const jsonNormalized = source.replaceAll(
@@ -108,7 +118,7 @@ export async function generateManagementSDK(): Promise<void> {
         : options.headers)`,
   );
   const bareOptions = /\.\.\.options,?(\s*)\}\)/g;
-  if ([...jsonNormalized.matchAll(bareOptions)].length !== operations.length - 3) {
+  if ([...jsonNormalized.matchAll(bareOptions)].length !== operations.length - bodies) {
     throw new Error("management SDK non-JSON operation generation changed");
   }
   const normalized = jsonNormalized.replaceAll(

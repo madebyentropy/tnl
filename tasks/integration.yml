@@ -444,6 +444,20 @@ tasks:
     cmds:
       - go -C tools/testharness run . dns
 
+  customer-lab:postgres:
+    desc: Exercise PostgreSQL handoff and cold start on disposable AWS infrastructure
+    requires:
+      vars: [ACCOUNT, BUCKET]
+    cmds:
+      - node scripts/test/customer-lab.ts --account={{.ACCOUNT | shellQuote}} --bucket={{.BUCKET | shellQuote}}
+
+  customer-lab:
+    desc: Start a real customer-lab MicroVM and verify control observes its termination
+    requires:
+      vars: [LAUNCHER_ARN]
+    cmds:
+      - go -C tools/testharness run . postgres -- go test -race -v ./development/customer-lab -run='^TestIntegrationMicroVMDispatch$' -count=1 -timeout=4m -args -tnl-test-tier=customer-lab -tnl-launcher-arn='{{.LAUNCHER_ARN}}'
+
   route53:
     desc: Issue a staging ACME certificate using real Route 53 TXT propagation
     requires:

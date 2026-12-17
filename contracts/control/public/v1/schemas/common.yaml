@@ -573,6 +573,9 @@ schemas:
       - policy_revision_stale
       - dns_setup_pending
       - placement_unavailable
+      - publisher_starting
+      - publisher_capacity
+      - publisher_unavailable
       - member_hostname_depth_exceeded
       - issuance_retry
     description: A stable error code for programmatic handling.

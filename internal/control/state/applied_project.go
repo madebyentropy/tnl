@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -91,6 +92,7 @@ type ProjectWebhook struct {
 }
 type ApplyProjectConfigurationRequest struct {
 	retire                                         bool
+	Via                                            string
 	TeamID, ProjectKey, SourceFingerprint, ActorID string
 	Source                                         *naming.GitProjectSource
 	Deployment                                     string
@@ -122,6 +124,8 @@ type AppliedDeployment struct {
 	Public          bool     `json:"public"`
 }
 type AppliedProjectConfiguration struct {
+	Via                 string                      `json:"via,omitempty"`
+	AssignmentID        string                      `json:"assignment_id,omitempty"`
 	RetiredAt           *time.Time                  `json:"retired_at,omitempty"`
 	TeamID              string                      `json:"team_id"`
 	ProjectKey          string                      `json:"project_key"`
@@ -236,26 +240,9 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, ErrProjectConfigurationInvalid
 		}
 	}
-	c, _, err := NormalizeProjectConfiguration(r.Configuration)
-	if err != nil {
-		return result, err
-	}
-	if r.Deployment == "local" {
-		if c.Settings != nil || len(c.Workloads) != 0 {
-			return result, ErrProjectConfigurationInvalid
-		}
-	} else if c.Settings == nil || c.OAuth || len(c.Webhooks) != 0 {
+	if r.Deployment == "local" && (r.Via != "" || r.Configuration.Settings != nil || len(r.Configuration.Workloads) != 0) ||
+		r.Deployment != "local" && (r.Configuration.Settings == nil || r.Configuration.OAuth || len(r.Configuration.Webhooks) != 0) {
 		return result, ErrProjectConfigurationInvalid
-	}
-	for name, service := range c.Services {
-		if r.ServiceDeclarations[name] != service.Protocol {
-			return result, ErrProjectConfigurationInvalid
-		}
-	}
-	for _, policy := range c.Workloads {
-		if policy.Deployment != r.Deployment {
-			return result, ErrProjectConfigurationInvalid
-		}
 	}
 	tx, err := d.beginServiceAccess(ctx, pgx.TxOptions{})
 	if err != nil {
@@ -272,6 +259,41 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 	}
 	if err = member.requireAdministrator(ctx); err != nil {
 		return result, err
+	}
+	var integrationID string
+	if r.Via != "" {
+		integration, err := integrationForPush(ctx, tx, member, r.Via)
+		if err != nil {
+			return result, err
+		}
+		integrationID = integration.ID
+		r.Configuration.Services = maps.Clone(r.Configuration.Services)
+		for key, service := range r.Configuration.Services {
+			if service.TargetDiscovery == nil {
+				continue
+			}
+			selector := *service.TargetDiscovery
+			if integration.Provider != "aws" || selector.Region != "" && selector.Region != integration.Region {
+				return result, ErrProjectConfigurationInvalid
+			}
+			selector.Region = integration.Region
+			service.TargetDiscovery = &selector
+			r.Configuration.Services[key] = service
+		}
+	}
+	c, _, err := NormalizeProjectConfiguration(r.Configuration)
+	if err != nil {
+		return result, err
+	}
+	for name, service := range c.Services {
+		if r.ServiceDeclarations[name] != service.Protocol {
+			return result, ErrProjectConfigurationInvalid
+		}
+	}
+	for _, policy := range c.Workloads {
+		if policy.Deployment != r.Deployment {
+			return result, ErrProjectConfigurationInvalid
+		}
 	}
 	commit := func() error {
 		return finishServiceCreation(ctx, tx, r.TeamID, r.ActorID, member, nil, clock)
@@ -373,6 +395,21 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 		}
 		present = present || g.Name == r.Deployment
 		managedDeployments[g.ID] = true
+		if !r.retire {
+			// keep assignment authority outside the configuration snapshots.
+			// older serving processes decode those snapshots strictly.
+			var assigned string
+			if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT integration_id FROM control.integration_assignments
+				WHERE environment_id=$1 AND revoked_at IS NULL),'')`, g.ID).Scan(&assigned); err != nil {
+				return result, err
+			}
+			if assigned != "" && integrationID == "" {
+				return result, ErrServiceAccess
+			}
+			if assigned != integrationID {
+				current = false
+			}
+		}
 		snapshot, err := d.openDeploymentConfiguration(g)
 		if err != nil {
 			return result, err
@@ -475,6 +512,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 		}
 	}
 	deploymentID := ""
+	reassigned := false
 	changedDeployments := map[string]bool{}
 	for _, g := range deployments {
 		if g.Name == r.Deployment {
@@ -500,7 +538,13 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 		if err = d.ensureDeploymentNamespace(ctx, tx, r, id, name, *c.Settings, name); err != nil {
 			return result, err
 		}
-		if old.Settings == nil || !reflect.DeepEqual(*old.Settings, *c.Settings) {
+		if r.Via != "" {
+			reassigned, err = assignIntegration(ctx, tx, r.TeamID, r.ProjectKey, id, integrationID, clock.current())
+			if err != nil {
+				return result, err
+			}
+		}
+		if reassigned || old.Settings == nil || !reflect.DeepEqual(*old.Settings, *c.Settings) {
 			changedDeployments[id] = true
 		}
 	}
@@ -529,7 +573,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 				return result, err
 			}
 			delete(saved, s.Service)
-		} else if !sameAppliedPublication(previous, declared) {
+		} else if reassigned || !sameAppliedPublication(previous, declared) {
 			if err = d.revokeAppliedServicePublishers(ctx, tx, q, s, r.Now); err != nil {
 				return result, err
 			}
@@ -581,7 +625,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 				return result, err
 			}
 		}
-		if entry.DeploymentID.Valid {
+		if entry.DeploymentID.Valid && r.Via == "" {
 			if err = d.reconcileAppliedPublisherGrants(ctx, tx, q, entry, r.ActorID, r.Now); err != nil {
 				return result, err
 			}
@@ -784,6 +828,12 @@ func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row cont
 	for _, deployment := range deployments {
 		if deployment.Name != selection {
 			continue
+		}
+		if err := tx.QueryRow(ctx, `SELECT a.id,i.name FROM control.integration_assignments a
+			JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
+			WHERE a.environment_id=$1 AND a.revoked_at IS NULL`,
+			deployment.ID).Scan(&result.AssignmentID, &result.Via); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return result, err
 		}
 		var names []string
 		if err := tx.QueryRow(ctx, `SELECT array_agg(name ORDER BY name) FROM control.deployment_names WHERE deployment_id=$1`, deployment.ID).Scan(&names); err != nil {

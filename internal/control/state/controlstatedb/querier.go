@@ -235,6 +235,8 @@ type Querier interface {
 	GetRelayLeaseForReady(ctx context.Context, relayID string) (GetRelayLeaseForReadyRow, error)
 	GetRelayTransportCertificate(ctx context.Context, arg GetRelayTransportCertificateParams) (ControlRelayService, error)
 	GetService(ctx context.Context, id string) (ControlService, error)
+	// only assignment keys are shared between processes. the full key, plan,
+	// domain and CSR must match, including the assignment captured at preparation.
 	GetServiceCertificateOrderByCSR(ctx context.Context, arg GetServiceCertificateOrderByCSRParams) (ControlAcmeOrder, error)
 	GetServiceCertificateRequest(ctx context.Context, arg GetServiceCertificateRequestParams) (ControlServiceCertificateRequest, error)
 	// local normalization uses the logical service key, not its generated saved name.

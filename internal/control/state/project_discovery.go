@@ -36,7 +36,8 @@ func decodeDiscoveryCursor(token, kind, team, actor string) (string, error) {
 	if err != nil || json.Unmarshal(data, &c) != nil || c.Kind != kind || c.Team != team || c.Actor != actor || c.After == "" || encodeDiscoveryCursor(c) != token {
 		return "", ErrDiscoveryCursor
 	}
-	if kind == "projects/v1" && !naming.ValidProjectKey(c.After) || kind == "previews/v1" && !opaqueid.Valid(c.After, opaqueid.PreviewPrefix) {
+	if kind == "projects/v1" && !naming.ValidProjectKey(c.After) || kind == "previews/v1" && !opaqueid.Valid(c.After, opaqueid.PreviewPrefix) ||
+		kind == "integrations/v1" && !naming.ValidServiceName(c.After) {
 		return "", ErrDiscoveryCursor
 	}
 	return c.After, nil

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,8 +46,12 @@ func fingerprint(b []byte) string {
 }
 
 func installBinding(origin string, r controlv1.IntegrationInstallation) string {
-	return binding("tnl installation v1", origin+installPath, r.Team, r.IntegrationId, r.Spec.Name,
-		string(r.Spec.Provider), string(r.Spec.Compute), r.Spec.AccountId, r.Spec.Region, r.StackArn, r.RuntimeRoleId)
+	fields := []string{"tnl installation v1", origin + installPath, r.Team, r.IntegrationId, r.Spec.Name,
+		string(r.Spec.Provider), string(r.Spec.Compute), r.Spec.AccountId, r.Spec.Region, r.StackArn, r.RuntimeRoleId}
+	if r.OnDemand != nil {
+		fields = append(fields, strconv.FormatBool(*r.OnDemand))
+	}
+	return binding(fields...)
 }
 
 func registrationBinding(origin string, r controlv1.IntegrationPublisherRequest) string {
@@ -139,7 +144,7 @@ func verifyHost(e controlv1.IntegrationEvidence, scope, audience string, now tim
 
 func VerifyHostInstallation(origin string, r controlv1.IntegrationInstallation, now time.Time) (Installation, error) {
 	if r.Spec.Provider != "host" || r.Spec.Compute != "host" || r.Spec.AccountId != "" || r.Spec.Region != "" ||
-		r.StackArn != "" || r.RuntimeRoleId != "" || !naming.ValidServiceName(r.Spec.Name) {
+		r.StackArn != "" || r.RuntimeRoleId != "" || r.OnDemand != nil || !naming.ValidServiceName(r.Spec.Name) {
 		return Installation{}, ErrProof
 	}
 	return verifyHost(r.Evidence, installBinding(origin, r), origin+installPath, now)

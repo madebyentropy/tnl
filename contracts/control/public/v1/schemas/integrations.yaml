@@ -163,7 +163,10 @@ schemas:
         description: The identity that can run publishers, such as an AWS execution role ARN.
       launcher_arn:
         type: string
-        description: The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.
+        description: The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.
+      on_demand:
+        type: boolean
+        description: Whether visitors can start a publisher from zero. Present for AWS installations.
       approve_before:
         type: string
         format: date-time
@@ -178,7 +181,7 @@ schemas:
         description: Immutable AWS role ID. Recreating the role under the same name does not transfer approval.
   IntegrationInstallation:
     title: Installation report
-    description: The customer's infrastructure reports once after provisioning. Reporting does not grant access.
+    description: The customer's infrastructure reports after provisioning and when its activation mode changes. Reporting does not grant access.
     type: object
     additionalProperties: false
     required:
@@ -203,6 +206,9 @@ schemas:
         type: string
         x-go-type-skip-optional-pointer: true
         description: Immutable ID of the publisher execution role supplied by CloudFormation. Required only for AWS.
+      on_demand:
+        type: boolean
+        description: Set to true when the minimum task count is zero. Signed by the pairing function. Required for AWS. Omit for a host.
       evidence:
         $ref: "../openapi.yaml#/components/schemas/IntegrationEvidence"
   IntegrationReference:

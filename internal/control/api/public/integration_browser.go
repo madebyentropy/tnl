@@ -64,7 +64,8 @@ Amazon ECS on Fargate</p>
 <p>Publisher identity <code class="destination">{{.Installation.RuntimeIdentity}}</code></p>
 {{if .Installation.RuntimeRoleID}}<p>Role ID <code class="destination">{{.Installation.RuntimeRoleID}}</code></p>{{end}}
 {{if .Installation.ComputeResource}}<p>Compute <code class="destination">{{.Installation.ComputeResource}}</code></p>{{end}}
-{{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>{{end}}</div>
+{{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>
+<p>Startup from zero is {{if .Installation.OnDemand}}enabled{{else}}disabled{{end}}. Changing the minimum task count can enable or disable this launcher without another approval.</p>{{end}}</div>
 {{end}}
 <p>This integration is a security boundary. All projects using it share its publishers' network access and cloud permissions. Approval lets you assign environments to it.</p>
 <form method="post">

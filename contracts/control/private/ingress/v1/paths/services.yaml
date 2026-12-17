@@ -21,7 +21,7 @@ paths:
               $ref: "../openapi.yaml#/components/schemas/HTTPActivationRequest"
       responses:
         "202":
-          description: A previous publisher is draining. Recheck demand after a routing refresh if the same endpoint and assignment are still pending within the original deadline.
+          description: Recheck demand after a routing refresh if the same endpoint and assignment are still pending within the original deadline. A publisher can stop before its route reaches ingress.
         "204":
           description: Control accepted the demand or a publisher is already preparing the service.
         default:

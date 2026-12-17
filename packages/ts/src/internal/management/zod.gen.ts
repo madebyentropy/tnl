@@ -75,6 +75,7 @@ export const integrationSetupSchema = z.strictObject({
   resource_id: z.string(),
   runtime_identity: z.string(),
   launcher_arn: z.string().optional(),
+  on_demand: z.boolean().optional(),
   approve_before: z.iso.datetime({ offset: true }),
   compute_resource: z.string().optional(),
   runtime_role_id: z.string().optional(),

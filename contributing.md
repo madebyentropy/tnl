@@ -234,9 +234,12 @@ PostgreSQL manifest pinned in `development/customer-lab/fixture.yaml` there firs
 
 ```sh
 mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:postgres ACCOUNT=123456789012 BUCKET=example-lab-artifacts
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:warm ACCOUNT=123456789012 BUCKET=example-lab-artifacts
 ```
 
-This creates billable resources. The task builds the Linux binaries, runs
+Both create billable resources. `postgres` starts at zero. `warm` checks
+that a fresh service reaches its minimum and keeps extra capacity across
+a CloudFormation deployment. Each task builds the Linux binaries, runs
 PostgreSQL and HTTPS through the integration in an isolated VPC, then removes
 its two stacks, retained certificate bucket and temporary image tags.
 

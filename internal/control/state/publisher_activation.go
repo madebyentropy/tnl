@@ -36,11 +36,14 @@ func requestPublisher(ctx context.Context, tx pgx.Tx, service string, clock auth
 		JOIN control.deployments e ON e.id=b.deployment_id AND e.deleted_at IS NULL
 		JOIN control.integration_assignments a ON a.environment_id=e.id AND a.revoked_at IS NULL
 		JOIN control.integrations i ON i.id=a.integration_id AND i.removed_at IS NULL
-		JOIN control.integration_installations proof ON proof.id=i.installation_id AND proof.launcher_arn<>''
-		WHERE b.service_id=$1 FOR SHARE OF a`, service).Scan(&demand.AssignmentID, &integration, &demand.Reference, &launcher, &demand.Region)
+		JOIN control.integration_installations proof ON proof.id=i.installation_id AND proof.launcher_arn<>'' AND proof.launcher_enabled
+		WHERE b.service_id=$1 FOR SHARE OF a,proof`, service).Scan(&demand.AssignmentID, &integration, &demand.Reference, &launcher, &demand.Region)
 	if err != nil {
 		return nil, publisherLookupError(err, ErrServiceAccess)
 	}
+	// after both connections close, a formerly ready run returns to
+	// 'starting'. its lease can outlive a stopped task by most of the
+	// visitor's deadline. let the launcher check capacity in that case.
 	var busy, preparing, live bool
 	if err = tx.QueryRow(ctx, `SELECT count(*)>0,
 		count(*) FILTER (WHERE r.state IN ('prepared','starting'))>0,
@@ -48,6 +51,12 @@ func requestPublisher(ctx context.Context, tx pgx.Tx, service string, clock auth
 			GREATEST(r.reported_streams,(SELECT count(*) FROM control.service_visitor_capacity c
 				WHERE c.service_run_id=r.id AND c.closed_at IS NULL AND c.valid_until>$2))>=r.stream_capacity)>0
 		FROM control.service_runs r WHERE r.service_id=$1 AND r.closed_at IS NULL AND r.publisher_expires_at>$2
+		AND (r.ready_at IS NULL OR EXISTS (
+			SELECT 1 FROM control.service_connection_slots slot
+			JOIN control.relay_leases lease USING(relay_id,relay_run_id,relay_lease_revision,relay_service_id)
+			WHERE slot.service_run_id=r.id AND slot.state IN ('connected','ready') AND slot.session_open
+				AND lease.lease_expires_at>$2 AND NOT lease.draining))
+		AND EXISTS (SELECT 1 FROM control.publisher_service_permission(r.publisher_identity_id,r.publisher_grant_id,r.service_id,$2))
 		AND NOT EXISTS (SELECT 1 FROM control.service_run_withdrawals w WHERE w.service_run_id=r.id)`,
 		service, clock.current()).Scan(&live, &preparing, &busy); err != nil {
 		return nil, err

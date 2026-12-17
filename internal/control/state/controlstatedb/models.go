@@ -716,6 +716,8 @@ type ControlIntegrationInstallation struct {
 	LauncherArn            string
 	VerifiedAt             pgtype.Timestamptz
 	ApproveBefore          pgtype.Timestamptz
+	LauncherEnabled        bool
+	LauncherObservedAt     pgtype.Timestamptz
 }
 
 type ControlIntegrationPublisher struct {

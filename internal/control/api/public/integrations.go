@@ -135,6 +135,7 @@ func (h *handler) GetIntegrationSetup(w http.ResponseWriter, r *http.Request, re
 	}
 	if p.LauncherARN != "" {
 		result.LauncherArn = &p.LauncherARN
+		result.OnDemand = &p.OnDemand
 	}
 	writeJSON(w, 200, result)
 }

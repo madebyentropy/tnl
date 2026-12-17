@@ -37,6 +37,10 @@ func TestIntegrationAppPublisherMigration(t *testing.T) {
 	checkPopulatedDNSSchemaUpgrade(t, 24)
 }
 
+func TestIntegrationActivationModeMigration(t *testing.T) {
+	checkPopulatedDNSSchemaUpgrade(t, 25)
+}
+
 func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	t.Helper()
 	ctx := t.Context()
@@ -162,7 +166,11 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	}
 	if priorVersion >= 24 {
 		role := pgx.Identifier{cfg.Database + "_read_runtime"}.Sanitize()
-		if _, err := sqlDB.ExecContext(ctx, `REVOKE UPDATE,DELETE ON control.integration_publishers FROM `+role+`;
+		// reproduce the v24 column grants on already-existing tables.
+		if _, err := sqlDB.ExecContext(ctx, `REVOKE UPDATE,DELETE ON control.integration_publishers,control.integration_installations,
+			control.integration_assignments,control.integration_publisher_scopes,control.publisher_activations FROM `+role+`;
+			GRANT UPDATE(revoked_at) ON control.integration_assignments TO `+role+`;
+			GRANT UPDATE(id,requested_at,launch_before) ON control.publisher_activations TO `+role+`;
 			GRANT UPDATE(verified_at,lease_expires_at) ON control.integration_publishers TO `+role); err != nil {
 			t.Fatal(err)
 		}
@@ -180,6 +188,14 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	oldRead := func(pool *pgxpool.Pool) {
 		t.Helper()
 		if priorVersion >= 24 {
+			// keep using the previous writer before and after the migration.
+			if _, err := pool.Exec(ctx, `INSERT INTO control.integration_installations
+				(id,team_id,requested_name,provider,compute,account_id,region,resource_id,runtime_identity,
+				 runtime_role_id,compute_resource,launcher_arn,verified_at,approve_before)
+				VALUES ($1,'team','old','aws','ecs','123456789012','us-west-2',$1,'role','role-id','service','launcher',now(),now()+interval '1 hour')`,
+				mustOpaqueID(t, "setup_")); err != nil {
+				t.Fatal("old installation writer", err)
+			}
 			// the v24 generated query lists the original columns explicitly.
 			rows, err := pool.Query(ctx, `SELECT team_id,project_key,service,deployment_id,service_id,visitor_grant_id,desired_revision
 				FROM control.applied_project_services WHERE deployment_id=$1 ORDER BY service`, "previous")
@@ -378,9 +394,17 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 		}
 		checkAppPublisherScope(t, reopened, now)
 	}
-	if priorVersion == 23 || priorVersion == 2 {
+	if priorVersion == 25 {
+		var compatible bool
+		if err := runtime.QueryRow(ctx, `SELECT count(*)=2 AND bool_and(launcher_enabled AND launcher_observed_at IS NULL)
+			FROM control.integration_installations WHERE requested_name='old'`).Scan(&compatible); err != nil || !compatible {
+			t.Fatal("previous installations lost startup from zero", err)
+		}
+	}
+	if priorVersion == 25 || priorVersion == 23 || priorVersion == 2 {
 		request, saved, subject := testOnDemandEnvironment(t, reopened, now, "example.test")
 		registerCertificatePlanRelays(t, reopened, now)
+		checkActivationModeChange(t, reopened, request, saved, subject, nil)
 		_, err := reopened.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, now)
 		var demand *PublisherDemand
 		if !errors.As(err, &demand) || demand.LauncherARN == "" {
@@ -392,6 +416,7 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 		}
 		var restricted bool
 		if err := runtime.QueryRow(ctx, `SELECT NOT has_table_privilege('control.integration_installations','UPDATE,DELETE,TRUNCATE')
+			AND NOT has_column_privilege('control.integration_installations','launcher_arn','UPDATE')
 			AND NOT has_column_privilege('control.integration_assignments','integration_id','UPDATE')
 			AND NOT has_column_privilege('control.integration_publishers','key_id','UPDATE')
 			AND NOT has_table_privilege('control.integration_publisher_scopes','UPDATE,DELETE,TRUNCATE')

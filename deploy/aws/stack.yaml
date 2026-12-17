@@ -60,8 +60,7 @@ Parameters:
     AllowedPattern: "[a-f0-9]{64}"
   LauncherDigest:
     Type: String
-    Default: ""
-    AllowedPattern: "([a-f0-9]{64})?"
+    AllowedPattern: "[a-f0-9]{64}"
   Repository:
     Type: String
     Default: tnl-publisher
@@ -88,13 +87,6 @@ Parameters:
     Default: 3600
     MinValue: 60
     MaxValue: 3600
-
-Rules:
-  ActivationCode:
-    RuleCondition: !Equals [!Ref MinTasks, "0"]
-    Assertions:
-      - Assert: !Not [!Equals [!Ref LauncherDigest, ""]]
-        AssertDescription: Supply LauncherDigest to start a service from zero.
 
 Conditions:
   OnDemand: !Equals [!Ref MinTasks, "0"]
@@ -207,7 +199,6 @@ Resources:
                 Resource: !Sub "${Certificates.Arn}/certificates/*"
   LauncherRole:
     Type: AWS::IAM::Role
-    Condition: OnDemand
     Properties:
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
@@ -223,12 +214,14 @@ Resources:
               - Effect: Allow
                 Action: [logs:CreateLogStream, logs:PutLogEvents]
                 Resource: !GetAtt Logs.Arn
-              - Effect: Allow
-                Action: [ecs:DescribeServices, ecs:UpdateService]
-                Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${Cluster}/${Integration}"
+              - !If
+                - OnDemand
+                - Effect: Allow
+                  Action: [ecs:DescribeServices, ecs:UpdateService]
+                  Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:service/${Cluster}/${Integration}"
+                - !Ref AWS::NoValue
   Launcher:
     Type: AWS::Lambda::Function
-    Condition: OnDemand
     Properties:
       Architectures: [arm64]
       Runtime: provided.al2023
@@ -244,6 +237,7 @@ Resources:
       Environment:
         Variables:
           SERVICE: !Ref Integration
+          ON_DEMAND: !If [OnDemand, "true", "false"]
 
   InvokeLauncher:
     Type: AWS::Lambda::Permission
@@ -302,7 +296,8 @@ Resources:
       ServiceToken: !GetAtt Pairing.Arn
       ServiceTimeout: 90
       ComputeResource: !Ref Cluster
-      Launcher: !If [OnDemand, !GetAtt Launcher.Arn, !Ref AWS::NoValue]
+      Launcher: !GetAtt Launcher.Arn
+      OnDemand: !If [OnDemand, "true", "false"]
       RoleId: !GetAtt ExecutionRole.RoleId
       Team: !Ref Team
       Integration: !Ref Integration
@@ -397,7 +392,9 @@ Resources:
     Properties:
       Cluster: !Ref Cluster
       ServiceName: !Ref Integration
-      DesiredCount: !If [OnDemand, 0, !Ref AWS::NoValue]
+      # registering Capacity raises this to the configured minimum. changing
+      # the minimum must not also reset the service's desired count.
+      DesiredCount: 0
       TaskDefinition: !Ref Task
       LaunchType: FARGATE
       NetworkConfiguration:
@@ -507,7 +504,6 @@ Outputs:
   PublisherSecurityGroup:
     Value: !Ref EgressOnly
   Launcher:
-    Condition: OnDemand
     Value: !Ref Launcher
   Service:
     Value: !Ref Service

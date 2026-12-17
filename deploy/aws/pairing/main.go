@@ -45,6 +45,11 @@ func (p pairing) handle(ctx context.Context, event cfn.Event) (string, map[strin
 		return "", nil, errors.New("could not read the pairing role")
 	}
 	body := p.installation
+	mode, ok := event.ResourceProperties["OnDemand"].(string)
+	if !ok || mode != "true" && mode != "false" {
+		return "", nil, errors.New("missing tnl activation mode")
+	}
+	body.OnDemand = new(mode == "true")
 	body.Evidence, err = integrationproof.AWSInstallation(ctx, p.control.ControlURL(), body, credentials, time.Now())
 	if err != nil {
 		return "", nil, errors.New("could not sign the installation report")

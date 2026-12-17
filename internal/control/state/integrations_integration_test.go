@@ -164,6 +164,113 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 	}
 }
 
+func testOnDemandInstallation(r ApplyProjectConfigurationRequest) VerifiedInstallation {
+	installation := testInstallation(r, "on-demand", "ecs")
+	installation.LauncherARN = "arn:aws:lambda:us-west-2:123456789012:function:launcher"
+	installation.OnDemand = true
+	return installation
+}
+
+func TestIntegrationActivationModeDuringApproval(t *testing.T) {
+	d, now := newControlStateIntegrationDatabase(t, "activation_approval")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	workers := newIntegrationWorkers(t, cancel)
+	defer workers.stop()
+	r := appliedProjectRequest(t, d, now)
+	proof := testOnDemandInstallation(r)
+	old, err := d.RecordVerifiedInstallation(ctx, proof, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate, err := d.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTestTransaction(t, gate)
+	if err := lockInstallation(ctx, gate, proof.ResourceID); err != nil {
+		t.Fatal(err)
+	}
+	// queue an update before the administrator submits the old form.
+	warm := proof
+	warm.OnDemand, warm.VerifiedAt = false, now.Add(time.Second)
+	var current string
+	updated := make(chan error, 1)
+	workers.Go(func() {
+		var err error
+		current, err = d.RecordVerifiedInstallation(ctx, warm, warm.VerifiedAt)
+		updated <- err
+	})
+	writer := waitForPostgresBlock(t, ctx, d, int32(gate.Conn().PgConn().PID()), updated)
+	approved := make(chan error, 1)
+	workers.Go(func() {
+		_, err := d.ApproveIntegration(ctx, r.TeamID, r.ActorID, old, warm.VerifiedAt)
+		approved <- err
+	})
+	waitForPostgresBlock(t, ctx, d, writer, approved)
+	approveTestInstallation(t, d, r, testInstallation(r, "another", "ecs"))
+	if err := gate.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := awaitIntegrationResult(t, ctx, updated); err != nil || current == old {
+		t.Fatal("pending report did not supersede the original review", err)
+	}
+	if err := awaitIntegrationResult(t, ctx, approved); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("approved a superseded launcher mode", err)
+	}
+	review, err := d.GetIntegrationSetup(ctx, r.TeamID, r.ActorID, current, warm.VerifiedAt)
+	if err != nil || review.OnDemand || review.LauncherARN != proof.LauncherARN {
+		t.Fatal("wrong launcher in the pending review", err)
+	}
+	if _, err := d.ApproveIntegration(ctx, r.TeamID, r.ActorID, current, warm.VerifiedAt); err != nil {
+		t.Fatal(err)
+	}
+	proof.VerifiedAt = now.Add(2 * time.Second)
+	changed := proof
+	changed.LauncherARN += "-replacement"
+	if _, err := d.RecordVerifiedInstallation(ctx, changed, changed.VerifiedAt); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("replaced an approved launcher", err)
+	}
+	if id, err := d.RecordVerifiedInstallation(ctx, proof, proof.VerifiedAt); err != nil || id != current {
+		t.Fatal("first activation after warm approval lost its reference", err)
+	}
+}
+
+func checkActivationModeChange(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, saved AppliedProjectConfiguration, subject VisitorSubject, whileWarm func()) {
+	t.Helper()
+	ctx := t.Context()
+	original := testOnDemandInstallation(r)
+	warm := original
+	warm.OnDemand, warm.VerifiedAt = false, r.Now.Add(time.Second)
+	ref, err := d.RecordVerifiedInstallation(ctx, warm, warm.VerifiedAt)
+	if err != nil {
+		t.Fatal("disable activation", err)
+	}
+	if _, err := d.RecordVerifiedInstallation(ctx, original, warm.VerifiedAt); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("old report re-enabled activation", err)
+	}
+	if _, err := d.RecordVerifiedInstallation(ctx, warm, warm.VerifiedAt); err != nil {
+		t.Fatal("retry warm report", err)
+	}
+	status, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, r.Deployment)
+	if err != nil || status.AssignmentID != saved.AssignmentID || len(status.Publishers) != 2 || status.Publishers[0].State != "unavailable" {
+		t.Fatal("missing warm publisher was reported as idle or lost its assignment", err)
+	}
+	var demand *PublisherDemand
+	if _, err := d.SelectVisitorServiceRun(ctx, saved.Services[0].ServiceID, subject, warm.VerifiedAt); err == nil || errors.As(err, &demand) {
+		t.Fatal("warm connector requested a publisher", err)
+	}
+	if whileWarm != nil {
+		whileWarm()
+	}
+	original.VerifiedAt = r.Now.Add(2 * time.Second)
+	if changed, err := d.RecordVerifiedInstallation(ctx, original, original.VerifiedAt); err != nil || changed != ref {
+		t.Fatal("enabling activation lost approval", err)
+	}
+	if _, err := d.RecordVerifiedInstallation(ctx, warm, original.VerifiedAt); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("old report disabled activation", err)
+	}
+}
+
 func testOnDemandEnvironment(t *testing.T, d *Database, now time.Time, domain string) (ApplyProjectConfigurationRequest, AppliedProjectConfiguration, VisitorSubject) {
 	t.Helper()
 	ctx := t.Context()
@@ -178,8 +285,7 @@ func testOnDemandEnvironment(t *testing.T, d *Database, now time.Time, domain st
 		TargetDiscovery: &ProjectTargetDiscovery{Type: "rds", Instance: new("orders")}, Access: &ProjectServiceAccess{Team: true}}
 	r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "http://web.internal", Access: &ProjectServiceAccess{Team: true}}
 	r = selectedProjectRequest(r, "production")
-	installation := testInstallation(r, "on-demand", "ecs")
-	installation.LauncherARN = "arn:aws:lambda:us-west-2:123456789012:function:launcher"
+	installation := testOnDemandInstallation(r)
 	i := approveTestInstallation(t, d, r, installation)
 	r.Via = i.Name
 	saved, err := d.ApplyProjectConfiguration(ctx, r)
@@ -1102,5 +1208,43 @@ func TestIntegrationColdStartOwnership(t *testing.T) {
 	}
 	if third := next(second.LaunchBefore); third.ActivationID == second.ActivationID || third.LauncherARN == "" {
 		t.Fatal("activation deadline did not release the slot")
+	}
+}
+
+func TestIntegrationActivationAfterPublisherLoss(t *testing.T) {
+	d, now := newControlStateIntegrationDatabase(t, "lost_publisher")
+	ctx := t.Context()
+	r, saved, subject := testOnDemandEnvironment(t, d, now, "tunnels.example.test")
+	relays := registerCertificatePlanRelays(t, d, now)
+	service := saved.Services[0].ServiceID
+	var first *PublisherDemand
+	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, now); !errors.As(err, &first) || first.LauncherARN == "" {
+		t.Fatal("missing initial dispatch", err)
+	}
+	access := checkTaskPublisher(t, d, r, first, now)
+	run := startDeploymentServiceRun(t, deploymentPublicationFixture{d: d, now: now}, access, service, "before-loss")
+	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, now); !errors.Is(err, ErrPublisherStarting) {
+		t.Fatal("initial preparation requested another launch", err)
+	}
+	readyDeploymentServiceRun(t, d, run, relays, now)
+	// the dispatch window has ended but the run lease is still valid.
+	at := first.LaunchBefore
+	disconnect := func(index int) {
+		t.Helper()
+		slot := run.run.Connections[index]
+		if _, err := d.DisconnectServicePublisherConnection(ctx, slot.PublisherConnectionID, run.run.RunID, run.run.RunNumber,
+			slot.Revision, relays[slot.RelayServiceID].RelayLeaseIdentity, at, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	disconnect(0)
+	if selected, err := d.SelectVisitorServiceRun(ctx, service, subject, at); err != nil || selected.ServiceRunID != run.run.RunID {
+		t.Fatal("did not reuse surviving connection", err)
+	}
+	disconnect(1)
+	var next *PublisherDemand
+	if _, err := d.SelectVisitorServiceRun(ctx, service, subject, at); !errors.As(err, &next) ||
+		next.LauncherARN == "" || next.ActivationID == first.ActivationID {
+		t.Fatal("disconnected publisher delayed activation until lease expiry", err)
 	}
 }

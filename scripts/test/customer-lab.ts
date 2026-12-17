@@ -17,12 +17,15 @@ const { values } = parseArgs({
     zone: { type: "string" },
     "ecs-samples": { type: "string" },
     "activation-samples": { type: "string" },
+    warm: { type: "boolean", default: false },
     cpu: { type: "string" },
   },
 });
 const sampleCount = z.coerce.number().int().min(2).max(12).optional();
 const samples = sampleCount.parse(values["ecs-samples"]);
 const activations = sampleCount.parse(values["activation-samples"]);
+if (values.warm && (samples || activations || values.cpu !== undefined))
+  throw new Error("Warm capacity checks use the standard task without startup measurements.");
 if (activations && (samples || values.cpu !== undefined))
   throw new Error("Visitor activation uses the standard publisher task and scaling policies.");
 const cpu = z.enum(["256", "512", "1024"]).default("256").parse(values.cpu);
@@ -86,7 +89,13 @@ console.log(`Building ${network} in ${account}, ${zone}`);
 function build() {
   const flags = ["-trimpath", "-ldflags=-s -w"];
   const env = { ...process.env, CGO_ENABLED: "0", GOOS: "linux", GOARCH: "arm64" };
-  for (const name of [samples ? "probe" : "launcher", "publisher", "pairing", "fixture"]) {
+  for (const name of [
+    "launcher",
+    "publisher",
+    "pairing",
+    "fixture",
+    ...(samples ? ["probe"] : []),
+  ]) {
     const fixture = name === "fixture";
     const probe = name === "probe";
     const binary = fixture || probe || name === "publisher" ? name : "bootstrap";
@@ -204,6 +213,7 @@ const networkId = createStack(network, "development/customer-lab/fixture.yaml", 
   Image: `${uri}@${fixtureImage}`,
   Samples: String(samples ?? 0),
   ActivationSamples: String(activations ?? 0),
+  Warm: String(values.warm),
   PublisherCPU: cpu,
 });
 cleanup.defer(() => {
@@ -345,7 +355,7 @@ function archive(name: string, ...files: string[]) {
   return digest;
 }
 const pairing = archive("pairing", "bootstrap", "certs/lab.pem");
-const launcher = samples ? "" : archive("launcher", "bootstrap");
+const launcher = archive("launcher", "bootstrap");
 const image = push("publisher", join(dir, "publisher", "Dockerfile")).slice(7);
 
 const template = parseDocument(readFileSync("deploy/aws/stack.yaml", "utf8"));
@@ -354,7 +364,6 @@ if (samples) {
   // the fixture is the only desired-count writer during these measurements.
   template.deleteIn(["Resources", "Scaling"]);
   template.deleteIn(["Resources", "Capacity"]);
-  template.setIn(["Resources", "Service", "Properties", "DesiredCount"], 0);
   const taskPath = ["Resources", "Task", "Properties"];
   template.setIn([...taskPath, "Cpu"], cpu);
   template.setIn([...taskPath, "Memory"], String(Number(cpu) * 2));
@@ -426,7 +435,7 @@ const name = `tnl-ecs-${run}`;
 console.log(`Deploying ${name}`);
 const parameters = {
   Integration: name,
-  MinTasks: samples ? "1" : "0",
+  MinTasks: samples || values.warm ? "1" : "0",
   Team: fixture.team,
   Artifacts: bucket,
   Vpc: output("Vpc"),
@@ -446,15 +455,13 @@ stacks.set(name, stackId);
 // a healthy service at zero can precede creation of the scaling policies.
 // release the first visitors only when a deployer would see the setup URL.
 waitStack(name, "create");
-function signal(phase: "ready" | "updated") {
+function signal(phase: "ready" | "warm" | "updated") {
   aws("s3api", "put-object-tagging", ...object, "--tagging", `TagSet=[{Key=stack,Value=${phase}}]`);
 }
 signal("ready");
 
-// change only discovery permissions while the fixture holds a live transaction.
-// these identifiers need not exist yet. the fixture has no stack or IAM access.
-function changeDiscovery() {
-  const role = z
+function resource(logicalID: string) {
+  return z
     .string()
     .min(1)
     .parse(
@@ -464,11 +471,29 @@ function changeDiscovery() {
         "--stack-name",
         stackId,
         "--logical-resource-id",
-        "ExecutionRole",
+        logicalID,
         "--query",
         "StackResourceDetail.PhysicalResourceId",
       ),
     );
+}
+
+function phase() {
+  return capture(
+    "s3api",
+    "get-object-tagging",
+    ...object,
+    "--query",
+    "TagSet[?Key=='stack'].Value | [0]",
+  );
+}
+
+// only the deployer can edit the stack or read IAM. keep a transaction open
+// through separate permission and capacity changes.
+async function changeStack() {
+  const role = resource("ExecutionRole");
+  const launcher = resource("Launcher");
+  const installation = resource("Installation");
   const roleID = () => capture("iam", "get-role", "--role-name", role, "--query", "Role.RoleId");
   const before = z.string().min(1).parse(roleID());
   const service = () =>
@@ -498,37 +523,23 @@ function changeDiscovery() {
     RdsClusters: `arn:aws:rds:${region}:${account}:cluster:${name}`,
     EksClusters: `arn:aws:eks:${region}:${account}:cluster/${name}`,
   };
-  for (const enable of [true, false]) {
-    console.log(`${enable ? "Adding" : "Removing"} discovery permissions on ${name}`);
-    const update = Object.entries(grants).map(([ParameterKey, arn]) => ({
-      ParameterKey,
-      ParameterValue: enable ? arn : "",
-    }));
-    aws(
-      "cloudformation",
-      "update-stack",
-      "--stack-name",
-      stackId,
-      "--use-previous-template",
-      "--capabilities",
-      "CAPABILITY_IAM",
-      "--parameters",
-      JSON.stringify([
-        ...Object.keys(parameters).map((ParameterKey) => ({
-          ParameterKey,
-          UsePreviousValue: true,
-        })),
-        ...update,
-      ]),
-    );
-    waitStack(stackId, "update");
+  function update(changes: Record<string, string>) {
+    updateStack(changes);
     const after = service();
     if (
       roleID() !== before ||
+      resource("Launcher") !== launcher ||
+      resource("Installation") !== installation ||
       after.taskDefinition !== active.taskDefinition ||
       after.deployments[0].id !== active.deployments[0].id
     )
-      throw new Error("Permission update replaced the role or ECS deployment");
+      throw new Error(
+        "Stack update replaced the installation, launcher, publisher role or ECS deployment",
+      );
+  }
+  for (const enable of [true, false]) {
+    console.log(`${enable ? "Adding" : "Removing"} discovery permissions on ${name}`);
+    update(enable ? grants : { RdsInstances: "", RdsClusters: "", EksClusters: "" });
     const resources = z
       .array(z.string())
       .parse(
@@ -549,18 +560,93 @@ function changeDiscovery() {
     )
       throw new Error("Publisher role did not receive the exact requested discovery permissions");
   }
+  for (const minimum of ["1", "0"]) {
+    console.log(`Setting MinTasks=${minimum} on ${name}`);
+    update({ MinTasks: minimum });
+    checkLauncher(launcher, minimum === "0");
+    if (minimum === "1") {
+      signal("warm");
+      await until("warm transaction check", 2, () => phase() === "verified");
+    }
+  }
   signal("updated");
 }
 
+function updateStack(changes: Record<string, string>) {
+  aws(
+    "cloudformation",
+    "update-stack",
+    "--stack-name",
+    stackId,
+    "--use-previous-template",
+    "--capabilities",
+    "CAPABILITY_IAM",
+    "--parameters",
+    JSON.stringify([
+      ...Object.keys(parameters)
+        .filter((key) => !(key in changes))
+        .map((ParameterKey) => ({
+          ParameterKey,
+          UsePreviousValue: true,
+        })),
+      ...Object.entries(changes).map(([ParameterKey, ParameterValue]) => ({
+        ParameterKey,
+        ParameterValue,
+      })),
+    ]),
+  );
+  waitStack(stackId, "update");
+}
+
+function checkLauncher(launcher: string, enabled: boolean) {
+  const region = stackId.split(":")[3];
+  const mode = capture(
+    "lambda",
+    "get-function-configuration",
+    "--function-name",
+    launcher,
+    "--query",
+    "Environment.Variables.ON_DEMAND",
+  );
+  const grants = z
+    .array(z.object({ Action: z.array(z.string()), Resource: z.string() }))
+    .parse(
+      capture(
+        "iam",
+        "get-role-policy",
+        "--role-name",
+        resource("LauncherRole"),
+        "--policy-name",
+        "Launch",
+        "--query",
+        "PolicyDocument.Statement[?contains(to_string(Action), 'ecs:')]",
+      ),
+    );
+  if (
+    mode !== String(enabled) ||
+    grants.length !== Number(enabled) ||
+    grants.some(
+      (g) =>
+        g.Resource !== `arn:aws:ecs:${region}:${account}:service/${name}/${name}` ||
+        g.Action.toSorted().join(",") !== "ecs:DescribeServices,ecs:UpdateService",
+    )
+  )
+    throw new Error("Launcher mode or ECS permissions did not follow MinTasks");
+}
+
 let needUpdate = !samples && !activations;
-async function until(description: string, minutes: number, check: () => boolean) {
+async function until(
+  description: string,
+  minutes: number,
+  check: () => boolean | Promise<boolean>,
+) {
   const deadline = Date.now() + minutes * 60_000;
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
     await delay(5000);
   }
 }
-await until("PostgreSQL tests", 56, () => {
+await until("PostgreSQL tests", 56, async () => {
   const state = z
     .object({
       lastStatus: z.string(),
@@ -568,18 +654,20 @@ await until("PostgreSQL tests", 56, () => {
     })
     .parse(capture("ecs", "describe-tasks", ...cluster, "--tasks", task, "--query", "tasks[0]"));
   if (state.lastStatus !== "STOPPED") {
-    if (
-      needUpdate &&
-      capture(
-        "s3api",
-        "get-object-tagging",
-        ...object,
-        "--query",
-        "TagSet[?Key=='stack'].Value | [0]",
-      ) === "transaction"
-    ) {
-      changeDiscovery();
-      needUpdate = false;
+    if (needUpdate) {
+      const step = phase();
+      if (step === "scaled" && values.warm) {
+        checkLauncher(resource("Launcher"), false);
+        const previous = resource("Task");
+        console.log(`Rolling out a new task definition above the minimum on ${name}`);
+        updateStack({ DrainSeconds: "181" });
+        if (resource("Task") === previous) throw new Error("Task definition did not change");
+        signal("updated");
+        needUpdate = false;
+      } else if (step === "transaction" && !values.warm) {
+        await changeStack();
+        needUpdate = false;
+      }
     }
     return false;
   }
@@ -601,6 +689,25 @@ await until("PostgreSQL tests", 56, () => {
       ),
     );
   for (const line of messages) console.log(line);
+  if (activations) {
+    // a slow launch can span more than one dispatch window. capture the
+    // first invocation too, before teardown removes the log group.
+    const starts = z
+      .array(z.number())
+      .parse(
+        capture(
+          "logs",
+          "filter-log-events",
+          "--log-group-name",
+          `/tnl/integrations/${name}`,
+          "--filter-pattern",
+          '"START RequestId"',
+          "--query",
+          `events[?contains(logStreamName, '/${resource("Launcher")}[')].timestamp`,
+        ),
+      );
+    for (const start of starts) console.log(`launcher_start at=${new Date(start).toISOString()}`);
+  }
   if (
     state.containers.find((c) => c.name === "fixture")?.exitCode !== 0 ||
     !messages.some((line) => line.startsWith("--- PASS: TestIntegrationAWSPostgres "))
@@ -610,5 +717,6 @@ await until("PostgreSQL tests", 56, () => {
   return true;
 });
 if (activations) console.log("Visitor activation measurements complete.");
+else if (values.warm) console.log("Warm capacity and CloudFormation rollout passed.");
 else if (samples) console.log("ECS startup and capacity measurements complete.");
 else console.log("Fargate activation, handoff, scale-in, rollback and cutoff passed.");

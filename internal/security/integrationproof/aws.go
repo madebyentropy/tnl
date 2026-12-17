@@ -190,7 +190,7 @@ func (v AWSVerifier) VerifyInstallation(ctx context.Context, origin string, r co
 	account, region := r.Spec.AccountId, r.Spec.Region
 	stack, ok := strings.CutPrefix(r.StackArn, "arn:aws:cloudformation:"+region+":"+account+":stack/")
 	if !ok || !stackPattern.MatchString(stack) || !roleIDPattern.MatchString(r.RuntimeRoleId) || r.Spec.Provider != "aws" ||
-		!naming.ValidServiceName(r.Spec.Name) || r.Spec.Compute != "ecs" ||
+		!naming.ValidServiceName(r.Spec.Name) || r.Spec.Compute != "ecs" || r.OnDemand == nil ||
 		r.Evidence.Aws == nil || r.Evidence.Aws.ServiceSignature != "" {
 		return Installation{}, ErrProof
 	}
@@ -232,14 +232,12 @@ func (v AWSVerifier) VerifyInstallation(ctx context.Context, origin string, r co
 		return Installation{}, ErrProof
 	}
 	result := Installation{ResourceID: r.StackArn, RuntimeIdentity: "arn:aws:iam::" + account + ":role/" + runtime, RuntimeRoleID: r.RuntimeRoleId, VerifiedAt: stamp}
-	// the launcher is optional. its address comes from the same signed
-	// stack response as the cluster, never from a caller-supplied ARN.
-	if function := resource("Launcher", "AWS::Lambda::Function"); function != "" {
-		if !namePattern.MatchString(function) || function == pairFunction {
-			return Installation{}, ErrProof
-		}
-		result.LauncherARN = "arn:aws:lambda:" + region + ":" + account + ":function:" + function
+	// verify the same launcher even when its ECS permissions are disabled.
+	function := resource("Launcher", "AWS::Lambda::Function")
+	if !namePattern.MatchString(function) || function == pairFunction {
+		return Installation{}, ErrProof
 	}
+	result.LauncherARN = "arn:aws:lambda:" + region + ":" + account + ":function:" + function
 	cluster := resource("Cluster", "AWS::ECS::Cluster")
 	if !namePattern.MatchString(cluster) {
 		return Installation{}, ErrProof

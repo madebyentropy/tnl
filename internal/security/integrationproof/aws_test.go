@@ -68,7 +68,7 @@ func (p *provider) RoundTrip(r *http.Request) (*http.Response, error) {
 		return reply(200, fmt.Sprintf(`<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn:aws:sts::123456789012:assumed-role/%s/%s</Arn><UserId>%s:%s</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>`, p.role, p.session, testRoleID, p.session)), nil
 	case "cloudformation":
 		rows := ""
-		for _, row := range [][3]string{{"PairingRole", "IAM::Role", "pair"}, {"Pairing", "Lambda::Function", "pair-function"}, {"ExecutionRole", "IAM::Role", "publisher"}, {"Cluster", "ECS::Cluster", "shared"}} {
+		for _, row := range [][3]string{{"PairingRole", "IAM::Role", "pair"}, {"Pairing", "Lambda::Function", "pair-function"}, {"ExecutionRole", "IAM::Role", "publisher"}, {"Cluster", "ECS::Cluster", "shared"}, {"Launcher", "Lambda::Function", "start"}} {
 			rows += fmt.Sprintf(`<member><StackId>%s</StackId><ResourceStatus>CREATE_COMPLETE</ResourceStatus><LogicalResourceId>%s</LogicalResourceId><ResourceType>AWS::%s</ResourceType><PhysicalResourceId>%s</PhysicalResourceId></member>`, testStack, row[0], row[1], row[2])
 		}
 		return reply(200, "<DescribeStackResourcesResponse><DescribeStackResourcesResult><StackResources>"+rows+"</StackResources></DescribeStackResourcesResult></DescribeStackResourcesResponse>"), nil
@@ -88,6 +88,7 @@ func TestStackProofRequiresPairingSession(t *testing.T) {
 	v := AWSVerifier{Transport: p}
 	ctx := t.Context()
 	r := controlv1.IntegrationInstallation{Team: "acme", Spec: controlv1.IntegrationSpec{Provider: "aws", Compute: "ecs", AccountId: "123456789012", Region: "us-west-2", Name: "office"}, StackArn: testStack, RuntimeRoleId: testRoleID}
+	r.OnDemand = new(false)
 	var err error
 	r.Evidence, err = AWSInstallation(ctx, testOrigin, r, p.credentials, p.now)
 	if err != nil {
@@ -98,7 +99,7 @@ func TestStackProofRequiresPairingSession(t *testing.T) {
 	}
 	p.role, p.session = "pair", "pair-function"
 	verified, err := v.VerifyInstallation(ctx, testOrigin, r, p.now)
-	if err != nil || verified.ResourceID != testStack || verified.ComputeResource != ecsPrefix+"service/shared/shared" || verified.RuntimeIdentity != "arn:aws:iam::123456789012:role/publisher" {
+	if err != nil || verified.ResourceID != testStack || verified.ComputeResource != ecsPrefix+"service/shared/shared" || verified.RuntimeIdentity != "arn:aws:iam::123456789012:role/publisher" || verified.LauncherARN != "arn:aws:lambda:us-west-2:123456789012:function:start" {
 		t.Fatal("verified stack", err)
 	}
 	r.Team = "other"
@@ -113,6 +114,8 @@ func TestStackProofRequiresPairingSession(t *testing.T) {
 		},
 		func(r *controlv1.IntegrationInstallation) { r.RuntimeRoleId = "AROA0123456789ABCDEFX" },
 		func(r *controlv1.IntegrationInstallation) { r.Spec.Compute = "host" },
+		func(r *controlv1.IntegrationInstallation) { r.OnDemand = new(true) },
+		func(r *controlv1.IntegrationInstallation) { r.OnDemand = nil },
 	} {
 		other := r
 		change(&other)
@@ -181,6 +184,7 @@ func (p failedProvider) RoundTrip(r *http.Request) (*http.Response, error) { ret
 func TestProviderFailureClassification(t *testing.T) {
 	p := newProvider(t)
 	r := controlv1.IntegrationInstallation{Team: "acme", Spec: controlv1.IntegrationSpec{Provider: "aws", Compute: "ecs", Name: "shared", Region: "us-west-2", AccountId: "123456789012"}, StackArn: testStack, RuntimeRoleId: testRoleID}
+	r.OnDemand = new(true)
 	var err error
 	r.Evidence, err = AWSInstallation(t.Context(), testOrigin, r, p.credentials, p.now)
 	if err != nil {

@@ -59,6 +59,7 @@ var (
 	labBucket      = flag.String("tnl-lab-bucket", "", "customer lab artifact bucket")
 	labSamples     = flag.Int("tnl-lab-ecs-samples", 0, "measure this many ECS starts instead of the handoff suite")
 	labActivations = flag.Int("tnl-lab-activation-samples", 0, "measure this many visitor-triggered starts instead of the handoff suite")
+	labWarm        = flag.Bool("tnl-lab-warm", false, "check a fresh warm installation and a task definition update")
 	labCPU         = flag.Int("tnl-lab-ecs-cpu", 256, "publisher task CPU units")
 )
 
@@ -147,6 +148,10 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 	t.Log("fixture ready for customer stack reports")
 	name := "tnl-ecs-" + *labRun
 	svc, httpServices := assignLabPostgres(t, f, cfg, name, net.JoinHostPort(host, "5432"), web)
+	if *labWarm {
+		checkLabWarmVisitors(t, f, svc, password, web, httpServices)
+		return
+	}
 	if *labSamples > 0 || *labActivations > 0 {
 		connect, open := labPostgresClient(t, f, svc, password, nil)
 		visit := func() (*pgx.Conn, func()) {
@@ -176,6 +181,17 @@ func labWait(t *testing.T, timeout time.Duration, description string, check func
 			t.Fatalf("timed out waiting for %s", description)
 		case <-time.After(2 * time.Second):
 		}
+	}
+}
+
+func signalLabStack(t *testing.T, cfg aws.Config, phase string) {
+	t.Helper()
+	_, err := s3.NewFromConfig(cfg).PutObjectTagging(t.Context(), &s3.PutObjectTaggingInput{
+		Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
+		Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("stack"), Value: aws.String(phase)}}},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -212,13 +228,26 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 		return err == nil, err
 	})
 	review, err := f.identity.routes.GetIntegrationSetup(ctx, team, ref)
-	if err != nil || !strings.HasPrefix(review.ResourceId, stack) || review.Spec.Name != name || review.Spec.Compute != "ecs" || review.Spec.AccountId != *labAccount || review.RuntimeRoleId == "" || review.ComputeResource == "" {
+	if err != nil || !strings.HasPrefix(review.ResourceId, stack) || review.Spec.Name != name || review.Spec.Compute != "ecs" || review.Spec.AccountId != *labAccount || review.RuntimeRoleId == "" || review.ComputeResource == "" ||
+		review.LauncherArn == nil || review.OnDemand == nil || *review.OnDemand != (*labSamples == 0 && !*labWarm) {
 		t.Fatal("unexpected stack report", err)
 	}
 	// the driver observes CREATE_COMPLETE before approval. ECS can be
 	// steady at zero while the scaling policy is still being created.
 	waitLabStack(t, cfg, "ready")
-	waitLabService(t, cfg, name, 0)
+	var desired int32
+	if *labWarm {
+		// exercise the real scalable target before approval. neither the
+		// launcher nor visitor demand can raise the minimum for this test.
+		waitLabService(t, cfg, name, 1)
+		t.Log("fresh service reached its minimum before approval")
+		desired = 2
+		setLabCount(t, ecs.NewFromConfig(cfg), name, desired)
+		waitLabService(t, cfg, name, desired)
+		signalLabStack(t, cfg, "scaled")
+		waitLabStack(t, cfg, "updated")
+	}
+	waitLabService(t, cfg, name, desired)
 	person, err := f.identity.authority.IdentityContext(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -258,8 +287,31 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 	if err = f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.publisher_activations`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("push or service read woke a publisher", err)
 	}
-	waitLabService(t, cfg, name, 0)
+	waitLabService(t, cfg, name, desired)
 	return svc, httpServices
+}
+
+func checkLabWarmVisitors(t *testing.T, f *privateSeparatedFixture, svc controlv1.Service, password string, web *labHTTP, sites labHTTPServices) {
+	t.Helper()
+	labWait(t, 3*time.Minute, "two warm publishers serving all three services", func(ctx context.Context) (bool, error) {
+		var ready int
+		err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM (
+			SELECT publisher_identity_id FROM control.service_runs
+			WHERE state='ready' AND healthy AND closed_at IS NULL AND publisher_expires_at>clock_timestamp()
+			GROUP BY publisher_identity_id HAVING count(DISTINCT service_id)=3) publishers`).Scan(&ready)
+		return ready == 2, err
+	})
+	connect, open := labPostgresClient(t, f, svc, password, nil)
+	local, stop := connect("")
+	defer stop()
+	db := open(local)
+	defer db.Close(t.Context())
+	web.exercise(t, sites, false)
+	var activated bool
+	if err := f.inspect.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM control.publisher_activations)`).Scan(&activated); err != nil || activated {
+		t.Fatal("warm traffic requested activation", err)
+	}
+	t.Log("two warm tasks served PostgreSQL and HTTPS without activation after the stack update")
 }
 
 func waitLabService(t *testing.T, cfg aws.Config, name string, desired int32) {
@@ -346,21 +398,28 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	transaction.check(t, ctx)
 	first := readRebindingObservation(t, f, svc.Id)
 	t.Log("transaction started", first.runID, "backend", transaction.pid)
-	// only the deployer can edit IAM. hold a transaction through both
-	// updates while the service is running above its declared zero minimum.
-	_, err = s3.NewFromConfig(cfg).PutObjectTagging(ctx, &s3.PutObjectTaggingInput{
-		Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
-		Tagging: &s3types.Tagging{TagSet: []s3types.Tag{{Key: aws.String("stack"), Value: aws.String("transaction")}}},
-	})
-	if err != nil {
-		t.Fatal(err)
+	approval := func(onDemand bool) string {
+		t.Helper()
+		var id string
+		var enabled bool
+		err := f.inspect.QueryRowContext(ctx, `SELECT p.id,p.launcher_enabled FROM control.integrations i
+			JOIN control.integration_installations p ON p.id=i.installation_id
+			WHERE i.name=$1 AND i.team_id=$2 AND i.removed_at IS NULL`, name, f.identity.teamID).Scan(&id, &enabled)
+		if err != nil || enabled != onDemand {
+			t.Fatal("unexpected approved launcher mode", enabled, err)
+		}
+		return id
 	}
-	waitLabStack(t, cfg, "updated")
-	transaction.check(t, ctx)
-	if readRebindingObservation(t, f, svc.Id).runID != first.runID {
-		t.Fatal("changing discovery permissions replaced the service run")
+	ref := approval(true)
+	for _, step := range []struct{ signal, wait string }{{"transaction", "warm"}, {"verified", "updated"}} {
+		signalLabStack(t, cfg, step.signal)
+		waitLabStack(t, cfg, step.wait)
+		transaction.check(t, ctx)
+		if approval(step.wait == "updated") != ref || readRebindingObservation(t, f, svc.Id).runID != first.runID {
+			t.Fatal("stack update replaced the approval or service run")
+		}
+		t.Log("same approval, service run and backend after stack update", step.wait, transaction.pid)
 	}
-	t.Log("same service run and backend after adding and removing discovery permissions")
 	web.exercise(t, sites, false)
 	startLabRollout(t, ecs.NewFromConfig(cfg), name)
 	waitLabWithdrawal(t, warning)

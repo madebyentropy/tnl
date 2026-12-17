@@ -139,9 +139,13 @@ export type IntegrationSetup = {
    */
   runtime_identity: string;
   /**
-   * The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.
+   * The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.
    */
   launcher_arn?: string;
+  /**
+   * Whether visitors can start a publisher from zero. Present for AWS installations.
+   */
+  on_demand?: boolean;
   /**
    * Approval must finish before this time. After expiry the installation must verify again.
    */

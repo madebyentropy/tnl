@@ -7,6 +7,10 @@ Parameters:
   ActivationSamples:
     Type: Number
     Default: 0
+  Warm:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
   PublisherCPU:
     Type: String
     Default: "256"
@@ -243,6 +247,7 @@ Resources:
             - !Sub "-tnl-lab-account=${AWS::AccountId}"
             - !Sub "-tnl-lab-ecs-samples=${Samples}"
             - !Sub "-tnl-lab-activation-samples=${ActivationSamples}"
+            - !Sub "-tnl-lab-warm=${Warm}"
             - !Sub "-tnl-lab-ecs-cpu=${PublisherCPU}"
           LogConfiguration:
             LogDriver: awslogs

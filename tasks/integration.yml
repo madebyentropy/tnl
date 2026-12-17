@@ -458,6 +458,13 @@ tasks:
     cmds:
       - node scripts/test/customer-lab.ts --account={{.ACCOUNT | shellQuote}} --bucket={{.BUCKET | shellQuote}} --zone={{.ZONE | default "usw2-az3" | shellQuote}}
 
+  customer-lab:warm:
+    desc: Check initial warm capacity and a CloudFormation rollout above the minimum
+    requires:
+      vars: [ACCOUNT, BUCKET]
+    cmds:
+      - node scripts/test/customer-lab.ts --account={{.ACCOUNT | shellQuote}} --bucket={{.BUCKET | shellQuote}} --zone={{.ZONE | default "usw2-az3" | shellQuote}} --warm
+
   customer-lab:activation:
     desc: Time concurrent PostgreSQL and HTTPS visitors starting Fargate from zero
     requires:

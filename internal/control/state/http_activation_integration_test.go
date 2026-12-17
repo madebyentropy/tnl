@@ -74,6 +74,15 @@ func TestIntegrationPublicHTTPActivation(t *testing.T) {
 	deny(stale, target, allowed, now, ErrIngressLeaseStale)
 	deny(lease.IngressLeaseIdentity, target, allowed, lease.LeaseExpiresAt, ErrIngressLeaseStale)
 	deny(lease.IngressLeaseIdentity, target, netip.MustParseAddr("198.51.100.4"), now, ErrServiceAccess)
+	checkActivationModeChange(t, d, r, saved, subject, func() {
+		if len(read()) != 0 {
+			t.Fatal("disabled launcher advertised for public activation")
+		}
+		deny(lease.IngressLeaseIdentity, target, allowed, now, ErrServiceAccess)
+	})
+	if after := read(); len(after) != 1 || after[0].Target != target {
+		t.Fatal("restoring startup replaced the HTTP endpoint or assignment")
+	}
 	original := r.Via
 	r.Via = approveTestInstallation(t, d, r, testInstallation(r, "warm", "ecs")).Name
 	push()

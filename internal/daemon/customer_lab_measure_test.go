@@ -123,7 +123,17 @@ func measureLabECS(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, nam
 		setLabCount(t, client, name, 0)
 		waitLabTaskStopped(t, cfg, name, task)
 		waitLabService(t, cfg, name, 0)
-		t.Logf("ecs_zero n=%d stopped=%s", n, time.Since(sleep))
+		stopped := time.Since(sleep)
+		// a task can disappear before it reports withdrawal. do not wait
+		// out its lease: the next visitors must handle that state directly.
+		var remaining int
+		if err := f.inspect.QueryRowContext(ctx, `SELECT count(*) FROM control.service_runs r
+			JOIN control.integration_publishers p USING(publisher_identity_id)
+			WHERE p.compute_id=$1 AND r.closed_at IS NULL AND r.publisher_expires_at>clock_timestamp()
+			AND NOT EXISTS(SELECT 1 FROM control.service_run_withdrawals w WHERE w.service_run_id=r.id)`, task).Scan(&remaining); err != nil {
+			t.Fatal("inspect remaining service run leases", err)
+		}
+		t.Logf("ecs_zero n=%d stopped=%s remaining_leases=%d", n, stopped, remaining)
 	}
 	if *labActivations > 0 {
 		for protocol, times := range map[string][]time.Duration{"postgres": queries, "https": responses} {

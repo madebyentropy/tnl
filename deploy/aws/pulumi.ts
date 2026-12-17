@@ -38,7 +38,7 @@ export interface IntegrationArgs {
   artifacts?: {
     bucket: pulumi.Input<string>;
     pairingDigest: pulumi.Input<string>;
-    launcherDigest?: pulumi.Input<string>;
+    launcherDigest: pulumi.Input<string>;
     controlRole?: pulumi.Input<string>;
     repository?: pulumi.Input<string>;
     repositoryAccount?: pulumi.Input<string>;

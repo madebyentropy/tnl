@@ -3,8 +3,6 @@ package awsstack
 import (
 	"bytes"
 	_ "embed"
-	"errors"
-	"fmt"
 
 	"github.com/madebyentropy/tnl/internal/naming"
 	"go.yaml.in/yaml/v3"
@@ -32,9 +30,6 @@ func OfflineCatalog(origin, path string) (Catalog, error) {
 func (c Catalog) bind(root *yaml.Node, origin string) error {
 	builds := map[string]map[string]string{}
 	for region, d := range c {
-		if d.Launcher == "" {
-			return fmt.Errorf("AWS catalog: supply the launcher digest for %s to support activation from zero", region)
-		}
 		builds[region] = d.pins()
 	}
 	pins := Distribution{}.pins()
@@ -71,19 +66,11 @@ func (c Catalog) bind(root *yaml.Node, origin string) error {
 				keep = append(keep, key, spec)
 			}
 			section.Content = keep
-		case "Rules":
-			// all regions above carry activation code. retain other rules
-			// if added to the shared template.
-			if len(section.Content) != 2 || section.Content[0].Value != "ActivationCode" {
-				return errors.New("unexpected AWS template rules")
-			}
-			root.Content[i].Value = "Mappings"
-			if err := section.Encode(map[string]any{"RegionalBuilds": builds}); err != nil {
-				return err
-			}
 		case "Resources", "Conditions":
 			replace(section)
 		}
 	}
-	return nil
+	mappings := new(yaml.Node)
+	root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "Mappings"}, mappings)
+	return mappings.Encode(map[string]any{"RegionalBuilds": builds})
 }

@@ -23,8 +23,9 @@ type services interface {
 }
 
 type launcher struct {
-	client services
-	name   string
+	client  services
+	name    string
+	enabled bool
 }
 
 var errRejected = errors.New("publisher wake rejected")
@@ -32,7 +33,7 @@ var errRejected = errors.New("publisher wake rejected")
 func (l launcher) handle(ctx context.Context, raw jsontext.Value) (publisherwake.Result, error) {
 	var r publisherwake.Request
 	var empty publisherwake.Result
-	if len(raw) > 1024 || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.Valid(time.Now()) || l.name == "" {
+	if !l.enabled || len(raw) > 1024 || json.Unmarshal(raw, &r, json.RejectUnknownMembers(true)) != nil || !r.Valid(time.Now()) || l.name == "" {
 		return empty, errRejected
 	}
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.ExpiresAt, 0))
@@ -70,6 +71,6 @@ func main() {
 	if err != nil {
 		panic("could not configure ECS")
 	}
-	l := launcher{client: ecs.NewFromConfig(cfg), name: os.Getenv("SERVICE")}
+	l := launcher{client: ecs.NewFromConfig(cfg), name: os.Getenv("SERVICE"), enabled: os.Getenv("ON_DEMAND") == "true"}
 	lambda.Start(l.handle)
 }

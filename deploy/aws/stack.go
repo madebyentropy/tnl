@@ -38,7 +38,7 @@ func Digest() string {
 type Distribution struct {
 	Bucket            string `json:"bucket"`
 	Pairing           string `json:"pairing"`
-	Launcher          string `json:"launcher,omitempty"`
+	Launcher          string `json:"launcher"`
 	ControlRole       string `json:"control_role,omitempty"`
 	Repository        string `json:"repository,omitempty"`
 	RepositoryAccount string `json:"repository_account,omitempty"`
@@ -69,7 +69,7 @@ func parseCatalog(data []byte) (Catalog, error) {
 		if !regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]+$`).MatchString(region) ||
 			!regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`).MatchString(d.Bucket) ||
 			!digest.MatchString(d.Pairing) ||
-			(d.Launcher != "" || d.ControlRole != "") && !digest.MatchString(d.Launcher) ||
+			!digest.MatchString(d.Launcher) ||
 			d.ControlRole != "" && !regexp.MustCompile(`^arn:aws:iam::[0-9]{12}:role/[a-zA-Z0-9_+=,.@/-]+$`).MatchString(d.ControlRole) ||
 			!digest.MatchString(d.Image) || !regexp.MustCompile(`^[a-z0-9][a-z0-9_./-]+$`).MatchString(d.Repository) ||
 			d.RepositoryAccount != "" && !regexp.MustCompile(`^[0-9]{12}$`).MatchString(d.RepositoryAccount) {

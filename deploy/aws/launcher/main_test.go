@@ -55,12 +55,16 @@ func TestWakeOnlyAtZero(t *testing.T) {
 	s := &service{desired: 3}
 	l := launcher{client: s, name: "orders"}
 	exp := time.Now().Add(15 * time.Second).Unix()
+	raw := []byte(fmt.Sprintf(body, exp, ""))
+	if _, err := l.handle(t.Context(), raw); err == nil || s.calls != 0 {
+		t.Fatal("disabled launcher reached ECS")
+	}
+	l.enabled = true
 	for _, bad := range []string{fmt.Sprintf(body, exp, `,"service":"other"`), fmt.Sprintf(body, exp-30, ""), fmt.Sprintf(body, exp+60, "")} {
 		if _, err := l.handle(t.Context(), []byte(bad)); err == nil || s.calls != 0 {
 			t.Fatal("invalid wake reached ECS")
 		}
 	}
-	raw := []byte(fmt.Sprintf(body, exp, ""))
 	for _, n := range []int32{3, 1, 0} {
 		s.desired = n
 		result, err := l.handle(t.Context(), raw)

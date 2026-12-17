@@ -95,7 +95,7 @@ func TestHTTPActivationDispatch(t *testing.T) {
 				wantRequests, wantDispatch, wantOK = 0, 0, false
 			}
 			recheck, err := client.RequestHTTPActivation(t.Context(), "ingress", body)
-			if recheck != (mode == "cold" || mode == "existing demand") || (err == nil) != wantOK || requests != wantRequests || dispatched != wantDispatch {
+			if recheck != wantOK || (err == nil) != wantOK || requests != wantRequests || dispatched != wantDispatch {
 				t.Fatal("unexpected activation outcome", requests, dispatched, err)
 			}
 		})

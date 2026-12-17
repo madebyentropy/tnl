@@ -3983,13 +3983,16 @@ type IntegrationEvidence struct {
 	HostKey string `json:"host_key,omitempty"`
 }
 
-// IntegrationInstallation The customer's infrastructure reports once after provisioning. Reporting does not grant access.
+// IntegrationInstallation The customer's infrastructure reports after provisioning and when its activation mode changes. Reporting does not grant access.
 type IntegrationInstallation struct {
 	// Evidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
 	Evidence IntegrationEvidence `json:"evidence"`
 
 	// IntegrationId Exact pending registration from the setup page. Omit when installing infrastructure first.
 	IntegrationId string `json:"integration_id,omitempty"`
+
+	// OnDemand Set to true when the minimum task count is zero. Signed by the pairing function. Required for AWS. Omit for a host.
+	OnDemand *bool `json:"on_demand,omitempty"`
 
 	// RuntimeRoleId Immutable ID of the publisher execution role supplied by CloudFormation. Required only for AWS.
 	RuntimeRoleId string `json:"runtime_role_id,omitempty"`
@@ -4127,8 +4130,11 @@ type IntegrationSetup struct {
 	// IntegrationId The pending integration to pair. Omitted when the infrastructure was created first.
 	IntegrationId *string `json:"integration_id,omitempty"`
 
-	// LauncherArn The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.
+	// LauncherArn The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.
 	LauncherArn *string `json:"launcher_arn,omitempty"`
+
+	// OnDemand Whether visitors can start a publisher from zero. Present for AWS installations.
+	OnDemand *bool `json:"on_demand,omitempty"`
 
 	// ResourceId The verified installation, such as a CloudFormation stack ARN.
 	ResourceId string `json:"resource_id"`

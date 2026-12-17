@@ -33,7 +33,9 @@ func (s *service) RequestHTTPActivation(ctx context.Context, id string, body ing
 	demand, err := s.store.RequestHTTPActivation(ctx, lease, target, source, s.now())
 	switch err {
 	case controlstate.ErrPublisherStarting, controlstate.ErrPublisherUnavailable:
-		return false, nil
+		// the last publisher may disconnect before ingress sees a route.
+		// keep checking while the original visitor is still waiting.
+		return true, nil
 	case controlstate.ErrPublisherCapacity, controlstate.ErrInsufficientRelayServices:
 		return false, serverhttp.NewProblemError(http.StatusServiceUnavailable, "internal", "HTTP publisher is unavailable")
 	case nil:

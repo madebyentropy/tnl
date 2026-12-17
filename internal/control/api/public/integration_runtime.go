@@ -91,6 +91,7 @@ func (h *handler) ReportIntegrationInstallation(w http.ResponseWriter, r *http.R
 		IntegrationSpec: state.IntegrationSpec{Name: body.Spec.Name, Provider: string(body.Spec.Provider), Compute: string(body.Spec.Compute), AccountID: body.Spec.AccountId, Region: body.Spec.Region},
 		ResourceID:      proof.ResourceID, RuntimeIdentity: proof.RuntimeIdentity, RuntimeRoleID: proof.RuntimeRoleID,
 		ComputeResource: proof.ComputeResource, LauncherARN: proof.LauncherARN, VerifiedAt: proof.VerifiedAt, ApproveBefore: proof.VerifiedAt.Add(24 * time.Hour),
+		OnDemand: body.OnDemand != nil && *body.OnDemand,
 	}
 	ctx, stop := context.WithDeadline(ctx, proof.VerifiedAt.Add(time.Minute))
 	defer stop()

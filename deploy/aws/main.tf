@@ -58,7 +58,7 @@ variable "artifacts" {
   type = object({
     bucket             = string
     pairing_digest     = string
-    launcher_digest    = optional(string)
+    launcher_digest    = string
     control_role       = optional(string)
     repository         = optional(string)
     repository_account = optional(string)

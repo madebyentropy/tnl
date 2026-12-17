@@ -162,7 +162,11 @@ class IntegrationSetup(BaseModel):
     )
     launcher_arn: str | None = Field(
         default=None,
-        description="The customer-owned Lambda function for on-demand launches. Present for on-demand ECS services.",
+        description="The customer-owned Lambda function approved for this AWS installation. Its identity stays the same when capacity settings change.",
+    )
+    on_demand: bool | None = Field(
+        default=None,
+        description="Whether visitors can start a publisher from zero. Present for AWS installations.",
     )
     approve_before: datetime = Field(
         ...,

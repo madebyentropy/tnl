@@ -121,7 +121,7 @@ func environmentPublishers(ctx context.Context, tx pgx.Tx, assignment string, no
 	rows, err := tx.Query(ctx, `SELECT b.service,live.display_id,
 		CASE WHEN w.drain_until>$2 AND r.publisher_expires_at>$2 AND r.serving_until>$2 THEN w.drain_until END,
 		CASE
-			WHEN live.display_id IS NULL AND proof.launcher_arn<>'' THEN
+			WHEN live.display_id IS NULL AND proof.launcher_arn<>'' AND proof.launcher_enabled THEN
 				CASE WHEN wake.requested_at+interval '90 seconds'>$2 THEN 'starting' ELSE 'idle' END
 			WHEN r.publisher_expires_at<=$2 OR r.serving_until<=$2 OR r.state='prepared' AND r.preparation_expires_at<=$2 THEN 'unavailable'
 			WHEN w.drain_until>$2 THEN 'draining'

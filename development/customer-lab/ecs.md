@@ -11,6 +11,10 @@ zero. For each `visitor_start`, time zero is just before starting the connector
 and sending the HTTPS request. The timer includes control authorization, the
 customer Lambda, ECS startup and both connections. `visitor_summary` reports
 the minimum, median and maximum for each protocol.
+Compare `request` with the corresponding `launcher_start` timestamps. A
+second invocation can check capacity while the first task is starting.
+`remaining_leases` counts service runs that had not closed, withdrawn or
+expired when ECS reported the task stopped.
 
 `customer-lab:ecs` removes the scaling policies. Each `ecs_start` begins just
 before the fixture calls `UpdateService` to go from zero to one. Visitors
@@ -18,9 +22,15 @@ connect only after ingress can route both HTTP services.
 
 Both tests close the sockets, request zero tasks and wait for the old task to
 stop between samples. The last sample follows a deployment at zero. Only
-`customer-lab:postgres` waits for automatic idle scale-in. It also tests
-duplicate activation during scale-out and reuses the original listener
-after the last task stops.
+`customer-lab:postgres` waits for automatic idle scale-in. It holds a
+transaction across discovery permission changes and both changes of
+`MinTasks` (0 → 1 → 0), checks duplicate activation during scale-out and
+reuses the original listener after the last task stops.
+
+`customer-lab:warm` starts at a minimum of one. Before approval, the fixture
+waits for one running task, requests two and changes the task definition
+through CloudFormation. It checks that both tasks are still wanted, approves
+the installation and exercises PostgreSQL and HTTPS without activation.
 
 | Offset from request                            | Source                                                            |
 | ---------------------------------------------- | ----------------------------------------------------------------- |
@@ -82,7 +92,8 @@ the original listener reached PostgreSQL in 39.382 s.
 In `063503298f8d`, the deployer added and removed RDS instance, RDS cluster
 and EKS cluster permissions with a transaction open. The role ID, task
 definition, deployment, desired count, service run and backend PID stayed
-the same.
+the same. The last task stopped after 18 min 56 s of inactivity. A new
+socket on the original listener reached PostgreSQL in 51.407 s.
 
 ### Direct Lambda startup
 
@@ -95,6 +106,23 @@ a maximum of two. Application Auto Scaling recorded no startup action.
 ECS created the task at 22:13:01.110 UTC. Image pull took 6.544 s, starting
 10.996 s after task creation. The task started at 22:13:19.285 UTC.
 These are observations from one launch, not an upper bound.
+
+The six visitor starts in `4d5a3cba6886` used the same task size. The
+fixture requested zero between samples. The first start issued the
+certificate and took 28.570 s for PostgreSQL and 27.774 s for HTTPS.
+The next five reused it, including a deployment at zero before the last start.
+
+| Visitor    |  Minimum |   Median |  Maximum |
+| ---------- | -------: | -------: | -------: |
+| PostgreSQL | 18.793 s | 27.712 s | 80.342 s |
+| HTTPS      | 18.038 s | 27.053 s | 79.928 s |
+
+Sample three began at 22:30:39.432 UTC. The launcher first ran at
+22:31:26.940 UTC, 47.508 s later. ECS created the task at 56.846 s.
+The previous task had stopped without a clean shutdown. In a separate
+PostgreSQL regression, losing both relay connections put the old run back
+in `starting`, blocking activation until its lease expired. Control now
+lets the launcher check capacity as soon as that run loses both connections.
 
 ## Capacity
 

@@ -64,6 +64,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	for _, modify := range []func(*controlv1.IntegrationInstallation){
 		func(r *controlv1.IntegrationInstallation) { r.Spec.Name = "different" },
+		func(r *controlv1.IntegrationInstallation) { r.OnDemand = new(false) },
 		func(r *controlv1.IntegrationInstallation) { r.Evidence.HostAssertion = "" },
 		func(r *controlv1.IntegrationInstallation) { r.Evidence.Aws = &controlv1.AWSIntegrationProof{} },
 		func(r *controlv1.IntegrationInstallation) {
@@ -285,7 +286,7 @@ func TestIntegrationBrowserPairing(t *testing.T) {
 	actor := owner.Identity.Identity.Id
 	ctx := state.WithControlPrincipal(t.Context(), f.principal(owner))
 	api, err := NewHandler(Config{ControlURL: f.server.URL, ManagedDomain: "example.test", OIDCIssuer: f.issuer.URL, OIDCClientID: "tnl-control",
-		AWSIntegrations: awsstack.Catalog{"us-west-2": {Bucket: "regional-artifacts", Pairing: strings.Repeat("1", 64), Repository: "tnl", Image: strings.Repeat("2", 64)}},
+		AWSIntegrations: awsstack.Catalog{"us-west-2": {Bucket: "regional-artifacts", Pairing: strings.Repeat("1", 64), Launcher: strings.Repeat("3", 64), Repository: "tnl", Image: strings.Repeat("2", 64)}},
 		OIDCScopes:      []string{"openid"}, HTTPClient: f.issuer.Client(), AccessTokenLifetime: time.Hour}, DatabaseStores(f.d), f.d, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -357,13 +358,16 @@ func TestIntegrationBrowserPairing(t *testing.T) {
 		t.Fatal("expected a prefilled template without sign-in credentials")
 	}
 	call("GET", path+"?download=unknown", "", "", 404)
-	proof := state.VerifiedInstallation{IntegrationSpec: spec, TeamID: team, RequestedIntegrationID: i.ID, ResourceID: "stack-one", RuntimeIdentity: "task-role", VerifiedAt: f.now, ApproveBefore: f.now.Add(time.Hour)}
+	proof := state.VerifiedInstallation{IntegrationSpec: spec, TeamID: team, RequestedIntegrationID: i.ID, ResourceID: "stack-one", RuntimeIdentity: "task-role", LauncherARN: "launcher-one", VerifiedAt: f.now, ApproveBefore: f.now.Add(time.Hour)}
 	review := func() string {
 		t.Helper()
 		if _, err := f.d.RecordVerifiedInstallation(ctx, proof, proof.VerifiedAt); err != nil {
 			t.Fatal(err)
 		}
 		page := call("GET", path, "", "", 200)
+		if !strings.Contains(page.Body.String(), proof.LauncherARN) || !strings.Contains(page.Body.String(), "Startup from zero is disabled") {
+			t.Fatal("warm installation did not disclose the approved launcher")
+		}
 		binding := regexp.MustCompile(`name="binding" value="([^"]+)"`).FindStringSubmatch(page.Body.String())
 		if len(binding) != 2 || !strings.Contains(page.Body.String(), proof.ResourceID) || !strings.Contains(page.Body.String(), proof.RuntimeIdentity) || !strings.Contains(page.Body.String(), spec.AccountID) || strings.Contains(page.Body.String(), cookie.Value) {
 			t.Fatal("missing review or exposed browser credential")
@@ -456,7 +460,7 @@ func TestIntegrationTeamInfrastructureHTTP(t *testing.T) {
 		t.Fatalf("unexpected approval endpoint: %d", w.Code)
 	}
 	review, err := owner.GetIntegrationSetup(ctx, team, ref)
-	if err != nil || review.IntegrationId == nil || *review.IntegrationId != i.IntegrationId || review.Spec != spec || review.RuntimeIdentity != installation.RuntimeIdentity || review.ResourceId != installation.ResourceID || review.LauncherArn == nil || *review.LauncherArn != installation.LauncherARN {
+	if err != nil || review.IntegrationId == nil || *review.IntegrationId != i.IntegrationId || review.Spec != spec || review.RuntimeIdentity != installation.RuntimeIdentity || review.ResourceId != installation.ResourceID || review.LauncherArn == nil || *review.LauncherArn != installation.LauncherARN || review.OnDemand == nil || *review.OnDemand {
 		t.Fatal("installation review", err)
 	}
 	paired, err := d.ApproveIntegration(ctx, team, session.Identity.Identity.ID, ref, time.Now())

@@ -238,7 +238,7 @@ JOIN control.integration_assignments a ON a.integration_id=i.id AND a.revoked_at
 JOIN control.deployments d ON d.id=a.environment_id AND d.deleted_at IS NULL
 JOIN control.applied_project_services b ON b.deployment_id=d.id
 JOIN control.services service ON service.id=b.service_id
-JOIN control.integration_installations proof ON proof.id=i.installation_id AND proof.launcher_arn<>''
+JOIN control.integration_installations proof ON proof.id=i.installation_id AND proof.launcher_arn<>'' AND proof.launcher_enabled
 WHERE i.compute='ecs' AND i.removed_at IS NULL AND i.installation_id IS NOT NULL
     AND service.ingress_pool_id=$1 AND service.protocol='http'
     AND service.service_port=443 AND service.public AND service.enabled AND service.deleted_at IS NULL

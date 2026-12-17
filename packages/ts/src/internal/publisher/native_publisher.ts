@@ -5,11 +5,8 @@ import { TnlError } from "../../errors.js";
 import { pathSelectionSchema, type PathSelection } from "../path_selection.js";
 import { resolveNativeBinary } from "../native/launcher.js";
 import { launchEnvironment } from "../tracing.js";
-import {
-  publisherEnvironmentSchema,
-  publisherProjectSchema,
-  serviceNameSchema,
-} from "../values.js";
+import { serviceNameSchema } from "../values.js";
+import { publisherEnvironmentSchema, publisherProjectSchema } from "./selection.js";
 import {
   publisherResourcesSchema,
   publisherResourceEnvironment,

@@ -35,12 +35,12 @@ func NewSocketSessionTransport(packets *Endpoint, socket *Socket) *SessionTransp
 	t := &SessionTransport{packets: packets, transport: &quic.Transport{Conn: packets}}
 	if packets != nil {
 		t.remote = packets.RemoteAddr()
-		if socket != nil {
+		t.configurePacketHandoff()
+		if socket != nil && !t.endpointPacketIO() {
 			t.useSocket(socket)
 		} else {
 			t.configureVirtualBatch()
 		}
-		t.configurePacketHandoff()
 	}
 	return t
 }
@@ -151,6 +151,9 @@ func (t *SessionTransport) Close() error { return t.transport.Close() }
 func (t *SessionTransport) CloseIdleSession(session muxsession.Session, until time.Time) error {
 	t.packets.mu.Lock()
 	t.packets.drainUntil = until
+	if p := t.packets.paths[t.packets.active]; p != nil {
+		p.queue.notifySpace()
+	}
 	t.packets.mu.Unlock()
 	return session.Close()
 }

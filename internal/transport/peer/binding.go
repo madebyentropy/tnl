@@ -54,6 +54,7 @@ func (e *Endpoint) SuspendBinding() {
 	e.relayInput.Unlock()
 	for _, p := range e.paths[:relayPathCount] {
 		if p != nil {
+			p.queue.notifySpace()
 			p.pacer.resumeLocked()
 			p.pacer, p.size = nil, nil
 		}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
+	quic "github.com/quic-go/quic-go"
 )
 
 func TestVirtualBatchAdmission(t *testing.T) {
@@ -100,6 +101,17 @@ func TestVirtualBatchDeadlineAfterPrefix(t *testing.T) {
 	})
 }
 
+func countVirtualBatches(server *quic.Transport, grouped *atomic.Int64) {
+	countTrackedBatches(server, grouped)
+	write := server.WritePacketBatch
+	server.WritePacketBatch = func(data []byte, addr net.Addr, stride uint16) (int, error) {
+		if len(data) > int(stride) {
+			grouped.Add(1)
+		}
+		return write(data, addr, stride)
+	}
+}
+
 func TestVirtualBatchOneSided(t *testing.T) {
 	if !*virtualBatchTrial {
 		t.Skip("requires virtual QUIC batches")
@@ -109,14 +121,8 @@ func TestVirtualBatchOneSided(t *testing.T) {
 	p := newSessionPacketPair(t, ctx)
 	p.transports[0].transport.WritePacketBatch = nil
 	server := p.transports[1].transport
-	write := server.WritePacketBatch
 	var grouped atomic.Int64
-	server.WritePacketBatch = func(data []byte, addr net.Addr, stride uint16) (int, error) {
-		if len(data) > int(stride) {
-			grouped.Add(1)
-		}
-		return write(data, addr, stride)
-	}
+	countVirtualBatches(server, &grouped)
 	connections := p.connect(t, ctx, 1)
 	if connections[1].ConnectionState().GSO {
 		t.Fatal("virtual endpoint advertised kernel segmentation")

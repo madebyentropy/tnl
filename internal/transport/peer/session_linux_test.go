@@ -36,7 +36,11 @@ func TestSessionSocketBorrowsConfigurationOnly(t *testing.T) {
 			}
 		}
 		p.transports[i] = NewSocketSessionTransport(e, socket)
-		if _, ok := p.transports[i].transport.Conn.(*sessionPacketConn); !ok {
+		if p.transports[i].endpointPacketIO() {
+			if p.transports[i].transport.Conn != e || p.transports[i].remote != e.RemoteAddr() {
+				t.Fatal("endpoint packet I/O borrowed the UDP socket")
+			}
+		} else if _, ok := p.transports[i].transport.Conn.(*sessionPacketConn); !ok {
 			t.Fatal("native UDP socket did not enable inner QUIC batches")
 		}
 	}

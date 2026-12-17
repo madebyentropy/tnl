@@ -135,6 +135,7 @@ func newYamuxSession(network net.Conn, client bool, maxIncoming int) (*yamuxSess
 }
 
 type yamuxNetwork struct {
+	submissions networkSubmissions
 	net.Conn
 	closeOnce sync.Once
 	closeErr  error
@@ -157,6 +158,7 @@ func (c *yamuxNetwork) Read(p []byte) (int, error) {
 
 func (c *yamuxNetwork) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
+	c.submissions.complete(p, n)
 	if err != nil {
 		c.mu.Lock()
 		if c.writeErr == nil {
@@ -216,6 +218,7 @@ func (s *yamuxSession) Close() error {
 		// socket close wakes the reader. yamux joins I/O but discards the
 		// result of closing the socket; read that result from the owner.
 		s.closeErr = errors.Join(s.session.Close(), s.owned.Close())
+		s.owned.submissions.close()
 		<-s.rttDone
 		<-s.acceptDone
 		s.recordError(s.closeErr)
@@ -310,6 +313,7 @@ func normalizeYamuxError(err error) error {
 }
 
 type yamuxStream struct {
+	writes streamSubmissions
 	*yamux.Stream
 	owner *yamuxSession
 }
@@ -320,7 +324,7 @@ func (s *yamuxStream) Read(p []byte) (int, error) {
 }
 
 func (s *yamuxStream) Write(p []byte) (int, error) {
-	n, err := s.Stream.Write(p)
+	n, err := s.writeStream(p)
 	return n, s.operationError(err)
 }
 

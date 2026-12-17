@@ -11,10 +11,18 @@ import (
 )
 
 var virtualBatchTrial = flag.Bool("tnl-quic-virtual-batch", false, "group ready inner QUIC writes without a UDP socket in test binaries")
+var endpointIOTrial = flag.Bool("tnl-quic-endpoint-io", false, "use endpoint-owned QUIC reads and batched writes even with a UDP socket in test binaries")
+
+// without both directions, losing the native adapter could silently
+// turn batched reads or writes into single-packet calls.
+func (t *SessionTransport) endpointPacketIO() bool {
+	return testing.Testing() && *endpointIOTrial && *virtualBatchTrial && t.transport.ReadOwnedPackets != nil
+}
 
 func (t *SessionTransport) configureVirtualBatch() {
 	if testing.Testing() && *virtualBatchTrial {
 		t.transport.WritePacketBatch = t.packets.writeVirtualBatch
+		t.configurePacketWriter()
 	}
 }
 

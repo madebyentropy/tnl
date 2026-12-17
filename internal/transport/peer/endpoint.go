@@ -135,6 +135,7 @@ func (p *path) refreshRevisionLocked() {
 }
 
 func (p *path) resetHealthLocked() {
+	p.queue.notifySpace()
 	p.pacer.resumeLocked()
 	p.pacer = nil
 	p.alive = false
@@ -517,6 +518,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			err = p.carrier.Send(ctx, frame.data)
 			cancel()
 			if err == nil {
+				frame.buffer.submitted()
 				sent = 1
 			}
 		case direct != nil:
@@ -536,6 +538,7 @@ func (e *Endpoint) sendLoop(index int, p *path) {
 			slot.finishSend(frame.revision, entered, writeErr)
 		case entered != nil:
 			if slot.sendEntered(e.ctx, frame.data, frame.revision, entered, until) {
+				frame.buffer.submitted()
 				sent = 1
 			}
 		}
@@ -564,10 +567,7 @@ func (e *Endpoint) flush(ctx context.Context, p *path) error {
 			e.mu.Unlock()
 			break
 		}
-		if p.queue.space == nil {
-			p.queue.space = make(chan struct{})
-		}
-		space := p.queue.space
+		space := p.queue.waitSpace()
 		e.mu.Unlock()
 		select {
 		case <-space:
@@ -598,6 +598,7 @@ func (e *Endpoint) fail(index int) {
 		close(p.failedDone)
 	}
 	p.failed, p.alive = true, false
+	p.queue.notifySpace()
 	e.chooseLocked()
 	terminal := true
 	for _, candidate := range e.paths {
@@ -884,6 +885,7 @@ func (e *Endpoint) Close() error {
 		defer e.mu.Unlock()
 		for _, p := range e.paths {
 			if p != nil {
+				p.queue.notifySpace()
 				releaseFrames(p.queue.frames)
 				p.queue.count = 0
 				for i := range p.fragments {
@@ -895,12 +897,15 @@ func (e *Endpoint) Close() error {
 	return e.err
 }
 
-func (e *Endpoint) SetReadDeadline(t time.Time) error  { e.read.set(t); return nil }
-func (e *Endpoint) SetWriteDeadline(t time.Time) error { e.write.set(t); return nil }
+func (e *Endpoint) SetReadDeadline(t time.Time) error { e.read.set(t); return nil }
+func (e *Endpoint) SetWriteDeadline(t time.Time) error {
+	e.write.set(t)
+	e.wakePacketWriter()
+	return nil
+}
 func (e *Endpoint) SetDeadline(t time.Time) error {
 	e.read.set(t)
-	e.write.set(t)
-	return nil
+	return e.SetWriteDeadline(t)
 }
 
 type deadline struct {

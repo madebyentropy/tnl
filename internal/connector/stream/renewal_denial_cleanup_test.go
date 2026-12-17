@@ -95,6 +95,14 @@ func TestConnectorRenewalDenialKeepsAcknowledgmentFailureAfterCarrierClosure(t *
 		if disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed); disposition != retryAttempt || err != nil || p.terminalDenied != nil {
 			t.Fatal("a shorter relay clock started a renewal at forced cutoff", disposition, err)
 		}
+		permission := p.permission.ExpiresAt
+		p.permission.ExpiresAt = p.until
+		p.until = p.until.Add(750 * time.Millisecond)
+		p.drainUntil, leg.until = p.until, p.until.Add(-time.Millisecond)
+		if disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed); disposition != retryAttempt || err != nil || p.terminalDenied != nil {
+			t.Fatal("relay renewal raced the earlier visitor permission deadline", disposition, err)
+		}
+		p.permission.ExpiresAt = permission
 		p.drainUntil, leg.until = time.Time{}, originalLeg
 		p.until = original
 		disposition, err := p.maintainConnectorLeg(budget, 0, leg, changed)

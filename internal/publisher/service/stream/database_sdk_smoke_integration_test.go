@@ -124,6 +124,9 @@ func TestIntegrationDatabaseSDKSmoke(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = reader.Close()
+			t.Run("go", func(t *testing.T) {
+				runGoDatabaseSmoke(t, state.ConnectionHandle, backend, string(setting.protocol))
+			})
 			for _, runtime := range []string{"node", "bun", "python"} {
 				if runtime == "python" && setting.protocol != config.ProtocolPostgres {
 					continue

@@ -152,7 +152,12 @@ async def use_publications(app: ASGIApp) -> None:
 			if scenario == "static" {
 				configuration.Environments["production"] = configuration.Environments["local"]
 			}
-			files, err := pythonFacade(configuration, path, "team/project")
+			project := "team/project"
+			if scenario == "single" {
+				project = ""
+				usage += "\nfrom tnl_project import environment\nlocal = environment(\"local\")\n"
+			}
+			files, err := pythonFacade(configuration, path, project)
 			if err != nil {
 				t.Fatal(err)
 			}

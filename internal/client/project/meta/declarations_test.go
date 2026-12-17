@@ -122,6 +122,13 @@ connect(prod, "web");
 environment("other");
 const local = environment("local");
 (await connect(local, "db")).ssl satisfies false | object;
+import { environment as unbound } from "./.tnl/generated/unbound.js";
+(await connect(unbound("local"), "db")).ssl satisfies false | object;
+(await connect(unbound("production", { project: "team/project" }), "db")).ssl.servername satisfies string;
+// @ts-expect-error a remote environment needs an explicit project here.
+unbound("production");
+// @ts-expect-error a possibly remote selection needs a project, too.
+unbound(Math.random() ? "local" : "production");
 tnl.services.db.protocol satisfies "postgres";
 tnl.services.web.paths["/api"].service satisfies "api";
 // @ts-expect-error no HTTP URL on database metadata.
@@ -134,6 +141,9 @@ tnl.services.unknown;
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(directory, "environment.ts"), environmentFacade(configuration, protocols, "team/project"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(directory, "unbound.ts"), environmentFacade(configuration, protocols, ""), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}

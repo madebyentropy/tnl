@@ -12,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/madebyentropy/tnl/internal/testutil"
+	"github.com/madebyentropy/tnl/pkg/tnl"
 )
 
 func installSDKNativePackage(t *testing.T, root, binary string) {
@@ -53,8 +55,18 @@ func TestPostgresLocalDeployment(t *testing.T) {
 	}
 	root := t.TempDir()
 	installSDKNativePackage(t, root, *connectionCLIBinary)
+	sdk, err := filepath.Abs("../../../packages/ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sdk, filepath.Join(root, "node_modules", "@madebyentropy", "tnl")); err != nil {
+		t.Fatal(err)
+	}
 	configuration, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{
-		"environments": map[string]any{"local": map[string]any{"services": map[string]any{"db": map[string]any{"postgres": database.Host}}}},
+		"environments": map[string]any{
+			"local":      map[string]any{"services": map[string]any{"db": map[string]any{"postgres": database.Host}}},
+			"production": map[string]any{"via": "office", "services": map[string]any{"reports": map[string]any{"postgres": "reports.internal:5432"}}},
+		},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -89,11 +101,59 @@ func TestPostgresLocalDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(t.Context(), "node", fixture)
-	command.Env, command.Stdin = environment, bytes.NewReader(input)
-	if output, err := command.CombinedOutput(); err != nil || string(output) != "local PostgreSQL query passed\n" {
-		t.Fatalf("local deployment SDK: %v\n%s", err, output)
+	for _, runtime := range []string{"node", "bun", "python"} {
+		t.Run(runtime, func(t *testing.T) {
+			command := exec.CommandContext(t.Context(), runtime, fixture)
+			command.Env = environment
+			if runtime == "python" {
+				python, err := filepath.Abs("../../../packages/py")
+				if err != nil {
+					t.Fatal(err)
+				}
+				command = exec.CommandContext(t.Context(), filepath.Join(python, ".venv/bin/python"), filepath.Join(python, "tests/local_environment.py"), *connectionCLIBinary)
+				command.Env = append(environment, "PYTHONPATH="+filepath.Join(root, ".tnl/generated/python")+string(os.PathListSeparator)+filepath.Join(python, "src"))
+			}
+			command.Dir, command.Stdin = root, bytes.NewReader(input)
+			if output, err := command.CombinedOutput(); err != nil || string(output) != "local PostgreSQL query passed\n" {
+				t.Fatalf("local environment SDK: %v\n%s", err, output)
+			}
+		})
 	}
+	t.Run("go", func(t *testing.T) {
+		t.Setenv("TNL_CONFIG", "")
+		t.Setenv("TNL_STATE_DIR", state)
+		t.Setenv("TNL_SERVER", "https://unreachable.invalid")
+		ctx := t.Context()
+		local, err := tnl.OpenEnvironment(ctx, "local", tnl.EnvironmentOptions{
+			Directory: root, Services: map[string]string{"db": "postgres"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := local.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		settings, err := local.Connect(ctx, "db")
+		if err != nil || settings.TLS != nil || settings.Protocol != "postgres" {
+			t.Fatal("unexpected local database settings", err)
+		}
+		config, err := pgx.ParseConfig(database.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		config.Host, config.Port, config.TLSConfig, config.Fallbacks = settings.Host, uint16(settings.Port), settings.TLS, nil
+		db, err := pgx.ConnectConfig(ctx, config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close(ctx)
+		var answer int
+		if err := db.QueryRow(ctx, "select 42::int").Scan(&answer); err != nil || answer != 42 {
+			t.Fatal("local pgx query", err)
+		}
+	})
 	if _, err := os.Stat(state); !os.IsNotExist(err) {
 		t.Fatal("local SDK opened client state", err)
 	}

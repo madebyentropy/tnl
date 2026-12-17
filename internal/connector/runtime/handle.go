@@ -224,6 +224,46 @@ func Call(ctx context.Context, path, operation string, request Request, result a
 	if err != nil {
 		return err
 	}
+	return h.call(ctx, operation, request, result)
+}
+
+// Snapshot borrows only the original job capability. the owner may refresh its
+// deadline between calls, but replacing the file must not select another job.
+func Snapshot(ctx context.Context, path, operation string, request Request, captured *Handle) (Prepared, error) {
+	h, err := ReadHandle(path)
+	if err != nil {
+		return Prepared{}, err
+	}
+	if captured != nil && !sameHandleCapability(*captured, h) {
+		return Prepared{}, ErrUnauthorized
+	}
+	if operation != "prepare" && operation != "prepared" {
+		return Prepared{}, ErrInvalid
+	}
+	if h.Publisher != "" {
+		if request.Publisher != "" && request.Publisher != h.Publisher {
+			return Prepared{}, ErrConfigurationConflict
+		}
+		request.Publisher = h.Publisher
+	}
+	if _, err := request.ListenerKey(); err != nil {
+		return Prepared{}, err
+	}
+	request.Schema, request.Directory, request.ConfigDigest = Schema, h.Directory, h.ConfigDigest
+	var prepared Prepared
+	if err := h.call(ctx, operation, request, &prepared); err != nil {
+		return Prepared{}, err
+	}
+	if prepared.Connection.Publisher != request.Publisher {
+		return Prepared{}, ErrInvalid
+	}
+	if err := ValidatePrepared(prepared, request.Service); err != nil {
+		return Prepared{}, err
+	}
+	return prepared, nil
+}
+
+func (h Handle) call(ctx context.Context, operation string, request Request, result any) error {
 	if request.Schema != Schema || request.Directory != h.Directory || request.ConfigDigest != h.ConfigDigest {
 		return ErrUnauthorized
 	}

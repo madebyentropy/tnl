@@ -250,7 +250,7 @@ jobs:
         if: env.BUILD_GROUP != ''
         run: task ci:tests:restore GROUP="$BUILD_GROUP"
       - name: Prepare Python SDK environment
-        if: matrix.suite == 'connections' || matrix.suite == 'tcp-clients' || matrix.suite == 'publisher-native' || matrix.suite == 'ingress-rtt'
+        if: matrix.suite == 'connections' || matrix.suite == 'local-database' || matrix.suite == 'tcp-clients' || matrix.suite == 'publisher-native' || matrix.suite == 'ingress-rtt'
         run: task py:sync
 
       - name: Install native client fixtures

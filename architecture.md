@@ -104,6 +104,11 @@ forward through another relay process.
 Public endpoint access starts at ingress and can also use a direct publisher
 path. Making an endpoint public does not remove its access rules.
 
+Go, Node, Bun and Python use the same native connector owner. An application
+can start `tnl` for a remote environment or borrow the job's private handle.
+Only the owner stops the listeners. Local service selection resolves the
+configured listener without contacting control.
+
 PostgreSQL records changes to routing and publisher watch inputs in the same
 transaction as each edit. Control reads those counters through its existing
 pool. A routing refresh still reads the current ingress lease, run deadlines

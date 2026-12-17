@@ -21,34 +21,13 @@ func Prepare(ctx context.Context, path, service string) (connectorruntime.Prepar
 }
 
 func connectionSnapshot(ctx context.Context, path, operation string, request connectorruntime.Request) (connectorruntime.Prepared, error) {
-	if _, err := request.ListenerKey(); err != nil {
-		return connectorruntime.Prepared{}, connectorruntime.ErrInvalid
-	}
 	timeout := 5 * time.Second
 	if operation == "prepare" {
 		timeout = 30 * time.Second
 	}
 	bounded, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	handle, err := connectorruntime.ReadHandle(path)
-	if err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	var prepared connectorruntime.Prepared
-	if request.Publisher == "" {
-		request.Publisher = handle.Publisher
-	}
-	request.Schema, request.Directory, request.ConfigDigest = 1, handle.Directory, handle.ConfigDigest
-	if err := connectorruntime.Call(bounded, path, operation, request, &prepared); err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	if prepared.Connection.Publisher != request.Publisher {
-		return connectorruntime.Prepared{}, connectorruntime.ErrInvalid
-	}
-	if err := prepared.Validate(); err != nil {
-		return connectorruntime.Prepared{}, err
-	}
-	return prepared, nil
+	return connectorruntime.Snapshot(bounded, path, operation, request, nil)
 }
 
 func Attach(ctx context.Context, path string, input io.Reader) (json.RawMessage, error) {

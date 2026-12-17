@@ -60,8 +60,8 @@ func generate(ctx context.Context, project clientproject.Project, directory stri
 		return failure.Wrap("declare project types", failure.ProjectConfigInvalid, err)
 	}
 	// a portable client can name the project without a checkout at runtime.
-	// only workloads require a Git origin; local-only projects can still
-	// generate offline and pass the project explicitly.
+	// only workloads require a Git origin. local connections need no project
+	// identity; callers can supply it for remote connections when unbound.
 	var source clientproject.SourceIdentity
 	if len(declaration.Workloads) > 0 || declaration.Team != nil && project.Worktree.IsGit {
 		source, err = project.SourceIdentity(ctx)

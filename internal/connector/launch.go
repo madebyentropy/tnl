@@ -90,9 +90,12 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 			_ = os.RemoveAll(directory)
 		}
 	}()
-	executable, err := os.Executable()
-	if err != nil {
-		return err
+	executable := options.executable
+	if executable == "" {
+		executable, err = os.Executable()
+		if err != nil {
+			return err
+		}
 	}
 	executable, err = filepath.EvalSymlinks(executable)
 	if err != nil {
@@ -145,13 +148,7 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 	child := exec.Command(executable, args...)
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	child.Stdin = bytes.NewReader(data)
-	// keep runner tracking; retain no GitHub assertion-request bearer in owner env.
-	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "TNL_TOKEN=") && !strings.HasPrefix(value, "ACTIONS_ID_TOKEN_REQUEST_TOKEN=") && !strings.HasPrefix(value, "ACTIONS_ID_TOKEN_REQUEST_URL=") && !strings.HasPrefix(value, "VERCEL_OIDC_TOKEN=") && !strings.HasPrefix(value, "VERCEL_TOKEN=") {
-			child.Env = append(child.Env, value)
-		}
-	}
-	child.Env = observability.LaunchEnvironment(ctx, child.Env)
+	child.Env = observability.LaunchEnvironment(ctx, ownerEnvironment())
 	pipe, err := child.StdoutPipe()
 	if err != nil {
 		return err
@@ -192,6 +189,9 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 				return errors.Join(err, stopErr)
 			}
 			owned = true
+			if options.join != nil {
+				options.join(child.Process, done)
+			}
 			return nil
 		}
 		if result.err == nil && result.status.State == "failed" && result.status.Reason != "" {
@@ -209,4 +209,15 @@ func launchOwner(ctx context.Context, options OwnerStartOptions, request connect
 		<-done
 	}
 	return startupError
+}
+
+func ownerEnvironment() []string {
+	// keep runner tracking; retain no GitHub assertion-request bearer in owner env.
+	env := []string{}
+	for _, value := range os.Environ() {
+		if !strings.HasPrefix(value, "TNL_TOKEN=") && !strings.HasPrefix(value, "ACTIONS_ID_TOKEN_REQUEST_TOKEN=") && !strings.HasPrefix(value, "ACTIONS_ID_TOKEN_REQUEST_URL=") && !strings.HasPrefix(value, "VERCEL_OIDC_TOKEN=") && !strings.HasPrefix(value, "VERCEL_TOKEN=") {
+			env = append(env, value)
+		}
+	}
+	return env
 }

@@ -105,9 +105,9 @@ func pythonFacade(configuration config.Project, configPath, project string) (map
 	source.WriteString("Deployment = Environment\n\n")
 	source.WriteString("def deployment(client: _tnl.Client, name: str) -> Environment:\n")
 	source.WriteString("    return cast(Environment, client.environment(name))\n\n")
-	projectArg := "project: str"
+	projectArg := "project: str | None = None"
 	if project != "" {
-		projectArg += " = " + typeScriptString(project)
+		projectArg = "project: str = " + typeScriptString(project)
 	}
 	if static {
 		source.WriteString("_bindings: dict[str, Services] = {\n")

@@ -76,6 +76,12 @@ func TestJobOwnerPinsEveryBorrower(t *testing.T) {
 	if backend.credential.Load() != 2 {
 		t.Fatal("snapshot read or conflicting selection started a connection")
 	}
+	req.Publisher = ""
+	foreign := handle
+	foreign.Key = "another job"
+	if _, err := Snapshot(ctx, status.ConnectionHandle, "prepare", req, &foreign); !errors.Is(err, ErrUnauthorized) || backend.credential.Load() != 2 {
+		t.Fatal("a replacement job capability reached preparation", err)
+	}
 }
 
 func TestBorrowedConnectionChecksCapturedProjectAndDeploymentBeforePreparation(t *testing.T) {

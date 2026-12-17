@@ -1,4 +1,4 @@
-// package tnl publishes an application-owned HTTP handler as an ephemeral service.
+// package tnl connects to environment services and publishes application-owned HTTP handlers.
 package tnl
 
 import (

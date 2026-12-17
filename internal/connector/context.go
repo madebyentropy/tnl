@@ -38,11 +38,14 @@ type ContextOptions struct {
 type OwnerStartOptions struct {
 	TelemetryDisabled bool
 	ContextOptions
-	RunnerTemp                                         string
-	ParentPID                                          int
-	SDKRegistry                                        string
-	RequestHandle                                      string
-	beforeStart                                        func(string) error
+	RunnerTemp    string
+	ParentPID     int
+	SDKRegistry   string
+	RequestHandle string
+	beforeStart   func(string) error
+	// SDK callers launch tnl rather than re-executing the application.
+	executable                                         string
+	join                                               func(*os.Process, <-chan error)
 	KubeTokenFile, KubeUserConfig, KubeUser, Namespace string
 }
 

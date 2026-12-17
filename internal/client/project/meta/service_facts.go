@@ -40,13 +40,16 @@ const bindings = {
 	out.WriteString("export function environment<const Name extends keyof typeof bindings>(name: Name, ")
 	if projectName != "" {
 		out.WriteString("options: { token?: string } = {}) {\n")
-		out.WriteString("  const project = " + typeScriptString(projectName) + ";\n")
+		out.WriteString("  const selection = { ...options, project: " + typeScriptString(projectName) + " };\n")
 	} else {
-		out.WriteString("options: { project: string; token?: string }) {\n")
-		out.WriteString("  const project = options.project;\n")
+		out.WriteString(`...args: [Name] extends ["local"]
+  ? [options?: { project?: string; token?: string }]
+  : [options: { project: string; token?: string }]) {
+  const selection = args[0];
+`)
 	}
 	out.WriteString(`  if (!Object.hasOwn(bindings, name)) throw new TnlError("sdk.configuration_invalid");
-  return select(name, { ...options, project, services: bindings[name] });
+  return select(name, { ...selection, services: bindings[name] });
 }
 `)
 	return []byte(out.String())

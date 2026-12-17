@@ -560,6 +560,26 @@ class Deployment:
             raise
 
 
+def _service_protocols(
+    services: Mapping[str, Mapping[str, Protocol]] | None,
+) -> dict[str, Protocol]:
+    protocols: dict[str, Protocol] = {}
+    for name, facts in (services or {}).items():
+        service_name(name)
+        if set(facts) != {"protocol"} or facts["protocol"] not in {
+            "http",
+            "postgres",
+            "mysql",
+            "tcp",
+            "kubernetes",
+        }:
+            raise TnlError(
+                "sdk.configuration_invalid", "service facts contain only a supported protocol"
+            )
+        protocols[name] = facts["protocol"]
+    return protocols
+
+
 class Client:
     def __init__(
         self,
@@ -578,20 +598,7 @@ class Client:
         management = NativeManagement(project, self._token)
         self.deployments = Deployments(management)
         self.publishers = Publishers(management)
-        self._services: dict[str, Protocol] = {}
-        for name, facts in (services or {}).items():
-            service_name(name)
-            if set(facts) != {"protocol"} or facts["protocol"] not in {
-                "http",
-                "postgres",
-                "mysql",
-                "tcp",
-                "kubernetes",
-            }:
-                raise TnlError(
-                    "sdk.configuration_invalid", "service facts contain only a supported protocol"
-                )
-            self._services[name] = facts["protocol"]
+        self._services = _service_protocols(services)
 
     def __repr__(self) -> str:
         return "<tnl client (private)>"
@@ -605,12 +612,16 @@ class Client:
 def environment(
     name: str,
     *,
-    project: str,
+    project: str | None = None,
     services: Mapping[str, Mapping[str, Protocol]] | None = None,
     token: str | None = None,
     path_selection: PathSelection | None = None,
 ) -> Deployment:
     """select one environment without opening a connector or starting a publication."""
+    if project is None:
+        if name != "local" or services is None:
+            raise TnlError("sdk.configuration_invalid", "select TEAM/PROJECT")
+        return Deployment("", name, None, _service_protocols(services), path_selection)
     return Client(
         project=project, services=services, token=token, path_selection=path_selection
     ).environment(name)

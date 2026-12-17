@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Pool } from "pg";
 import * as z from "zod";
-import { deployment, client } from "@madebyentropy/tnl/node";
+import { deployment, client, connect, TnlError } from "@madebyentropy/tnl/node";
 
 const input = z
   .strictObject({
@@ -16,14 +16,31 @@ const input = z
   .parse(JSON.parse(readFileSync(0, "utf8")));
 const { services } = z
   .object({
-    services: z.strictObject({ db: z.strictObject({ protocol: z.literal("postgres") }) }),
+    services: z.strictObject({
+      db: z.strictObject({ protocol: z.literal("postgres") }),
+      reports: z.strictObject({ protocol: z.literal("postgres") }),
+    }),
   })
   .parse(
     await import(pathToFileURL(path.join(input.directory, ".tnl/generated/services.ts")).href),
   );
 
 process.chdir(input.directory);
-const local = deployment("local", { services });
+const explicit = deployment("local", { services });
+await explicit.close();
+const { environment } = z
+  .object({
+    environment: z.custom<(name: string) => typeof explicit>(
+      (value) => typeof value === "function",
+    ),
+  })
+  .parse(
+    await import(pathToFileURL(path.join(input.directory, ".tnl/generated/environment.ts")).href),
+  );
+assert.throws(() => environment("missing"), TnlError);
+assert.throws(() => environment("production"), TnlError);
+const local = environment("local");
+await assert.rejects(connect(local, "reports"), { code: "sdk.configuration_invalid" });
 const database = client(local, "db", {
   create: (connection) =>
     new Pool({

@@ -596,7 +596,7 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 		case strings.HasSuffix(r.URL.Path, "/select"):
 			var input controlv1.SelectDeploymentServiceRunJSONRequestBody
 			var source controlv1.VisitorTokenWorkloadSource
-			if startup != "action-pinned" || r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&input) != nil || input.Publisher == nil || *input.Publisher != actionPublisher || json.Unmarshal(input.Source, &source) != nil || source.Kind != controlv1.VisitorTokenWorkload {
+			if startup != "action-pinned" && startup != "go-pinned" || r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&input) != nil || input.Publisher == nil || json.Unmarshal(input.Source, &source) != nil || source.Kind != controlv1.VisitorTokenWorkload {
 				t.Error("named selection lost the workload or requested publisher")
 				w.WriteHeader(http.StatusForbidden)
 				return
@@ -607,10 +607,15 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 				w.WriteHeader(http.StatusForbidden)
 				return
 			}
+			if *input.Publisher != actionPublisher {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"code":"publisher_unavailable","status":503,"title":"publisher unavailable"}`)
+				return
+			}
 			fallthrough
 		case strings.HasSuffix(r.URL.Path, "/run"):
 			var publisher *string
-			if startup == "action-pinned" {
+			if startup == "action-pinned" || startup == "go-pinned" {
 				if strings.HasSuffix(r.URL.Path, "/run") {
 					t.Error("pinned job tried to select any publisher")
 					w.WriteHeader(http.StatusForbidden)
@@ -863,12 +868,17 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 			env = append(env, "FIXTURE_GOOGLE_ASSERTION="+assertion)
 		}
 	}
-	if strings.HasPrefix(startup, "javascript") || strings.HasPrefix(startup, "python") {
+	if strings.HasPrefix(startup, "javascript") || strings.HasPrefix(startup, "python") || startup == "go-pinned" {
 		manifest := workloadmanifest.Manifest{Schema: 1, Server: scope.Server, Team: scope.TeamID, ProjectKey: scope.ProjectKey, SourceFingerprint: scope.SourceID, ProjectLabel: scope.ProjectLabel,
 			Workloads: map[string]workloadmanifest.Workload{"test": {Deployment: "production", Provider: "github", Services: []string{serviceName}, MaxDurationSeconds: 3600, Acquisition: workloadmanifest.Acquisition{Method: "github-actions", Audience: scope.Server}}}, Services: map[string]string{serviceName: protocol}}
 		if strings.HasSuffix(startup, "-refresh") {
 			policy := manifest.Workloads["test"]
 			policy.MaxDurationSeconds = 0
+			manifest.Workloads["test"] = policy
+		}
+		if startup == "go-pinned" {
+			policy := manifest.Workloads["test"]
+			policy.Deployment = scope.Deployment
 			manifest.Workloads["test"] = policy
 		}
 		if err := manifest.Validate(); err != nil {
@@ -884,6 +894,13 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 		}
 		if err := os.WriteFile(filepath.Join(root, "assertion"), []byte(assertion), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if startup == "go-pinned" {
+			runGoEnvironmentChild(t, root, binary, env)
+			if visits.Load() != 1 || retirements.Load() != 1 || !revoked.Load() || exchangeAttempts.Load() != 2 {
+				t.Fatalf("Go workload visits=%d retired=%d revoked=%v exchanges=%d", visits.Load(), retirements.Load(), revoked.Load(), exchangeAttempts.Load())
+			}
+			return selectionCalls()
 		}
 		fixture, _ := filepath.Abs("../../../packages/ts/test/fixtures/connections/native-selection.ts")
 		ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
@@ -1423,7 +1440,8 @@ func runConnectionNativeOwnerStartup(t *testing.T, protocol, startup string) map
 	}
 	if strings.HasPrefix(startup, "action-") {
 		qualifyActionBackgroundRefresh(t, actionRefreshFixture{
-			root: root, state: state, prepared: prepared, roots: roots, expiry: initialProofExpiry, mode: startup,
+			project: scope.TeamID + "/" + scope.ProjectKey,
+			root:    root, state: state, prepared: prepared, roots: roots, expiry: initialProofExpiry, mode: startup,
 			providerCalls: &providerCalls, redirectedCalls: &redirectedProviderCalls, streams: &refreshStreams,
 			signedRetirements: &retirements,
 			refreshed:         refreshedProof, release: refreshAfter, providerCanceled: providerCanceled,

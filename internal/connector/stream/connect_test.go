@@ -36,7 +36,8 @@ type connectorFixture struct {
 	run                   Run
 	endpoints             [2]muxsession.Endpoint
 	localAddress          string
-	localListener         *net.TCPListener
+	localListener         net.Listener
+	targetListener        *transporttest.Listener
 	target                string
 	expires               time.Time
 	certificate           tls.Certificate
@@ -120,6 +121,18 @@ func newConnectorFixture(t *testing.T, transport string, targets ...string) *con
 
 func newConfiguredConnectorFixture(t *testing.T, transport, target string, configure func(*connectorFixture, *Config)) *connectorFixture {
 	t.Helper()
+	return startConnectorFixture(t, transport, target, nil, configure)
+}
+
+func newSimulatedConnectorFixture(t *testing.T, transport string, configure func(*connectorFixture, *Config)) *connectorFixture {
+	t.Helper()
+	// two relays and the connector share one network. keep the real race
+	// between QUIC and WSS, including unanswered datagrams on WSS relays.
+	return startConnectorFixture(t, transport, "", transporttest.Packets(t, 3), configure)
+}
+
+func startConnectorFixture(t *testing.T, transport, target string, packets []net.PacketConn, configure func(*connectorFixture, *Config)) *connectorFixture {
+	t.Helper()
 	_, deviceKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -159,13 +172,23 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 		}
 	})
 	var listeners [2]net.Listener
+	var relays transporttest.Listeners
 	var datagrams [2]*muxsession.QUICListener
 	for slot := range uint8(2) {
 		// reserve UDP even for TCP fallback: the connector races both transports,
 		// so an unrelated QUIC listener must not acquire this fixture's address.
-		listener, packet, err := muxsession.ListenTCPUDP()
-		if err != nil {
-			t.Fatal(err)
+		var listener net.Listener
+		var packet net.PacketConn
+		if packets != nil {
+			packet = packets[slot]
+			relay := transporttest.Listen(packet.LocalAddr().(*net.UDPAddr).Port)
+			relays = append(relays, relay)
+			listener = relay
+		} else {
+			listener, packet, err = muxsession.ListenTCPUDP()
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		t.Cleanup(func() { _ = listener.Close(); _ = packet.Close() })
 		var udp *muxsession.QUICListener
@@ -186,9 +209,14 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 		f.run.PairReady.Relays = append(f.run.PairReady.Relays, controlv1.ConnectorPeerPairRelay{PublisherConnectionId: connectorID(t, opaqueid.PublisherConnectionPrefix), AssignmentRevision: 1, RelayAddress: endpoint.Address, TlsServerName: endpoint.ServerName,
 			RelayLease: controlv1.ConnectorPeerRelayLease{RelayServiceId: fmt.Sprintf("relay-%d", slot), RelayId: fmt.Sprintf("node-%d", slot), RelayRunId: connectorID(t, opaqueid.RelayRunPrefix), RelayLeaseRevision: 1}})
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var listener net.Listener
+	if packets != nil {
+		listener = transporttest.Listen(12001)
+	} else {
+		listener, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	ready := make(chan struct{})
@@ -196,6 +224,12 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 	configuration := Config{Control: f, ServiceID: f.run.ServiceID, IdentityID: f.device.Subject.IdentityID, Protocol: "tcp", TrustRevision: 1, TransportTLS: &tls.Config{RootCAs: roots}, Ready: func() error { close(ready); return nil }}
 	configuration.Endpoint = f.run.Endpoint
 	configuration.ServiceTLS = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: "db.example"}
+	if packets != nil {
+		// the fixture publisher offers only relay carriers.
+		configuration.Connectivity.DisableDirect = true
+		configuration.RelayQUIC = muxsession.QUICConnector{TLSConfig: configuration.TransportTLS, Dialer: transporttest.PacketDialer(t, packets[2]), Config: muxsession.QUICConfig{Config: fixtureDatagramConfig()}}
+		configuration.RelayWebSocket = muxsession.WebSocketConnector{TLSConfig: configuration.TransportTLS, Config: muxsession.WebSocketConfig{Dialer: relays, DisableProxy: true}}
+	}
 	if configure != nil {
 		configure(f, &configuration)
 	}
@@ -263,7 +297,7 @@ func newConfiguredConnectorFixture(t *testing.T, transport, target string, confi
 		t.Fatal("two native relay carriers did not become ready")
 	}
 	f.localAddress = listener.Addr().String()
-	f.localListener = listener.(*net.TCPListener)
+	f.localListener = listener
 	f.startupOpened = f.opened.Load()
 	return f
 }
@@ -451,7 +485,6 @@ func (f *connectorFixture) accept(ctx context.Context, transport muxsession.Sess
 	}, func(ctx context.Context, _ tunnelv1.ConnectorPairLegProof) (tunnelv1.ConnectorPairLegAccepted, error) {
 		f.mu.Lock()
 		gate := native.renewalGate[slot]
-		receipt := native.renewalReceipt[slot]
 		f.mu.Unlock()
 		if gate != nil {
 			gate.once.Do(func() { close(gate.entered) })
@@ -461,6 +494,9 @@ func (f *connectorFixture) accept(ctx context.Context, transport muxsession.Sess
 				return tunnelv1.ConnectorPairLegAccepted{}, context.Cause(ctx)
 			}
 		}
+		f.mu.Lock()
+		receipt := native.renewalReceipt[slot]
+		f.mu.Unlock()
 		if receipt != nil {
 			return *receipt, nil
 		}
@@ -576,8 +612,14 @@ func (f *connectorFixture) visitor(ctx context.Context, raw muxsession.Stream, n
 		}
 	}()
 	_ = stream.SetDeadline(time.Time{})
-	if f.target != "" {
-		target, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", f.target)
+	if f.target != "" || f.targetListener != nil {
+		var target net.Conn
+		var err error
+		if f.targetListener != nil {
+			target, err = f.targetListener.DialContext(ctx, "tcp", f.targetListener.Addr().String())
+		} else {
+			target, err = (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", f.target)
+		}
 		if err != nil {
 			return err
 		}
@@ -616,7 +658,15 @@ func (f *connectorFixture) visitor(ctx context.Context, raw muxsession.Stream, n
 
 func (f *connectorFixture) local(t *testing.T) net.Conn {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", f.localAddress, time.Second)
+	var conn net.Conn
+	var err error
+	if listener, ok := f.localListener.(*transporttest.Listener); ok {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		conn, err = listener.DialContext(ctx, "tcp", f.localAddress)
+	} else {
+		conn, err = net.DialTimeout("tcp", f.localAddress, time.Second)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -932,8 +982,8 @@ func TestConnectorReconnectUsesFreshProofAndRetainsSibling(t *testing.T) {
 
 func TestConnectorRejectsStaleApprovedRevisionBeforeOpeningStream(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
-		t.Run(transport, func(t *testing.T) {
-			f := newConnectorFixture(t, transport)
+		transporttest.RunSimulated(t, transport, func(t *testing.T) {
+			f := newSimulatedConnectorFixture(t, transport, nil)
 			active := f.local(t)
 			_, _ = active.Write([]byte("old"))
 			if _, err := io.ReadFull(active, make([]byte, 3)); err != nil {
@@ -959,10 +1009,7 @@ func TestConnectorRejectsStaleApprovedRevisionBeforeOpeningStream(t *testing.T) 
 			if _, err := active.Read(make([]byte, 1)); err == nil {
 				t.Fatal("old runner kept an active stream")
 			}
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			listener := transporttest.Listen(12002)
 			ctx, cancel := context.WithCancel(t.Context())
 			done, ready := make(chan error, 1), make(chan struct{})
 			fresh := f.config
@@ -975,7 +1022,7 @@ func TestConnectorRejectsStaleApprovedRevisionBeforeOpeningStream(t *testing.T) 
 				t.Fatal("fresh approved runner did not become ready")
 			}
 			f.localAddress = listener.Addr().String()
-			f.localListener = listener.(*net.TCPListener)
+			f.localListener = listener
 			conn := f.local(t)
 			_, _ = conn.Write([]byte("fresh"))
 			got := make([]byte, 5)

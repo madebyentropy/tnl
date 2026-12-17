@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -18,7 +19,13 @@ import (
 )
 
 func TestIntegrationRetriesDoNotStartForegroundShutdown(t *testing.T) {
+	synctest.Test(t, testIntegrationRetryBudget)
+}
+
+func testIntegrationRetryBudget(t *testing.T) {
 	f := newServiceSetupFixture(t, "oauth.member.example")
+	// keep the process-wide region probe cache outside the virtual clock.
+	f.services.preferredRegions = []string{"local"}
 	f.saved.EndpointRevision = 1
 	revisionChanged := errors.New("integration revision changed after preparation")
 	var parentCalls, cleanupQueries atomic.Int32

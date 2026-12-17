@@ -13,6 +13,7 @@ import (
 	"time"
 
 	yamux "github.com/libp2p/go-yamux/v5"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/proxyproto"
 	"github.com/madebyentropy/tnl/internal/transport/tunnel"
@@ -38,10 +39,7 @@ func newClaimedTestPair(t *testing.T, bound *Bound, slot uint8, wrap func(muxses
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 	serverTLS, roots := privateTransportTLS(t)
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	listener := transporttest.Listen(12000 + int(slot))
 	t.Cleanup(func() { _ = listener.Close() })
 	ref := bound.prepared.connectionRef(bound.connections[slot])
 	type accepted struct {
@@ -77,7 +75,8 @@ func newClaimedTestPair(t *testing.T, bound *Bound, slot uint8, wrap func(muxses
 		remote <- accepted{session, err}
 	}()
 	t.Cleanup(func() { cancel(); _ = listener.Close(); claimedAwait(t, joined) })
-	outer, err := (muxsession.WebSocketConnector{TLSConfig: roots}).Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: "relay.test"})
+	client := muxsession.WebSocketConnector{TLSConfig: roots, Config: muxsession.WebSocketConfig{Dialer: listener, DisableProxy: true}}
+	outer, err := client.Connect(ctx, muxsession.Endpoint{Address: listener.Addr().String(), ServerName: "relay.test"})
 	if err != nil {
 		t.Fatal(err)
 	}

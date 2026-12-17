@@ -19,6 +19,7 @@ import (
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/testutil/connectorfixture"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 	"github.com/madebyentropy/tnl/internal/transport/peer"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -37,12 +38,12 @@ func (l *metadataRetirementListener) Close() error {
 	return err
 }
 
-// real relay TLS/TCP and inner QUIC exercise the stream owner, not a fabricated
+// real relay TLS/WSS and inner QUIC exercise the stream owner, not a fabricated
 // reload return. control facts are local fixtures; no application byte is sent.
 func TestConnectRealMetadataRetirement(t *testing.T) {
 	for _, kind := range []string{"clean", "operation", "connection-operation", "metadata-operation", "unowned-cancellation", "control-cleanup", "canceled-cleanup", "metadata-cleanup", "retirement-cleanup"} {
 		for _, canceled := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/canceled=%t", kind, canceled), func(t *testing.T) {
+			transporttest.RunSimulated(t, fmt.Sprintf("%s/canceled=%t", kind, canceled), func(t *testing.T) {
 				var mu sync.Mutex
 				var processUntil, originalUntil time.Time
 				base := observability.WithShutdownDeadline(t.Context(), func(until time.Time) time.Time {
@@ -83,10 +84,7 @@ func TestConnectRealMetadataRetirement(t *testing.T) {
 					}
 					return nil
 				})
-				listener, err := net.Listen("tcp4", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
+				listener := transporttest.Listen(12001)
 				defer listener.Close()
 				address := listener.Addr().String()
 				job := installedjobs.Job{ServiceID: config.ServiceID, Name: "api", Protocol: "http", TrustRevision: 1, Target: address, Endpoint: config.Endpoint}
@@ -108,7 +106,12 @@ func TestConnectRealMetadataRetirement(t *testing.T) {
 						if next.Target != address || next.TrustRevision != 2 || next.ServiceID != job.ServiceID {
 							t.Error("metadata refresh changed the reserved listener or retained old trust")
 						}
-						return net.Listen("tcp4", address)
+						select {
+						case <-listener.Closed():
+						default:
+							t.Fatal("reopened a listener still owned by the retired runner")
+						}
+						return transporttest.Listen(12001), nil
 					},
 					serve: func(ctx context.Context, listener net.Listener, current installedjobs.Job, ready func() error) error {
 						calls++
@@ -215,7 +218,10 @@ func metadataRetirementConfiguration(t *testing.T, closeControl, closeRetirement
 	}
 	service, run, workload := "svc_"+strings.Repeat("s", 22), "srun_"+strings.Repeat("r", 22), "wls_"+strings.Repeat("w", 22)
 	const hostname = "metadata.example.test"
-	native := connectorfixture.NewConnector(t, ca, caKey, service, run, workload, hostname, "127.0.0.1:1")
+	relays := transporttest.Listeners{transporttest.Listen(12002), transporttest.Listen(12003)}
+	native := connectorfixture.NewConnectorWithListeners(t, ca, caKey, service, run, workload, hostname, "127.0.0.1:1", func(slot int) (net.Listener, error) {
+		return relays[slot], nil
+	})
 	endpoint := &controlv1.ServiceEndpoint{Hostname: hostname, Port: 443}
 	permission := func(revision int64, expires time.Time) controlv1.VisitorTokenResponse {
 		return controlv1.VisitorTokenResponse{Resource: controlv1.VisitorResourceScope{Kind: controlv1.VisitorResourceScopeKindService, Id: service},
@@ -251,8 +257,10 @@ func metadataRetirementConfiguration(t *testing.T, closeControl, closeRetirement
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust := &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}
 	return connectorstream.Config{Control: control, ServiceID: service, Protocol: "http", TrustRevision: 1, Endpoint: endpoint,
-		TransportTLS: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots}, ServiceTLS: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots},
+		TransportTLS: trust, ServiceTLS: trust.Clone(),
+		RelayWebSocket: muxsession.WebSocketConnector{TLSConfig: trust, Config: muxsession.WebSocketConfig{Dialer: relays, DisableProxy: true}},
 		RelayQUIC: muxsession.ConnectorFunc(func(context.Context, muxsession.Endpoint) (muxsession.Session, error) {
 			return nil, muxsession.ErrConnectorDisabled
 		}),

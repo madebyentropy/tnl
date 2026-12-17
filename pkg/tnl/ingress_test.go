@@ -3,9 +3,9 @@ package tnl
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -13,9 +13,11 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/testutil/visitorfixture"
 	"github.com/madebyentropy/tnl/pkg/protocol/ingressv1"
 )
@@ -116,11 +118,17 @@ func TestIngressInvalidDiscoveryAndRedirect(t *testing.T) {
 }
 
 func TestIngressQueuedOriginAfterStalledProbes(t *testing.T) {
+	synctest.Test(t, testIngressQueuedOrigin)
+}
+
+func testIngressQueuedOrigin(t *testing.T) {
 	var started atomic.Int32
 	var origins []string
-	roots := x509.NewCertPool()
+	mux := http.NewServeMux()
 	for index := range 5 {
-		server, origin := ingressFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := fmt.Sprintf("ingress-%d.example.test", index)
+		origins = append(origins, "https://"+host)
+		mux.HandleFunc(host+ingressv1.Path, func(w http.ResponseWriter, r *http.Request) {
 			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{ingressv1.Subprotocol}})
 			if err != nil {
 				return
@@ -134,21 +142,17 @@ func TestIngressQueuedOriginAfterStalledProbes(t *testing.T) {
 				_ = c.Write(closed, websocket.MessageText, data)
 			}
 			<-closed.Done()
-		}))
-		origins = append(origins, origin)
-		roots.AddCert(server.Certificate())
+		})
 	}
-	control, origin := ingressFixture(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("control.example.test/v1/discovery", func(w http.ResponseWriter, _ *http.Request) {
 		entries := make([]map[string]any, 0, len(origins))
 		for _, url := range origins {
 			entries = append(entries, map[string]any{"url": url, "region": nil})
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"ingress_entrypoints": entries})
-	}))
-	roots.AddCert(control.Certificate())
-	client := control.Client()
-	client.Transport.(*http.Transport).TLSClientConfig.RootCAs = roots
-	result, err := Ingress(t.Context(), IngressOptions{ControlURL: origin, HTTPClient: client})
+	})
+	client := transporttest.HTTPS(t, mux, visitorfixture.Certificate(t, "*.example.test"))
+	result, err := Ingress(t.Context(), IngressOptions{ControlURL: "https://control.example.test", HTTPClient: client})
 	if err != nil || result.URL != origins[4] {
 		t.Fatal("healthy queued ingress was skipped", result, err)
 	}

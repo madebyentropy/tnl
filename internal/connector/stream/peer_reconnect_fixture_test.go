@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 )
 
 func waitConnectorReconnect(t *testing.T, p *connectorConnection, failure string, timeout time.Duration, ready func() bool) {
@@ -61,19 +63,16 @@ func (f *connectorFixture) exchangeOnSoleConnectorLeg(t *testing.T, p *connector
 }
 
 type connectorReconnectTarget struct {
-	address string
-	mu      sync.Mutex
-	sockets []net.Conn
-	lines   map[string][]int
+	listener *transporttest.Listener
+	mu       sync.Mutex
+	sockets  []net.Conn
+	lines    map[string][]int
 }
 
 func newConnectorReconnectTarget(t *testing.T) *connectorReconnectTarget {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := &connectorReconnectTarget{address: listener.Addr().String(), lines: make(map[string][]int)}
+	listener := transporttest.Listen(12003)
+	target := &connectorReconnectTarget{listener: listener, lines: make(map[string][]int)}
 	accepted := make(chan struct{})
 	var workers sync.WaitGroup
 	t.Cleanup(func() {

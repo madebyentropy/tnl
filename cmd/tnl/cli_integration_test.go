@@ -36,7 +36,7 @@ func TestBackgroundDispatchDoesNotOpenForegroundState(t *testing.T) {
 			t.Fatal("background dispatch selected foreground telemetry")
 			return nil
 		})
-	if err == nil || strings.Contains(err.Error(), "missing.yml") || strings.Contains(err.Error(), "command is required") {
+	if reason, ok := failure.ReasonOf(err); !ok || reason != failure.PublisherSelectionInvalid || strings.Contains(err.Error(), "missing.yml") || strings.Contains(err.Error(), "command is required") {
 		t.Fatalf("background dispatch = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(ordinaryState, "v1.db")); !errors.Is(err, os.ErrNotExist) {

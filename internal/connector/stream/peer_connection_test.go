@@ -17,6 +17,7 @@ import (
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
@@ -41,11 +42,11 @@ func TestConnectorAuthorityRefreshTracksInstallationDeadline(t *testing.T) {
 func TestConnectorPairDenialKeepsStartupAndRetirementBoundaries(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		for _, stage := range []string{"startup", "renewal"} {
-			t.Run(transport+"/"+stage, func(t *testing.T) {
+			transporttest.RunSimulated(t, transport+"/"+stage, func(t *testing.T) {
 				problem := &clientcontrol.ProblemError{Status: http.StatusForbidden, Problem: controlv1.Problem{Code: controlv1.Forbidden, Title: "connector peer pair source or run is no longer authorized"}}
 				denied := failure.Wrap("request control API", failure.ServerDenied, problem)
 				var selections, preparations, renewals, closed atomic.Int32
-				f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, config *Config) {
+				f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, config *Config) {
 					f.wantStartupError = stage == "startup"
 					control, err := NewControlWithConfig(ControlConfig{
 						Signer: f.ConnectorSigner,
@@ -102,8 +103,10 @@ func TestConnectorPairDenialKeepsStartupAndRetirementBoundaries(t *testing.T) {
 					}
 					// inspect the owned listener, not its released address: another
 					// fixture may already have bound the same ephemeral port.
-					if err := f.localListener.SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
-						t.Fatal("denied renewal retained its listener", err)
+					select {
+					case <-f.localListener.(*transporttest.Listener).Closed():
+					default:
+						t.Fatal("denied renewal retained its listener")
 					}
 					if renewals.Load() != 1 || preparations.Load() != before || f.opened.Load() != 1 || f.assignments[0].Load() != 1 || f.assignments[1].Load() != 1 {
 						t.Fatal("denied renewal retried or replaced its pair, carriers, or application stream")
@@ -182,7 +185,11 @@ func TestConnectorRefreshBlockedWriterDoesNotSpendSiblingBudget(t *testing.T) {
 }
 
 func TestConnectorRefreshPreparesReplacementOpeningsBeforePublishing(t *testing.T) {
-	f := newConnectorFixture(t, "quic")
+	synctest.Test(t, testRefreshPreparesOpenings)
+}
+
+func testRefreshPreparesOpenings(t *testing.T) {
+	f := newSimulatedConnectorFixture(t, "quic", nil)
 	var armed, blocked atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 	resume := sync.OnceFunc(func() { close(release) })
@@ -261,7 +268,11 @@ func TestConnectorRefreshPreparesReplacementOpeningsBeforePublishing(t *testing.
 }
 
 func TestConnectorRefreshDoesNotReselectRetainedRun(t *testing.T) {
-	f := newConnectorFixture(t, "quic")
+	synctest.Test(t, testRefreshRetainedRun)
+}
+
+func testRefreshRetainedRun(t *testing.T) {
+	f := newSimulatedConnectorFixture(t, "quic", nil)
 	var selections atomic.Int32
 	control, err := NewControlWithConfig(ControlConfig{
 		Signer: f.ConnectorSigner,
@@ -324,7 +335,11 @@ func TestConnectorPermissionMetadataRequiresCurrentServiceRevision(t *testing.T)
 }
 
 func TestConnectorRefreshReloadsChangedServiceRevision(t *testing.T) {
-	f := newConnectorFixture(t, "quic")
+	synctest.Test(t, testRefreshChangedRevision)
+}
+
+func testRefreshChangedRevision(t *testing.T) {
+	f := newSimulatedConnectorFixture(t, "quic", nil)
 	control, err := NewControlWithConfig(ControlConfig{
 		Signer: f.ConnectorSigner, Resolve: f.ResolveService, Pair: f.PrepareConnectorPeerPair, Permission: f.VisitorPermission, RebindPair: f.RebindConnectorPeerPair, RetirePair: f.RetireConnectorPeerPair,
 		RenewPair: func(ctx context.Context, service string, request controlv1.ConnectorPeerPairRequest) (controlv1.ConnectorPeerPairRenewal, error) {

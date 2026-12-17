@@ -9,6 +9,8 @@ import (
 )
 
 func TestServiceRunPendingPhysicalCloseKeepsOwnerResponsiveThroughOriginalDeadline(t *testing.T) {
+	// keep a real clock here: another closer waits on the held sync.Once,
+	// which prevents synctest from advancing to the drain deadline.
 	states := make(chan RunStatus, 1)
 	var reported sync.Once
 	cleanup := errors.New("independent held pending physical close failure")

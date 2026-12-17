@@ -7,12 +7,13 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/internal/transport/muxsession"
 )
 
@@ -31,12 +32,9 @@ func sessionDeliveryPaths(t *testing.T, ctx context.Context, modes [2]pathselect
 	raw := p.connect(t, ctx, 8)
 	var gates [2]*connectivityGate
 	var owners [2]*Connectivity
+	packets := transporttest.Packets(t, 2)
 	for side := range 2 {
-		packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		gates[side] = &connectivityGate{PacketConn: packet}
+		gates[side] = &connectivityGate{PacketConn: packets[side]}
 		socket, err := ListenSocketPacket(ctx, gates[side])
 		if err != nil {
 			t.Fatal(err)
@@ -56,7 +54,7 @@ func sessionDeliveryPaths(t *testing.T, ctx context.Context, modes [2]pathselect
 
 func TestPeerSessionDeliveryRetainsStreamAcrossDirectFallback(t *testing.T) {
 	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
-		t.Run(string(mode), func(t *testing.T) {
+		transporttest.RunSimulated(t, string(mode), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{mode, mode})
@@ -99,6 +97,10 @@ func TestPeerSessionDeliveryRetainsStreamAcrossDirectFallback(t *testing.T) {
 }
 
 func TestPeerSessionDeliverySelectsQualityIndependently(t *testing.T) {
+	synctest.Test(t, testPeerSessionDeliveryQuality)
+}
+
+func testPeerSessionDeliveryQuality(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{pathselection.Auto, pathselection.PreferDirect})
@@ -125,6 +127,10 @@ func TestPeerSessionDeliverySelectsQualityIndependently(t *testing.T) {
 }
 
 func TestPeerSessionDeliveryDirectCloseDeliversFinalBytes(t *testing.T) {
+	synctest.Test(t, testPeerSessionDirectClose)
+}
+
+func testPeerSessionDirectClose(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{})
@@ -169,7 +175,7 @@ func TestPeerSessionDeliveryDirectCloseDeliversFinalBytes(t *testing.T) {
 
 func TestPeerSessionDeliveryCloseDuringDirectLossDeliversFinalBytes(t *testing.T) {
 	for _, mode := range []pathselection.Mode{pathselection.Auto, pathselection.PreferDirect} {
-		t.Run(string(mode), func(t *testing.T) {
+		transporttest.RunSimulated(t, string(mode), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			p, gates := sessionDeliveryPaths(t, ctx, [2]pathselection.Mode{mode, mode})

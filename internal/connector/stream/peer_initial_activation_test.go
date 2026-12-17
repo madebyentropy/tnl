@@ -5,14 +5,15 @@ import (
 	"io"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
 func TestConnectorInitialActivationRetriesKeepOperationAndFreshHelloSeparate(t *testing.T) {
 	for _, transport := range []string{"quic", "wss"} {
 		for _, lost := range []string{"hello", "activation"} {
-			t.Run(transport+"/"+lost, func(t *testing.T) {
-				f := newConfiguredConnectorFixture(t, transport, "", func(f *connectorFixture, _ *Config) {
+			transporttest.RunSimulated(t, transport+"/"+lost, func(t *testing.T) {
+				f := newSimulatedConnectorFixture(t, transport, func(f *connectorFixture, _ *Config) {
 					if lost == "hello" {
 						f.dropHelloReply[0].Store(true)
 					} else {

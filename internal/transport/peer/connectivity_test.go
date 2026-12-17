@@ -13,9 +13,11 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/policy/pathselection"
+	"github.com/madebyentropy/tnl/internal/testutil/transporttest"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
@@ -64,6 +66,10 @@ func (g *connectivityGate) WriteTo(packet []byte, addr net.Addr) (int, error) {
 }
 
 func TestConnectorConnectivitySmallPathRetainsICEAndRecoversSize(t *testing.T) {
+	synctest.Test(t, testConnectorConnectivitySmallPath)
+}
+
+func testConnectorConnectivitySmallPath(t *testing.T) {
 	f := newConnectivityFixture(t)
 	exchange := f.exchangeBytes(t, 32<<10)
 	f.gates[0].rejectLarge.Store(true)
@@ -121,10 +127,8 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 45*time.Second)
 	f := &connectivityFixture{ctx: ctx, cancel: cancel}
 	t.Cleanup(cancel)
-	discovery, err := net.ListenPacket("udp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	packets := transporttest.Packets(t, 3)
+	discovery := packets[2]
 	discoveryDone := make(chan struct{})
 	go func() {
 		defer close(discoveryDone)
@@ -157,6 +161,7 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 		}
 	}
 	var sockets [2]*Socket
+	var err error
 	for side := range 2 {
 		f.endpoints[side], err = New(ctx, Config{Role: uint8(side), Key: [32]byte{3}, Binding: f.binding.Revision,
 			Paths: [2]Carrier{f.relays[side][0], f.relays[side][1]}, Direct: NewCarrierSlot(), ProbeInterval: 10 * time.Millisecond, PathTimeout: 60 * time.Millisecond, PathSelection: pathselection.PreferDirect})
@@ -164,11 +169,7 @@ func newConnectivityFixture(t *testing.T) *connectivityFixture {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = f.endpoints[side].Close() })
-		packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.gates[side] = &connectivityGate{PacketConn: packet}
+		f.gates[side] = &connectivityGate{PacketConn: packets[side]}
 		sockets[side], err = ListenSocketPacket(ctx, f.gates[side])
 		if err != nil {
 			t.Fatal(err)
@@ -280,6 +281,10 @@ func (f *connectivityFixture) exchangeBytes(t *testing.T, size int) func() {
 }
 
 func TestConnectorConnectivityDirectFallbackAndRebindingRetainInnerStream(t *testing.T) {
+	synctest.Test(t, testConnectorConnectivityDirectFallback)
+}
+
+func testConnectorConnectivityDirectFallback(t *testing.T) {
 	f := newConnectivityFixture(t)
 	exchange := f.exchange(t)
 	exchange() // application bytes flow before either ICE agent exists.
@@ -350,6 +355,10 @@ func TestConnectorConnectivityDirectFallbackAndRebindingRetainInnerStream(t *tes
 }
 
 func TestConnectorConnectivityFailedFirstAttemptRetriesOverRelays(t *testing.T) {
+	synctest.Test(t, testConnectorConnectivityRetry)
+}
+
+func testConnectorConnectivityRetry(t *testing.T) {
 	f := newConnectivityFixture(t)
 	for _, gate := range f.gates {
 		gate.dropChecks.Store(true)

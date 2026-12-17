@@ -276,10 +276,15 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	}
 	defer connection.Close()
 	var sequence int
+	replyBudget := 15 * time.Second
+	if scenario.Name == "nightly-ip-family-inflight" {
+		// the read spans the switch, including activation of the new binding.
+		replyBudget = familyRecoveryBudget
+	}
 	exchange := func() {
 		t.Helper()
 		message := scenario.message(t, sequence)
-		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
+		_ = connection.SetDeadline(time.Now().Add(replyBudget))
 		if _, err := io.WriteString(connection, message); err != nil {
 			t.Fatal("retained TCP write", err)
 		}

@@ -13,6 +13,8 @@ type familyCounters struct {
 	Relay4, Relay6 [2]uint64
 }
 
+const familyRecoveryBudget = 30 * time.Second
+
 func (n *connectorNATNetwork) families(t *testing.T, ctx context.Context) (result familyCounters) {
 	t.Helper()
 	n.apply(t, ctx, "evidence")
@@ -27,6 +29,7 @@ func (n *connectorNATNetwork) families(t *testing.T, ctx context.Context) (resul
 
 func (n *connectorNATNetwork) runFamilies(t *testing.T, ctx context.Context, scenario connectorNATScenario, recorded *rebindingControl, exchange func()) {
 	side := scenario.Fault
+	inflight := scenario.Name == "nightly-ip-family-inflight"
 	change := func(state string) { n.apply(t, ctx, side+":"+state) }
 	direct := func(label string, ipv6 bool, after ...[2]int) {
 		t.Helper()
@@ -81,7 +84,7 @@ func (n *connectorNATNetwork) runFamilies(t *testing.T, ctx context.Context, sce
 		before := recorded.activated.Load()
 		resume := func() {
 			t.Helper()
-			if scenario.Name != "nightly-ip-family-inflight" {
+			if !inflight {
 				privateWait(t, 25*time.Second, func(context.Context) (bool, error) {
 					return recorded.activated.Load() > before, nil
 				})
@@ -94,12 +97,18 @@ func (n *connectorNATNetwork) runFamilies(t *testing.T, ctx context.Context, sce
 			change(state)
 			n.progress(t, ctx, "withdraw-v4", 3*time.Second, resume)
 		}
-		if elapsed := n.timeline[len(n.timeline)-1].FirstReply; elapsed >= 30*time.Second {
+		if elapsed := n.timeline[len(n.timeline)-1].FirstReply; elapsed >= familyRecoveryBudget {
 			t.Fatal("recovery reached the peer idle deadline", state, elapsed)
 		}
 	}
 	direct("v4", false)
-	change("overlap")
+	if inflight {
+		// preserve the original failure: pooled IPv4 control sockets get
+		// no reset before the route disappears and a write is outstanding.
+		change("dual")
+	} else {
+		change("overlap")
+	}
 	n.progress(t, ctx, "overlap", 2*time.Second, exchange)
 	visits := connectorNATDirectVisits(t)
 	move("v6")

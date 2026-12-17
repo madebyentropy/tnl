@@ -342,9 +342,10 @@ expected family. With direct delivery blocked, the moving endpoint must
 use the IPv6 relay address and then return to IPv4. See `connector.log`
 for the before and after counters.
 
-`SCENARIO=nightly-ip-family-inflight` sends the next echo immediately
-as the publisher switches families. This manual reproducer has returned
-EOF while the publisher was replacing both relay connections.
+`SCENARIO=nightly-ip-family-inflight` withdraws IPv4 without resetting
+the publisher's pooled TCP connections first. It sends the next echo
+immediately, with the same 30-second recovery budget. This manual case
+has returned EOF while the publisher was replacing both relay connections.
 
 By default, randomized cases use seed `729184`. On the full campaign `SEED` adds
 a second sequence for each workload. On a single mixed case it selects just

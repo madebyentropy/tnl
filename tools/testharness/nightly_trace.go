@@ -65,6 +65,9 @@ func generateNetworkTrace(c connectorNATCase, seed uint64) *networkTrace {
 }
 
 func planNATCases(root, selected string, args harnessArguments) ([]connectorNATCase, error) {
+	if args.NetworkSuite != "" && (selected != "nightly" || args.TestShard != "" || args.NetworkReplay != "") {
+		return nil, errors.New("SUITE selects a nightly group; omit SCENARIO, SHARD and REPLAY")
+	}
 	if path := args.NetworkReplay; path != "" {
 		if selected != "nightly" || args.TestShard != "" || args.NetworkSeed != "" {
 			return nil, errors.New("REPLAY selects one recorded scenario; omit SCENARIO, SHARD and SEED")
@@ -78,10 +81,17 @@ func planNATCases(root, selected string, args harnessArguments) ([]connectorNATC
 	if err != nil {
 		return nil, err
 	}
+	if suite := args.NetworkSuite; suite != "" {
+		cases = slices.DeleteFunc(cases, func(c connectorNATCase) bool { return c.Exercise != suite })
+		if len(cases) == 0 {
+			return nil, fmt.Errorf("unknown network suite %q", suite)
+		}
+	}
+	full := selected == "nightly" && args.NetworkSuite == ""
 	seed := uint64(baselineNetworkSeed)
 	if args.NetworkSeed != "" {
 		seed, err = strconv.ParseUint(args.NetworkSeed, 10, 64)
-		if err != nil || selected != "nightly" && cases[0].Exercise != "mixed" {
+		if err != nil || !full && cases[0].Exercise != "mixed" {
 			return nil, errors.New("SEED requires an unsigned integer and a mixed scenario or the nightly campaign")
 		}
 	}
@@ -91,7 +101,7 @@ func planNATCases(root, selected string, args harnessArguments) ([]connectorNATC
 		case "ladder":
 			c.Trace = generateNetworkTrace(c, baselineNetworkSeed)
 		case "mixed":
-			if selected == "nightly" && seed != baselineNetworkSeed {
+			if full && seed != baselineNetworkSeed {
 				c.Trace = generateNetworkTrace(c, baselineNetworkSeed)
 				plan = append(plan, c)
 			}

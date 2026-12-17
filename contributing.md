@@ -163,7 +163,7 @@ CI runs these in two shards beside the four unchanged connector shards.
 
 `mise exec -- task go:test:integration:network-nightly` runs longer network
 changes on retained TCP, HTTP, and PostgreSQL sessions. Use
-`SCENARIO=nightly-postgres-mixed SEED=729184` for one sequence, or
+`SUITE=mixed` for a group, `SCENARIO=nightly-postgres-mixed SEED=729184` for one sequence, or
 `REPLAY=path/to/trace.json` for the recorded steps from a run. See the
 [network lab](tests/integration/fixtures/connector-nat/README.md#nightly-network-changes)
 for the scenarios and evidence.
@@ -343,14 +343,15 @@ disposable PostgreSQL and a local CA, without the race detector. Results appear 
 the CI history is shown at [tnl.dev/docs/benchmarks](https://tnl.dev/docs/benchmarks).
 
 Register one organization-level Linux runner with the `tnl-benchmark` label.
-Restrict its runner group to this repository and to `benchmarks.yml` and
-`fuzz.yml` on `refs/heads/main`. PR jobs run on GitHub-hosted workers.
+Restrict its runner group to this repository and to `benchmarks.yml`,
+`fuzz.yml` and `network.yml` on `refs/heads/main`. GitHub requires the workflow
+to exist on `main` before adding it to the group. PR jobs run on GitHub-hosted workers.
 Use a dedicated VM with fixed CPU and memory, its own Docker Engine and Compose,
 and no access to the host's Docker socket, files, or private networks.
-The four nightly workloads start at 09:17 UTC each day. The network lab uses
-the same machine after measurement, even if a benchmark fails. In the manual
-Benchmarks workflow, choose `full` for all 16 benchmarks or `network` for
-the lab alone. These runs share a
+The four nightly workloads start at 09:17 UTC each day. Choose `full` in the
+Benchmarks workflow for all 16 benchmarks. Network runs separately at 11:17 UTC.
+To run it manually on `main`, select a suite or scenario and an optional seed
+as in the local task. These runs share a
 non-cancelling workflow lock with the 08:00 UTC fuzz campaign, so they cannot
 overlap even when GitHub delays a start or a maintainer starts a manual campaign.
 

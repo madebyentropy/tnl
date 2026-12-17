@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       tier:
-        description: Reference benchmarks or network lab to run on main
+        description: Reference workloads to measure on main
         type: choice
-        options: [nightly, full, network]
+        options: [nightly, full]
         default: nightly
 
 permissions:
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   measure:
     name: Performance
-    if: github.ref == 'refs/heads/main' && inputs.tier != 'network'
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, tnl-benchmark]
     timeout-minutes: ${{ inputs.tier == 'full' && 270 || 75 }}
     outputs:
@@ -60,72 +60,6 @@ jobs:
           path: bench-results/ci
           if-no-files-found: ignore
           retention-days: 30
-
-  network:
-    name: Network resilience
-    needs: measure
-    # the lab gets the VM after measurement, including on a failed benchmark
-    # or a network-only dispatch where measurement was skipped.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.tier == 'network') }}
-    runs-on: [self-hosted, Linux, tnl-benchmark]
-    timeout-minutes: 50
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up tools
-        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
-        with:
-          tools: go task
-          go-cache: build
-
-      - name: Exercise retained sessions across network changes
-        run: task go:test:integration:network-nightly SEED="$GITHUB_RUN_ID"
-
-      - name: Retain network evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: network-results-${{ github.run_attempt }}
-          path: bench-results/network-nightly
-          if-no-files-found: error
-          retention-days: 30
-
-  network-report:
-    name: Report nightly network failure
-    needs: network
-    if: always() && github.event_name == 'schedule' && needs.network.result != 'success' && needs.network.result != 'skipped'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: read
-      issues: write
-    steps:
-      - name: Check out reporting code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up reporting tools
-        uses: ./.github/actions/setup # zizmor: ignore[self-repository] pinned actionlint does not support $/ syntax
-        with:
-          tools: node pnpm
-          pnpm: true
-
-      - name: Download this attempt's evidence
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: network-results-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/network-reports
-
-      - name: Open or update assigned issue
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/test/network-report.ts "$RUNNER_TEMP/network-reports"
 
   publish:
     name: Publish benchmark history

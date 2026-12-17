@@ -8,6 +8,22 @@ import (
 	"testing"
 )
 
+func TestNetworkSuiteSelection(t *testing.T) {
+	args := harnessArguments{NetworkSuite: "mixed", NetworkSeed: "42"}
+	cases, err := planNATCases("", "nightly", args)
+	if err != nil || len(cases) != 3 {
+		t.Fatal(cases, err)
+	}
+	for _, c := range cases {
+		if c.Exercise != "mixed" || c.Trace.Seed != 42 {
+			t.Fatal(c)
+		}
+	}
+	if _, err := planNATCases("", "nightly-ingress-mixed", args); err == nil {
+		t.Fatal("accepted conflicting suite and scenario")
+	}
+}
+
 func TestNightlyNetworkSeedsAndReplay(t *testing.T) {
 	root := t.TempDir()
 	args := harnessArguments{NetworkSeed: "9007199254740993"}

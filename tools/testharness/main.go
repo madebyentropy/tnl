@@ -33,6 +33,7 @@ type harnessArguments struct {
 	TestShard      string
 	BuildDirectory string
 	NetworkSeed    string
+	NetworkSuite   string
 	NetworkReplay  string
 	Service        string
 	Command        []string
@@ -75,6 +76,7 @@ func parseHarnessArguments(arguments []string) (harnessArguments, error) {
 		}}
 		if suite == "connector-nat" {
 			command.Flags().StringVar(&parsed.NetworkSeed, "tnl-network-seed", "", "Seed for mixed network scenarios.")
+			command.Flags().StringVar(&parsed.NetworkSuite, "tnl-network-suite", "", "Run one nightly network suite.")
 			command.Flags().StringVar(&parsed.NetworkReplay, "tnl-network-replay", "", "Replay a saved network trace.")
 		}
 		root.AddCommand(command)

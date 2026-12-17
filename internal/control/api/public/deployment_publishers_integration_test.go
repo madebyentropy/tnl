@@ -6,39 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/madebyentropy/tnl/internal/control/state"
 	"github.com/madebyentropy/tnl/internal/naming"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
-	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
-
-// seed an existing member for observations of previously enrolled processes.
-// control no longer issues or accepts these enrollment keys over HTTP.
-func historicalDeploymentMember(t *testing.T, d *state.Database, scope state.DeploymentScope, deployment string, services ...string) (controlv1.DeploymentPublisherIdentity, publisherproof.PrivateKey) {
-	t.Helper()
-	now := time.Now()
-	enrollment, err := d.CreateDeploymentPublisherEnrollment(t.Context(), state.CreateDeploymentPublisherEnrollmentRequest{
-		DeploymentScope: scope, Selector: deployment, Services: services, IdempotencyKey: "historical",
-		MaxMembers: 2, Lifetime: time.Hour, Now: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, private, err := publisherproof.GenerateKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := d.RedeemScopedDeploymentPublisherEnrollment(t.Context(), enrollment.Key, public, enrollment.DeploymentID, scope.ProjectKey, now)
-	if err != nil || member.DeploymentID != enrollment.DeploymentID || member.DeploymentName != deployment {
-		t.Fatal("historical member lost its deployment", err)
-	}
-	return controlv1.DeploymentPublisherIdentity{
-		TeamId: member.TeamID, ProjectKey: member.ProjectKey, DeploymentId: member.DeploymentID, DeploymentName: member.DeploymentName,
-		PublisherIdentityId: member.PublisherIdentityID, KeyId: member.KeyID,
-	}, private
-}
 
 func TestIntegrationDeploymentPublisherHTTPContracts(t *testing.T) {
 	f := newCompanyHTTPFixture(t, "retired_deployment_publishers")

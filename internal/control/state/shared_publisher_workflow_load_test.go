@@ -48,7 +48,7 @@ func TestIntegrationSharedPublisherReportingWorkflowTwoControlsOrdinary(t *testi
 func runSharedPublisherReportingWorkflow(t *testing.T, controls int, ordinary bool) {
 	t.Helper()
 	runSharedPublisherWorkflow(t, 4, 4, controls, 8, 0, true, mixedWorkflowOptions{
-		enrollEach: true, reportEvents: 16, history: 2, ordinary: ordinary, pooled: *workflowPooler,
+		reporting: true, reportEvents: 16, history: 2, ordinary: ordinary, pooled: *workflowPooler,
 	})
 }
 
@@ -58,12 +58,12 @@ func TestLoadSharedPublisherCompleteWorkflow(t *testing.T) {
 
 func TestLoadSharedPublisherReportingWorkflow(t *testing.T) {
 	runLoadSharedPublisherWorkflow(t, mixedWorkflowOptions{
-		enrollEach: true, reportEvents: *loadAuditEvents, history: *loadRetiredPublishers, ordinary: *loadOrdinary, pooled: *workflowPooler,
+		reporting: true, reportEvents: *loadAuditEvents, history: *loadRetiredPublishers, ordinary: *loadOrdinary, pooled: *workflowPooler,
 	})
 }
 
 type mixedWorkflowOptions struct {
-	enrollEach   bool
+	reporting    bool
 	reportEvents int
 	history      int
 	ordinary     bool
@@ -78,7 +78,7 @@ func runLoadSharedPublisherWorkflow(t *testing.T, options mixedWorkflowOptions) 
 		*loadDelay < 0 || *loadDelay > 50*time.Millisecond {
 		t.Fatal("mixed workflow requires 2..10000 publishers, 1..10000 concurrent starts, 1..2 controls, 8/16/32 connections and 0..50ms command delay")
 	}
-	if options.enrollEach && (options.reportEvents < 1 || options.reportEvents > 256 || options.history < 0 || options.history > 100000) {
+	if options.reporting && (options.reportEvents < 1 || options.reportEvents > 256 || options.history < 0 || options.history > 100000) {
 		t.Fatal("reporting workflow requires 1..256 audit events per report and 0..100000 retired publishers")
 	}
 	for _, cohorts := range []bool{false, true} {
@@ -195,7 +195,8 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			RunAliasParent: parent, CertificateScope: parent,
 		}}}
 	request = selectedProjectRequest(request, "production")
-	applied, err := d.ApplyProjectConfiguration(t.Context(), request)
+	host := pairPublicationHost(t, d, &request)
+	applied, err := d.PushEnvironment(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,16 +204,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 		t.Fatal("fixture did not create exactly one shared service")
 	}
 	serviceID := applied.Services[0].ServiceID
-	scope := DeploymentScope{TeamID: request.TeamID, ProjectKey: request.ProjectKey, ActorID: request.ActorID}
-	var sharedEnrollment DeploymentPublisherEnrollment
-	if !options.enrollEach {
-		sharedEnrollment, err = testDeploymentPublisherEnrollment(d, t.Context(), request.TeamID, request.ProjectKey,
-			request.Deployment, request.ActorID, publishers, time.Hour, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	seedMixedPublisherHistory(t, d, scope, request.Deployment, serviceID, options.history)
+	seedMixedPublisherHistory(t, d, host, request, serviceID, options.history)
 	if err := d.PrepareVisitorSigningKeys(t.Context(), testVisitorIssuer, now); err != nil {
 		t.Fatal(err)
 	}
@@ -281,11 +273,11 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 	results, cleanup := make([]mixedWorkflowResult, publishers), make([]mixedWorkflowResult, publishers)
 	readiness := make([]mixedWorkflowResult, publishers)
 	activities := make([][]*mixedPublisherActivity, publishers)
-	members := make([]DeploymentPublisherIdentity, publishers)
+	members := make([]IntegrationPublisher, publishers)
 	runs := make([][]ServiceRunState, publishers)
 	overlapStages := []string{"initial-prepare"}
-	if options.enrollEach {
-		overlapStages = append([]string{"enrollment-create"}, overlapStages...)
+	if options.reporting {
+		overlapStages = append([]string{"register"}, overlapStages...)
 	}
 	if cohorts {
 		overlapStages = append(overlapStages, "recovery-prepare")
@@ -297,10 +289,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 	for index := range gates {
 		gates[index] = interleaving{make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})}
 	}
-	names := []string{"enroll", "runtime-start", "assignments", "access"}
-	if options.enrollEach {
-		names = append([]string{"enrollment-create"}, names...)
-	}
+	names := []string{"register", "runtime-start", "access", "assignments"}
 	for _, prefix := range []string{"initial", "recovery"} {
 		for _, stage := range []string{"prepare", "start", "policy", "alias-policy", "certificate", "claim-0", "ready-0", "claim-1", "ready-1", "heartbeat", "watch"} {
 			if prefix == "recovery" && stage == "heartbeat" {
@@ -322,7 +311,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			names = append(names, prefix+"-audit-replay")
 		}
 		if prefix == "initial" {
-			names = append(names, "close", "closed-policy")
+			names = append(names, "close", "closed-policy", "registration-renew")
 		}
 	}
 	names = append(names, "runtime-renew", "runtime-stop", "revoke", "revoked-policy")
@@ -370,18 +359,17 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 					}
 				}()
 				member := &members[index]
-				enrollment := sharedEnrollment
 				defer func() {
 					for _, activity := range activities[index] {
 						activity.join()
 					}
-					if member.PublisherIdentityID == "" {
+					if member.ID == "" {
 						return
 					}
 					// cleanup owns an independent deadline and outcome even
 					// after a workload deadline or joined cancellation error.
 					cleanup[index].stage(context.WithoutCancel(ctx), "revoke", 10*time.Second, func(call context.Context) error {
-						return other.RevokeDeploymentPublisher(call, scope, enrollment.DeploymentID, member.PublisherIdentityID, time.Now())
+						return other.RevokePublisherIdentity(call, request.TeamID, member.ID, request.ActorID, time.Now())
 					})
 				}()
 				var startupOverlap *mixedStartupOverlap
@@ -426,7 +414,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 				}
 				// retain a burst of the other offered publishers, but keep one
 				// sibling back so even a fast initial burst has live activity
-				// during new enrollment and startup. cohorts retain every pair.
+				// during registration and startup. cohorts retain every pair.
 				if index == 1 || (cohorts && index%2 != 0) {
 					if err := waitSibling(ctx, index^1, gates[index^1].initial); err != nil {
 						result.stopErr, result.stopped = err, true
@@ -478,32 +466,39 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 						startupOverlap.disarm()
 					}
 				}()
-				if index == 1 && options.enrollEach && !coordinateStartup("enrollment-create", 0) {
+				if index == 1 && options.reporting && !coordinateStartup("register", 0) {
 					return
 				}
-				if options.enrollEach && !step("enrollment-create", func(call context.Context) error {
+				process := fmt.Sprintf("%032x", index+1)
+				register := func(call context.Context, db *Database) (IntegrationPublisher, error) {
+					at := time.Now()
+					return db.RegisterIntegrationPublisher(call, VerifiedPublisher{
+						IntegrationID: host.integration.ID, ResourceID: host.installation.ResourceID,
+						RuntimeIdentity: host.installation.RuntimeIdentity, Compute: "host", ComputeID: process,
+						PublicKey: keys[index].Public().(publisherproof.PublicKey), VerifiedAt: at, ExpiresAt: at.Add(2 * time.Minute),
+					}, at)
+				}
+				if !step("register", func(call context.Context) error {
 					var err error
-					enrollment, err = control.CreateDeploymentPublisherEnrollment(call, CreateDeploymentPublisherEnrollmentRequest{
-						DeploymentScope: scope, Selector: request.Deployment, Services: []string{"web"},
-						IdempotencyKey: fmt.Sprintf("workflow-%d", index), MaxMembers: 1, Lifetime: time.Hour, Now: time.Now(),
-					})
-					if err == nil && (enrollment.MaxMembers != 1 || len(enrollment.Services) != 1 || enrollment.Services["web"] != "http") {
-						err = errors.New("new enrollment lost its exact single-publisher service scope")
+					*member, err = register(call, control)
+					if err == nil && (len(member.Assignments) != 1 || member.Assignments[0].ID != applied.AssignmentID) {
+						return errors.New("registration did not select the assigned environment")
 					}
 					return err
 				}) {
 					return
 				}
-				if !step("enroll", func(call context.Context) error {
-					var err error
-					*member, err = control.RedeemDeploymentPublisherEnrollment(call, enrollment.Key, keys[index].Public().(publisherproof.PublicKey), time.Now())
+				grant := member.Assignments[0].GrantID
+				renewRegistration := func(call context.Context) error {
+					next, err := register(call, other)
+					if err == nil && (next.ID != member.ID || next.KeyID != member.KeyID || next.DisplayID != member.DisplayID ||
+						!next.ExpiresAt.After(member.ExpiresAt) || len(next.Assignments) != 1 || next.Assignments[0] != member.Assignments[0]) {
+						return errors.New("renewal did not retain the same process and assignment")
+					}
 					return err
-				}) {
-					return
 				}
-				process := fmt.Sprintf("%032x", index+1)
 				runtime := func(call context.Context, action string, epoch int64) (PublisherRuntimeResponse, error) {
-					r := PublisherRuntimeRequest{PublisherIdentityID: member.PublisherIdentityID, ScopeID: member.DeploymentID,
+					r := PublisherRuntimeRequest{PublisherIdentityID: member.ID, ScopeID: grant,
 						ProcessRunID: process, Action: action, ExpectedEpoch: epoch, Audience: "https://control.example/v1/publisher-runtime", Now: time.Now()}
 					var err error
 					r.Assertion, err = publisherproof.Sign(r.PublisherIdentityID, member.KeyID,
@@ -517,8 +512,18 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 				if !step("runtime-start", func(call context.Context) error {
 					var err error
 					started, err = runtime(call, "start", 0)
-					if err == nil && (started.Epoch != 1 || started.DeploymentLease == nil) {
-						err = errors.New("runtime omitted its epoch or deployment lease")
+					if err == nil && (started.Epoch != 1 || started.LeaseExpiresAt == nil || started.LeaseExpiresAt.After(member.ExpiresAt)) {
+						err = errors.New("runtime omitted its epoch or exceeded its registration")
+					}
+					return err
+				}) {
+					return
+				}
+				var access PublisherAccess
+				if !step("access", func(call context.Context) error {
+					assertion, err := publisherproof.Sign(member.ID, member.KeyID, grant, publisherTestAudience, keys[index], time.Now())
+					if err == nil {
+						access, err = other.ExchangePublisherAssertion(call, member.ID, grant, publisherTestAudience, assertion, "", time.Now())
 					}
 					return err
 				}) {
@@ -526,26 +531,16 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 				}
 				var assignment DeploymentPublisherServiceAssignment
 				if !step("assignments", func(call context.Context) error {
-					assignments, err := control.GetDeploymentPublisherAssignments(call, started.DeploymentLease.AccessToken, time.Now())
+					assignments, err := control.AssignedEnvironment(call, access.Token, time.Now())
 					if err != nil {
 						return err
 					}
 					if len(assignments.Services) != 1 || assignments.Services[0].Service != "web" ||
-						assignments.Services[0].ServiceID != serviceID {
-						return errors.New("deployment did not select exactly web")
+						assignments.Services[0].ServiceID != serviceID || assignments.Services[0].GrantID != grant {
+						return errors.New("assignment did not select exactly web on the registered grant")
 					}
 					assignment = assignments.Services[0]
 					return nil
-				}) {
-					return
-				}
-				var access PublisherAccess
-				if !step("access", func(call context.Context) error {
-					assertion, err := publisherproof.Sign(member.PublisherIdentityID, member.KeyID, assignment.GrantID, publisherTestAudience, keys[index], time.Now())
-					if err == nil {
-						access, err = other.ExchangePublisherAssertion(call, member.PublisherIdentityID, assignment.GrantID, publisherTestAudience, assertion, "", time.Now())
-					}
-					return err
 				}) {
 					return
 				}
@@ -722,7 +717,8 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 						}
 						if !step("close", func(call context.Context) error {
 							return other.CloseServiceRun(call, run.ServiceID, run.RunID, run.Token, time.Now())
-						}) || !step("closed-policy", func(call context.Context) error { return policy(call, run.RunHostname, true) }) {
+						}) || !step("closed-policy", func(call context.Context) error { return policy(call, run.RunHostname, true) }) ||
+							!step("registration-renew", renewRegistration) {
 							return
 						}
 					} else if options.reportEvents > 0 {
@@ -739,13 +735,13 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 				}
 				if !step("runtime-renew", func(call context.Context) error {
 					renewed, err := runtime(call, "renew", started.Epoch)
-					if err == nil && (renewed.Epoch != started.Epoch || renewed.DeploymentLease == nil) {
+					if err == nil && (renewed.Epoch != started.Epoch || renewed.LeaseExpiresAt == nil || !renewed.LeaseExpiresAt.After(*started.LeaseExpiresAt)) {
 						err = errors.New("runtime renewal changed its epoch or lost its lease")
 					}
 					return err
 				}) || !step("runtime-stop", func(call context.Context) error { _, err := runtime(call, "stop", started.Epoch); return err }) ||
 					!step("revoke", func(call context.Context) error {
-						return control.RevokeDeploymentPublisher(call, scope, enrollment.DeploymentID, member.PublisherIdentityID, time.Now())
+						return control.RevokePublisherIdentity(call, request.TeamID, member.ID, request.ActorID, time.Now())
 					}) {
 					return
 				}
@@ -798,7 +794,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 	check, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
 	for index, member := range members {
-		if member.PublisherIdentityID == "" {
+		if member.ID == "" {
 			continue
 		}
 		if stage := cleanup[index].stages["revoke"]; !stage.attempted || stage.err != nil {
@@ -809,7 +805,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			SELECT 1 FROM control.service_runs WHERE publisher_identity_id=$1 AND closed_at IS NULL)
 			AND NOT EXISTS(SELECT 1 FROM control.publisher_grants WHERE publisher_identity_id=$1 AND revoked_at IS NULL)
 			AND NOT EXISTS(SELECT 1 FROM control.deployment_publisher_leases WHERE publisher_identity_id=$1)
-			FROM control.publisher_identities WHERE id=$1`, member.PublisherIdentityID).Scan(&retired)
+			FROM control.publisher_identities WHERE id=$1`, member.ID).Scan(&retired)
 		if err != nil || !retired {
 			t.Errorf("publisher=%d durable retirement failed: retired=%t error=%v", index, retired, err)
 		}
@@ -817,7 +813,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			var stopped bool
 			err := d.pool.QueryRow(check, `SELECT stopped_at IS NOT NULL AND lease_expires_at<=stopped_at
 				AND epoch=1 AND process_run_id=$2 FROM control.publisher_runtimes WHERE publisher_identity_id=$1`,
-				member.PublisherIdentityID, fmt.Sprintf("%032x", index+1)).Scan(&stopped)
+				member.ID, fmt.Sprintf("%032x", index+1)).Scan(&stopped)
 			if err != nil || !stopped {
 				t.Errorf("publisher=%d runtime stop lost its epoch or deadline: stopped=%t error=%v", index, stopped, err)
 			}
@@ -826,7 +822,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 			var exact bool
 			err := d.pool.QueryRow(check, `SELECT service_id=$2 AND publisher_identity_id=$3 AND run_number=$4
 				AND run_hostname=$5 AND state='closed' AND ready_at IS NOT NULL
-				FROM control.service_runs WHERE id=$1`, run.RunID, serviceID, member.PublisherIdentityID, run.RunNumber, run.RunHostname).Scan(&exact)
+				FROM control.service_runs WHERE id=$1`, run.RunID, serviceID, member.ID, run.RunNumber, run.RunHostname).Scan(&exact)
 			if err != nil || !exact {
 				t.Errorf("publisher=%d durable run tuple or lifecycle changed: exact=%t error=%v", index, exact, err)
 			}
@@ -865,9 +861,9 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 		t.Logf("control=%d pool_max=%d waited_acquires=%d canceled_acquires=%d acquire_time=%s",
 			index, stats.MaxConns(), stats.EmptyAcquireCount(), stats.CanceledAcquireCount(), stats.AcquireDuration())
 	}
-	t.Logf("publishers_offered=%d start_parallel=%d peak_starts=%d controls=%d pool_connections=%d admission_active=6 cohorts=%t authority_pairs=%d policy_deadline=2s watch_deadline=3s comparison_deadline=1s command_delay=%s caller_retries=0 SQLSTATE_40001=%d run_observation_attempts=%d enrollment_per_publisher=%t audit_events_per_report=%d retired_publishers=%d ordinary_execution=%t transaction_pooler=%t",
+	t.Logf("publishers_offered=%d start_parallel=%d peak_starts=%d controls=%d pool_connections=%d admission_active=6 cohorts=%t authority_pairs=%d policy_deadline=2s watch_deadline=3s comparison_deadline=1s command_delay=%s caller_retries=0 SQLSTATE_40001=%d run_observation_attempts=%d audit_events_per_report=%d retired_publishers=%d ordinary_execution=%t transaction_pooler=%t",
 		publishers, min(parallel, publishers), peakStarts.Load(), controlCount, poolConns, cohorts, publishers/2, delay, conflicts, observations,
-		options.enrollEach, options.reportEvents, options.history, options.ordinary, options.pooled)
+		options.reportEvents, options.history, options.ordinary, options.pooled)
 	t.Log("workflow latency spans first through last attempted stage, including authority barriers; queue time, fixture setup and independent cleanup are excluded")
 	t.Log("one sibling pair rendezvous at successful BEGIN with scheduled renewal, watch recheck and optional audit; barrier waits retain a startup slot and are reported separately, and call deadlines are unchanged")
 	t.Logf("application_pool_connections_per_control=%d application_pool_connections_total=%d transaction_pooler=%t",

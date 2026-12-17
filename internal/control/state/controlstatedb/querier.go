@@ -220,6 +220,7 @@ type Querier interface {
 	// permits the heartbeat to commit before a waiting release closes its run.
 	GetPublisherDomain(ctx context.Context, arg GetPublisherDomainParams) (ControlDomain, error)
 	GetPublisherGrant(ctx context.Context, arg GetPublisherGrantParams) (ControlPublisherGrant, error)
+	// a disposable identity can use only the key in its verified registration.
 	GetPublisherKey(ctx context.Context, arg GetPublisherKeyParams) (ControlPublisherIdentityKey, error)
 	GetPublisherRuntime(ctx context.Context, publisherIdentityID string) (ControlPublisherRuntime, error)
 	GetRelayDNSChallengeContext(ctx context.Context, orderID string) (GetRelayDNSChallengeContextRow, error)
@@ -304,7 +305,6 @@ type Querier interface {
 	InsertShareCookie(ctx context.Context, arg InsertShareCookieParams) ([]byte, error)
 	InsertShareHandoff(ctx context.Context, arg InsertShareHandoffParams) ([]byte, error)
 	InstallIngressCertificate(ctx context.Context, arg InstallIngressCertificateParams) (string, error)
-	InvalidateDeploymentPublisherRuntimeHealth(ctx context.Context, publisherIdentityID string) error
 	// an uncertain delivery retry may only shorten the existing deadline.
 	LimitConnectorPeerPair(ctx context.Context, arg LimitConnectorPeerPairParams) (ControlConnectorPeerPair, error)
 	LimitConnectorPeerPendingForClaim(ctx context.Context, arg LimitConnectorPeerPendingForClaimParams) (int64, error)

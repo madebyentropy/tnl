@@ -116,16 +116,15 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	started, err := d.PublisherRuntime(ctx, runtime)
-	if err != nil || started.DeploymentLease == nil {
-		t.Fatal("scoped publisher could not report its runtime", err)
+	if _, err := d.PublisherRuntime(ctx, runtime); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("historical deployment scope acquired runtime authority", err)
 	}
-	if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, started.DeploymentLease.AccessToken, assignments.Revision, assignments.ConfigurationHash, true, now); err != nil {
+	if err = d.AcknowledgeDeploymentPublisherConfiguration(ctx, a.lease.AccessToken, assignments.Revision, assignments.ConfigurationHash, true, now); err != nil {
 		t.Fatal(err)
 	}
 	status, err := d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.member.PublisherIdentityID)
-	if err != nil || !status.Healthy || status.Runtime == nil || !status.Runtime.Active || status.Runtime.AddressFamily != "ipv4" || !reflect.DeepEqual(status.Services, enrollment.Services) {
-		t.Fatal("scoped read lost the real publisher observation", status, err)
+	if err != nil || !status.Healthy || status.Runtime != nil || !reflect.DeepEqual(status.Services, enrollment.Services) {
+		t.Fatal("historical acknowledgement was lost or fabricated a runtime", status, err)
 	}
 	page, err := d.ListDeploymentPublishers(ctx, request.DeploymentScope, "production", "", 1)
 	if err != nil || len(page) != 1 {
@@ -146,7 +145,7 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 			t.Fatal("exact publisher revocation was not repeatable", err)
 		}
 	}
-	if _, err = d.GetDeploymentPublisherAssignments(ctx, started.DeploymentLease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
+	if _, err = d.GetDeploymentPublisherAssignments(ctx, a.lease.AccessToken, now); !errors.Is(err, ErrDeploymentPublisher) {
 		t.Fatal("revocation retained the deployment lease", err)
 	}
 	if _, err = d.AuthenticatePublisherAccess(ctx, access.Token, "", now); !errors.Is(err, ErrPublisherIdentity) {
@@ -160,7 +159,7 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 		t.Fatal("revoking one publisher disturbed its sibling", err)
 	}
 	status, err = d.GetDeploymentPublisher(ctx, request.DeploymentScope, "production", a.member.PublisherIdentityID)
-	if err != nil || status.RevokedAt == nil || status.Healthy || status.Runtime == nil || status.Runtime.Active || status.Runtime.AddressFamily != "ipv4" {
+	if err != nil || status.RevokedAt == nil || status.Healthy || status.Runtime != nil {
 		t.Fatal("revocation lost the observation or retained healthy status", status, err)
 	}
 	wire, err := json.Marshal(status)

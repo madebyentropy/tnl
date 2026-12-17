@@ -16,7 +16,11 @@ INSERT INTO control.publisher_identity_keys(id, publisher_identity_id, public_ke
 VALUES (sqlc.arg(id), sqlc.arg(publisher_identity_id), sqlc.arg(public_key), sqlc.arg(revision), sqlc.arg(created_at), 'ML-DSA-65');
 
 -- name: GetPublisherKey :one
-SELECT * FROM control.publisher_identity_keys WHERE id = sqlc.arg(id) AND publisher_identity_id = sqlc.arg(publisher_identity_id);
+-- a disposable identity can use only the key in its verified registration.
+SELECT k.* FROM control.publisher_identity_keys k
+WHERE k.id = sqlc.arg(id) AND k.publisher_identity_id = sqlc.arg(publisher_identity_id)
+  AND NOT EXISTS (SELECT 1 FROM control.integration_publishers p
+                  WHERE p.publisher_identity_id=k.publisher_identity_id AND p.key_id<>k.id);
 
 -- name: PublisherPublicKeyExists :one
 -- reuse checks include retired keys and revoked publishers.

@@ -58,18 +58,17 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := controlstate.DeploymentScope{TeamID: team, ProjectKey: "deployment", ActorID: session.Identity.Identity.ID}
-	member, key := historicalDeploymentMember(t, d, scope, deployment, "api")
-	other, otherKey := historicalDeploymentMember(t, d, scope, deployment, "api")
+	member, key := host.PublisherWithKey(t, d, "deployment", deployment)
+	other, otherKey := host.PublisherWithKey(t, d, "deployment", deployment)
 	report := controlv1.PublisherDeploymentReport{DeploymentId: "local-" + strings.Repeat("a", 40), Provider: "local", ReplicaKey: "replica-1", Instance: "local-instance", Image: "ghcr.io/tnldotdev/tnl@sha256:" + strings.Repeat("a", 64), SoftwareVersion: "v1.2.3", TemplateVersion: "1", TemplateSha256: strings.Repeat("b", 64)}
-	request := func(m controlv1.DeploymentPublisherIdentity, key publisherproof.PrivateKey, action controlv1.PublisherRuntimeRequestAction, run string, epoch int64, report *controlv1.PublisherDeploymentReport) controlv1.PublisherRuntimeRequest {
+	request := func(m controlstate.PublisherAccess, key publisherproof.PrivateKey, action controlv1.PublisherRuntimeRequestAction, run string, epoch int64, report *controlv1.PublisherDeploymentReport) controlv1.PublisherRuntimeRequest {
 		t.Helper()
-		scope := publisherproof.RuntimeScope(m.DeploymentId, string(action), run, epoch, publisherprovenance.Digest(report))
-		proof, err := publisherproof.Sign(m.PublisherIdentityId, m.KeyId, scope, server+"/v1/publisher/runtimes/"+m.PublisherIdentityId+"/"+string(action), key, time.Now())
+		scope := publisherproof.RuntimeScope(m.GrantID, string(action), run, epoch, publisherprovenance.Digest(report))
+		proof, err := publisherproof.Sign(m.ID, m.KeyID, scope, server+"/v1/publisher/runtimes/"+m.ID+"/"+string(action), key, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
-		return controlv1.PublisherRuntimeRequest{PublisherIdentityId: m.PublisherIdentityId, ScopeId: m.DeploymentId, ProcessRunId: run, ExpectedEpoch: epoch, Action: action, Assertion: proof, Deployment: report}
+		return controlv1.PublisherRuntimeRequest{PublisherIdentityId: m.ID, ScopeId: m.GrantID, ProcessRunId: run, ExpectedEpoch: epoch, Action: action, Assertion: proof, Deployment: report}
 	}
 	read := func(id string) *controlv1.PublisherRuntimeStatus {
 		t.Helper()
@@ -86,11 +85,14 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 		return nil
 	}
 	runA, runB := strings.Repeat("a", 32), strings.Repeat("b", 32)
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeInspect, runA, 0, &report)); err != nil {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeInspect, runA, 0, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if read(member.PublisherIdentityId) != nil {
-		t.Fatal("inspect or enrollment recorded deployment")
+	if read(member.ID) != nil {
+		t.Fatal("inspect or registration recorded runtime evidence")
+	}
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runA, 0, &report)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("self-reported deployment replaced verified installation evidence", err)
 	}
 	// changing a field or removing the report without resigning cannot create an observation.
 	for _, remove := range []bool{false, true} {
@@ -122,7 +124,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 		}
 		body["deployment"].(map[string]any)[test.field] = "private-foreign-tenant"
 		data, _ = json.Marshal(body)
-		response, err := httpClient.Post(server+"/v1/publisher/runtimes/"+member.PublisherIdentityId+"/start", "application/json", bytes.NewReader(data))
+		response, err := httpClient.Post(server+"/v1/publisher/runtimes/"+member.ID+"/start", "application/json", bytes.NewReader(data))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -131,12 +133,12 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 			t.Fatal("payload authority validation returned the wrong status", test.field, response.StatusCode)
 		}
 	}
-	firstRequest := request(member, key, controlv1.RuntimeStart, runA, 0, &report)
+	firstRequest := request(member, key, controlv1.RuntimeStart, runA, 0, nil)
 	// route identity/action cannot be substituted for the signed command.
 	data, _ := json.Marshal(firstRequest)
 	for _, path := range []string{
-		"/v1/publisher/runtimes/" + member.PublisherIdentityId + "/renew",
-		"/v1/publisher/runtimes/" + other.PublisherIdentityId + "/start",
+		"/v1/publisher/runtimes/" + member.ID + "/renew",
+		"/v1/publisher/runtimes/" + other.ID + "/start",
 	} {
 		response, err := httpClient.Post(server+path, "application/json", bytes.NewReader(data))
 		if err != nil {
@@ -162,107 +164,102 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 			t.Fatal("retired endpoint remains", path, response.StatusCode)
 		}
 	}
-	if _, err := client.PublisherRuntime(ctx, firstRequest); err != nil {
-		t.Fatal(err)
+	if reply, err := client.PublisherRuntime(ctx, firstRequest); err != nil || reply.DeploymentLease != nil {
+		t.Fatal("observation failed or issued a deployment lease", err)
 	}
-	first := read(member.PublisherIdentityId)
-	if first == nil || first.Deployment == nil || first.TeamId != team || first.PublisherIdentityId != member.PublisherIdentityId || first.Deployment.DeploymentId != member.DeploymentId || first.Deployment.Evidence != "publisher_reported" || first.Deployment.Report != report || first.Deployment.FirstObservedAt.IsZero() || first.Deployment.ObservedAt.Before(first.Deployment.FirstObservedAt) {
-		t.Fatal("deployment observation lost server identity or receipt times")
+	first := read(member.ID)
+	if first == nil || first.Deployment != nil || first.TeamId != team || first.PublisherIdentityId != member.ID ||
+		first.Evidence != "control_observed" || first.StartedAt.IsZero() || first.ObservedAt.Before(first.StartedAt) {
+		t.Fatal("observation lost server identity or receipt times")
 	}
 	if _, err := client.PublisherRuntime(ctx, firstRequest); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("assertion replay accepted", err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runA, 0, &report)); err != nil {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runA, 0, nil)); err != nil {
 		t.Fatal("lost-start recovery", err)
 	}
-	if !reflect.DeepEqual(first, read(member.PublisherIdentityId)) {
+	if !reflect.DeepEqual(first, read(member.ID)) {
 		t.Fatal("lost start rewrote observation")
 	}
 	changed := report
 	changed.TemplateSha256 = strings.Repeat("c", 64)
 	changed.SoftwareVersion = "v1.2.4"
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runA, 1, &changed)); !errors.Is(err, clientcontrol.ErrStatusConflict) {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runA, 1, &changed)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("renew changed process report", err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runA, 0, &changed)); !errors.Is(err, clientcontrol.ErrStatusConflict) {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runA, 0, &changed)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("lost start changed process report", err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runA, 1, &report)); err != nil {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runA, 1, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStop, runA, 1, &report)); err != nil {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStop, runA, 1, nil)); err != nil {
 		t.Fatal(err)
 	}
-	if stopped := read(member.PublisherIdentityId); stopped.Active || stopped.Deployment == nil {
-		t.Fatal("stop discarded deployment evidence")
+	if stopped := read(member.ID); stopped.Active || stopped.StoppedAt == nil || !stopped.StartedAt.Equal(first.StartedAt) {
+		t.Fatal("stop discarded runtime evidence")
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runB, 1, &changed)); err != nil {
-		t.Fatal("replacement did not report new software", err)
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, runB, 1, nil)); err != nil {
+		t.Fatal("replacement", err)
 	}
-	replaced := read(member.PublisherIdentityId)
-	if replaced.Deployment.Report != changed || !replaced.Deployment.FirstObservedAt.Equal(first.Deployment.FirstObservedAt) || !replaced.Deployment.ObservedAt.After(first.Deployment.ObservedAt) {
-		t.Fatal("replacement changed binding history or lost fresh report")
+	replaced := read(member.ID)
+	if replaced.ProcessRunId != runB || replaced.Epoch != 2 || !replaced.ObservedAt.After(first.ObservedAt) {
+		t.Fatal("replacement lost fresh observation")
 	}
-	for _, next := range []*controlv1.PublisherDeploymentReport{nil, &report} {
-		if next != nil {
-			copy := *next
-			copy.ReplicaKey = "replica-2"
-			next = &copy
-		}
-		if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, strings.Repeat("c", 32), 2, next)); !errors.Is(err, clientcontrol.ErrStatusConflict) {
-			t.Fatal("publisher silently rebound deployment", err)
-		}
+	changed.ReplicaKey = "replica-2"
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeStart, strings.Repeat("c", 32), 2, &changed)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("publisher silently rebound deployment", err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(other, otherKey, controlv1.RuntimeStart, runA, 0, &report)); !errors.Is(err, clientcontrol.ErrStatusConflict) {
-		t.Fatal("another publisher claimed observed replica", err)
+	foreign := other
+	foreign.GrantID = member.GrantID
+	if _, err := client.PublisherRuntime(ctx, request(foreign, otherKey, controlv1.RuntimeStart, runA, 0, nil)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+		t.Fatal("another publisher claimed the original grant", err)
 	}
-	if read(other.PublisherIdentityId) != nil {
+	if read(other.ID) != nil {
 		t.Fatal("conflicting replica recorded runtime")
 	}
-	second := report
-	second.ReplicaKey = "replica-2"
-	second.Instance = "aws-second"
-	if _, err := client.PublisherRuntime(ctx, request(other, otherKey, controlv1.RuntimeStart, runA, 0, &second)); err != nil {
+	if _, err := client.PublisherRuntime(ctx, request(other, otherKey, controlv1.RuntimeStart, runA, 0, nil)); err != nil {
 		t.Fatal("independent replica", err)
 	}
-	wrong := request(member, key, controlv1.RuntimeRenew, runB, 2, &changed)
-	wrong.ScopeId = "dpl_foreign"
+	wrong := request(member, key, controlv1.RuntimeRenew, runB, 2, nil)
+	wrong.ScopeId = other.GrantID
 	if _, err := client.PublisherRuntime(ctx, wrong); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("foreign deployment accepted", err)
 	}
-	wrong = request(member, key, controlv1.RuntimeRenew, runB, 2, &changed)
-	wrong.PublisherIdentityId = other.PublisherIdentityId
+	wrong = request(member, key, controlv1.RuntimeRenew, runB, 2, nil)
+	wrong.PublisherIdentityId = other.ID
 	if _, err := client.PublisherRuntime(ctx, wrong); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("another publisher identity accepted the original signing key", err)
 	}
 	if _, err := owner.RenameDeployment(ctx, "deployment", deployment, controlv1.RenameDeploymentRequest{TeamId: team, Name: "live", ExpectedRevision: applied.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(replaced, read(member.PublisherIdentityId)) {
+	if !reflect.DeepEqual(replaced, read(member.ID)) {
 		t.Fatal("selector rename changed observed deployment")
 	}
 	project, err := owner.GetProjectConfiguration(ctx, team, "deployment", "live")
-	if err != nil || len(project.Members) != 2 || project.Members[0].Runtime == nil || project.Members[0].Runtime.Deployment == nil {
-		t.Fatal("applied project omitted provenance", err)
+	if err != nil || len(project.Members) != 0 || project.Publishers == nil || len(*project.Publishers) != 2 {
+		t.Fatal("applied project did not distinguish two disposable publishers", err)
 	}
 	metadata, err := owner.GetProjectPublicMetadata(ctx, team, "deployment")
 	if err != nil {
 		t.Fatal(err)
 	}
 	publicJSON, _ := json.Marshal(metadata)
-	if bytes.Contains(publicJSON, []byte("publisher_reported")) || bytes.Contains(publicJSON, []byte(report.TemplateSha256)) || bytes.Contains(publicJSON, []byte(report.DeploymentId)) {
+	if bytes.Contains(publicJSON, []byte("publisher_reported")) || bytes.Contains(publicJSON, []byte(report.TemplateSha256)) || bytes.Contains(publicJSON, []byte(report.DeploymentId)) ||
+		bytes.Contains(publicJSON, []byte(member.ID)) || bytes.Contains(publicJSON, []byte(member.GrantID)) {
 		t.Fatal("deployment report leaked into browser-safe metadata")
 	}
 	if _, err := owner.GetProjectConfiguration(ctx, "team_foreign", "deployment", deployment); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("foreign team read deployment", err)
 	}
-	if err := owner.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); err != nil {
+	if err := owner.RevokePublisherIdentity(ctx, team, member.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runB, 2, &changed)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runB, 2, nil)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("revoked publisher wrote observation", err)
 	}
-	if revoked := read(member.PublisherIdentityId); revoked.Active || revoked.Deployment == nil || revoked.Deployment.Report != changed {
+	if revoked := read(member.ID); revoked.Active || revoked.ProcessRunId != runB || !revoked.ObservedAt.Equal(replaced.ObservedAt) {
 		t.Fatal("revocation lost or activated historical report")
 	}
 }

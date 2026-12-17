@@ -139,17 +139,6 @@ func (q *Queries) GetLocalProjectService(ctx context.Context, arg GetLocalProjec
 	return i, err
 }
 
-const invalidateDeploymentPublisherRuntimeHealth = `-- name: InvalidateDeploymentPublisherRuntimeHealth :exec
-UPDATE control.deployment_publisher_members
-SET healthy=false, acknowledged_at=NULL
-WHERE publisher_identity_id=$1
-`
-
-func (q *Queries) InvalidateDeploymentPublisherRuntimeHealth(ctx context.Context, publisherIdentityID string) error {
-	_, err := q.db.Exec(ctx, invalidateDeploymentPublisherRuntimeHealth, publisherIdentityID)
-	return err
-}
-
 const listAppliedProjectServices = `-- name: ListAppliedProjectServices :many
 SELECT team_id, project_key, service, deployment_id, service_id, visitor_grant_id, desired_revision, app_revision FROM control.applied_project_services WHERE team_id=$1 AND project_key=$2 ORDER BY deployment_id,service
 `

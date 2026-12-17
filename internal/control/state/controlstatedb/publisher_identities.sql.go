@@ -165,7 +165,10 @@ func (q *Queries) GetPublisherGrant(ctx context.Context, arg GetPublisherGrantPa
 }
 
 const getPublisherKey = `-- name: GetPublisherKey :one
-SELECT id, publisher_identity_id, public_key, revision, created_at, retired_at, signing_algorithm FROM control.publisher_identity_keys WHERE id = $1 AND publisher_identity_id = $2
+SELECT k.id, k.publisher_identity_id, k.public_key, k.revision, k.created_at, k.retired_at, k.signing_algorithm FROM control.publisher_identity_keys k
+WHERE k.id = $1 AND k.publisher_identity_id = $2
+  AND NOT EXISTS (SELECT 1 FROM control.integration_publishers p
+                  WHERE p.publisher_identity_id=k.publisher_identity_id AND p.key_id<>k.id)
 `
 
 type GetPublisherKeyParams struct {
@@ -173,6 +176,7 @@ type GetPublisherKeyParams struct {
 	PublisherIdentityID string
 }
 
+// a disposable identity can use only the key in its verified registration.
 func (q *Queries) GetPublisherKey(ctx context.Context, arg GetPublisherKeyParams) (ControlPublisherIdentityKey, error) {
 	row := q.db.QueryRow(ctx, getPublisherKey, arg.ID, arg.PublisherIdentityID)
 	var i ControlPublisherIdentityKey

@@ -91,11 +91,6 @@ UPDATE control.deployment_publisher_members
 SET observed_revision=sqlc.arg(revision), healthy=sqlc.arg(healthy), acknowledged_at=sqlc.arg(acknowledged_at)
 WHERE publisher_identity_id=sqlc.arg(publisher_identity_id);
 
--- name: InvalidateDeploymentPublisherRuntimeHealth :exec
-UPDATE control.deployment_publisher_members
-SET healthy=false, acknowledged_at=NULL
-WHERE publisher_identity_id=sqlc.arg(publisher_identity_id);
-
 -- name: ListDeploymentPublisherStatus :many
 SELECT g.id AS deployment_id, g.name AS deployment_name, m.publisher_identity_id, m.key_id,
     m.observed_revision, g.revision AS current_revision, m.acknowledged_at,

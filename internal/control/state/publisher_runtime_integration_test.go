@@ -14,7 +14,7 @@ import (
 )
 
 func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
-	for _, kind := range []string{"deployment", "installed"} {
+	for _, kind := range []string{"integration", "installed"} {
 		t.Run(kind, func(t *testing.T) {
 			d, now := newControlStateIntegrationDatabase(t, "publisher_runtime_"+kind)
 			ctx := t.Context()
@@ -23,35 +23,22 @@ func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
 			var private publisherproof.PrivateKey
 			var preflight func()
 			var rename func()
-			if kind == "deployment" {
+			if kind == "integration" {
 				r := appliedProjectRequest(t, d, now)
 				r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}, "db": {Target: "db.internal:5432", Protocol: "postgres"}}}
 				r = selectedProjectRequest(r, "remote")
-				applied, err := d.ApplyProjectConfiguration(ctx, r)
+				host := pairPublicationHost(t, d, &r)
+				applied, err := d.PushEnvironment(ctx, r)
 				if err != nil {
 					t.Fatal(err)
 				}
-				e, err := testDeploymentPublisherEnrollment(d, ctx, r.TeamID, r.ProjectKey, "remote", r.ActorID, 2, time.Hour, now)
-				if err != nil {
-					t.Fatal(err)
-				}
-				replica := enrollAppliedDeployment(t, d, r, e, now)
-				id, key, scope, team, private = replica.member.PublisherIdentityID, replica.member.KeyID, replica.member.DeploymentID, r.TeamID, replica.private
+				p := host.register(t, d, r, false)
+				id, key, scope, team, private = p.ID, p.KeyID, p.GrantID, r.TeamID, p.private
 				preflight = func() {
-					if _, err := d.RedeemDeploymentPublisherEnrollment(ctx, e.Key, private.Public().(publisherproof.PublicKey), now); err != nil {
-						t.Fatal(err)
-					}
-					for _, action := range []string{"verify", "lease"} {
-						audience := "https://control.example/v1/deployment-runtime/" + action
-						proof, _ := publisherproof.Sign(id, key, scope, audience, private, now)
-						if action == "verify" {
-							_, err = d.VerifyDeploymentIdentity(ctx, id, scope, proof, audience, now)
-						} else {
-							_, err = d.AcquireDeploymentPublisherLease(ctx, id, scope, proof, audience, now)
-						}
-						if err != nil {
-							t.Fatal(err)
-						}
+					access := publisherAccess(t, d, p.PublisherIdentity, private, "", now)
+					env, err := d.AssignedEnvironment(ctx, access.Token, now)
+					if err != nil || env.AssignmentID != applied.AssignmentID || len(env.Services) != 2 || access.Until.After(*p.ExpiresAt) {
+						t.Fatal("assignment lost bindings or outlived the publisher", err)
 					}
 				}
 				rename = func() {
@@ -116,15 +103,6 @@ func TestIntegrationPublisherRuntimeLifecycle(t *testing.T) {
 			r, err := d.PublisherRuntime(ctx, start)
 			if err != nil || r.Epoch != 1 {
 				t.Fatal("start", r, err)
-			}
-			if kind == "deployment" {
-				if r.DeploymentLease == nil {
-					t.Fatal("no runtime deployment lease")
-				}
-				a, err := d.GetDeploymentPublisherAssignments(ctx, r.DeploymentLease.AccessToken, now)
-				if err != nil || len(a.Services) != 2 {
-					t.Fatal("runtime lease lost assignments", err)
-				}
 			}
 			original := status(now)
 			if original == nil || original.AddressFamily != "ipv4" || original.Evidence != "control_observed" || !original.Active || original.TeamID != team {

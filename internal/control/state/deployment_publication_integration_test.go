@@ -33,6 +33,22 @@ func pairPublicationHost(t *testing.T, d *Database, r *ApplyProjectConfiguration
 
 func (h publicationHost) access(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) PublisherAccess {
 	t.Helper()
+	process := h.register(t, d, r, apps)
+	access := publisherAccess(t, d, process.PublisherIdentity, process.private, "", r.Now)
+	if access.Until.After(*process.ExpiresAt) {
+		t.Fatal("access outlived provider proof")
+	}
+	return access
+}
+
+type publicationProcess struct {
+	PublisherIdentity
+	display string
+	private publisherproof.PrivateKey
+}
+
+func (h publicationHost) register(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, apps bool) publicationProcess {
+	t.Helper()
 	proof, key := testPublisherProof(t, h.installation, h.integration.ID, mustOpaqueID(t, opaqueid.RequestPrefix), "", r.Now)
 	if apps {
 		team, err := d.GetTeam(t.Context(), r.ActorID, r.TeamID)
@@ -45,13 +61,13 @@ func (h publicationHost) access(t *testing.T, d *Database, r ApplyProjectConfigu
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, a := range p.Assignments {
+	for _, a := range p.Assignments {
 		if a.Project == r.ProjectKey && a.Name == r.Deployment {
-			return integrationPublisherAccess(t, d, p, i, key, r.Now)
+			return publicationProcess{PublisherIdentity{ID: p.ID, KeyID: p.KeyID, GrantID: a.GrantID, ExpiresAt: &p.ExpiresAt}, p.DisplayID, key}
 		}
 	}
 	t.Fatal("no assignment for", r.ProjectKey, r.Deployment)
-	return PublisherAccess{}
+	return publicationProcess{}
 }
 
 type deploymentPublicationFixture struct {

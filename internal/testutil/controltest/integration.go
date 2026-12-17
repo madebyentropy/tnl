@@ -44,6 +44,12 @@ func pair(t *testing.T, d *state.Database, team, actor string, spec state.Integr
 
 func (i Installation) Publisher(t *testing.T, d *state.Database, project, environment string) state.PublisherAccess {
 	t.Helper()
+	access, _ := i.PublisherWithKey(t, d, project, environment)
+	return access
+}
+
+func (i Installation) PublisherWithKey(t *testing.T, d *state.Database, project, environment string) (state.PublisherAccess, publisherproof.PrivateKey) {
+	t.Helper()
 	public, private, err := publisherproof.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -73,8 +79,8 @@ func (i Installation) Publisher(t *testing.T, d *state.Database, project, enviro
 		if err != nil {
 			t.Fatal(err)
 		}
-		return access
+		return access, private
 	}
 	t.Fatalf("missing assignment for %s/%s", project, environment)
-	return state.PublisherAccess{}
+	return state.PublisherAccess{}, nil
 }

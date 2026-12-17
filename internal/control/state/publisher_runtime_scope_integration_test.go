@@ -6,7 +6,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -93,30 +92,26 @@ func TestIntegrationPublisherRuntimeDeploymentUsesEnrolledKey(t *testing.T) {
 	r := appliedProjectRequest(t, d, now)
 	r.Configuration = ProjectConfiguration{Settings: &DeploymentSettings{}, Services: map[string]ProjectServiceConfiguration{"api": {Target: "api.internal:3000"}}}
 	r = selectedProjectRequest(r, "remote")
-	if _, err := d.ApplyProjectConfiguration(t.Context(), r); err != nil {
+	host := pairPublicationHost(t, d, &r)
+	if _, err := d.PushEnvironment(t.Context(), r); err != nil {
 		t.Fatal(err)
 	}
-	e, err := testDeploymentPublisherEnrollment(d, t.Context(), r.TeamID, r.ProjectKey, "remote", r.ActorID, 1, time.Hour, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	replica := enrollAppliedDeployment(t, d, r, e, now)
-	m := replica.member
+	m := host.register(t, d, r, false)
 	request := func(action, run, kid string, epoch int64, key publisherproof.PrivateKey) PublisherRuntimeRequest {
-		proof, err := publisherproof.Sign(m.PublisherIdentityID, kid, publisherproof.RuntimeScope(m.DeploymentID, action, run, epoch, ""), "https://control.example/v1/publisher-runtime", key, now)
+		proof, err := publisherproof.Sign(m.ID, kid, publisherproof.RuntimeScope(m.GrantID, action, run, epoch, ""), "https://control.example/v1/publisher-runtime", key, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return PublisherRuntimeRequest{PublisherIdentityID: m.PublisherIdentityID, ScopeID: m.DeploymentID, ProcessRunID: run, Action: action, Assertion: proof, Audience: "https://control.example/v1/publisher-runtime", SourceIP: "8.8.8.8", ExpectedEpoch: epoch, Now: now}
+		return PublisherRuntimeRequest{PublisherIdentityID: m.ID, ScopeID: m.GrantID, ProcessRunID: run, Action: action, Assertion: proof, Audience: "https://control.example/v1/publisher-runtime", SourceIP: "8.8.8.8", ExpectedEpoch: epoch, Now: now}
 	}
 	run := strings.Repeat("b", 32)
-	if _, err := d.PublisherRuntime(t.Context(), request("start", run, m.KeyID, 0, replica.private)); err != nil {
+	if _, err := d.PublisherRuntime(t.Context(), request("start", run, m.KeyID, 0, m.private)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.pool.Exec(t.Context(), `UPDATE control.team_memberships SET manual_suspended_at=$2 WHERE team_id=$1 AND identity_id=$3`, r.TeamID, now, r.ActorID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.PublisherRuntime(t.Context(), request("renew", run, m.KeyID, 1, replica.private)); err != nil {
+	if _, err := d.PublisherRuntime(t.Context(), request("renew", run, m.KeyID, 1, m.private)); err != nil {
 		t.Fatal("creator suspension rejected team-owned runtime", err)
 	}
 	public, key, err := publisherproof.GenerateKey(rand.Reader)
@@ -131,17 +126,17 @@ func TestIntegrationPublisherRuntimeDeploymentUsesEnrolledKey(t *testing.T) {
 	if _, err := q.RetirePublisherKey(t.Context(), controlstatedb.RetirePublisherKeyParams{ID: m.KeyID, Now: timestamptz(now)}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.InsertPublisherKey(t.Context(), controlstatedb.InsertPublisherKeyParams{ID: kid, PublisherIdentityID: m.PublisherIdentityID, PublicKey: public, Revision: 2, CreatedAt: timestamptz(now)}); err != nil {
+	if err := q.InsertPublisherKey(t.Context(), controlstatedb.InsertPublisherKeyParams{ID: kid, PublisherIdentityID: m.ID, PublicKey: public, Revision: 2, CreatedAt: timestamptz(now)}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := q.GetPublisherRuntime(t.Context(), m.PublisherIdentityID)
+	before, err := q.GetPublisherRuntime(t.Context(), m.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.PublisherRuntime(t.Context(), request("start", strings.Repeat("c", 32), kid, 1, key)); !errors.Is(err, ErrPublisherIdentity) {
-		t.Fatal("non-enrolled deployment key acquired runtime authority", err)
+		t.Fatal("a key outside the registration acquired runtime authority", err)
 	}
-	after, err := q.GetPublisherRuntime(t.Context(), m.PublisherIdentityID)
+	after, err := q.GetPublisherRuntime(t.Context(), m.ID)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("rejected deployment key changed runtime", err)
 	}

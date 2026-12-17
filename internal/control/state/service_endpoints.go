@@ -110,6 +110,19 @@ func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service
 		if !hostnameWithin(namespace, selected.CanonicalDomain) {
 			return ErrProjectConfigurationInvalid
 		}
+		// the namespace lock also fences earlier explicit endpoints and DNS
+		// cleanup on the connector name, including a change in the same push.
+		if alias := naming.DatabaseConnectorHostname(binding.Protocol, hostname); alias != "" {
+			var claimed bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.service_endpoints
+			    WHERE hostname=$1 AND (retired_at IS NULL OR reusable_after>$2 OR dns_state NOT IN ('unmanaged','removed')))
+			    OR EXISTS(SELECT 1 FROM control.operator_nameserver_hostnames WHERE hostname=$1)`, alias, now).Scan(&claimed); err != nil {
+				return err
+			}
+			if claimed {
+				return ErrServiceConflict
+			}
+		}
 	}
 	canonical, err := naming.CanonicalizeHostname(hostname)
 	if err != nil || canonical != hostname {

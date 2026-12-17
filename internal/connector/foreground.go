@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type StartOptions struct {
 	SessionOptions
 	Team                                                           string
 	Name, Listen, Protocol, Publisher                              string
+	LoopbackHost                                                   bool
 	Client                                                         string
 	ClientArgs                                                     []string
 	Kubeconfig, Namespace, KubeUserConfig, KubeUser, KubeTokenFile string
@@ -45,6 +47,10 @@ type StartOptions struct {
 }
 
 func (flags StartOptions) hasClient() bool { return flags.Client != "" || len(flags.ClientArgs) > 0 }
+
+func (flags StartOptions) singleDatabaseHost() bool {
+	return flags.LoopbackHost || flags.Client == "mysql"
+}
 
 func ValidateMode(flags StartOptions) error {
 	if flags.Publisher != "" && !naming.ValidPublisherDisplayID(flags.Publisher) {
@@ -86,6 +92,12 @@ func connectModeError(reason failure.Reason) error {
 func ValidateServiceMode(flags StartOptions, service controlv1.ServiceSummary) error {
 	if err := ValidateService(service); err != nil {
 		return err
+	}
+	if flags.Client != "" && !slices.Contains(ClientNames(string(service.Protocol)), flags.Client) {
+		return publisherCLIError("this client does not support the selected protocol")
+	}
+	if flags.singleDatabaseHost() && naming.DatabaseConnectorHostname(string(service.Protocol), service.Endpoint.Hostname) == "" {
+		return connectModeError(failure.ConnectProtocolMismatch)
 	}
 	if config.ProtocolName(service.Protocol) != config.ProtocolKubernetes && (flags.Kubeconfig != "" || flags.Namespace != "" || flags.KubeUserConfig != "" || flags.KubeUser != "" || flags.KubeTokenFile != "") {
 		return publisherCLIError("kubeconfig and namespace options require protocol kubernetes")
@@ -211,6 +223,13 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		Server: session.authenticated.ServerEndpoint, ServiceID: service.Id, IdentityID: identity, StateDir: session.database.Root(),
 		Protocol: config.ProtocolName(service.Protocol), ProtocolPinned: flags.Protocol != "" || flags.hasClient(), Target: listenAddress, TrustRevision: service.TrustRevision}
 	job.Endpoint = service.Endpoint
+	if flags.singleDatabaseHost() {
+		job.ProtocolPinned = true
+		job.ConnectorHostname = naming.DatabaseConnectorHostname(string(job.Protocol), job.Endpoint.Hostname)
+		if err := checkDatabaseHostname(ctx, string(job.Protocol), job.Endpoint.Hostname, job.ConnectorHostname, job.Target, net.DefaultResolver.LookupNetIP); err != nil {
+			return err
+		}
+	}
 	job.TelemetryDisabled = flags.TelemetryDisabled
 	job.AllowClassicalControlTLS = httpclient.ClassicalControlTLSAllowed(ctx)
 	job.PathSelection = flags.PathSelection
@@ -218,7 +237,7 @@ func (o Operations) start(ctx context.Context, flags StartOptions, input *os.Fil
 		if flags.hasClient() && (job.TrustRevision != service.TrustRevision || job.Endpoint.Hostname != service.Endpoint.Hostname) {
 			return failure.Wrap("refresh client connection", failure.ConnectionUnavailable, errors.New("service trust or hostname changed; restart the client"))
 		}
-		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target)
+		profile, err := serviceConnectionProfile(controlv1.ServiceSummary{Id: job.ServiceID, Protocol: controlv1.ServiceProtocol(job.Protocol), Enabled: true, Endpoint: job.Endpoint}, job.Target, job.ConnectorHostname)
 		if err != nil {
 			return err
 		}
@@ -418,6 +437,9 @@ func connectConfiguration(ctx context.Context, session *Session, job installedjo
 	var serviceTLS *tls.Config
 	if job.Endpoint != nil {
 		serviceTLS = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: job.Endpoint.Hostname}
+		if job.ConnectorHostname != "" {
+			serviceTLS.VerifyConnection = verifyDatabaseHostname(job.ConnectorHostname)
+		}
 	}
 	return connectorstream.Config{Control: control, ControlURL: session.authenticated.ServerEndpoint, ServiceID: job.ServiceID,
 		IdentityID: job.IdentityID, Protocol: string(job.Protocol), TrustRevision: job.TrustRevision, Endpoint: job.Endpoint, ServiceTLS: serviceTLS, PathSelection: job.PathSelection}, nil
@@ -487,6 +509,11 @@ func refreshConnectorJob(ctx context.Context, inventory connectInventoryReader, 
 	}
 	if err := ValidateServiceMode(flags, service); err != nil {
 		return err
+	}
+	if job.ConnectorHostname != "" {
+		if err := checkDatabaseHostname(ctx, string(service.Protocol), service.Endpoint.Hostname, job.ConnectorHostname, job.Target, net.DefaultResolver.LookupNetIP); err != nil {
+			return err
+		}
 	}
 	job.Trust = nil
 	job.Name, job.Protocol, job.TrustRevision = service.Name, config.ProtocolName(service.Protocol), service.TrustRevision

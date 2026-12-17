@@ -48,6 +48,7 @@ type Stream struct {
 	Public                 bool
 	Hostname               string
 	RunHostname            string
+	ConnectorHostname      string
 	HTTPRequests           RequestLimits
 	HTTPProxy              *proxy.Proxy
 	HTTPDrain              httpstream.Drain
@@ -327,7 +328,9 @@ func (s Stream) Forward(ctx context.Context, visitor net.Conn) (result error) {
 	frontTLS.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 		hostname, err := naming.CanonicalizeHostname(hello.ServerName)
 		alias := publicHTTP && s.Protocol == config.ProtocolHTTP && s.Public && s.RunHostname != "" && hostname == s.RunHostname
-		if (err != nil || hostname != s.Hostname && !alias) && !(s.Protocol == config.ProtocolMySQL && hello.ServerName == "") {
+		database := connector != nil && s.ConnectorHostname != "" && hostname == s.ConnectorHostname &&
+			hostname == naming.DatabaseConnectorHostname(string(s.Protocol), s.Hostname)
+		if (err != nil || hostname != s.Hostname && !alias && !database) && !(s.Protocol == config.ProtocolMySQL && hello.ServerName == "") {
 			return nil, &VisitorHostnameRefusal{}
 		}
 		return nil, nil

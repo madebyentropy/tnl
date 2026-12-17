@@ -63,6 +63,21 @@ func TestNativeMySQLGivesSeparateDialAndTrustSettings(t *testing.T) {
 	}
 }
 
+func TestDatabaseSingleHostOutput(t *testing.T) {
+	for _, protocol := range []config.ProtocolName{config.ProtocolPostgres, config.ProtocolMySQL} {
+		p := connector.Profile{Protocol: protocol, Host: "127.0.0.1", Port: 14567, Hostname: "orders.production.example.test",
+			ConnectorHostname: "127-orders.production.example.test", ServerCAFile: "/system/ca.pem"}
+		var out bytes.Buffer
+		if err := writeNativeConnection(&out, p, statusOutputHuman, "127.0.0.1:14567", ""); err != nil {
+			t.Fatal(err)
+		}
+		line := strings.Join(strings.Fields(out.String()), " ")
+		if !strings.Contains(line, "Host "+p.ConnectorHostname+" Port 14567 SSL mode") || strings.Contains(line, "Host address") || strings.Contains(line, "Verify TLS hostname") {
+			t.Fatal("a single-host client still needs an override", line)
+		}
+	}
+}
+
 func TestInstalledConnectorKeepsLongCommandAndRunsInBackground(t *testing.T) {
 	uri := "postgresql://orders.production.example.test:15432/?channel_binding=disable&gssencmode=disable&hostaddr=127.0.0.1&sslmode=verify-full&sslrootcert=system"
 	profile := connector.Profile{Protocol: config.ProtocolPostgres, Hostname: "orders.production.example.test", Host: "127.0.0.1", Port: 15432, Command: []string{"psql", uri}, TLS: "PostgreSQL SSLRequest; verify-full; system roots"}

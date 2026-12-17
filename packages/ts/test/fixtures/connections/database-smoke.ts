@@ -81,6 +81,21 @@ try {
     } finally {
       await client.end();
     }
+    const single = new pg.Client({
+      ...options,
+      ...credentials,
+      ssl: { ...options.ssl, servername: `127-${options.ssl.servername}` },
+      connectionTimeoutMillis: 5_000,
+    });
+    try {
+      await single.connect();
+      assert.equal(
+        (await single.query("select current_user")).rows[0]?.current_user,
+        credentials.user,
+      );
+    } finally {
+      await single.end();
+    }
     const create = postgres({ ...credentials, max: 1, connect_timeout: 5 });
     const sql = await create.create(options);
     try {
@@ -182,6 +197,20 @@ try {
       assert(status[0]?.Value);
     } finally {
       await client.end();
+    }
+    const single = await mysql.createConnection({
+      ...credentials,
+      host: `127-${host}`,
+      port,
+      ssl: { ...ssl },
+      stream,
+      connectTimeout: 5_000,
+    });
+    try {
+      const [rows] = await single.query<mysql.RowDataPacket[]>("SELECT CURRENT_USER() AS username");
+      assert(rows[0]?.username.startsWith("tnl_client@"));
+    } finally {
+      await single.end();
     }
     const closed: mysql.Pool[] = [];
     const get = driverClient(selectedDeployment, "database", {

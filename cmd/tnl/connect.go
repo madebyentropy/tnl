@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"time"
@@ -37,6 +38,7 @@ type connectStartCommand struct {
 	Publisher         string `name:"publisher" help:"Connect only to this running publisher ID from tnl status. Never start or switch to another publisher."`
 	PathSelection     string `name:"path-selection" enum:"auto,prefer-direct" help:"Select outgoing delivery: auto (default) or prefer-direct. Both retain failure recovery."`
 	Listen            string `name:"listen" help:"Loopback IP and port; defaults to 127.0.0.1 and the allocated service port."`
+	LoopbackHost      bool   `name:"loopback-host" help:"Use one verified PostgreSQL or MySQL hostname. Requires a local DNS mapping (experimental)."`
 	Protocol          string `name:"protocol" help:"Require an exact match: http, tcp, mysql, postgres, or kubernetes."`
 	Kubeconfig        string `name:"kubeconfig" type:"path" help:"Kubeconfig to register the owned Kubernetes context; defaults to KUBECONFIG or ~/.kube/config."`
 	Namespace         string `name:"namespace" help:"Default Kubernetes namespace for this context."`
@@ -81,7 +83,7 @@ func (flags scopedTeamFlags) connectorSession() connector.SessionOptions {
 func (flags connectStartCommand) options() connector.StartOptions {
 	return connector.StartOptions{SessionOptions: flags.connectorSession(), Team: flags.Team, Project: flags.project.Project,
 		Name: flags.Name, Publisher: flags.Publisher, Client: flags.Client, ClientArgs: flags.clientArgs, Listen: flags.Listen, Protocol: flags.Protocol, Kubeconfig: flags.Kubeconfig, Namespace: flags.Namespace, KubeUserConfig: flags.KubeUserConfig, KubeUser: flags.KubeUser, KubeTokenFile: flags.KubeTokenFile, PathSelection: pathselection.Mode(flags.PathSelection),
-		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
+		Foreground: flags.Foreground, Background: flags.Background, Install: flags.Install, LoopbackHost: flags.LoopbackHost, System: flags.System, SystemStateDir: flags.SystemStateDir, Stdio: flags.Stdio, Output: string(flags.Output),
 		Starting: background.Reconnecting,
 		Ready: func(destination io.Writer, profile connector.Profile, listen string) error {
 			return writeConnectorReady(destination, profile, flags.Output, listen, flags.StateDir, flags.Install)
@@ -115,7 +117,11 @@ func runConnectStart(ctx context.Context, flags connectStartCommand, output, dia
 	operations.ObserveWithdrawal = func(until time.Time) {
 		_ = writeResult(diagnostics, clioutput.Text("Publisher draining. Finish work on existing connections by "+drainDeadline(until, time.Now())+"."))
 	}
-	return operations.Start(ctx, options, os.Stdin, output, diagnostics)
+	err := operations.Start(ctx, options, os.Stdin, output, diagnostics)
+	if dns, ok := errors.AsType[*connector.ConnectorDNSRequired](err); ok {
+		return &commandGuidance{error: err, message: "Set local DNS for " + dns.Hostname + " to " + dns.Address + " only, then retry."}
+	}
+	return err
 }
 
 func drainDeadline(until, now time.Time) string {

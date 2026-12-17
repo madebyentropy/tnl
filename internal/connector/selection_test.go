@@ -259,7 +259,7 @@ func TestConnectDoesNotTreatGeneratedPsqlURLAsASavedEndpoint(t *testing.T) {
 		Id: "svc_0123456789abcdefghijkl", Name: "orders", TeamId: "team_one", Protocol: controlv1.Postgres, Enabled: true,
 		Endpoint: &controlv1.ServiceEndpoint{Hostname: "orders.example.test", Port: 45432},
 	}
-	profile, err := serviceConnectionProfile(service, "127.0.0.1:15432")
+	profile, err := serviceConnectionProfile(service, "127.0.0.1:15432", "")
 	if err != nil {
 		t.Fatal(err)
 	}

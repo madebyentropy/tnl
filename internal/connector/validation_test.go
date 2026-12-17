@@ -21,7 +21,7 @@ import (
 func TestConnectorHTTPInstructionsKeepCanonicalAuthorityWithoutHostEdits(t *testing.T) {
 	service := controlv1.ServiceSummary{Id: "svc_0123456789ABCDEFGHIJKL", Protocol: controlv1.ServiceProtocolHTTP, Enabled: true, Endpoint: &controlv1.ServiceEndpoint{Hostname: "orders.example.test", Port: 443, Public: true}}
 	for _, listen := range []string{"127.0.0.1:25443", "127.0.0.1:15432", "[::1]:15432"} {
-		profile, err := serviceConnectionProfile(service, listen)
+		profile, err := serviceConnectionProfile(service, listen, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func TestConnectorHTTPCurlDialsOverrideWithVerifiedAuthority(t *testing.T) {
 	service := controlv1.ServiceSummary{Id: "svc_0123456789ABCDEFGHIJKL", Protocol: controlv1.ServiceProtocolHTTP, Enabled: true, Endpoint: &controlv1.ServiceEndpoint{Hostname: "example.com", Port: 443, Public: true}}
 	invoke := func() ([]byte, error) {
 		t.Helper()
-		profile, err := serviceConnectionProfile(service, target.Listener.Addr().String())
+		profile, err := serviceConnectionProfile(service, target.Listener.Addr().String(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -86,7 +86,7 @@ func TestConnectorProfileSeparatesLocalDialAndVerifiedIdentity(t *testing.T) {
 				service.Endpoint.Port = 443
 			}
 			approved := *service.Endpoint
-			profile, err := serviceConnectionProfile(service, "127.0.0.1:15432")
+			profile, err := serviceConnectionProfile(service, "127.0.0.1:15432", "")
 			if err != nil || !profile.ConnectorRequired || profile.Authentication != connectionConnector || profile.Host != "127.0.0.1" || profile.Port != 15432 || profile.Hostname != approved.Hostname || *service.Endpoint != approved || profile.Public != public {
 				t.Fatal("profile changed approved metadata or lost the local endpoint", err)
 			}
@@ -147,7 +147,7 @@ func TestConnectorPrivateIdentityNeedsNoPublicReservation(t *testing.T) {
 			port = 443
 			service.Endpoint.Port = port
 		}
-		profile, err := serviceConnectionProfile(service, "127.0.0.1:24117")
+		profile, err := serviceConnectionProfile(service, "127.0.0.1:24117", "")
 		if err != nil || profile.Port != 24117 || profile.ServicePort != port || profile.Public || strings.Contains(profile.URL, ":0") {
 			t.Fatal("private identity acquired a public port or lost its local listener", profile, err)
 		}
@@ -176,7 +176,7 @@ func TestNativeMySQLRequiresExplicitServerRoots(t *testing.T) {
 	}
 	t.Setenv("SSL_CERT_FILE", selected)
 	service := controlv1.ServiceSummary{Id: "svc_0123456789ABCDEFGHIJKL", Enabled: true, Protocol: controlv1.Mysql, Endpoint: &controlv1.ServiceEndpoint{Hostname: "database.example.test", Port: 25443, Public: true}}
-	profile, err := serviceConnectionProfile(service, "127.0.0.1:15432")
+	profile, err := serviceConnectionProfile(service, "127.0.0.1:15432", "")
 	if err != nil || profile.ServerCAFile != selected {
 		t.Fatal("mysql omitted explicit roots", err)
 	}

@@ -567,6 +567,18 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 		return saved
 	}
 	saved := push(primary.Name)
+	collision := r
+	collision.Configuration.Services = map[string]ProjectServiceConfiguration{
+		"orders": r.Configuration.Services["orders"],
+		"site":   {DomainID: custom.ID, Hostname: "127-orders." + namespace, Target: "http://site.internal:8080", Public: new(true)},
+	}
+	if _, err := d.ApplyProjectConfiguration(ctx, selectedProjectRequest(collision, r.Deployment)); !errors.Is(err, ErrServiceConflict) {
+		t.Fatal("an explicit public hostname captured the private database connector name", err)
+	}
+	var endpoints int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.service_endpoints WHERE hostname=$1`, "127-orders."+namespace).Scan(&endpoints); err != nil || endpoints != 0 {
+		t.Fatal("connector hostname created an ingress endpoint", err)
+	}
 	register := func(task string) PublisherAccess {
 		t.Helper()
 		proof, key := testPublisherProof(t, installation, primary.ID, task, "", now)

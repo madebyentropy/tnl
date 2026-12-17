@@ -18,7 +18,9 @@ async def main() -> None:
     closed: list[AsyncConnectionPool] = []
     with tempfile.TemporaryDirectory(prefix="tnl-psycopg-ca-") as directory:
 
-        async def create(connection: tnl.Connection | tnl.LocalConnection) -> AsyncConnectionPool:
+        async def create(
+            connection: tnl.Connection | tnl.LocalConnection, *, single_host: bool = False
+        ) -> AsyncConnectionPool:
             assert isinstance(connection, tnl.PostgresConnection)
             assert connection.ca is not None
             ca = Path(directory) / "ca.pem"
@@ -29,7 +31,7 @@ async def main() -> None:
                 max_size=1,
                 timeout=5,
                 kwargs={
-                    "host": connection.server_hostname,
+                    "host": ("127-" if single_host else "") + connection.server_hostname,
                     "hostaddr": connection.host,
                     "port": connection.port,
                     "sslmode": "verify-full",
@@ -73,6 +75,11 @@ async def main() -> None:
             assert isinstance(pinned, tnl.PostgresConnection)
             assert isinstance(ordinary, tnl.PostgresConnection) and ordinary.port != pinned.port
             pinned_port = pinned.port
+            single = await create(pinned, single_host=True)
+            try:
+                assert await pid(single) > 0
+            finally:
+                await single.close()
 
             async def create_pinned(
                 connection: tnl.Connection | tnl.LocalConnection,

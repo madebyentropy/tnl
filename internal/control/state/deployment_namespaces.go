@@ -151,6 +151,21 @@ func (d *Database) lockDeploymentConfigurationNames(ctx context.Context, tx pgx.
 		}
 		names = append(names, domains[id])
 	}
+	// an explicit sibling in the same deployment would otherwise pass its
+	// namespace guard. keep connector names separate from ingress hostnames.
+	aliases := map[string]bool{}
+	for _, service := range c.Services {
+		if service.Hostname == "" {
+			if alias := naming.DatabaseConnectorHostname(service.Protocol, service.Name+"."+domains[service.DomainID]); alias != "" {
+				aliases[alias] = true
+			}
+		}
+	}
+	for _, service := range c.Services {
+		if aliases[service.Hostname] {
+			return nil, ErrServiceConflict
+		}
+	}
 	return domains, lockServiceClaimNames(ctx, tx, names...)
 }
 

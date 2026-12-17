@@ -314,6 +314,48 @@ func testDeploymentDatabaseClient(t *testing.T, f *cliWorkflow, project, state s
 		return listener
 	}
 	query := []string{"--client", "psql", "--", "-At", "-c", "select 1"}
+	t.Run("single host", func(t *testing.T) {
+		// the isolated Linux runner can map this fixture name with --add-host.
+		// an unmapped machine must get the exact mapping before any selection.
+		const alias = "127-orders.staging.database.developer.apps.integration.test"
+		answers, _ := net.DefaultResolver.LookupHost(t.Context(), alias)
+		before, _ := ownerCounts(t)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := connect(ctx, append([]string{"--loopback-host"}, query...)...)
+		output, err := cmd.CombinedOutput()
+		if len(answers) == 0 {
+			total, outstanding := ownerCounts(t)
+			if err == nil || !bytes.Contains(output, []byte(alias)) || !bytes.Contains(output, []byte("127.0.0.1")) || total != before || outstanding != 0 {
+				t.Fatalf("missing DNS should fail before activation with the local mapping: %v %s", err, output)
+			}
+			t.Log("rejected missing mapping before opening a connector")
+			return
+		}
+		if err != nil || string(output) != "1\n" {
+			t.Fatalf("single-host psql: %v %s", err, output)
+		}
+		cmd = connect(ctx, "--loopback-host", "--bg", "--output=json")
+		raw, err := cmd.Output()
+		var profile struct {
+			JobID             string `json:"job_id"`
+			ConnectorHostname string `json:"connector_hostname"`
+			Port              int    `json:"port"`
+		}
+		if err != nil || json.Unmarshal(raw, &profile) != nil || profile.JobID == "" {
+			t.Fatalf("background connector receipt: %v %s", err, raw)
+		}
+		defer cliCall(t, t.Context(), []string{"stop", profile.JobID, "--state-dir", state})
+		if profile.ConnectorHostname != alias || address(t) != net.JoinHostPort("127.0.0.1", strconv.Itoa(profile.Port)) {
+			t.Fatal("background connector changed the single-host settings", profile)
+		}
+		psql := exec.CommandContext(ctx, "psql", "-At", "-c", "select current_user")
+		psql.Env = append(cmd.Env, "PGHOST="+alias, "PGPORT="+strconv.Itoa(profile.Port), "PGSSLMODE=verify-full", "PGSSLROOTCERT=system", "PGCHANNELBINDING=disable", "PGGSSENCMODE=disable")
+		if out, err := psql.CombinedOutput(); err != nil || string(out) != "tnl_client\n" {
+			t.Fatalf("single-host psql through background connector: %v %s", err, out)
+		}
+		t.Log("foreground and background psql verified the connector hostname")
+	})
 	missing := filepath.Join(project, "missing-client")
 	for _, test := range []struct {
 		name, input, stdout, stderr string

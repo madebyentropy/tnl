@@ -23,6 +23,8 @@ func ClientNames(protocol string) []string {
 	switch protocol {
 	case "postgres":
 		return []string{"pg_dump", "psql"}
+	case "mysql":
+		return []string{"mysql"}
 	case "http":
 		return []string{"curl"}
 	case "tcp":

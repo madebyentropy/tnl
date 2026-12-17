@@ -84,6 +84,24 @@ func requireScopeFailure(t *testing.T, err error) {
 	}
 }
 
+func TestInstalledDatabaseConnectorPinsHostname(t *testing.T) {
+	registry := userRegistry(t)
+	job, _, _ := kindFixture(t, KindConnector)
+	job.Protocol, job.ProtocolPinned = config.ProtocolPostgres, true
+	job.Endpoint = &controlv1.ServiceEndpoint{Hostname: "orders.production.example.test"}
+	job.ConnectorHostname = "127-" + job.Endpoint.Hostname
+	if _, err := registry.InstallConnector(t.Context(), job); err != nil {
+		t.Fatal(err)
+	}
+	saved, found, err := registry.FindConnector(t.Context(), job.Server, job.ServiceID, job.IdentityID, job.StateDir)
+	if err != nil || !found || saved.ConnectorHostname != job.ConnectorHostname {
+		t.Fatal("lost connector hostname", err)
+	}
+	job.ConnectorHostname = "127-sibling.production.example.test"
+	_, err = registry.InstallConnector(t.Context(), job)
+	requireScopeFailure(t, err)
+}
+
 func TestInstalledConnectorRetainsPublisherSelection(t *testing.T) {
 	registry := userRegistry(t)
 	job, _, _ := kindFixture(t, KindConnector)

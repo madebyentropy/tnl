@@ -70,7 +70,8 @@ func startDatabaseTLS(ctx context.Context, service string) (_ *databaseTLSFixtur
 	}
 	protocol, port := "postgres", "5432/tcp"
 	nativeClientHost := testcontainers.WithHostConfigModifier(func(config *container.HostConfig) {
-		config.ExtraHosts = append(config.ExtraHosts, "orders.production.storefront.example.test:host-gateway")
+		config.ExtraHosts = append(config.ExtraHosts, "orders.production.storefront.example.test:host-gateway",
+			"127-orders.production.storefront.example.test:127.0.0.1")
 	})
 	if service == "postgres-tls" {
 		hba := "local all all trust\nhostnossl all all all reject\nhostssl all all all scram-sha-256\n"

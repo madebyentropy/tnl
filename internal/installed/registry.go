@@ -65,6 +65,7 @@ type Job struct {
 	AllowClassicalControlTLS bool              `json:"allow_classical_control_tls,omitempty"`
 	Integration              *HostInstallation `json:"integration,omitempty"`
 	Publisher                string            `json:"publisher,omitempty"`
+	ConnectorHostname        string            `json:"connector_hostname,omitempty"`
 	ProtocolPinned           bool              `json:"protocol_pinned,omitempty"`
 
 	TelemetryDisabled   bool                                   `json:"telemetry_disabled,omitempty"`
@@ -655,6 +656,8 @@ func validateJob(job *Job) error {
 	}
 	if job.Kind != KindIntegration && job.Integration != nil ||
 		job.Publisher != "" && (job.Kind != KindConnector || !naming.ValidPublisherDisplayID(job.Publisher)) ||
+		job.ConnectorHostname != "" && (job.Kind != KindConnector || !job.ProtocolPinned || job.Endpoint == nil ||
+			job.ConnectorHostname != naming.DatabaseConnectorHostname(string(job.Protocol), job.Endpoint.Hostname)) ||
 		job.Kind != KindDeployment && job.DeploymentMember != nil ||
 		job.Kind != KindDeployment && job.DeploymentInstance != "" ||
 		job.Kind != KindDeployment && job.IdentityDir != "" ||

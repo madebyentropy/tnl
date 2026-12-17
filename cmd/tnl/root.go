@@ -46,7 +46,7 @@ func (a *commandApp) root() *cobra.Command {
 		&cobra.Group{ID: "tools", Title: "Tools:"},
 	)
 	cliflags.Bind(root, a.flags, true)
-	root.AddCommand(a.newDiffCommand(), a.newPushCommand(), a.newVerifyCommand(), a.newEnvironmentCommand())
+	root.AddCommand(a.newAddCommand(), a.newDiffCommand(), a.newPushCommand(), a.newVerifyCommand(), a.newEnvironmentCommand())
 	root.AddCommand(a.newInitCommand(), a.newGenerateCommand(), a.newCheckCommand(), a.newAuditCommand(), a.newRuntimeCommand(), a.newWaitCommand(), a.newWatchCommand(), a.newPublishCommand(), a.newConnectCommand(), a.newPublisherCommand(), a.newServiceCommand(), a.newEndpointCommand(), a.newStatusCommand(), a.newPingCommand(), a.newInspectCommand(), a.newTelemetryCommand(), a.newAuthCommand(), a.newTeamCommand(), a.newDomainCommand(), a.newURLCommand(), a.newShareCommand(), a.newFeedbackCommand(), a.newWebhookCommand(), a.newAliasCommand(), a.newAdminCommand(), a.newVersionCommand())
 	root.AddCommand(a.newIntegrationCommand(), a.newAgentGuideCommand())
 	root.AddCommand(a.newStopCommand())

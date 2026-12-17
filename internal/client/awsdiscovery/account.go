@@ -60,6 +60,11 @@ func Select(ctx context.Context, profile string, expected Account) (Account, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	_, account, err := verifiedProfile(ctx, profile, expected)
+	return account, err
+}
+
+func verifiedProfile(ctx context.Context, profile string, expected Account) (aws.Config, Account, error) {
 	var options []func(*awsconfig.LoadOptions) error
 	if profile != "" {
 		options = append(options, awsconfig.WithSharedConfigProfile(profile))
@@ -69,20 +74,20 @@ func Select(ctx context.Context, profile string, expected Account) (Account, err
 	}
 	cfg, err := awsconfig.LoadDefaultConfig(ctx, options...)
 	if err != nil {
-		return Account{}, ErrProfile
+		return aws.Config{}, Account{}, ErrProfile
 	}
-	if !validRegion(cfg.Region) {
-		return Account{}, ErrRegion
+	if !validRegion(cfg.Region) || expected.Region != "" && expected.Region != cfg.Region {
+		return aws.Config{}, Account{}, ErrRegion
 	}
 	identity, err := sts.NewFromConfig(cfg).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	if err != nil || identity == nil || !accountID.MatchString(aws.ToString(identity.Account)) {
-		return Account{}, ErrProfile
+		return aws.Config{}, Account{}, ErrProfile
 	}
 	id := aws.ToString(identity.Account)
 	if expected.ID != "" && id != expected.ID {
-		return Account{}, ErrAccount
+		return aws.Config{}, Account{}, ErrAccount
 	}
-	return Account{ID: id, Region: cfg.Region}, nil
+	return cfg, Account{ID: id, Region: cfg.Region}, nil
 }
 
 func validRegion(region string) bool { return len(region) <= 32 && regionName.MatchString(region) }

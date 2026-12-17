@@ -28,6 +28,24 @@ type Project struct {
 // configuration. an empty selection still resolves cwd as a
 // project so commands without a configuration file share the same identity.
 func Resolve(ctx context.Context, selection Selection, cwd string, salt [32]byte) (Project, error) {
+	project, err := ReadDeclarations(ctx, selection, cwd, salt)
+	if err != nil || project.Declared == nil {
+		return project, err
+	}
+	name := selection.Deployment
+	if selection.Workload != "" {
+		policy, found := project.Declared.Workloads[selection.Workload]
+		if !found || name != "" && name != policy.Deployment {
+			return Project{}, errors.New("selected workload is missing or belongs to another deployment")
+		}
+		name = policy.Deployment
+	}
+	return project.SelectDeployment(name)
+}
+
+// ReadDeclarations evaluates the configuration before selecting an environment.
+// authoring must not require the local environment's Compose files.
+func ReadDeclarations(ctx context.Context, selection Selection, cwd string, salt [32]byte) (Project, error) {
 	directory := cwd
 	if selection.Path != "" {
 		path, err := absolutePath(cwd, selection.Path)
@@ -77,15 +95,7 @@ func Resolve(ctx context.Context, selection Selection, cwd string, salt [32]byte
 	}
 	// retain evaluated declarations before resolving worktree-local defaults.
 	project.Declared = &declared
-	name := selection.Deployment
-	if selection.Workload != "" {
-		policy, found := declared.Workloads[selection.Workload]
-		if !found || name != "" && name != policy.Deployment {
-			return Project{}, errors.New("selected workload is missing or belongs to another deployment")
-		}
-		name = policy.Deployment
-	}
-	return project.SelectDeployment(name)
+	return project, nil
 }
 
 // SelectDeployment materializes one captured selection without changing another

@@ -121,7 +121,7 @@ func (s *configSyntax) defaultExport() (configRange, bool) {
 		end := i + 2
 		for end < len(s.tokens) && s.text(end) != ";" {
 			// an export without a semicolon must be the final statement.
-			if end > i+2 && slices.Contains([]string{"export", "const", "let", "var"}, s.text(end)) {
+			if end > i+2 && slices.Contains([]string{"export", "const", "let", "var"}, s.text(end)) && !(s.text(end) == "const" && s.text(end-1) == "as") {
 				return configRange{}, false
 			}
 			end = s.next(end)

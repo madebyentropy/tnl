@@ -62,22 +62,32 @@ func integrationInput(message string) error {
 	return &commandGuidance{error: failure.Wrap("select integration", failure.InvalidCommand, errors.New(message)), message: message}
 }
 
-func (f integrationCreateCommand) specification(ctx context.Context, input io.Reader, interactive bool, diagnostics io.Writer) (controlv1.IntegrationSpec, error) {
-	var spec controlv1.IntegrationSpec
-	scanner := bufio.NewScanner(input)
-	prompt := func(question string, choices ...string) (string, error) {
-		blocks := []clioutput.Block{clioutput.Text(question)}
-		for i, choice := range choices {
-			blocks = append(blocks, clioutput.Line("  "+strconv.Itoa(i+1)+". "+choice))
-		}
-		if err := writeResult(diagnostics, blocks...); err != nil {
-			return "", err
-		}
-		if !scanner.Scan() {
-			return "", integrationInput("Setup canceled.")
-		}
-		return strings.TrimSpace(scanner.Text()), nil
+type setupQuestions struct {
+	input *bufio.Scanner
+	out   io.Writer
+}
+
+func (q setupQuestions) ask(question string, choices ...string) (string, error) {
+	blocks := []clioutput.Block{clioutput.Text(question)}
+	for i, choice := range choices {
+		blocks = append(blocks, clioutput.Line("  "+strconv.Itoa(i+1)+". "+choice))
 	}
+	if err := writeResult(q.out, blocks...); err != nil {
+		return "", err
+	}
+	if !q.input.Scan() {
+		return "", integrationInput("Setup canceled.")
+	}
+	return strings.TrimSpace(q.input.Text()), nil
+}
+
+func (f integrationCreateCommand) specification(ctx context.Context, input io.Reader, interactive bool, diagnostics io.Writer) (controlv1.IntegrationSpec, error) {
+	return f.chooseSpec(ctx, setupQuestions{bufio.NewScanner(input), diagnostics}, interactive)
+}
+
+func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuestions, interactive bool) (controlv1.IntegrationSpec, error) {
+	var spec controlv1.IntegrationSpec
+	prompt := q.ask
 	if !interactive && (f.Name == "" || f.Provider == "") {
 		return spec, integrationInput("Supply an integration name and --provider aws or --provider host.")
 	}
@@ -133,7 +143,7 @@ func (f integrationCreateCommand) specification(ctx context.Context, input io.Re
 		}
 		spec.AccountId, spec.Region = account.ID, account.Region
 		if interactive {
-			if err := writeResult(diagnostics, clioutput.Line("AWS "+account.ID+"  "+account.Region)); err != nil {
+			if err := writeResult(q.out, clioutput.Line("AWS "+account.ID+"  "+account.Region)); err != nil {
 				return spec, err
 			}
 		}

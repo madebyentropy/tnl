@@ -41,6 +41,7 @@ type cli struct {
 	NoProgress  bool   `name:"no-progress" help:"Do not show terminal progress."`
 	NoTelemetry bool   `name:"no-telemetry" env:"TNL_NO_TELEMETRY" help:"Disable pseudonymous usage telemetry."`
 	Init        initCommand
+	Add         addCommand
 	Diff        environmentChangeCommand
 	Push        environmentChangeCommand
 	Verify      verifyCommand

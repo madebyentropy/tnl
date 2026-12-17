@@ -257,6 +257,8 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"domain release", "Release an unused custom domain.", "domain release tnl.example.com"},
 
 	{"diff", "Review changes to production.", "diff production"},
+	{"add", "Choose an environment, target and service name.", "add"},
+	{"add", "Add a service to production.", "add --env production"},
 	applyPreviewExample,
 	{"push", "Save the configuration for production.", "push production"},
 	{"verify", "Check visitor TLS for the orders database.", "verify orders --env production"},

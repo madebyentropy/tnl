@@ -29,6 +29,17 @@ type CloudTarget struct {
 	Endpoint                        RDSEndpoint
 }
 
+// RDSProtocol is shared by interactive discovery and publisher verification.
+func RDSProtocol(engine string) string {
+	switch engine {
+	case "postgres", "aurora-postgresql":
+		return "postgres"
+	case "mysql", "aurora-mysql":
+		return "mysql"
+	}
+	return ""
+}
+
 func (t CloudTarget) Normalize(protocol string) (CloudTarget, error) {
 	if len(t.Region) > 32 || !awsRegion.MatchString(t.Region) {
 		return CloudTarget{}, errors.New("cloud targets require a valid region")

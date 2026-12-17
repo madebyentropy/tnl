@@ -86,7 +86,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	request := func(at time.Time, installation, worker publisherproof.PrivateKey) controlv1.IntegrationPublisherRequest {
 		t.Helper()
-		body, err := integrationproof.Registration(origin, ref.Reference, "", worker, at)
+		body, err := integrationproof.Registration(origin, ref.Reference, "", nil, worker, at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,6 +129,8 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	save := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Source: &testProjectSource, Deployment: "production", Via: &report.Spec.Name,
 		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"orders": protocol}, Configuration: controlv1.ProjectConfiguration{Settings: &controlv1.DeploymentSettings{},
 			Webhooks: map[string]controlv1.ProjectWebhook{}, Services: map[string]controlv1.ProjectServiceConfiguration{"orders": {Protocol: &protocol, Target: "orders.internal:5432"}}}}
+	save.ServiceDeclarations["web"] = controlv1.ServiceProtocolHTTP
+	save.Configuration.Services["web"] = controlv1.ProjectServiceConfiguration{Protocol: new(controlv1.ServiceProtocolHTTP), Target: "app"}
 	saved, err := owner.ApplyProjectConfiguration(ctx, "sample", save)
 	if err != nil {
 		t.Fatal("assign", err)
@@ -157,24 +159,80 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if err := publisher.FinishPublisherActivation(ctx, token); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("host publisher could finish an activation", err)
 	}
-	env, err := publisher.GetAssignedEnvironment(ctx, token, false)
+	env, err := publisher.GetAssignedEnvironment(ctx, token)
 	if err != nil || env.AssignmentId != *saved.AssignmentId || env.Name != "production" || len(env.Services) != 1 ||
 		env.Services[0].Configuration.Target != "orders.internal:5432" {
 		t.Fatal("missing assigned service", err)
 	}
-	apps, err := publisher.GetAssignedEnvironment(ctx, token, true)
-	if err != nil || apps.AssignmentId != *saved.AssignmentId || apps.Services == nil || len(apps.Services) != 0 {
-		t.Fatal("app publisher received a socket target", err)
+	_, appKey, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	selection := controlv1.IntegrationAppSelection{Team: lease.Team, Project: "sample", Environment: "production"}
+	app, err := integrationproof.Registration(origin, ref.Reference, "", &selection, appKey, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Evidence, err = integrationproof.HostPublisher(origin, app, host, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, modify := range []func(*controlv1.IntegrationPublisherRequest){
+		func(r *controlv1.IntegrationPublisherRequest) { r.App = nil },
+		func(r *controlv1.IntegrationPublisherRequest) { r.App.Environment = "staging" },
+		func(r *controlv1.IntegrationPublisherRequest) { r.Evidence = request(now, host, appKey).Evidence },
+		func(r *controlv1.IntegrationPublisherRequest) { r.Assertion = request(now, host, appKey).Assertion },
+	} {
+		bad, changed := app, selection
+		bad.App = &changed
+		modify(&bad)
+		if _, err := publisher.RegisterIntegrationPublisher(ctx, bad); err == nil {
+			t.Fatal("both process and host must sign the same app selection")
+		}
+	}
+	appLease, err := publisher.RegisterIntegrationPublisher(ctx, app)
+	if err != nil || len(appLease.Assignments) != 1 || appLease.Assignments[0].AssignmentId != *saved.AssignmentId {
+		t.Fatal("app lease", err)
+	}
+	appToken, err := authority.ExchangePublisherAssertion(ctx, appLease.PublisherIdentityId, appLease.Assignments[0].GrantId, appLease.KeyId, appKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	apps, err := publisher.GetAssignedEnvironment(ctx, appToken)
+	if err != nil || apps.AssignmentId != *saved.AssignmentId || len(apps.Services) != 1 || apps.Services[0].Service != "web" {
+		t.Fatal("app publisher must receive just the app listener", err)
+	}
+	if _, err := publisher.RegisterIntegrationPublisher(ctx, request(now.Add(time.Second), host, appKey)); err == nil {
+		t.Fatal("renewal broadened the app key into a host publisher")
+	}
+	selection.Environment = "staging"
+	changed, err := integrationproof.Registration(origin, ref.Reference, "", &selection, appKey, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Evidence, err = integrationproof.HostPublisher(origin, changed, host, now.Add(time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.RegisterIntegrationPublisher(ctx, changed); err == nil {
+		t.Fatal("renewal accepted a different signed environment")
 	}
 	if _, err := owner.RetireProject(ctx, "sample", controlv1.RetireProjectJSONRequestBody{TeamId: team, ExpectedRevision: saved.Revision}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := publisher.GetAssignedEnvironment(ctx, token, false); err == nil {
-		t.Fatal("retired environment still visible")
+	for _, access := range []string{token, appToken} {
+		if _, err := publisher.GetAssignedEnvironment(ctx, access); err == nil {
+			t.Fatal("retired environment still visible")
+		}
 	}
 	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
-	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "idle" || inventory[0].Services != 0 {
-		t.Fatal("retired assignment kept services in the publisher inventory", inventory, err)
+	if err != nil || len(inventory) != 2 {
+		t.Fatal("lost a live publisher", inventory, err)
+	}
+	for _, p := range inventory {
+		if p.State != "idle" || p.Services != 0 || p.Publisher != warm.DisplayId && p.Publisher != appLease.DisplayId {
+			t.Fatal("retired assignment kept services in the publisher inventory", inventory)
+		}
 	}
 }
 

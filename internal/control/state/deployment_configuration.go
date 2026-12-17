@@ -64,7 +64,23 @@ func (d *Database) writeDeploymentConfiguration(ctx context.Context, tx pgx.Tx, 
 		}
 		row.Revision++
 	}
-	_, err = tx.Exec(ctx, `UPDATE control.applied_project_services SET desired_revision=$2 WHERE deployment_id=$1`, row.ID, row.Revision)
+	return saveBindingRevisions(ctx, tx, row.ID, row.Revision, snapshot.Services)
+}
+
+// publish the listener owner with the same revision as the encrypted target.
+// a repeated push can supply missing ownership after an older control wrote
+// the environment, without advancing either configuration revision.
+func saveBindingRevisions(ctx context.Context, tx pgx.Tx, id string, revision int64, services map[string]ProjectServiceConfiguration) error {
+	var apps []string
+	for name, binding := range services {
+		if binding.Protocol == "http" && binding.Target == "app" && binding.TargetDiscovery == nil {
+			apps = append(apps, name)
+		}
+	}
+	_, err := tx.Exec(ctx, `UPDATE control.applied_project_services SET desired_revision=$2,
+		app_revision=CASE WHEN service=ANY($3::text[]) THEN $2::bigint END
+		WHERE deployment_id=$1 AND (desired_revision<>$2 OR
+			app_revision IS DISTINCT FROM CASE WHEN service=ANY($3::text[]) THEN $2::bigint END)`, id, revision, apps)
 	return err
 }
 

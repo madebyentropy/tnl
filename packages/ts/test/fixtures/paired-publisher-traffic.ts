@@ -45,6 +45,7 @@ const server =
   bun && phase === "reopened"
     ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handler })
     : undefined;
+let retired = false;
 try {
   const publication =
     server === undefined
@@ -71,15 +72,19 @@ try {
       void closing.catch(() => {});
     } else if (command === "release") {
       releaseStream?.();
+    } else if (command === "retired") {
+      retired = true;
+      await assert.rejects(publication.wait());
     } else throw new Error("unknown fixture command");
   }
   releaseStream?.();
-  await (closing ?? publication.close());
+  if (!retired) await (closing ?? publication.close());
   await assert.rejects(publication.exportCertificate(), { code: "sdk.certificate_unavailable" });
 } finally {
   input.close();
   try {
-    await owner.close();
+    if (retired) await assert.rejects(owner.close(), AggregateError);
+    else await owner.close();
   } finally {
     await server?.stop(true);
   }

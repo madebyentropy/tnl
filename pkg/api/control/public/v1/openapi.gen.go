@@ -4250,6 +4250,18 @@ type Integration struct {
 	TeamId string `json:"team_id"`
 }
 
+// IntegrationAppSelection A paired host can register one app process for one environment. Control resolves these names on first registration and binds the process to that assignment even across renames. Send the same selection when renewing.
+type IntegrationAppSelection struct {
+	// Environment Remote environment name within the project.
+	Environment string `json:"environment"`
+
+	// Project Project key within the team.
+	Project string `json:"project"`
+
+	// Team Name of the team that paired the host.
+	Team string `json:"team"`
+}
+
 // IntegrationEvidence Supply either an AWS proof or both host fields. Proofs bind the control origin, operation and request fields and must be less than one minute old.
 type IntegrationEvidence struct {
 	// Aws SigV4 signatures from one temporary role session. Control builds the exact regional AWS requests. Never supply the secret access key.
@@ -4342,16 +4354,16 @@ type IntegrationPublisherObservation struct {
 	// Publisher Display ID of this process. Use it to select this publisher for a connection.
 	Publisher string `json:"publisher"`
 
-	// Services Number of services currently assigned to this publisher across all environments.
+	// Services Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.
 	Services int `json:"services"`
 
-	// State `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+	// State `idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
 	//
 	// `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
 	State IntegrationPublisherObservationState `json:"state"`
 }
 
-// IntegrationPublisherObservationState `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+// IntegrationPublisherObservationState `idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
 //
 // `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
 type IntegrationPublisherObservationState string
@@ -4369,6 +4381,9 @@ type IntegrationPublisherPage struct {
 type IntegrationPublisherRequest struct {
 	// ActivationId For a MicroVM only, the activation from the run hook.
 	ActivationId string `json:"activation_id,omitempty"`
+
+	// App A paired host can register one app process for one environment. Control resolves these names on first registration and binds the process to that assignment even across renames. Send the same selection when renewing.
+	App *IntegrationAppSelection `json:"app,omitempty"`
 
 	// Assertion Short-lived ML-DSA-65 JWT binding this process key, installation and optional activation to the registration endpoint.
 	Assertion string `json:"assertion"`
@@ -7823,12 +7838,6 @@ type GetDeploymentPublisherAssignmentsParams struct {
 	AppOwned *bool `form:"app_owned,omitempty" json:"app_owned,omitempty"`
 }
 
-// GetAssignedEnvironmentParams defines parameters for GetAssignedEnvironment.
-type GetAssignedEnvironmentParams struct {
-	// AppOwned Set to true to return only HTTP bindings whose listener belongs to the app. Omit to read all assigned services.
-	AppOwned *bool `form:"app_owned,omitempty" json:"app_owned,omitempty"`
-}
-
 // GetServiceByHostnameParams defines parameters for GetServiceByHostname.
 type GetServiceByHostnameParams struct {
 	// TeamId The stable ID of the team.
@@ -9473,10 +9482,10 @@ type ClientInterface interface {
 
 	// GetAssignedEnvironment Read an assigned environment
 	//
-	// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
 	//
 	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-	GetAssignedEnvironment(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RegisterIntegrationPublisherWithBody Register or renew a publisher
 	//
@@ -12546,11 +12555,11 @@ func (c *Client) VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploy
 
 // GetAssignedEnvironment Read an assigned environment
 //
-// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
 //
 // Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-func (c *Client) GetAssignedEnvironment(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetAssignedEnvironmentRequest(c.Server, params)
+func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAssignedEnvironmentRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -18540,7 +18549,7 @@ func NewVerifyDeploymentIdentityRequestWithBody(server string, contentType strin
 }
 
 // NewGetAssignedEnvironmentRequest constructs an http.Request for the GetAssignedEnvironment method
-func NewGetAssignedEnvironmentRequest(server string, params *GetAssignedEnvironmentParams) (*http.Request, error) {
+func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -18556,33 +18565,6 @@ func NewGetAssignedEnvironmentRequest(server string, params *GetAssignedEnvironm
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.AppOwned != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "app_owned", *params.AppOwned, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -23074,12 +23056,12 @@ type ClientWithResponsesInterface interface {
 
 	// GetAssignedEnvironmentWithResponse Read an assigned environment
 	//
-	// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-	GetAssignedEnvironmentWithResponse(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error)
+	GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error)
 
 	// RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
 	//
@@ -32397,13 +32379,13 @@ func (c *ClientWithResponses) VerifyDeploymentIdentityWithResponse(ctx context.C
 
 // GetAssignedEnvironmentWithResponse Read an assigned environment
 //
-// Use a publisher access token for one current assignment. A MicroVM sees only services requested during its activation.
+// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
 //
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /v1/publisher/environment (the `GetAssignedEnvironment` operationId).
-func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Context, params *GetAssignedEnvironmentParams, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error) {
-	rsp, err := c.GetAssignedEnvironment(ctx, params, reqEditors...)
+func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAssignedEnvironmentResponse, error) {
+	rsp, err := c.GetAssignedEnvironment(ctx, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -39101,7 +39083,7 @@ type ServerInterface interface {
 	VerifyDeploymentIdentity(w http.ResponseWriter, r *http.Request)
 	// GetAssignedEnvironment Read an assigned environment
 	// (GET /v1/publisher/environment)
-	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request, params GetAssignedEnvironmentParams)
+	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
 	// RegisterIntegrationPublisher Register or renew a publisher
 	// (POST /v1/publisher/integrations)
 	RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Request)
@@ -41965,27 +41947,8 @@ func (siw *ServerInterfaceWrapper) VerifyDeploymentIdentity(w http.ResponseWrite
 // GetAssignedEnvironment operation middleware
 func (siw *ServerInterfaceWrapper) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request) {
 
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetAssignedEnvironmentParams
-
-	// ------------- Optional query parameter "app_owned" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "app_owned", r.URL.Query(), &params.AppOwned, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "app_owned"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "app_owned", Err: err})
-		}
-		return
-	}
-
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetAssignedEnvironment(w, r, params)
+		siw.Handler.GetAssignedEnvironment(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {

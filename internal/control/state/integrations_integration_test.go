@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -251,6 +252,9 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		func(p *VerifiedPublisher) { p.ComputeID = "task-2" },
 		func(p *VerifiedPublisher) { p.IntegrationID = b.ID },
 		func(p *VerifiedPublisher) { p.ActivationID = "activation" },
+		func(p *VerifiedPublisher) {
+			p.App = &controlv1.IntegrationAppSelection{Team: warm.Team, Project: r.ProjectKey, Environment: r.Deployment}
+		},
 		func(p *VerifiedPublisher) { p.PublicKey, _, _ = publisherproof.GenerateKey() },
 	} {
 		other := proof
@@ -405,6 +409,158 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	if _, err := d.RegisterIntegrationPublisher(ctx, proof, proof.VerifiedAt); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("expired task resumed", err)
 	}
+}
+
+// exercise the app and host paths through the pooled runtime after both a
+// skipped upgrade and an adjacent upgrade.
+func checkAppPublisherScope(t *testing.T, d *Database, now time.Time) {
+	ctx := t.Context()
+	session, err := createTestControlSession(ctx, d, "example.test", time.Hour, 24*time.Hour, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := selectedProjectRequest(ApplyProjectConfigurationRequest{
+		TeamID: session.Identity.Memberships[0].TeamID, ActorID: session.Identity.Identity.ID, ProjectKey: "shop",
+		SourceFingerprint: strings.Repeat("b", 64), Now: now, Configuration: ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{
+			"web": {Target: "app"}, "admin": {Target: "app"}, "orders": {Protocol: "postgres", Target: "orders.internal:5432"},
+		}},
+	}, "production")
+	installation := VerifiedInstallation{IntegrationSpec: IntegrationSpec{Provider: "host", Compute: "host", Name: "office"},
+		TeamID: r.TeamID, ResourceID: "host:office", RuntimeIdentity: "sha256:office", VerifiedAt: now, ApproveBefore: now.Add(time.Hour)}
+	office := approveTestInstallation(t, d, r, installation)
+	r.Via = office.Name
+	push := func() AppliedProjectConfiguration {
+		t.Helper()
+		saved, err := d.ApplyProjectConfiguration(ctx, r)
+		if err != nil {
+			t.Fatal("push", r.Deployment, r.Via, r.ExpectedRevision, err)
+		}
+		r.ExpectedRevision = saved.Revision
+		return saved
+	}
+	production := push()
+	// a v24 writer only saved desired_revision. pushing the same environment
+	// again should activate its app bindings without creating a new revision.
+	if _, err := d.pool.Exec(ctx, `UPDATE control.applied_project_services SET app_revision=NULL
+		WHERE deployment_id=$1`, production.Deployments[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if again := push(); again.Revision != production.Revision || again.AssignmentID != production.AssignmentID {
+		t.Fatal("publishing listener ownership changed the environment")
+	}
+	r.Deployment = "staging"
+	staging := push()
+	r.Deployment = "production"
+	hostProof, hostKey := testPublisherProof(t, installation, office.ID, "host-process", "", now)
+	host, err := d.RegisterIntegrationPublisher(ctx, hostProof, now)
+	if err != nil || len(host.Assignments) != 2 {
+		t.Fatal("host assignments", err)
+	}
+	hostAccess := integrationPublisherAccess(t, d, host, 0, hostKey, now)
+	hostEnv, err := d.AssignedEnvironment(ctx, hostAccess.Token, now)
+	if err != nil || len(hostEnv.Services) != 1 || hostEnv.Services[0].Service != "orders" {
+		t.Fatal("host received an app listener", err)
+	}
+	proof, key := testPublisherProof(t, installation, office.ID, "app-process", "", now)
+	proof.App = &controlv1.IntegrationAppSelection{Team: host.Team, Project: r.ProjectKey, Environment: r.Deployment}
+	app, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || len(app.Assignments) != 1 || app.Assignments[0].ID != production.AssignmentID {
+		t.Fatal("app received another environment", err)
+	}
+	access := integrationPublisherAccess(t, d, app, 0, key, now)
+	env, err := d.AssignedEnvironment(ctx, access.Token, now)
+	if err != nil || len(env.Services) != 2 || env.Services[0].Service != "admin" || env.Services[1].Service != "web" {
+		t.Fatal("app received a configured target", err)
+	}
+	denied := func(p PublisherAccess, id string) {
+		t.Helper()
+		if _, err := d.GetServiceForPublisher(ctx, id, p.PublisherIdentity, now); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("read outside publisher scope", err)
+		}
+		if _, err := d.PrepareServiceRun(ctx, id, p.PublisherIdentity, "outside", now, ServiceRunRequest{}); !errors.Is(err, ErrServiceAccess) {
+			t.Fatal("prepared outside publisher scope", err)
+		}
+	}
+	web := env.Services[1].ServiceID
+	denied(hostAccess, web)
+	denied(access, hostEnv.Services[0].ServiceID)
+	denied(access, staging.Services[0].ServiceID)
+	expired := proof
+	expired.VerifiedAt, expired.ExpiresAt = app.ExpiresAt, app.ExpiresAt.Add(time.Minute)
+	if _, err := d.RegisterIntegrationPublisher(ctx, expired, app.ExpiresAt); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("expired app resumed", err)
+	}
+	inventory := func(count int) {
+		t.Helper()
+		page, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, office.ID, "", now)
+		if err != nil || len(page.Publishers) != 2 {
+			t.Fatal("inventory", page, err)
+		}
+		for _, p := range page.Publishers {
+			if p.Publisher == host.DisplayID && p.Services != 2 || p.Publisher == app.DisplayID &&
+				(p.Services != count || (p.State == "idle") != (count == 0)) {
+				t.Fatal("counted unstarted apps or another process's targets", page)
+			}
+		}
+	}
+	inventory(0)
+	registerCertificatePlanRelays(t, d, now)
+	service, err := d.GetServiceForPublisher(ctx, web, access.PublisherIdentity, now)
+	if err != nil {
+		t.Fatal("read the app's saved service", err)
+	}
+	run, err := d.PrepareServiceRun(ctx, web, access.PublisherIdentity, "web", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
+	if err != nil {
+		t.Fatal("prepare app run", err)
+	}
+	inventory(1)
+	renamed, err := d.RenameDeployment(ctx, r.TeamID, r.ProjectKey, r.Deployment, "stable", r.ActorID, r.ExpectedRevision, now)
+	if err != nil || len(renamed.Publishers) != 3 {
+		t.Fatal("mixed environment inventory", renamed.Publishers, err)
+	}
+	for _, p := range renamed.Publishers {
+		switch p.Service {
+		case "admin":
+			if p.Publisher != nil || p.State != "unavailable" {
+				t.Fatal("unstarted app reported a publisher", p)
+			}
+		case "web":
+			if p.Publisher == nil || *p.Publisher != app.DisplayID {
+				t.Fatal("wrong web publisher", p)
+			}
+		case "orders":
+			if p.Publisher == nil || *p.Publisher != host.DisplayID {
+				t.Fatal("wrong database publisher", p)
+			}
+		}
+	}
+	r.Deployment, r.ExpectedRevision = "stable", renamed.Revision
+	renewed, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || len(renewed.Assignments) != 1 || renewed.Assignments[0].ID != production.AssignmentID ||
+		renewed.Assignments[0].Name != "stable" || renewed.Assignments[0].GrantID != app.Assignments[0].GrantID {
+		t.Fatal("rename changed app authority", err)
+	}
+	if err := d.CloseServiceRun(ctx, web, run.RunID, run.Token, now); err != nil {
+		t.Fatal(err)
+	}
+	inventory(0)
+	r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "http://web.internal:8080"}
+	push()
+	denied(access, web)
+	if _, err := d.GetServiceForPublisher(ctx, web, hostAccess.PublisherIdentity, now); err != nil {
+		t.Fatal("host did not pick up the changed target", err)
+	}
+	r.Configuration.Services["web"] = ProjectServiceConfiguration{Target: "app"}
+	push()
+	denied(hostAccess, web)
+	r.Via = approveTestInstallation(t, d, r, testInstallation(r, "other", "ecs")).Name
+	push()
+	r.Via = office.Name
+	push()
+	if _, err := d.RegisterIntegrationPublisher(ctx, proof, now); !errors.Is(err, ErrPublisherIdentity) {
+		t.Fatal("old app acquired the replacement assignment", err)
+	}
+	denied(access, web)
 }
 
 func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {

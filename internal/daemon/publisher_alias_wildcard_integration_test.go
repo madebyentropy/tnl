@@ -171,6 +171,11 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 		return verified, err
 	})
 	origin := runtime.Control.ControlURL()
+	team, err := f.identity.authority.GetTeam(ctx, pair.Team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &controlv1.IntegrationAppSelection{Team: team.DisplayName, Project: project, Environment: deployment}
 	records := wildcardCertificates{runtime.Certificates, origin, *applied.AssignmentId}
 	display := map[string]string{}
 	register := func() *publisheridentity.Native {
@@ -180,7 +185,7 @@ func TestIntegrationPublisherAliasWildcardPublicTraffic(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now()
-		body, err := integrationproof.Registration(origin, runtime.Reference, "", key, now)
+		body, err := integrationproof.Registration(origin, runtime.Reference, "", app, key, now)
 		if err != nil {
 			t.Fatal(err)
 		}

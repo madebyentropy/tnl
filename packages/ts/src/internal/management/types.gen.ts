@@ -100,13 +100,13 @@ export type IntegrationPublisherObservation = {
    */
   publisher: string;
   /**
-   * `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+   * `idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
    *
    * `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
    */
   state: "idle" | "preparing" | "ready" | "draining" | "unavailable";
   /**
-   * Number of services currently assigned to this publisher across all environments.
+   * Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.
    */
   services: number;
   /**

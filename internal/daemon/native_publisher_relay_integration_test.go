@@ -352,7 +352,6 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		current.stop()
 	}
 	sibling := start("node", "web", "sibling", "initial")
-	defer sibling.stop()
 	for index, sdk := range []string{"node", "bun", "python"} {
 		instance := sdk + "-" + strconv.Itoa(index)
 		current := start(sdk, "web", instance, "initial")
@@ -425,4 +424,26 @@ func TestIntegrationNativePublisherRelayTraffic(t *testing.T) {
 		stop()
 		owner.stop()
 	}
+	// leave the SDK and its stdin open. losing the assignment must stop
+	// the native child and remove its journal without waiting for parent EOF.
+	journals := func() []string {
+		t.Helper()
+		paths, err := filepath.Glob(filepath.Join(directory, "state", "runtime", "sdk-publisher-*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return paths
+	}
+	if len(journals()) != 1 {
+		t.Fatal("expected exactly one live SDK journal before retirement")
+	}
+	if _, err := f.identity.routes.RetireProject(t.Context(), project, controlv1.RetireProjectJSONRequestBody{
+		TeamId: pair.Team, ExpectedRevision: applied.Revision,
+	}); err != nil {
+		t.Fatal("retire published environment", err)
+	}
+	privateWait(t, 15*time.Second, func(context.Context) (bool, error) { return len(journals()) == 0, nil })
+	visit(sibling.ExactURL, "", "")
+	sibling.command("retired")
+	sibling.stop()
 }

@@ -69,7 +69,7 @@ func identity(parent context.Context, vm, activation string) error {
 		return errors.New("runtime role unavailable")
 	}
 	now := time.Now()
-	body, err := integrationproof.Registration(origin, "setup_0123456789abcdefghijkl", activation, key, now)
+	body, err := integrationproof.Registration(origin, "setup_0123456789abcdefghijkl", activation, nil, key, now)
 	if err != nil {
 		return err
 	}

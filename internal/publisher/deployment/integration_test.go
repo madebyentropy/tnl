@@ -29,6 +29,7 @@ type runtimeFixture struct {
 	identity.ServiceControl
 	mu       sync.Mutex
 	key      publisherproof.PublicKey
+	app      bool
 	lease    controlv1.IntegrationPublisherLease
 	envs     map[string]controlv1.AssignedEnvironment
 	renewErr error
@@ -64,9 +65,16 @@ func (f *runtimeFixture) RegisterIntegrationPublisher(_ context.Context, r contr
 	}
 	if f.key == nil {
 		f.key = key
+		f.app = r.App != nil
 	}
 	lease := f.lease
 	lease.Assignments = slices.Clone(lease.Assignments)
+	if f.app {
+		if r.App == nil || r.App.Team != "acme" || r.App.Project != "checkout" || r.App.Environment != "production" {
+			return controlv1.IntegrationPublisherLease{}, ErrAssignment
+		}
+		lease.Assignments = lease.Assignments[:1]
+	}
 	lease.ExpiresAt = until.Add(2*time.Minute - publisherproof.AssertionLifetime)
 	return lease, f.renewErr
 }
@@ -81,7 +89,7 @@ func (f *runtimeFixture) ExchangePublisherToken(_ context.Context, id, grant, ke
 	return authorityv1.PublisherTokenResponse{AccessToken: grant, GrantId: grant, TokenType: "Bearer", ExpiresIn: 60}, nil
 }
 
-func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token string, appOwned bool) (controlv1.AssignedEnvironment, error) {
+func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token string) (controlv1.AssignedEnvironment, error) {
 	if f.stall == token {
 		<-ctx.Done()
 		return controlv1.AssignedEnvironment{}, ctx.Err()
@@ -92,7 +100,7 @@ func (f *runtimeFixture) GetAssignedEnvironment(ctx context.Context, token strin
 	if !ok {
 		return env, clientcontrol.ErrUnauthenticated
 	}
-	if appOwned {
+	if f.app {
 		env.Services = slices.DeleteFunc(slices.Clone(env.Services), func(s controlv1.DeploymentPublisherServiceAssignment) bool {
 			return s.Configuration.Target != "app"
 		})

@@ -33,6 +33,10 @@ func TestIntegrationAssignmentMigration(t *testing.T) {
 	checkPopulatedDNSSchemaUpgrade(t, 23)
 }
 
+func TestIntegrationAppPublisherMigration(t *testing.T) {
+	checkPopulatedDNSSchemaUpgrade(t, 24)
+}
+
 func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	t.Helper()
 	ctx := t.Context()
@@ -73,10 +77,10 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	    INSERT INTO control.teams(id,kind,display_name,managed_label,created_by_identity_id,created_at,updated_at)
 	        VALUES ('team','organization','team','team','actor',now(),now());
 	    INSERT INTO control.domains(id,kind,canonical_domain,state,authority_revision,created_at,updated_at)
-	        VALUES ('domain','managed','example.test','ready',1,now(),now());
+	        VALUES ('dom_0123456789ABCDEFGHIJKL','managed','example.test','ready',1,now(),now());
 	    INSERT INTO control.services(id,team_id,name,protocol,domain_id,certificate_hostname,created_by_identity_id,
 	                                 idempotency_key,request_digest,created_at,updated_at)
-	        VALUES ('svc_0123456789ABCDEFGHIJKL','team','app','http','domain','app.example.test','actor',
+	        VALUES ('svc_0123456789ABCDEFGHIJKL','team','app','http','dom_0123456789ABCDEFGHIJKL','app.example.test','actor',
 	                'create-app',sha256('create-app'::bytea),now(),now());`); err != nil {
 		t.Fatal(err)
 	}
@@ -84,9 +88,9 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	    (hostname,service_id,domain_id,namespace,ingress_pool_id,public,dns_automation,dns_state,
 	     dns_revision,dns_attempts,dns_available_at,dns_last_error,dns_work_owner,dns_work_epoch,dns_work_expires_at,
 	     created_at,retired_at,reusable_after)
-	    VALUES ('app.example.test',$1,'domain','app.example.test','ingress-a',true,true,'published',
+	    VALUES ('app.example.test',$1,'dom_0123456789ABCDEFGHIJKL','app.example.test','ingress-a',true,true,'published',
 	            12,90,NULL,NULL,NULL,90,NULL,$2,NULL,NULL),
-	           ($3,$1,'domain',$3,'ingress-a',false,true,'removing',
+	           ($3,$1,'dom_0123456789ABCDEFGHIJKL',$3,'ingress-a',false,true,'removing',
 	            23,99,$2,'server.dns_failed','old-worker',99,$4,$2,$2,$5)`,
 		serviceID, now, retiredHost, now.Add(time.Minute), now.Add(7*24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -108,13 +112,13 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	        VALUES ('srun_0123456789ABCDEFGHIJKL','svc_0123456789ABCDEFGHIJKL','team','http',1,'publisher','grant','signing-key',
 	                'legacy',sha256('legacy'::bytea),now()+interval '1 minute','legacy-seed'::bytea,'legacy-key',
 	                'prepared','{}','legacy-cache-key','app.example.test',ARRAY['app.example.test','p-aaaaaaaaaaaaaaaaaaaaaaaaaa.live.example.test'],
-	                'domain','app.example.test','app.example.test','p-aaaaaaaaaaaaaaaaaaaaaaaaaa.live.example.test',
+	                'dom_0123456789ABCDEFGHIJKL','app.example.test','app.example.test','p-aaaaaaaaaaaaaaaaaaaaaaaaaa.live.example.test',
 	                'live.example.test',now(),now()+interval '1 minute',now(),now()+interval '1 minute');
 	    INSERT INTO control.service_endpoints
 	        (hostname,service_id,service_run_id,publisher_identity_id,publisher_alias_parent,domain_id,namespace,
 	         ingress_pool_id,public,dns_automation,dns_state,created_at)
 	        VALUES ('p-aaaaaaaaaaaaaaaaaaaaaaaaaa.live.example.test','svc_0123456789ABCDEFGHIJKL',
-	                'srun_0123456789ABCDEFGHIJKL','publisher','live.example.test','domain',
+	                'srun_0123456789ABCDEFGHIJKL','publisher','live.example.test','dom_0123456789ABCDEFGHIJKL',
 	                'p-aaaaaaaaaaaaaaaaaaaaaaaaaa.live.example.test','ingress-a',true,true,'published',now());`); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +160,13 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 			t.Fatal(err)
 		}
 	}
+	if priorVersion >= 24 {
+		role := pgx.Identifier{cfg.Database + "_read_runtime"}.Sanitize()
+		if _, err := sqlDB.ExecContext(ctx, `REVOKE UPDATE,DELETE ON control.integration_publishers FROM `+role+`;
+			GRANT UPDATE(verified_at,lease_expires_at) ON control.integration_publishers TO `+role); err != nil {
+			t.Fatal(err)
+		}
+	}
 	runtimeConfig, err := pgxpool.ParseConfig(runtimeURL)
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +179,18 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	defer runtime.Close()
 	oldRead := func(pool *pgxpool.Pool) {
 		t.Helper()
+		if priorVersion >= 24 {
+			// the v24 generated query lists the original columns explicitly.
+			rows, err := pool.Query(ctx, `SELECT team_id,project_key,service,deployment_id,service_id,visitor_grant_id,desired_revision
+				FROM control.applied_project_services WHERE deployment_id=$1 ORDER BY service`, "previous")
+			if err != nil {
+				t.Fatal("old prepared binding read", err)
+			}
+			rows.Close()
+			if _, err := pool.Exec(ctx, `UPDATE control.applied_project_services SET desired_revision=$2 WHERE deployment_id=$1`, "previous", 1); err != nil {
+				t.Fatal("old prepared binding write", err)
+			}
+		}
 		var name string
 		if err := pool.QueryRow(ctx, `SELECT name FROM control.services WHERE id=$1`, serviceID).Scan(&name); err != nil || name != "app" {
 			t.Fatal("old service read", name, err)
@@ -347,6 +370,13 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	defer reopened.Close()
 	if err := reopened.Readiness(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if priorVersion == 24 || priorVersion == 22 {
+		var restricted bool
+		if err := runtime.QueryRow(ctx, `SELECT NOT has_column_privilege('control.integration_publishers','app_assignment_id','UPDATE')`).Scan(&restricted); err != nil || !restricted {
+			t.Fatal("runtime can retarget an app publisher", err)
+		}
+		checkAppPublisherScope(t, reopened, now)
 	}
 	if priorVersion == 23 || priorVersion == 2 {
 		request, saved, subject := testOnDemandEnvironment(t, reopened, now, "example.test")

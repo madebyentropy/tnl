@@ -122,6 +122,7 @@ type ControlAppliedProjectService struct {
 	ServiceID       pgtype.Text
 	VisitorGrantID  pgtype.Text
 	DesiredRevision int64
+	AppRevision     pgtype.Int8
 }
 
 type ControlAuthenticationSeed struct {
@@ -728,6 +729,7 @@ type ControlIntegrationPublisher struct {
 	ActivationID        pgtype.Text
 	VerifiedAt          pgtype.Timestamptz
 	LeaseExpiresAt      pgtype.Timestamptz
+	AppAssignmentID     pgtype.Text
 }
 
 type ControlIntegrationPublisherScope struct {

@@ -49,6 +49,9 @@ func installBinding(origin string, r controlv1.IntegrationInstallation) string {
 }
 
 func registrationBinding(origin string, r controlv1.IntegrationPublisherRequest) string {
+	if app := r.App; app != nil {
+		return binding("tnl app publisher v1", origin+registerPath, r.Reference, r.PublicKey, app.Team, app.Project, app.Environment)
+	}
 	return binding("tnl publisher v1", origin+registerPath, r.Reference, r.ActivationId, r.PublicKey)
 }
 
@@ -65,19 +68,23 @@ func parseKey(encoded string) (publisherproof.PublicKey, error) {
 
 // the process signs independently of the installation. a report or a lease
 // contains no bearer token; using an assignment requires this same key again.
-func Registration(origin, ref, activation string, key publisherproof.PrivateKey, now time.Time) (controlv1.IntegrationPublisherRequest, error) {
+func Registration(origin, ref, activation string, app *controlv1.IntegrationAppSelection, key publisherproof.PrivateKey, now time.Time) (controlv1.IntegrationPublisherRequest, error) {
 	var r controlv1.IntegrationPublisherRequest
 	pub, err := key.PublicKey()
 	if err != nil {
 		return r, err
 	}
-	r.Reference, r.ActivationId = ref, activation
+	r.Reference, r.ActivationId, r.App = ref, activation, app
 	r.PublicKey = base64.RawURLEncoding.EncodeToString(pub)
 	r.Assertion, err = key.Sign(ref, fingerprint(pub), registrationBinding(origin, r), origin+registerPath, now)
 	return r, err
 }
 
 func VerifyProcess(origin string, r controlv1.IntegrationPublisherRequest, now time.Time) (publisherproof.PublicKey, time.Time, error) {
+	if app := r.App; app != nil && (r.ActivationId != "" || !naming.ValidAuthorityLabel(app.Team) ||
+		!naming.ValidProjectKey(app.Project) || !naming.ValidServiceName(app.Environment) || app.Environment == "local") {
+		return nil, time.Time{}, ErrProof
+	}
 	key, err := parseKey(r.PublicKey)
 	if err != nil || !opaqueid.Valid(r.Reference, opaqueid.IntegrationSetupPrefix) ||
 		r.ActivationId != "" && !opaqueid.Valid(r.ActivationId, opaqueid.ActivationPrefix) {
@@ -139,9 +146,15 @@ func VerifyHostInstallation(origin string, r controlv1.IntegrationInstallation, 
 }
 
 func VerifyHostPublisher(origin string, r controlv1.IntegrationPublisherRequest, key publisherproof.PublicKey, resource string, now time.Time) (string, time.Time, error) {
-	p, err := verifyHost(r.Evidence, registrationBinding(origin, r), origin+registerPath, now)
+	scope := registrationBinding(origin, r)
+	p, err := verifyHost(r.Evidence, scope, origin+registerPath, now)
 	if err != nil || r.ActivationId != "" || p.ResourceID != resource || r.PublicKey == r.Evidence.HostKey {
 		return "", time.Time{}, ErrProof
+	}
+	if r.App != nil {
+		// include the original selector in the process identity. a renewal
+		// keeps signing those names even after control renames the environment.
+		return "app:" + scope, p.VerifiedAt, nil
 	}
 	return "process:" + fingerprint(key), p.VerifiedAt, nil
 }

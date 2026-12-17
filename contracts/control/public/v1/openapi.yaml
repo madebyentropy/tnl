@@ -535,6 +535,8 @@ components:
       $ref: "./schemas/integrations.yaml#/schemas/AWSIntegrationProof"
     IntegrationPublisherRequest:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherRequest"
+    IntegrationAppSelection:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationAppSelection"
     IntegrationPublisherLease:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherLease"
     IntegrationPublisherAssignment:

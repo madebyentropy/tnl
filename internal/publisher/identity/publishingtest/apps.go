@@ -66,8 +66,12 @@ func AppControl(t *testing.T) string {
 				return
 			}
 			id, at, err := integrationproof.VerifyHostPublisher(origin, body, pub, installation.ResourceID, time.Now())
-			if err != nil || seen[id] {
+			if err != nil || seen[id] || body.App == nil {
 				reject()
+				return
+			}
+			if body.App.Team != "acme" || body.App.Project != scope.Project || body.App.Environment != scope.Name {
+				w.WriteHeader(http.StatusForbidden)
 				return
 			}
 			seen[id] = true
@@ -91,7 +95,7 @@ func AppControl(t *testing.T) string {
 			}
 			reply(authorityv1.PublisherTokenResponse{AccessToken: "app-access", TokenType: "Bearer", GrantId: grant, ExpiresIn: 60})
 		case "/v1/publisher/environment":
-			if r.Header.Get("Authorization") != "Bearer app-access" || r.URL.Query().Get("app_owned") != "true" {
+			if r.Header.Get("Authorization") != "Bearer app-access" || r.URL.RawQuery != "" {
 				reject()
 				return
 			}

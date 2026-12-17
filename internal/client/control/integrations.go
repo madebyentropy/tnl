@@ -124,13 +124,9 @@ func (c *Client) RegisterIntegrationPublisher(ctx context.Context, body controlv
 	})
 }
 
-func (c *Client) GetAssignedEnvironment(ctx context.Context, token string, appOwned bool) (controlv1.AssignedEnvironment, error) {
+func (c *Client) GetAssignedEnvironment(ctx context.Context, token string) (controlv1.AssignedEnvironment, error) {
 	return requestWithTimeoutAndLimit[controlv1.AssignedEnvironment](ctx, c, c.timeout, token, 32<<20, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		params := controlv1.GetAssignedEnvironmentParams{}
-		if appOwned {
-			params.AppOwned = new(true)
-		}
-		return c.api.GetAssignedEnvironment(ctx, &params, editors...)
+		return c.api.GetAssignedEnvironment(ctx, editors...)
 	})
 }
 

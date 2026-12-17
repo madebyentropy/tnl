@@ -135,7 +135,7 @@ func TestPublisherProofBindsTaskAndActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := AWSRuntime{Account: "123456789012", Region: "us-west-2", RoleARN: "arn:aws:iam::123456789012:role/publisher", RoleID: testRoleID, Resource: ecsPrefix + "service/shared/shared"}
-	r, err := Registration(testOrigin, "setup_0123456789abcdefghijkl", "", key, p.now)
+	r, err := Registration(testOrigin, "setup_0123456789abcdefghijkl", "", nil, key, p.now)
 	if err != nil {
 		t.Fatal(err)
 	}

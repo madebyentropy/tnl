@@ -20,6 +20,7 @@ import (
 type VerifiedPublisher struct {
 	IntegrationID, ResourceID, RuntimeIdentity string
 	Compute, ComputeID, ActivationID           string
+	App                                        *controlv1.IntegrationAppSelection
 	PublicKey                                  publisherproof.PublicKey
 	VerifiedAt, ExpiresAt                      time.Time
 }
@@ -46,7 +47,7 @@ func (d *Database) ListIntegrationPublishers(ctx context.Context, team, actor, i
 			return publisherLookupError(err, ErrServiceAccess)
 		}
 		rows, err := e.tx.Query(ctx, `WITH live AS (
-			SELECT p.publisher_identity_id,p.display_id,v.draining_at
+			SELECT p.publisher_identity_id,p.display_id,p.app_assignment_id,v.draining_at
 			FROM control.integration_publishers p
 			JOIN control.publisher_identities i ON i.id=p.publisher_identity_id AND i.revoked_at IS NULL
 			JOIN control.publisher_identity_keys k ON k.id=p.key_id AND k.retired_at IS NULL
@@ -75,7 +76,8 @@ func (d *Database) ListIntegrationPublishers(ctx context.Context, team, actor, i
 				WHERE slot.service_run_id=r.id AND slot.state='ready' AND slot.session_open
 				AND l.lease_expires_at>$2 AND l.serving_until>$2 AND NOT l.draining
 			) connections
-			WHERE EXISTS(SELECT 1 FROM control.publisher_service_permission(p.publisher_identity_id,s.grant_id,b.service_id,$2))
+			WHERE (p.app_assignment_id IS NULL OR r.id IS NOT NULL)
+			AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.publisher_identity_id,s.grant_id,b.service_id,$2))
 		)
 		SELECT p.display_id,CASE
 			WHEN p.draining_at IS NOT NULL OR bool_or(b.drain_until>$2 AND b.valid_until>$2) THEN 'draining'
@@ -141,6 +143,9 @@ func environmentPublishers(ctx context.Context, tx pgx.Tx, assignment string, no
 			SELECT p.display_id,p.publisher_identity_id,scope.grant_id FROM control.integration_publisher_scopes scope
 			JOIN control.integration_publishers p USING(publisher_identity_id,integration_id)
 			WHERE scope.assignment_id=a.id AND p.lease_expires_at>$2
+			AND (p.app_assignment_id IS NULL OR EXISTS(SELECT 1 FROM control.service_runs app
+				WHERE app.publisher_identity_id=p.publisher_identity_id AND app.publisher_grant_id=scope.grant_id
+				AND app.service_id=b.service_id AND app.closed_at IS NULL))
 			AND EXISTS(SELECT 1 FROM control.publisher_service_permission(p.publisher_identity_id,scope.grant_id,b.service_id,$2))
 		) live ON true
 		LEFT JOIN control.service_runs r ON r.publisher_identity_id=live.publisher_identity_id AND r.service_id=b.service_id
@@ -217,6 +222,14 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 		(proof.Compute == "microvm") != (proof.ActivationID != "") {
 		return result, ErrPublisherIdentity
 	}
+	var selection controlv1.IntegrationAppSelection
+	if proof.App != nil {
+		selection = *proof.App
+		if proof.Compute != "host" || !naming.ValidAuthorityLabel(selection.Team) || !naming.ValidProjectKey(selection.Project) ||
+			!naming.ValidServiceName(selection.Environment) || selection.Environment == "local" {
+			return result, ErrPublisherIdentity
+		}
+	}
 	tx, err := d.pool.Begin(ctx)
 	if err != nil {
 		return result, err
@@ -233,11 +246,18 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	}
 	// take assignment before activation, as in cold selection. never acquire
 	// service or run locks after the process identity or credential locks.
+	// resolve the signed names only on the first registration. on retries
+	// and renewals, a different assignment with those names is never eligible.
 	rows, err := tx.Query(ctx, `SELECT a.id,a.environment_id,a.project_key,e.name FROM control.integration_assignments a
 		JOIN control.deployments e ON e.id=a.environment_id AND e.deleted_at IS NULL
+		LEFT JOIN control.integration_publishers prior ON prior.integration_id=a.integration_id AND prior.compute_id=$3
 		WHERE a.integration_id=$1 AND a.revoked_at IS NULL AND ($2='' OR EXISTS(
 			SELECT 1 FROM control.microvm_activations v WHERE v.id=$2 AND v.assignment_id=a.id))
-		ORDER BY a.project_key,e.name FOR SHARE OF a`, proof.IntegrationID, proof.ActivationID)
+		AND ($4='' OR CASE WHEN prior.publisher_identity_id IS NULL
+			THEN $4=$5::text AND a.project_key=$6 AND e.name=$7
+			ELSE a.id=prior.app_assignment_id END)
+		ORDER BY a.project_key,e.name FOR SHARE OF a`, proof.IntegrationID, proof.ActivationID, proof.ComputeID,
+		selection.Team, teamName, selection.Project, selection.Environment)
 	if err != nil {
 		return result, err
 	}
@@ -248,6 +268,13 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	})
 	if err != nil {
 		return result, err
+	}
+	var appAssignment string
+	if proof.App != nil {
+		if len(assignments) != 1 {
+			return result, ErrPublisherIdentity
+		}
+		appAssignment = assignments[0].ID
 	}
 	if proof.ActivationID != "" {
 		if len(assignments) != 1 {
@@ -268,7 +295,7 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	}
 	q := controlstatedb.New(tx)
 	deadline := minTime(proof.ExpiresAt, proof.VerifiedAt.Add(time.Minute))
-	result, err = saveIntegrationPublisher(ctx, tx, q, proof, team, issuer, clock, &deadline)
+	result, err = saveIntegrationPublisher(ctx, tx, q, proof, team, issuer, appAssignment, clock, &deadline)
 	if err != nil {
 		return IntegrationPublisher{}, err
 	}
@@ -312,16 +339,17 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 	return result, tx.Commit(ctx)
 }
 
-func saveIntegrationPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, proof VerifiedPublisher, team, issuer string, clock authorizationClock, deadline *time.Time) (p IntegrationPublisher, err error) {
+func saveIntegrationPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, proof VerifiedPublisher, team, issuer, appAssignment string, clock authorizationClock, deadline *time.Time) (p IntegrationPublisher, err error) {
 	digest := sha256.Sum256(proof.PublicKey)
 	var current bool
 	var verified time.Time
 	err = tx.QueryRow(ctx, `SELECT p.publisher_identity_id,p.key_id,p.display_id,p.verified_at,p.lease_expires_at,
-		p.key_digest=$3 AND p.activation_id IS NOT DISTINCT FROM $4 AND i.revoked_at IS NULL AND k.retired_at IS NULL
+		p.key_digest=$3 AND p.activation_id IS NOT DISTINCT FROM $4 AND p.app_assignment_id IS NOT DISTINCT FROM $5
+		AND i.revoked_at IS NULL AND k.retired_at IS NULL
 		FROM control.integration_publishers p JOIN control.publisher_identities i ON i.id=p.publisher_identity_id
 		JOIN control.publisher_identity_keys k ON k.id=p.key_id
 		WHERE p.integration_id=$1 AND p.compute_id=$2 FOR SHARE OF i,k`,
-		proof.IntegrationID, proof.ComputeID, digest[:], nullableText(proof.ActivationID)).
+		proof.IntegrationID, proof.ComputeID, digest[:], nullableText(proof.ActivationID), nullableText(appAssignment)).
 		Scan(&p.ID, &p.KeyID, &p.DisplayID, &verified, &p.ExpiresAt, &current)
 	if err == nil {
 		// waiting for a grant must not revive a process which expired during
@@ -375,9 +403,9 @@ func saveIntegrationPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.
 		return p, err
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO control.integration_publishers
-		(publisher_identity_id,key_id,key_digest,display_id,integration_id,team_id,compute_id,activation_id,verified_at,lease_expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, p.ID, p.KeyID, digest[:], p.DisplayID, proof.IntegrationID, team,
-		proof.ComputeID, nullableText(proof.ActivationID), proof.VerifiedAt, p.ExpiresAt)
+		(publisher_identity_id,key_id,key_digest,display_id,integration_id,team_id,compute_id,activation_id,verified_at,lease_expires_at,app_assignment_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, p.ID, p.KeyID, digest[:], p.DisplayID, proof.IntegrationID, team,
+		proof.ComputeID, nullableText(proof.ActivationID), proof.VerifiedAt, p.ExpiresAt, nullableText(appAssignment))
 	if errors.Is(projectConstraintError(err), ErrServiceConflict) {
 		return p, ErrPublisherIdentity
 	}

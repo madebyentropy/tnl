@@ -151,7 +151,7 @@ func (q *Queries) InvalidateDeploymentPublisherRuntimeHealth(ctx context.Context
 }
 
 const listAppliedProjectServices = `-- name: ListAppliedProjectServices :many
-SELECT team_id, project_key, service, deployment_id, service_id, visitor_grant_id, desired_revision FROM control.applied_project_services WHERE team_id=$1 AND project_key=$2 ORDER BY deployment_id,service
+SELECT team_id, project_key, service, deployment_id, service_id, visitor_grant_id, desired_revision, app_revision FROM control.applied_project_services WHERE team_id=$1 AND project_key=$2 ORDER BY deployment_id,service
 `
 
 type ListAppliedProjectServicesParams struct {
@@ -176,6 +176,7 @@ func (q *Queries) ListAppliedProjectServices(ctx context.Context, arg ListApplie
 			&i.ServiceID,
 			&i.VisitorGrantID,
 			&i.DesiredRevision,
+			&i.AppRevision,
 		); err != nil {
 			return nil, err
 		}
@@ -242,7 +243,7 @@ func (q *Queries) ListAuthorizedDeployments(ctx context.Context, arg ListAuthori
 }
 
 const listDeploymentPublisherServices = `-- name: ListDeploymentPublisherServices :many
-SELECT team_id, project_key, service, deployment_id, service_id, visitor_grant_id, desired_revision FROM control.applied_project_services WHERE deployment_id=$1::text ORDER BY service
+SELECT team_id, project_key, service, deployment_id, service_id, visitor_grant_id, desired_revision, app_revision FROM control.applied_project_services WHERE deployment_id=$1::text ORDER BY service
 `
 
 func (q *Queries) ListDeploymentPublisherServices(ctx context.Context, deploymentID string) ([]ControlAppliedProjectService, error) {
@@ -262,6 +263,7 @@ func (q *Queries) ListDeploymentPublisherServices(ctx context.Context, deploymen
 			&i.ServiceID,
 			&i.VisitorGrantID,
 			&i.DesiredRevision,
+			&i.AppRevision,
 		); err != nil {
 			return nil, err
 		}

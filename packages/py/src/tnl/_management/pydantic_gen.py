@@ -85,7 +85,7 @@ class IntegrationPage(BaseModel):
 
 
 class IntegrationPublisherObservationState(StrEnum):
-    """`idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+    """`idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
 
     `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
     """
@@ -110,13 +110,13 @@ class IntegrationPublisherObservation(BaseModel):
     )
     state: IntegrationPublisherObservationState = Field(
         ...,
-        description="""`idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+        description="""`idle` means no services are assigned or the app has no open runs. `preparing` means at least one service is starting. `ready` means all counted services have healthy runs with valid certificates and ready publisher connections.
 
 `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.""",
     )
     services: Annotated[int, Field(ge=0)] = Field(
         ...,
-        description="Number of services currently assigned to this publisher across all environments.",
+        description="Number of assigned targets across environments. For an app publisher, count only the services this process has started and not yet closed.",
     )
     connections: Annotated[int, Field(ge=0)] = Field(
         ...,

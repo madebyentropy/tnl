@@ -33,7 +33,7 @@ type IntegrationControl interface {
 	identity.ServiceControl
 	ServerDiscovery
 	RegisterIntegrationPublisher(context.Context, controlv1.IntegrationPublisherRequest) (controlv1.IntegrationPublisherLease, error)
-	GetAssignedEnvironment(context.Context, string, bool) (controlv1.AssignedEnvironment, error)
+	GetAssignedEnvironment(context.Context, string) (controlv1.AssignedEnvironment, error)
 	FinishPublisherActivation(context.Context, string) error
 }
 
@@ -142,7 +142,11 @@ func (r IntegrationRuntime) register(ctx context.Context, private publisherproof
 	var empty controlv1.IntegrationPublisherLease
 	origin := r.Control.ControlURL()
 	now := time.Now()
-	body, err := integrationproof.Registration(origin, r.Reference, r.ActivationID, private, now)
+	var app *controlv1.IntegrationAppSelection
+	if r.apps != nil {
+		app = &controlv1.IntegrationAppSelection{Team: r.apps.team, Project: r.apps.project, Environment: r.apps.environment}
+	}
+	body, err := integrationproof.Registration(origin, r.Reference, r.ActivationID, app, private, now)
 	if err != nil {
 		return empty, err
 	}
@@ -238,7 +242,7 @@ func (r IntegrationRuntime) watch(ctx context.Context, lease controlv1.Integrati
 			}
 		}
 		if err == nil {
-			env, err = r.Control.GetAssignedEnvironment(ctx, token, r.apps != nil)
+			env, err = r.Control.GetAssignedEnvironment(ctx, token)
 		}
 		if !temporary(err) && !errors.Is(err, clientauthority.ErrUnavailable) && !errors.Is(err, clientauthority.ErrRateLimited) {
 			select {
@@ -438,12 +442,10 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 			}
 			lease = next
 			if r.apps != nil {
-				scope, err := r.apps.selectScope(lease)
-				if err != nil {
+				if err := r.apps.checkScope(lease); err != nil {
 					stop(err)
 					return result
 				}
-				lease.Assignments = []controlv1.IntegrationPublisherAssignment{scope}
 			}
 			current := make(map[string]*environmentWatch, len(lease.Assignments))
 			for _, scope := range lease.Assignments {

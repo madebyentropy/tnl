@@ -35,26 +35,20 @@ func (r IntegrationRuntime) ServeApps(ctx context.Context, project, environment 
 
 // names select once. renaming keeps a running app attached to the original
 // assignment, but even a move away and back requires a new publisher.
-func (a *appOwner) selectScope(lease controlv1.IntegrationPublisherLease) (controlv1.IntegrationPublisherAssignment, error) {
-	var selected controlv1.IntegrationPublisherAssignment
-	for _, scope := range lease.Assignments {
-		if a.assignment != "" {
-			if scope.AssignmentId != a.assignment {
-				continue
-			}
-		} else if lease.Team != a.team || scope.Project != a.project || scope.Name != a.environment {
-			continue
-		}
-		if selected.AssignmentId != "" {
-			return selected, ErrAssignment
-		}
-		selected = scope
+func (a *appOwner) checkScope(lease controlv1.IntegrationPublisherLease) error {
+	if len(lease.Assignments) != 1 {
+		return ErrAssignment
 	}
-	if selected.AssignmentId == "" {
-		return selected, ErrAssignment
+	selected := lease.Assignments[0]
+	if a.assignment == "" {
+		if lease.Team != a.team || selected.Project != a.project || selected.Name != a.environment {
+			return ErrAssignment
+		}
+		a.assignment = selected.AssignmentId
+	} else if a.assignment != selected.AssignmentId {
+		return ErrAssignment
 	}
-	a.assignment = selected.AssignmentId
-	return selected, nil
+	return nil
 }
 
 // AppPublisher lends each app worker a single assigned service. the SDK
@@ -165,7 +159,7 @@ func (p *AppPublisher) Prepare(ctx context.Context, name string) (result AppServ
 	if err != nil {
 		return result, err
 	}
-	env, err := p.control.GetAssignedEnvironment(ctx, token, true)
+	env, err := p.control.GetAssignedEnvironment(ctx, token)
 	if err != nil {
 		return result, err
 	}

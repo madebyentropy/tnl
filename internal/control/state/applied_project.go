@@ -407,13 +407,16 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 	}
 	serving := map[string]ProjectServiceConfiguration{}
 	managedDeployments := map[string]bool{}
-	present := false
+	var deploymentID string
+	var deploymentRevision int64
 	current := true
 	for _, g := range deployments {
 		if g.Name != r.Deployment && !r.retire {
 			continue
 		}
-		present = present || g.Name == r.Deployment
+		if g.Name == r.Deployment {
+			deploymentID, deploymentRevision = g.ID, g.Revision
+		}
 		managedDeployments[g.ID] = true
 		if !r.retire {
 			// keep assignment authority outside the configuration snapshots.
@@ -444,12 +447,17 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			serving[name] = service
 		}
 	}
-	if c.Settings != nil && !present {
+	if c.Settings != nil && deploymentID == "" {
 		current = false
 	}
 	if reflect.DeepEqual(old, c) && reflect.DeepEqual(record.ServiceDeclarations, r.ServiceDeclarations) && current && !r.retire && !row.RetiredAt.Valid {
 		if r.ExpectedRevision > row.Revision {
 			return result, ErrProjectConfigurationStale
+		}
+		if integrationID != "" {
+			if err := saveBindingRevisions(ctx, tx, deploymentID, deploymentRevision, c.Services); err != nil {
+				return result, err
+			}
 		}
 		result, err = d.appliedProjectStatus(ctx, tx, row, r.Deployment, c)
 		if err != nil {
@@ -527,14 +535,8 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 	}
-	deploymentID := ""
 	reassigned := false
 	changedDeployments := map[string]bool{}
-	for _, g := range deployments {
-		if g.Name == r.Deployment {
-			deploymentID = g.ID
-		}
-	}
 	if c.Settings != nil {
 		name := r.Deployment
 		id := deploymentID

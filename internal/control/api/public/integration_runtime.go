@@ -132,7 +132,15 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 	switch p.Provider {
 	case "host":
 		proof.ComputeID, proof.VerifiedAt, err = integrationproof.VerifyHostPublisher(origin, body, key, p.ResourceID, time.Now())
+		if p.RegisteredComputeID != "" && p.RegisteredComputeID != proof.ComputeID {
+			err = integrationproof.ErrProof
+		}
+		proof.App = body.App
 	case "aws":
+		if body.App != nil {
+			integrationProofProblem(w, integrationproof.ErrProof)
+			return
+		}
 		proof.ComputeID, proof.VerifiedAt, err = h.config.IntegrationAWS.VerifyPublisher(ctx, origin, body, integrationproof.AWSRuntime{
 			Account: p.AccountID, Region: p.Region, RoleARN: p.RuntimeIdentity, RoleID: p.RuntimeRoleID, Resource: p.ComputeResource,
 			MicroVMID: p.MicroVMID, RegisteredComputeID: p.RegisteredComputeID,
@@ -162,7 +170,7 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 	writeJSON(w, 200, lease)
 }
 
-func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request, params controlv1.GetAssignedEnvironmentParams) {
+func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	token, ok := requestBearerToken(r)
 	if !ok {
@@ -177,15 +185,6 @@ func (h *handler) GetAssignedEnvironment(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		publisherProblem(r.Context(), w, "read assigned environment", err)
 		return
-	}
-	if params.AppOwned != nil && *params.AppOwned {
-		apps := make([]state.DeploymentPublisherServiceAssignment, 0, len(env.Services))
-		for _, binding := range env.Services {
-			if binding.Configuration.Target == "app" && binding.Configuration.Protocol == "http" {
-				apps = append(apps, binding)
-			}
-		}
-		env.Services = apps
 	}
 	writeJSON(w, 200, env)
 }

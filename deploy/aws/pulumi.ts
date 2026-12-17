@@ -9,7 +9,7 @@ export interface Compute {
   drainTimeout?: pulumi.Input<string>;
 }
 
-interface IntegrationArgs {
+export interface IntegrationArgs {
   team: pulumi.Input<string>;
   server?: pulumi.Input<string>;
   vpcId: pulumi.Input<string>;
@@ -19,13 +19,13 @@ interface IntegrationArgs {
   publicEgress?: pulumi.Input<boolean>;
   // for an infrastructure-first deployment, use your own regional artifacts.
   artifacts?: {
-    bucket: string;
-    pairingDigest: string;
-    launcherDigest?: string;
-    controlRole?: string;
-    repository?: string;
-    repositoryAccount?: string;
-    imageDigest: string;
+    bucket: pulumi.Input<string>;
+    pairingDigest: pulumi.Input<string>;
+    launcherDigest?: pulumi.Input<string>;
+    controlRole?: pulumi.Input<string>;
+    repository?: pulumi.Input<string>;
+    repositoryAccount?: pulumi.Input<string>;
+    imageDigest: pulumi.Input<string>;
   };
 }
 

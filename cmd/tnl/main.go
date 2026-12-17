@@ -607,6 +607,15 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 
 func (a *commandApp) loadCommandProject(ctx context.Context, parsed *cobra.Command) (projectConfiguration, error) {
 	flags, id := a.flags, commandID(parsed)
+	// delivery is chosen before login. local generation needs only the
+	// team's name and control URL, never a persisted worktree identity.
+	if id == "integration create <name>" {
+		project, err := loadProjectConfigurationWithSalt(ctx, *flags, [32]byte{})
+		if err != nil {
+			return projectConfiguration{}, err
+		}
+		return project, applyProjectCommandContext(id, project, flags)
+	}
 	if strings.HasPrefix(id, "alias ") {
 		selection, _, err := selectProjectConfiguration(ctx, *flags)
 		if err != nil {

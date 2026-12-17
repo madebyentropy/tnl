@@ -84,4 +84,20 @@ func TestIntegrationCLIAddEnvironmentService(t *testing.T) {
 	if err != nil || *doc.TNL.Environments["staging"].Via != "office" || !strings.Contains(prompts.String(), "/setup/int_") {
 		t.Fatal("did not save a new pending integration", err)
 	}
+	flags.Add.Environment = "preview"
+	prompts.Reset()
+	if err := a.addService(withCheckout(ctx, root), strings.NewReader("3\naws\n4\nfuture\n3\ncluster-b\n1\ncluster\n1\n")); err != nil {
+		t.Fatal(err, prompts.String())
+	}
+	doc, err = config.LoadDocument(path)
+	if err != nil || *doc.TNL.Environments["preview"].Via != "future" || strings.Contains(prompts.String(), "AWS profile") {
+		t.Fatal("did not save the infrastructure-first selection", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "tnl", "main.tf")); err != nil {
+		t.Fatal(err)
+	}
+	inventory, err := session.Authenticated().Control.IntegrationInventory(ctx, team)
+	if err != nil || len(inventory) != 2 {
+		t.Fatal("generation reserved an integration before deployment", err)
+	}
 }

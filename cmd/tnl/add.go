@@ -250,6 +250,13 @@ func (f *addCommand) integration(ctx context.Context, q setupQuestions, project 
 			if err != nil {
 				return empty, "", "", err
 			}
+			if create.Generate != "" {
+				create.Team, create.ServerURL = team.DisplayName, session.Authenticated().ServerEndpoint
+				if err := create.generate(selectedCheckout(ctx), q.out); err != nil {
+					return empty, "", "", err
+				}
+				return spec, create.Team, create.ServerURL, nil
+			}
 			f.Profile, f.profileChosen = create.Profile, spec.Provider == "aws"
 			selected, err = client.CreateIntegration(ctx, team.Id, spec)
 			if err != nil {
@@ -315,8 +322,8 @@ func (q setupQuestions) target(ctx context.Context, spec controlv1.IntegrationSp
 
 func (q setupQuestions) cloudTarget(ctx context.Context, spec controlv1.IntegrationSpec, f addCommand, kind string) (string, *config.ProtocolTarget, error) {
 	profile := f.Profile
-	manual := false
-	if profile == "" && !f.profileChosen {
+	manual := spec.AccountId == ""
+	if !manual && profile == "" && !f.profileChosen {
 		profiles := awsdiscovery.Profiles(ctx)
 		idx, err := q.choose("AWS profile", append(append([]string{"Current AWS credentials"}, profiles...), "Enter the resource manually")...)
 		if err != nil {

@@ -193,8 +193,9 @@ a service run. A publisher display ID restricts selection to one process;
 it also prevents cold starts and automatic handoff to another process.
 
 `deploy/aws` owns the CloudFormation template and its Pulumi and Terraform
-wrappers. Control reads regional artifact pins at startup and serves setup
-downloads from those embedded sources. The pairing function reports the stack
+wrappers. Project initialization writes those sources offline. Control reads
+regional artifact pins at startup and serves setup downloads from the same
+sources. The pairing function reports the stack
 to control. Only an authorized visitor selection can ask the customer launcher
 to wake an idle ECS service. Service Auto Scaling controls the task count.
 Each Fargate task proves its identity, serves assignments through

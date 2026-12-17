@@ -15,6 +15,7 @@ import (
 
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
@@ -83,17 +84,23 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 func TestIntegrationCreationPrompts(t *testing.T) {
 	var diagnostics bytes.Buffer
 	f := integrationCreateCommand{Account: "123456789012", Region: "us-west-2"}
-	spec, err := f.specification(t.Context(), strings.NewReader("1\nshared\n"), true, &diagnostics)
+	spec, err := f.specification(t.Context(), strings.NewReader("1\n1\nshared\n"), true, &diagnostics)
 	if err != nil || spec.Name != "shared" || spec.Provider != "aws" || spec.Compute != "ecs" {
 		t.Fatal("interactive setup", spec, err)
 	}
 	text := diagnostics.String()
-	for _, part := range []string{"Where should publishers run?", f.Account, f.Region, "Integration name"} {
+	for _, part := range []string{"Where should publishers run?", "How do you want to deploy?", f.Account, f.Region, "Integration name"} {
 		var ok bool
 		_, text, ok = strings.Cut(text, part)
 		if !ok {
 			t.Fatalf("missing or misplaced %q in %s", part, diagnostics.String())
 		}
+	}
+	f = integrationCreateCommand{}
+	diagnostics.Reset()
+	spec, err = f.specification(t.Context(), strings.NewReader("aws\n3\nshared\n"), true, &diagnostics)
+	if err != nil || spec.Name != "shared" || f.Generate != "pulumi" || spec.AccountId != "" || strings.Contains(diagnostics.String(), "AWS profile") {
+		t.Fatal("generation asked for an AWS account", diagnostics.String(), err)
 	}
 	f = integrationCreateCommand{}
 	spec, err = f.specification(t.Context(), strings.NewReader("host\noffice\n"), true, &diagnostics)
@@ -105,11 +112,99 @@ func TestIntegrationCreationPrompts(t *testing.T) {
 		{Provider: "aws"},
 		{Provider: "host"},
 		{Provider: "aws", Name: "shared", Account: "invalid", Region: "us-west-2"},
+		{Provider: "host", Name: "office", Generate: "terraform"},
+		{Provider: "aws", Name: "shared", OutputDir: "infra"},
+		{Name: "shared", Generate: "pulumi", Profile: "work"},
 	} {
 		diagnostics.Reset()
 		if _, err := bad.specification(t.Context(), strings.NewReader(""), false, &diagnostics); err == nil || diagnostics.Len() != 0 {
 			t.Fatal("invalid noninteractive creation prompted or succeeded")
 		}
+	}
+}
+
+func TestIntegrationOfflineGeneration(t *testing.T) {
+	root := t.TempDir()
+	state := filepath.Join(root, "unused-state")
+	t.Setenv("TNL_STATE_DIR", state)
+	t.Setenv("TNL_SERVER", "https://control.example.test:8443")
+	t.Setenv("TNL_ACCESS_TOKEN", "session-not-for-infrastructure")
+	t.Setenv("AWS_PROFILE", "does-not-exist")
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(root, "absent"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	for _, kind := range []string{"cloudformation", "pulumi", "terraform"} {
+		t.Run(kind, func(t *testing.T) {
+			cwd := t.TempDir()
+			dir := "tnl"
+			args := []string{"--cwd", cwd, "integration", "create", "aws-production", "--team", "shop", "--generate", kind, "--output", "json"}
+			if kind == "terraform" {
+				dir = filepath.Join("modules", "infra")
+				args = append(args, "--output-dir", dir)
+			}
+			var out, diag bytes.Buffer
+			generate := func() error {
+				out.Reset()
+				return run(t.Context(), args, &out, &diag)
+			}
+			if err := generate(); err != nil {
+				t.Fatal(err, diag.String())
+			}
+			var report struct{ Files []string }
+			if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Files) == 0 {
+				t.Fatal(err, out.String())
+			}
+			stack := "stack.yaml"
+			if kind == "cloudformation" {
+				stack = "tnl-aws-production.yaml"
+			}
+			path := filepath.Join(cwd, dir, stack)
+			data, err := os.ReadFile(path)
+			if err != nil || strings.Contains(string(data), "session-not-for-infrastructure") || strings.Contains(string(data), "does-not-exist") {
+				t.Fatal("bad offline stack", err)
+			}
+			var doc struct {
+				Parameters map[string]struct {
+					Default *string `yaml:"Default"`
+				} `yaml:"Parameters"`
+			}
+			if err := yaml.Unmarshal(data, &doc); err != nil {
+				t.Fatal(err)
+			}
+			for k, v := range map[string]string{"Integration": "aws-production", "Team": "shop", "Registration": "", "ControlUrl": "https://control.example.test:8443"} {
+				if value := doc.Parameters[k].Default; value == nil || *value != v {
+					t.Errorf("unexpected default for %s", k)
+				}
+			}
+			if err := generate(); err != nil {
+				t.Fatal("repeat generation", err)
+			}
+			if kind == "cloudformation" {
+				return
+			}
+			wrapper := map[string]string{"pulumi": "integration.ts", "terraform": "main.tf"}[kind]
+			file := filepath.Join(cwd, dir, wrapper)
+			if len(report.Files) != 2 || !strings.HasSuffix(report.Files[1], wrapper) {
+				t.Fatal("missing wrapper", report.Files)
+			}
+			if err := os.WriteFile(file, []byte("user edits"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := generate(); err == nil {
+				t.Fatal("overwrote infrastructure")
+			}
+			if data, err := os.ReadFile(file); err != nil || string(data) != "user edits" {
+				t.Fatal("lost user edits", err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("partial write on conflict", err)
+			}
+		})
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatal("generation opened client state", err)
 	}
 }
 

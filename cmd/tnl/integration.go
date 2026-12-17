@@ -7,11 +7,13 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
 	"github.com/madebyentropy/tnl/internal/client/awsdiscovery"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	projectinit "github.com/madebyentropy/tnl/internal/client/project/init"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
@@ -51,6 +53,8 @@ type integrationCreateCommand struct {
 	integrationFlags `embed:""`
 	Name             string `arg:"" name:"name" optional:"" help:"Name to use in project configuration."`
 	Provider         string `name:"provider" enum:"aws,host" help:"Where publishers run: ${enum}."`
+	Generate         string `name:"generate" enum:"cloudformation,pulumi,terraform" help:"Write AWS infrastructure offline: ${enum}. No sign-in or AWS profile required."`
+	OutputDir        string `name:"output-dir" help:"Directory for generated infrastructure. Defaults to ./tnl in the current directory."`
 	Profile          string `name:"profile" help:"AWS profile for account and region discovery."`
 	Account          string `name:"account" help:"Expected AWS account number. With --region, setup can start without an AWS profile."`
 	Region           string `name:"region" help:"AWS region. Defaults to the profile's region."`
@@ -80,13 +84,16 @@ func (q setupQuestions) ask(question string, choices ...string) (string, error) 
 	return strings.TrimSpace(q.input.Text()), nil
 }
 
-func (f integrationCreateCommand) specification(ctx context.Context, input io.Reader, interactive bool, diagnostics io.Writer) (controlv1.IntegrationSpec, error) {
+func (f *integrationCreateCommand) specification(ctx context.Context, input io.Reader, interactive bool, diagnostics io.Writer) (controlv1.IntegrationSpec, error) {
 	return f.chooseSpec(ctx, setupQuestions{bufio.NewScanner(input), diagnostics}, interactive)
 }
 
 func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuestions, interactive bool) (controlv1.IntegrationSpec, error) {
 	var spec controlv1.IntegrationSpec
 	prompt := q.ask
+	if f.Generate != "" && f.Provider == "" {
+		f.Provider = "aws"
+	}
 	if !interactive && (f.Name == "" || f.Provider == "") {
 		return spec, integrationInput("Supply an integration name and --provider aws or --provider host.")
 	}
@@ -104,6 +111,19 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 			return spec, integrationInput("Choose AWS or a self-managed host.")
 		}
 	}
+	if f.Provider == "aws" && interactive && f.Generate == "" {
+		i, err := q.choose("How do you want to deploy?", "AWS Console", "Generate CloudFormation", "Generate Pulumi", "Generate Terraform")
+		if err != nil {
+			return spec, err
+		}
+		f.Generate = [...]string{"", "cloudformation", "pulumi", "terraform"}[i]
+	}
+	if f.OutputDir != "" && f.Generate == "" {
+		return spec, integrationInput("Use --output-dir with --generate.")
+	}
+	if f.Generate != "" && (f.Provider != "aws" || f.Profile != "" || f.Account != "" || f.Region != "") {
+		return spec, integrationInput("Generate AWS infrastructure without --profile, --account or --region. Choose the AWS account and region at deployment.")
+	}
 	spec.Provider = controlv1.IntegrationSpecProvider(f.Provider)
 	switch f.Provider {
 	case "host":
@@ -112,6 +132,10 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 		}
 		spec.Compute = "host"
 	case "aws":
+		spec.Compute = "ecs"
+		if f.Generate != "" {
+			break
+		}
 		if interactive && f.Profile == "" && f.Account == "" {
 			profiles := awsdiscovery.Profiles(ctx)
 			answer, err := prompt("AWS profile (press Enter for the current profile)", profiles...)
@@ -143,12 +167,11 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 				return spec, err
 			}
 		}
-		spec.Compute = "ecs"
 	default:
 		return spec, integrationInput("Choose --provider aws or --provider host.")
 	}
 	if f.Name == "" {
-		name, err := prompt("Integration name")
+		name, err := q.label("Integration name")
 		if err != nil {
 			return spec, err
 		}
@@ -171,7 +194,7 @@ func (a *commandApp) newIntegrationCommand() *cobra.Command {
 		})
 		group.AddCommand(cmd)
 	}
-	add("create", "Start setup and get a URL to finish pairing.", &f.Create, &f.Create.integrationFlags, nil)
+	add("create", "Generate infrastructure or start pairing an integration.", &f.Create, &f.Create.integrationFlags, nil)
 	add("list", "List your team's integrations.", &f.List, &f.List, nil)
 	add("show", "Show compute, pairing status and your access.", &f.Show, &f.Show.integrationFlags, &f.Show)
 	add("rename", "Change an integration's name.", &f.Rename, &f.Rename.integrationFlags, &f.Rename.integrationSelection)
@@ -191,6 +214,9 @@ func (a *commandApp) runIntegration(ctx context.Context, action string, flags in
 		spec, err = f.Create.specification(ctx, os.Stdin, interactive, a.errOut)
 		if err != nil {
 			return err
+		}
+		if f.Create.Generate != "" {
+			return f.Create.generate(a.flags.Cwd, a.out)
 		}
 	}
 	s, err := openTeamSession(ctx, flags.selection(), "tnl integration "+action, a.errOut)
@@ -291,6 +317,36 @@ func (a *commandApp) runIntegration(ctx context.Context, action string, flags in
 		}{item.IntegrationId, action})
 	}
 	return writeResult(a.out, clioutput.Line(message))
+}
+
+func (f integrationCreateCommand) generate(cwd string, out io.Writer) error {
+	team := f.Team
+	if team == "" {
+		team = f.ProjectTeam
+	}
+	dir := f.OutputDir
+	if dir == "" {
+		dir = "tnl"
+	}
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	files, err := projectinit.GenerateAWSIntegration(dir, f.Generate, f.Name, team, f.ServerURL)
+	if err != nil {
+		return integrationInput(err.Error())
+	}
+	if f.Output == statusOutputJSON {
+		return json.NewEncoder(out).Encode(struct {
+			Name   string   `json:"name"`
+			Format string   `json:"format"`
+			Files  []string `json:"files"`
+		}{f.Name, f.Generate, files})
+	}
+	var blocks []clioutput.Block
+	for _, file := range files {
+		blocks = append(blocks, clioutput.Line(file))
+	}
+	return writeResult(out, append(blocks, clioutput.Text("Set your network and regional artifacts, deploy, then open the setup URL to pair "+f.Name+"."))...)
 }
 
 func integrationStatus(i controlv1.Integration) (string, string) {

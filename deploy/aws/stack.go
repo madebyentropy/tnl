@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -81,7 +80,13 @@ type Setup struct {
 }
 
 func (s Setup) parameters() map[string]string {
-	params := map[string]string{"Team": s.Team, "Integration": s.Name, "ControlUrl": s.ControlURL, "Registration": s.Registration}
+	params := map[string]string{"Integration": s.Name, "ControlUrl": s.ControlURL}
+	if s.Team != "" {
+		params["Team"] = s.Team
+	}
+	if s.Registration != "" {
+		params["Registration"] = s.Registration
+	}
 	if s.Bucket != "" {
 		params["Artifacts"], params["PairingDigest"] = s.Bucket, s.Pairing
 		params["LauncherDigest"], params["ControlRole"] = s.Launcher, s.ControlRole
@@ -146,41 +151,53 @@ func (s Setup) template() ([]byte, error) {
 	return nil, errors.New("missing AWS template parameter")
 }
 
-func (s Setup) Download(kind string) (string, []byte, error) {
+type File struct {
+	Name string
+	Data []byte
+}
+
+// Files supplies the same sources to the CLI and the authenticated download.
+// without a regional distribution the artifact pins remain deployment inputs.
+func (s Setup) Files(kind string) ([]File, error) {
 	template, err := s.template()
+	if err != nil {
+		return nil, err
+	}
+	files := []File{{"stack.yaml", template}}
+	switch kind {
+	case "cloudformation":
+		files[0].Name = "tnl-" + s.Name + ".yaml"
+	case "pulumi":
+		files = append(files, File{"integration.ts", pulumi})
+	case "terraform":
+		files = append(files, File{"main.tf", terraform})
+	default:
+		return nil, errors.New("unknown installation format")
+	}
+	return files, nil
+}
+
+func (s Setup) Download(kind string) (string, []byte, error) {
+	files, err := s.Files(kind)
 	if err != nil {
 		return "", nil, err
 	}
-	name := "tnl-" + s.Name
-	if kind == "cloudformation" {
-		return name + ".yaml", template, nil
-	}
-	var wrapper []byte
-	var path string
-	switch kind {
-	case "pulumi":
-		path, wrapper = "integration.ts", pulumi
-	case "terraform":
-		path, wrapper = "main.tf", terraform
-	default:
-		return "", nil, errors.New("unknown installation format")
+	if len(files) == 1 {
+		return files[0].Name, files[0].Data, nil
 	}
 	var buf bytes.Buffer
 	archive := zip.NewWriter(&buf)
-	for _, file := range []struct {
-		name     string
-		contents []byte
-	}{{"stack.yaml", template}, {path, wrapper}} {
-		entry, err := archive.Create(file.name)
+	for _, file := range files {
+		entry, err := archive.Create(file.Name)
 		if err != nil {
 			return "", nil, err
 		}
-		if _, err = entry.Write(file.contents); err != nil {
+		if _, err = entry.Write(file.Data); err != nil {
 			return "", nil, err
 		}
 	}
 	if err = archive.Close(); err != nil {
 		return "", nil, err
 	}
-	return strings.Join([]string{name, kind}, "-") + ".zip", buf.Bytes(), nil
+	return "tnl-" + s.Name + "-" + kind + ".zip", buf.Bytes(), nil
 }

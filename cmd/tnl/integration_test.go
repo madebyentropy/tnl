@@ -336,7 +336,7 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 			w.WriteHeader(404)
 		}
 	})
-	out, diag, err := run("integration", "create", "shared", "--provider", "aws", "--account", "123456789012", "--region", "us-west-2", "--no-open")
+	out, diag, err := run("integration", "create", "shared", "--provider", "aws", "--aws-account", "123456789012", "--aws-region", "us-west-2", "--no-open")
 	mu.Lock()
 	if err != nil || diag != "" || setup == "" || !strings.Contains(out, setup) || !strings.Contains(out, "pending") || reads != 0 ||
 		item.Spec.Compute != "ecs" || item.Spec.Region != "us-west-2" || item.Spec.AccountId != "123456789012" {

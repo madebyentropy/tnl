@@ -102,10 +102,18 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	}))
 	t.Cleanup(target.Close)
 	host := f.pairHost(t, person, "office")
-	approveWorkflowIntegration(t, f.database, team, session.Identity().Identity.Id, "aws-production")
+	approveWorkflowIntegration(t, f.database, team, session.Identity().Identity.Id, "original")
+	awsIntegration, err := control.IntegrationByName(t.Context(), team, "original")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := control.RenameIntegration(t.Context(), team, awsIntegration.IntegrationId, "aws-production"); err != nil {
+		t.Fatal(err)
+	}
 	configuration := filepath.Join(root, "tnl.json")
 	data, err := json.Marshal(map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "oauth": true, "webhooks": map[string]any{"review": map[string]any{"service": "web", "path": "/hooks/review", "provider": "custom", "source_ips": []string{"127.0.0.1"}}}, "environments": map[string]any{
 		"rds":      map[string]any{"via": "aws-production", "services": map[string]any{"db": map[string]any{"postgres": map[string]any{"rds_cluster": "orders"}}}},
+		"manual":   map[string]any{"via": "aws-production", "services": map[string]any{"api": map[string]any{"http": "https://shop.internal", "access": "team"}}},
 		"cluster":  map[string]any{"via": "office", "description": "CLI workflow", "services": map[string]any{"api": map[string]any{"http": target.URL, "access": "team"}}},
 		"external": map[string]any{"via": "office", "services": map[string]any{"publicapi": map[string]any{"http": target.URL, "public": true, "access": "team"}}},
 		"local": map[string]any{"services": map[string]any{
@@ -133,11 +141,19 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	if applied.Configuration.Oauth || len(applied.Configuration.Webhooks) != 0 {
 		t.Fatal("publisher-only OAuth/webhook handlers reached control")
 	}
-	for _, deployment := range []string{"rds", "external", "cluster"} {
+	for _, deployment := range []string{"rds", "manual", "external", "cluster"} {
 		args := change("diff", deployment)
 		var plan applyDiff
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &plan); err != nil || len(plan.Changes) == 0 {
 			t.Fatalf("initial diff: %+v (%v)", plan, err)
+		}
+		if deployment == "rds" {
+			review := plan.Infrastructure
+			if review == nil || review.Approval != "approved" || !review.CanUse || len(review.Targets) != 1 ||
+				review.Targets[0].Resource != "arn:aws:rds:eu-west-1:123456789012:cluster:orders" ||
+				review.Targets[0].Stack != "unknown" || review.Targets[0].Metadata != "unknown" {
+				t.Fatalf("diff without an AWS profile: %+v", review)
+			}
 		}
 		result := cliCall(t, t.Context(), change("push", deployment))
 		applied = controlv1.AppliedProjectConfiguration{}
@@ -147,8 +163,14 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 		if deployment == "rds" && (applied.Region == nil || *applied.Region != "eu-west-1" || applied.Compute == nil || *applied.Compute != "ecs") {
 			t.Fatal("push did not resolve the integration region")
 		}
+		plan = applyDiff{}
 		if err := json.Unmarshal(cliCall(t, t.Context(), args), &plan); err != nil || plan.Base != applied.Revision || len(plan.Changes) != 0 {
 			t.Fatalf("diff after apply: %+v (%v)", plan, err)
+		}
+		if deployment == "manual" {
+			t.Run("inspect unchanged environment after integration rename", func(t *testing.T) {
+				checkWorkflowStackDiff(t, args)
+			})
 		}
 	}
 	live, err := control.GetDeployment(t.Context(), team, applied.ProjectKey, "cluster")
@@ -904,6 +926,56 @@ func (w *workflowProblemWriter) Write(data []byte) (int, error) {
 		_, _ = w.body.Write(data)
 	}
 	return w.ResponseWriter.Write(data)
+}
+
+func checkWorkflowStackDiff(t *testing.T, args []string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "credentials"))
+	t.Setenv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "false")
+	if err := os.WriteFile(os.Getenv("AWS_CONFIG_FILE"), []byte("[profile shop]\naws_access_key_id=EXAMPLE\naws_secret_access_key=fixture\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	const stack = "arn:aws:cloudformation:eu-west-1:123456789012:stack/original/instance"
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.FormValue("Action") {
+		case "GetCallerIdentity":
+			fmt.Fprint(w, `<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account></GetCallerIdentityResult></GetCallerIdentityResponse>`)
+		case "DescribeStacks":
+			if r.FormValue("StackName") != stack {
+				t.Error("did not use the original approved stack ARN")
+			}
+			fmt.Fprintf(w, `<DescribeStacksResponse><DescribeStacksResult><Stacks><member>
+<StackId>%s</StackId><StackStatus>CREATE_COMPLETE</StackStatus><Parameters>
+<member><ParameterKey>MinTasks</ParameterKey><ParameterValue>0</ParameterValue></member>
+<member><ParameterKey>MaxTasks</ParameterKey><ParameterValue>8</ParameterValue></member>
+<member><ParameterKey>PublicEgress</ParameterKey><ParameterValue>ServiceManaged</ParameterValue></member>
+</Parameters></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`, stack)
+		default:
+			t.Error("unexpected AWS operation", r.FormValue("Action"))
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", server.URL)
+	t.Setenv("AWS_ENDPOINT_URL_CLOUDFORMATION", server.URL)
+	t.Setenv("AWS_PROFILE", "shop")
+	var offline, live applyDiff
+	if err := json.Unmarshal(cliCall(t, t.Context(), args), &offline); err != nil || calls.Load() != 0 || offline.Infrastructure == nil || offline.Infrastructure.Estimate != nil {
+		t.Fatal("implicit profile triggered AWS inspection", err)
+	}
+	if err := json.Unmarshal(cliCall(t, t.Context(), append(args, "--aws-profile", "shop")), &live); err != nil || calls.Load() != 2 || len(live.Changes) != 0 {
+		t.Fatal("unexpected AWS inspection", err)
+	}
+	review := live.Infrastructure
+	if review == nil || review.Integration != "aws-production" || len(review.Targets) != 1 ||
+		review.Targets[0].Port != "443" || review.Targets[0].Action != "" || review.Estimate == nil ||
+		review.Estimate.ComputeMin != 0 || review.Estimate.ComputeMax != 57.67 || review.Estimate.PublicIPv4PerTask != 3.65 {
+		t.Fatalf("missing manual target or stack estimate: %+v", review)
+	}
 }
 
 func approveWorkflowIntegration(t *testing.T, database *controlstate.Database, team, actor, name string) {

@@ -40,8 +40,8 @@ func (s IntegrationSpec) valid() bool {
 
 type Integration struct {
 	IntegrationSpec
-	ID, TeamID     string
-	Paired, CanUse bool
+	ID, TeamID, ResourceID string
+	Paired, CanUse         bool
 }
 
 // the provider verifier supplies these facts after proving control of the
@@ -231,6 +231,9 @@ func (d *Database) ApproveIntegration(ctx context.Context, team, actor, referenc
 			return err
 		}
 		result.Paired, result.CanUse = true, true
+		if p.Provider == "aws" {
+			result.ResourceID = p.ResourceID
+		}
 		return nil
 	})
 	return result, err
@@ -322,7 +325,8 @@ func (d *Database) ListIntegrations(ctx context.Context, team, actor, cursor str
 		return result, err
 	}
 	rows, err := tx.Query(ctx, `SELECT i.id,i.team_id,i.name,i.provider,i.compute,i.account_id,i.region,
-		i.installation_id IS NOT NULL,u.membership_id IS NOT NULL
+		i.installation_id IS NOT NULL,u.membership_id IS NOT NULL,
+		CASE WHEN i.provider='aws' THEN COALESCE(i.resource_id,'') ELSE '' END
 		FROM control.integrations i LEFT JOIN control.integration_users u ON u.integration_id=i.id
 		AND u.membership_id=$2 AND u.revoked_at IS NULL WHERE i.team_id=$1 AND i.removed_at IS NULL
 		AND ($3 OR u.membership_id IS NOT NULL) AND i.name>$4 ORDER BY i.name LIMIT 101`,
@@ -332,7 +336,7 @@ func (d *Database) ListIntegrations(ctx context.Context, team, actor, cursor str
 	}
 	result.Integrations, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Integration, error) {
 		var i Integration
-		err := row.Scan(&i.ID, &i.TeamID, &i.Name, &i.Provider, &i.Compute, &i.AccountID, &i.Region, &i.Paired, &i.CanUse)
+		err := row.Scan(&i.ID, &i.TeamID, &i.Name, &i.Provider, &i.Compute, &i.AccountID, &i.Region, &i.Paired, &i.CanUse, &i.ResourceID)
 		return i, err
 	})
 	if err != nil {

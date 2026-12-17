@@ -62,6 +62,10 @@ class Integration(BaseModel):
         ...,
         description="Whether the team has approved a verified installation. This does not mean a publisher is running.",
     )
+    resource_id: str | None = Field(
+        default=None,
+        description="The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.",
+    )
     can_use: bool = Field(
         ...,
         description="Whether the caller's current membership can assign this integration when pushing an environment.",

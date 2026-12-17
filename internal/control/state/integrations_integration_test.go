@@ -77,7 +77,7 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 		t.Fatal("infrastructure proof alone conferred authority", err)
 	}
 	first, err := d.ApproveIntegration(ctx, r.TeamID, r.ActorID, ref, now)
-	if err != nil || first.ID != pending.ID {
+	if err != nil || first.ID != pending.ID || first.ResourceID != proof.ResourceID {
 		t.Fatal("pairing changed identity", err)
 	}
 	initial, err := d.PushEnvironment(ctx, r)
@@ -159,7 +159,7 @@ func TestIntegrationInfrastructureApprovalAndAssignments(t *testing.T) {
 		t.Fatal("name reuse inherited assignment", err)
 	}
 	page, err := d.ListIntegrations(ctx, r.TeamID, r.ActorID, "", now)
-	if err != nil || len(page.Integrations) != 2 || page.Integrations[0].ID != second.ID || page.Integrations[1].Paired {
+	if err != nil || len(page.Integrations) != 2 || page.Integrations[0].ID != second.ID || page.Integrations[1].Paired || page.Integrations[1].ResourceID != "" {
 		t.Fatal("integration inventory", page, err)
 	}
 }

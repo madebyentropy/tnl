@@ -42,7 +42,7 @@ type cli struct {
 	NoTelemetry bool   `name:"no-telemetry" env:"TNL_NO_TELEMETRY" help:"Disable pseudonymous usage telemetry."`
 	Init        initCommand
 	Add         addCommand
-	Diff        environmentChangeCommand
+	Diff        environmentDiffCommand
 	Push        environmentChangeCommand
 	Verify      verifyCommand
 	Deployment  deploymentCommand

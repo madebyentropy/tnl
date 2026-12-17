@@ -2,12 +2,53 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/madebyentropy/tnl/internal/client/awsdiscovery"
+	"github.com/madebyentropy/tnl/internal/publisher/target/discovery"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	api "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
+
+func TestDiffTargetRequirements(t *testing.T) {
+	account := awsdiscovery.Account{Region: "eu-west-1", ID: "123456789012"}
+	desired := api.ProjectConfiguration{Services: map[string]api.ProjectServiceConfiguration{
+		"orders":  {Protocol: new(api.Postgres), TargetDiscovery: &api.ProjectTargetDiscovery{Type: api.Rds, Instance: new("orders")}},
+		"cluster": {Protocol: new(api.Kubernetes), TargetDiscovery: &api.ProjectTargetDiscovery{Type: api.Eks, Cluster: new("shop")}},
+		"web":     {Protocol: new(api.ServiceProtocolHTTP), Target: "https://shop.internal/path?key=redact"},
+	}}
+	review := infrastructureReview{Integration: "shop", Approval: "approved", CanUse: true, Region: account.Region}
+	lookup := func(_ context.Context, req discovery.Request) (discovery.ResolvedTarget, error) {
+		if req.Account != account.ID || req.Region != account.Region {
+			t.Fatal("wrong lookup scope", req)
+		}
+		if req.Type == "eks" {
+			return discovery.ResolvedTarget{}, &discovery.Error{Kind: discovery.Permission}
+		}
+		return discovery.ResolvedTarget{ARN: "arn:aws:rds:eu-west-1:123456789012:db:orders", Address: "private.db:5433", CA: "redact"}, nil
+	}
+	if err := review.requirements(t.Context(), account, desired, awsdiscovery.Stack{}, lookup); err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Targets) != 3 || review.Targets[0].Metadata != "permission" || review.Targets[0].Port != "443" ||
+		review.Targets[1].Stack != "unknown" || review.Targets[1].Metadata != "verified" || review.Targets[1].Port != "5433" ||
+		review.Targets[2].Target != "shop.internal" || review.Targets[2].Port != "443" || review.Targets[2].Action != "" {
+		t.Fatal(review.Targets)
+	}
+	if desired.Services["orders"].TargetDiscovery.Region != "" {
+		t.Fatal("diff modified the declaration")
+	}
+	for _, mode := range []statusOutputMode{statusOutputHuman, statusOutputJSON} {
+		var out bytes.Buffer
+		diff := applyDiff{Environment: "production", Infrastructure: &review}
+		if err := diff.write(&out, mode, "shop"); err != nil || strings.Contains(out.String(), "redact") ||
+			strings.Contains(out.String(), "private.db") || !strings.Contains(out.String(), "5433") {
+			t.Fatal("unexpected report", err, out.String())
+		}
+	}
+}
 
 func TestApplyDiffReviewsPublicAccessAndWorkloadRemoval(t *testing.T) {
 	old := api.AppliedProjectConfiguration{Revision: 12, Configuration: api.ProjectConfiguration{

@@ -3949,6 +3949,9 @@ type Integration struct {
 	// Paired Whether the team has approved a verified installation. This does not mean a publisher is running.
 	Paired bool `json:"paired"`
 
+	// ResourceId The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.
+	ResourceId string `json:"resource_id,omitempty"`
+
 	// Spec Choose the infrastructure once for the team. Projects refer to it by name.
 	Spec IntegrationSpec `json:"spec"`
 

@@ -14,6 +14,26 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+func TestRegionalCost(t *testing.T) {
+	for _, tc := range []struct {
+		region           string
+		tasks            int
+		compute, address float64
+	}{
+		{"us-west-2", 0, 0, 0},
+		{"us-west-2", 1, 7.21, 3.65},
+		{"us-west-2", 8, 57.67, 29.20},
+		{"ap-south-1", 1, 5.30, 3.65},
+	} {
+		if compute, ip, ok := MonthlyCost(tc.region, tc.tasks); !ok || compute != tc.compute || ip != tc.address {
+			t.Fatalf("%s at %d: compute %.2f, address %.2f", tc.region, tc.tasks, compute, ip)
+		}
+	}
+	if _, _, ok := MonthlyCost("us-unknown-1", 1); ok {
+		t.Fatal("estimated another region's price")
+	}
+}
+
 func TestRegionalSetup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "integrations.json")
 	const region = "us-west-2"

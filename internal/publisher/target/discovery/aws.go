@@ -49,6 +49,12 @@ func Load(ctx context.Context, region string) (Clients, error) {
 	if err != nil {
 		return Clients{}, discoveryError(Authentication, err)
 	}
+	return ClientsFromConfig(ctx, cfg)
+}
+
+// ClientsFromConfig applies the same response bounds and endpoint policy
+// when a local author checks metadata with an explicitly selected profile.
+func ClientsFromConfig(ctx context.Context, cfg aws.Config) (Clients, error) {
 	cfg.ClientLogMode, cfg.Logger = 0, logging.Nop{}
 	if _, err := cfg.Credentials.Retrieve(ctx); err != nil {
 		return Clients{}, discoveryError(Authentication, err)

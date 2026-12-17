@@ -63,7 +63,7 @@ func integrationSpec(s state.IntegrationSpec) controlv1.IntegrationSpec {
 }
 
 func integrationRecord(i state.Integration) controlv1.Integration {
-	return controlv1.Integration{Spec: integrationSpec(i.IntegrationSpec), TeamId: i.TeamID, IntegrationId: i.ID, Paired: i.Paired, CanUse: i.CanUse}
+	return controlv1.Integration{Spec: integrationSpec(i.IntegrationSpec), TeamId: i.TeamID, IntegrationId: i.ID, Paired: i.Paired, CanUse: i.CanUse, ResourceId: i.ResourceID}
 }
 
 func (h *handler) CreateIntegration(w http.ResponseWriter, r *http.Request, params controlv1.CreateIntegrationParams) {

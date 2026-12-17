@@ -28,6 +28,7 @@ export const integrationSchema = z.strictObject({
   team_id: z.string(),
   spec: integrationSpecSchema,
   paired: z.boolean(),
+  resource_id: z.string().optional(),
   can_use: z.boolean(),
 });
 

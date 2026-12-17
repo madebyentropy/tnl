@@ -23,7 +23,7 @@ type Account struct {
 var (
 	accountID  = regexp.MustCompile(`^[0-9]{12}$`)
 	regionName = regexp.MustCompile(config.AWSRegionPattern)
-	ErrRegion  = errors.New("select an AWS region with --region or in the AWS profile")
+	ErrRegion  = errors.New("select an AWS region with --aws-region or in the AWS profile")
 	ErrAccount = errors.New("the selected profile does not match the AWS account")
 	ErrProfile = errors.New("check the AWS profile and sign in to AWS")
 )

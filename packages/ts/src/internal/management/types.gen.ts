@@ -52,6 +52,10 @@ export type Integration = {
    */
   paired: boolean;
   /**
+   * The approved CloudFormation stack ARN for a paired AWS integration. Use this exact stack to inspect configuration, even after an integration rename. Omitted for hosts and pending installations.
+   */
+  resource_id?: string;
+  /**
    * Whether the caller's current membership can assign this integration when pushing an environment.
    */
   can_use: boolean;

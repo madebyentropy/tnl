@@ -27,7 +27,7 @@ import (
 type addCommand struct {
 	scopedTeamFlags `embed:""`
 	Environment     string `name:"env" help:"Use or create this environment instead of choosing one."`
-	Profile         string `name:"profile" help:"AWS profile for resource discovery."`
+	Profile         string `name:"aws-profile" help:"AWS profile for resource discovery."`
 	profileChosen   bool
 }
 

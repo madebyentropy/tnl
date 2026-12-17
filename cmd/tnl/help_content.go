@@ -228,7 +228,7 @@ var clientHelpExamples = examplePages(slices.Concat(publishStartExamples, []clie
 	{"url delete", "Delete the service at its exact hostname.", "url delete app.tnl.example.com"},
 	{"integration, integration create", "Choose where your team's publishers run.", "integration create"},
 	{"integration create", "Generate infrastructure before creating an AWS account.", "integration create aws-production --generate pulumi"},
-	{"integration create", "Set up Fargate publishers.", "integration create aws-production --provider aws --profile production"},
+	{"integration create", "Set up Fargate publishers.", "integration create aws-production --provider aws --aws-profile production"},
 	{"integration create", "Reserve a name before pairing a self-managed host.", "integration create office --provider host"},
 	{"integration publishers", "List current publishers across projects.", "integration publishers office"},
 	{"integration, integration list", "Find integrations on your team.", "integration list"},

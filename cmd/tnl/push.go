@@ -23,7 +23,12 @@ type environmentChangeCommand struct {
 	Output          statusOutputMode `name:"output" enum:"human,json" default:"human"`
 }
 
-func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, project projectConfiguration, preview bool, output, diagnostics io.Writer) error {
+type environmentDiffCommand struct {
+	environmentChangeCommand `embed:""`
+	Profile                  string `name:"aws-profile" help:"Inspect the approved stack and target metadata using this AWS profile."`
+}
+
+func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, project projectConfiguration, preview *environmentDiffCommand, output, diagnostics io.Writer) error {
 	if project.Declared == nil || project.Deployment != flags.Environment {
 		return publisherCLIError("select an environment from your project configuration")
 	}
@@ -44,7 +49,7 @@ func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, p
 		return failure.Wrap("identify applied project", failure.ProjectConfigInvalid, err)
 	}
 	command := "tnl push"
-	if preview {
+	if preview != nil {
 		command = "tnl diff"
 	}
 	session, err := openTeamSession(ctx, flags.selection(), command, diagnostics)
@@ -79,13 +84,16 @@ func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, p
 	if err = bindProjectWorkloads(ctx, project, session.Authenticated().ServerEndpoint, &declaration, existing.Configuration); err != nil {
 		return err
 	}
-	if preview {
+	if preview != nil {
 		saved, err := resolve.ApplyComparisonBase(ctx, session.Authenticated().Control, current.Team().Id, source.Key, project.Deployment, existing)
 		if err != nil {
 			return err
 		}
 		diff, err := compareApply(current.Team(), project.Deployment, saved, declaration, declarations, environment.Via)
 		if err != nil {
+			return err
+		}
+		if err := diff.reviewInfrastructure(ctx, session.Authenticated().Control, environment.Via, declaration, preview.Profile); err != nil {
 			return err
 		}
 		return diff.write(output, flags.Output, current.Team().DisplayName)
@@ -125,7 +133,7 @@ func runEnvironmentChange(ctx context.Context, flags environmentChangeCommand, p
 func (a *commandApp) newDiffCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "diff", Short: "Compare one environment with its saved configuration.", GroupID: "deploy"}
 	a.leaf(cmd, &a.flags.Diff, func(call commandCall) error {
-		return runEnvironmentChange(call.ctx, a.flags.Diff, call.project, true, a.out, a.errOut)
+		return runEnvironmentChange(call.ctx, a.flags.Diff.environmentChangeCommand, call.project, &a.flags.Diff, a.out, a.errOut)
 	})
 	return cmd
 }
@@ -136,7 +144,7 @@ func (a *commandApp) newPushCommand() *cobra.Command {
 		Long: "Save one environment's services and workloads. Remote services use the integration named by via. The command returns after control saves the configuration, before publishers are ready.",
 	}
 	a.leaf(cmd, &a.flags.Push, func(call commandCall) error {
-		return runEnvironmentChange(call.ctx, a.flags.Push, call.project, false, a.out, a.errOut)
+		return runEnvironmentChange(call.ctx, a.flags.Push, call.project, nil, a.out, a.errOut)
 	})
 	return cmd
 }

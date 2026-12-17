@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	awsstack "github.com/madebyentropy/tnl/deploy/aws"
 	"github.com/madebyentropy/tnl/internal/client/awsdiscovery"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	projectinit "github.com/madebyentropy/tnl/internal/client/project/init"
@@ -56,9 +58,9 @@ type integrationCreateCommand struct {
 	Generate         string `name:"generate" enum:"cloudformation,pulumi,terraform" help:"Write AWS infrastructure offline: ${enum}. No sign-in or AWS profile required."`
 	OutputDir        string `name:"output-dir" help:"Directory for generated infrastructure. Defaults to ./tnl in the current directory."`
 	AWSCatalog       string `name:"aws-catalog" help:"Use this regional artifact catalog JSON file with --generate."`
-	Profile          string `name:"profile" help:"AWS profile for account and region discovery."`
-	Account          string `name:"account" help:"Expected AWS account number. With --region, setup can start without an AWS profile."`
-	Region           string `name:"region" help:"AWS region. Defaults to the profile's region."`
+	Profile          string `name:"aws-profile" help:"AWS profile for account and region discovery."`
+	Account          string `name:"aws-account" help:"Expected AWS account number. With --aws-region, setup can start without an AWS profile."`
+	Region           string `name:"aws-region" help:"AWS region. Defaults to the profile's region."`
 	NoOpen           bool   `name:"no-open" help:"Print the setup URL without opening a browser."`
 }
 
@@ -126,13 +128,13 @@ func (f *integrationCreateCommand) chooseSpec(ctx context.Context, q setupQuesti
 		return spec, integrationInput("Use --aws-catalog with --generate.")
 	}
 	if f.Generate != "" && (f.Provider != "aws" || f.Profile != "" || f.Account != "" || f.Region != "") {
-		return spec, integrationInput("Generate AWS infrastructure without --profile, --account or --region. Choose the AWS account and region at deployment.")
+		return spec, integrationInput("Generate AWS infrastructure without --aws-profile, --aws-account or --aws-region. Choose the AWS account and region at deployment.")
 	}
 	spec.Provider = controlv1.IntegrationSpecProvider(f.Provider)
 	switch f.Provider {
 	case "host":
 		if f.Profile != "" || f.Account != "" || f.Region != "" {
-			return spec, integrationInput("Use --profile, --account and --region only with --provider aws.")
+			return spec, integrationInput("Use --aws-profile, --aws-account and --aws-region only with --provider aws.")
 		}
 		spec.Compute = "host"
 	case "aws":
@@ -390,6 +392,9 @@ func writeIntegration(w io.Writer, team string, i controlv1.Integration, setup s
 	fields := []clioutput.Field{{Label: "name", Value: i.Spec.Name}, {Label: "team", Value: team}, {Label: "provider", Value: string(i.Spec.Provider)}}
 	if i.Spec.Provider == "aws" {
 		fields = append(fields, clioutput.Field{Label: "compute", Value: string(i.Spec.Compute)}, clioutput.Field{Label: "account", Value: i.Spec.AccountId}, clioutput.Field{Label: "region", Value: i.Spec.Region})
+		if task, ip, ok := awsstack.MonthlyCost(i.Spec.Region, 1); ok {
+			fields = append(fields, clioutput.Field{Label: "estimate", Prose: true, Value: fmt.Sprintf("$%.2f per 730 hours for one default task. Public IPv4 adds $%.2f if enabled. NAT, traffic and monitoring extra.", task, ip)})
+		}
 	}
 	fields = append(fields, clioutput.Field{Label: "status", Value: status})
 	if i.Paired {

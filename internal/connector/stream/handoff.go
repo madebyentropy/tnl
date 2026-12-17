@@ -21,6 +21,7 @@ type peerSet struct {
 
 	mu          sync.Mutex
 	connection  *connectorConnection
+	demand      chan struct{}
 	changed     chan struct{}
 	unavailable error
 	inUse       int
@@ -31,13 +32,15 @@ type peerSet struct {
 
 func newPeerSet(ctx context.Context, first *connectorConnection, config Config) *peerSet {
 	life, cancel := context.WithCancelCause(ctx)
-	s := &peerSet{ctx: life, cancel: cancel, done: make(chan struct{}), connection: first, changed: make(chan struct{}), limit: config.MaxConnections, owner: first.cleanup}
+	s := &peerSet{ctx: life, cancel: cancel, done: make(chan struct{}), connection: first,
+		demand: make(chan struct{}, 1), changed: make(chan struct{}), limit: config.MaxConnections, owner: first.cleanup}
 	go s.supervise(first, config)
 	return s
 }
 
 func (s *peerSet) supervise(current *connectorConnection, config Config) {
 	defer close(s.done)
+	signer := current.signer
 	var retiring sync.WaitGroup
 	defer retiring.Wait()
 	unavailable := func(err error) {
@@ -95,6 +98,13 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			unavailable(errWithdrawn)
 			return
 		}
+		// selection can start compute. retire the old peer immediately, but
+		// keep an idle listener asleep until a new local socket needs it.
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.demand:
+		}
 		setup, stop := context.WithTimeout(s.ctx, connectorSetupTimeout)
 		// replacement setup and peer failure are local stops. borrow the
 		// installed connector's cleanup budget only on an actual shutdown.
@@ -104,7 +114,7 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			}
 			return s.owner.base
 		})
-		next, err := prepareConnectorConnection(s.ctx, setup, config, old.signer)
+		next, err := prepareConnectorConnection(s.ctx, setup, config, signer)
 		stop()
 		if err != nil {
 			config.cleanup.close()
@@ -113,6 +123,7 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 		}
 		s.mu.Lock()
 		s.connection = next
+		s.demand = make(chan struct{}, 1)
 		close(s.changed)
 		s.changed = make(chan struct{})
 		s.mu.Unlock()
@@ -166,7 +177,7 @@ func (s *peerSet) Forward(ctx context.Context, local net.Conn) error {
 	defer func() { s.mu.Lock(); s.inUse--; s.mu.Unlock() }()
 	for {
 		s.mu.Lock()
-		current, changed, unavailable := s.connection, s.changed, s.unavailable
+		current, demand, changed, unavailable := s.connection, s.demand, s.changed, s.unavailable
 		s.mu.Unlock()
 		if unavailable != nil {
 			return unavailable
@@ -178,6 +189,15 @@ func (s *peerSet) Forward(ctx context.Context, local net.Conn) error {
 			if err := current.Forward(ctx, local); err != errWithdrawn {
 				return err
 			}
+		}
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		// a withdrawal can race the supervisor clearing connection. signal
+		// only the selection this visitor observed, even after a fast handoff.
+		select {
+		case demand <- struct{}{}:
+		default:
 		}
 		select {
 		case <-changed:

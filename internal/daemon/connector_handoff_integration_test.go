@@ -79,10 +79,10 @@ func assignedPostgres(t *testing.T, f *privateSeparatedFixture, target string) (
 	return service, runtime
 }
 
-func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, p *handoffProtection, withdraw <-chan time.Time) {
+func startAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, p *handoffProtection, withdraw <-chan time.Time) runtimeProcess {
 	t.Helper()
 	r.Protection, r.Withdraw = p, withdraw
-	serveAssignedPublisher(t, f, r, context.Background())
+	return runAssignedPublisher(t, f, r, context.Background(), nil)
 }
 
 func serveAssignedPublisher(t *testing.T, f *privateSeparatedFixture, r deployment.IntegrationRuntime, parent context.Context) func() error {
@@ -192,7 +192,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	withdrawSecond := make(chan time.Time, 1)
-	startAssignedPublisher(t, f, publisher, &second, withdrawSecond)
+	secondProcess := startAssignedPublisher(t, f, publisher, &second, withdrawSecond)
 	deadline := time.Now().Add(time.Hour)
 	withdraw <- deadline
 	select {
@@ -289,6 +289,20 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
 		return second.visitors.Load() == 0, nil
 	})
+	// let the last publisher stop. selection itself can wake on-demand
+	// compute, so only a new socket may ask for the next publisher.
+	withdrawSecond <- deadline
+	select {
+	case <-withdrawn:
+	case <-ctx.Done():
+		t.Fatal("idle connector missed the second withdrawal")
+	}
+	if err := secondProcess.wait(); err != nil {
+		t.Fatal("idle publisher did not retire", err)
+	}
+	if got := control.selections.Load(); got != 2 {
+		t.Fatal("idle listener requested a publisher without a new visitor", got)
+	}
 	withdrawThird := make(chan time.Time, 1)
 	var cutoff time.Time
 	source := publisher
@@ -303,12 +317,6 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(DISTINCT r.publisher_identity_id),count(DISTINCT o.id)
 		FROM control.service_runs r LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id=$1`, service.Id).Scan(&publishers, &orders); err != nil || publishers != 3 || orders != 1 {
 		t.Fatal("expected three distinct publishers to share one certificate", publishers, orders, err)
-	}
-	withdrawSecond <- deadline
-	select {
-	case <-withdrawn:
-	case <-ctx.Done():
-		t.Fatal("idle connector missed the second withdrawal")
 	}
 	c := open()
 	defer c.Close(ctx)

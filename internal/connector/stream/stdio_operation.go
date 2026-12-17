@@ -178,6 +178,11 @@ func (o *stdioOperation) bindCleanup(parent *connectorCleanup) {
 	parent.mu.Lock()
 	authority, source := parent.authority, parent.source
 	parent.mu.Unlock()
+	if stdioOperationFor(parent.caller) == nil {
+		// an SDK caller can close one stream while the session and its
+		// other streams keep serving, including during a handoff.
+		source = func() context.Context { return parent.base }
+	}
 	cleanup := newConnectorCleanup(o.caller, source)
 	cleanup.observe(authority)
 	o.mu.Lock()

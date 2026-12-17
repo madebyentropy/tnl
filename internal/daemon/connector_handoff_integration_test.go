@@ -89,8 +89,41 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("connector did not learn of withdrawal")
 	}
-	b := open()
-	defer b.Close(ctx)
+	// sockets arriving together during preparation share one replacement.
+	const arrivals = 4
+	type connection struct {
+		c   *pgx.Conn
+		err error
+	}
+	results := make(chan connection, arrivals)
+	for range arrivals {
+		go func() {
+			c, err := pgx.ConnectConfig(ctx, db.Copy())
+			results <- connection{c, err}
+		}()
+	}
+	var fresh []*pgx.Conn
+	for range arrivals {
+		result := <-results
+		if result.err != nil {
+			t.Error(result.err)
+			continue
+		}
+		fresh = append(fresh, result.c)
+		defer result.c.Close(ctx)
+	}
+	if len(fresh) != arrivals || first.visitors.Load() != 1 || second.visitors.Load() != arrivals || control.selections.Load() != 2 {
+		t.Fatal("concurrent arrivals did not share the replacement", len(fresh), first.visitors.Load(), second.visitors.Load(), control.selections.Load())
+	}
+	b := fresh[0]
+	for _, c := range fresh[1:] {
+		if err := c.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
+		return second.visitors.Load() == 1, nil
+	})
 	replacement := newPostgresContinuityProbe(t, ctx, b)
 	replacement.check(t, ctx)
 	if transaction.pid == replacement.pid || control.selections.Load() != 2 || first.visitors.Load() != 1 || second.visitors.Load() != 1 {

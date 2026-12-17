@@ -44,6 +44,11 @@ func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
 			c := &handoffControl{Control: f, failure: errors.New("replacement unavailable")}
 			cfg := f.config
 			cfg.Control = c
+			var cleanupStarted atomic.Bool
+			cfg.CleanupContext = func() context.Context {
+				cleanupStarted.Store(true)
+				return ctx
+			}
 			want, selections := c.failure, int32(2)
 			if name == "pinned publisher" {
 				cfg.PublisherIdentityID = f.run.PairReady.PublisherIdentityId
@@ -101,12 +106,18 @@ func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
 				}
 			}
 			echo("after withdrawal")
+			if cleanupStarted.Load() {
+				t.Fatal("replacement failure started the connector shutdown deadline")
+			}
 			if c.selections.Load() != selections || session.Context().Err() != nil {
 				t.Fatal("unexpected reselection or premature close", c.selections.Load(), context.Cause(session.Context()))
 			}
 			cancel()
 			if err := <-done; err != nil {
 				t.Fatal("abort admitted stream", err)
+			}
+			if cleanupStarted.Load() {
+				t.Fatal("canceling the visitor started the connector shutdown deadline")
 			}
 			select {
 			case <-session.Context().Done():
@@ -118,6 +129,9 @@ func TestHandoffWithoutReplacementKeepsAdmittedStream(t *testing.T) {
 			}
 			if err := session.Close(); err != nil {
 				t.Fatal("session cleanup failed", err)
+			}
+			if !cleanupStarted.Load() {
+				t.Fatal("final cleanup skipped the owner deadline")
 			}
 		})
 	}

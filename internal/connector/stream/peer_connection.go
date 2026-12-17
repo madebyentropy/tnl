@@ -988,6 +988,9 @@ func (p *connectorConnection) refreshAuthority() error {
 		// renewal was validated against this exact pair and run. mark it
 		// under the same lock as use entry before notifying the listener.
 		p.drainUntil = bound.Add(renewal.DrainUntil.Sub(pair.ExpiresAt))
+		p.cleanup.mu.Lock()
+		p.cleanup.source = func() context.Context { return p.cleanup.base }
+		p.cleanup.mu.Unlock()
 		close(p.withdrawn)
 	}
 	p.cleanup.observe(earliestConnectorDeadline(bound, next.ValidUntil, permission.ExpiresAt))

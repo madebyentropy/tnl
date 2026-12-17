@@ -18,6 +18,7 @@ type peerSet struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	owner  *connectorCleanup
 
 	mu          sync.Mutex
 	connection  *connectorConnection
@@ -31,7 +32,7 @@ type peerSet struct {
 
 func newPeerSet(ctx context.Context, first *connectorConnection, config Config) *peerSet {
 	life, cancel := context.WithCancelCause(ctx)
-	s := &peerSet{ctx: life, cancel: cancel, done: make(chan struct{}), connection: first, changed: make(chan struct{}), limit: config.MaxConnections}
+	s := &peerSet{ctx: life, cancel: cancel, done: make(chan struct{}), connection: first, changed: make(chan struct{}), limit: config.MaxConnections, owner: first.cleanup}
 	go s.supervise(first, config)
 	return s
 }
@@ -56,6 +57,14 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			return
 		case <-current.ctx.Done():
 			if !channelClosed(current.withdrawn) {
+				if current.cleanup != s.owner {
+					// a failed replacement cannot wait for the older streams to
+					// finish before retiring its own pair.
+					s.mu.Lock()
+					s.connection = nil
+					s.mu.Unlock()
+					retiring.Go(func() { s.closePeer(current) })
+				}
 				unavailable(context.Cause(current.ctx))
 				return
 			}
@@ -64,12 +73,10 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 		if s.ctx.Err() != nil {
 			return
 		}
-		// retirement of a single run must not start the whole installed
-		// connector's shutdown clock. its own lease and deadline still apply.
 		old := current
-		old.cleanup.mu.Lock()
-		old.cleanup.source = func() context.Context { return old.cleanup.base }
-		old.cleanup.mu.Unlock()
+		if old.cleanup == s.owner {
+			s.owner = newConnectorCleanup(s.ctx, config.CleanupContext)
+		}
 		retiring.Go(func() { s.retire(old) })
 		s.mu.Lock()
 		s.connection = nil
@@ -90,7 +97,14 @@ func (s *peerSet) supervise(current *connectorConnection, config Config) {
 			return
 		}
 		setup, stop := context.WithTimeout(s.ctx, 30*time.Second)
-		config.cleanup = newConnectorCleanup(s.ctx, config.CleanupContext)
+		// replacement setup and peer failure are local stops. borrow the
+		// installed connector's cleanup budget only on an actual shutdown.
+		config.cleanup = newConnectorCleanup(s.ctx, func() context.Context {
+			if s.ctx.Err() != nil {
+				return s.owner.context()
+			}
+			return s.owner.base
+		})
 		next, err := prepareConnectorConnection(s.ctx, setup, config, old.signer)
 		stop()
 		if err != nil {
@@ -130,6 +144,10 @@ func (s *peerSet) retire(p *connectorConnection) {
 		<-joined
 	}
 	stop()
+	s.closePeer(p)
+}
+
+func (s *peerSet) closePeer(p *connectorConnection) {
 	operation, cleanup := p.close(p.cleanup.context())
 	p.cleanup.close()
 	s.mu.Lock()
@@ -175,13 +193,13 @@ func (s *peerSet) Forward(ctx context.Context, local net.Conn) error {
 func (s *peerSet) close(config Config) (operation, cleanup error) {
 	s.cancel(context.Canceled)
 	<-s.done
-	var budget *connectorCleanup
+	defer s.owner.close()
+	finish := s.owner.context()
 	if p := s.connection; p != nil {
-		budget = p.cleanup
-		operation, cleanup = p.close(budget.context())
-	} else {
-		budget = newConnectorCleanup(s.ctx, config.CleanupContext)
+		operation, cleanup = p.close(finish)
+		if p.cleanup != s.owner {
+			p.cleanup.close()
+		}
 	}
-	defer budget.close()
-	return errors.Join(s.operation, operation), errors.Join(s.cleanup, cleanup, config.Control.Close(budget.context()))
+	return errors.Join(s.operation, operation), errors.Join(s.cleanup, cleanup, config.Control.Close(finish))
 }

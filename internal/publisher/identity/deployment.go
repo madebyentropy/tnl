@@ -15,7 +15,6 @@ import (
 )
 
 type DeploymentControl interface {
-	RedeemDeploymentPublisherEnrollment(context.Context, string, publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error)
 	AcquireDeploymentPublisherLease(context.Context, controlv1.DeploymentPublisherLeaseRequest) (controlv1.DeploymentPublisherLease, error)
 	GetDeploymentPublisherAssignments(context.Context, string) (controlv1.DeploymentPublisherAssignments, error)
 	AcknowledgeDeploymentPublisherConfiguration(context.Context, string, controlv1.DeploymentPublisherAcknowledgement) error
@@ -25,9 +24,7 @@ type DeploymentAppControl interface {
 	GetDeploymentPublisherAppAssignments(context.Context, string) (controlv1.DeploymentPublisherAssignments, error)
 }
 
-// Deployment owns one replica's signed identity. persist the fresh private key before
-// enrollment, and retry redemption with that same key after response loss. each
-// replica must have its own key and independently scoped certificate cache.
+// Deployment owns one previously enrolled replica's signed identity.
 type Deployment struct {
 	mu          sync.Mutex
 	control     NativeControl

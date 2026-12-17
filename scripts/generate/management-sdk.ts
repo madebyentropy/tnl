@@ -21,10 +21,6 @@ export const managementOperations: ReadonlySet<string> = new Set([
   "getDeployment",
   "updateDeployment",
   "deleteDeployment",
-  "createDeploymentPublisherEnrollment",
-  "listDeploymentPublishers",
-  "getDeploymentPublisher",
-  "revokeDeploymentPublisher",
 ]);
 
 export async function managementSource() {

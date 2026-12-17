@@ -1,4 +1,4 @@
-// package grouppublisher reconciles one signed deployment-publisher replica.
+// package deployment reconciles publisher assignments.
 package deployment
 
 import (
@@ -20,10 +20,6 @@ type Client struct {
 func NewClient(server string, transport *http.Client) (*Client, error) {
 	control, err := clientcontrol.New(server, transport, "")
 	return &Client{control: control, server: strings.TrimSuffix(server, "/")}, err
-}
-
-func (c *Client) Enroll(ctx context.Context, secret string, public publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
-	return c.control.RedeemDeploymentPublisherEnrollment(ctx, secret, public)
 }
 
 func (c *Client) ServerURL() string { return c.server }

@@ -92,17 +92,6 @@ export const deploymentTargetTlsSchema = z.strictObject({
 });
 
 /**
- * Create Deployment Publisher Enrollment Request
- *
- * The services, enrollment capacity, and lifetime approved for new publishers.
- */
-export const createDeploymentPublisherEnrollmentRequestSchema = z.strictObject({
-  services: z.array(z.string().regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/)).min(1),
-  max_members: z.int().gte(1).lte(2147483647).optional().default(1),
-  expires_in: z.int().gte(60).lte(86400).optional().default(600),
-});
-
-/**
  * Project Target Discovery
  *
  * An AWS resource the assigned publisher resolves using its own credentials. Control does not discover targets or credentials. EKS requires the Kubernetes protocol; RDS requires PostgreSQL or MySQL, checked against provider metadata.
@@ -116,139 +105,11 @@ export const projectTargetDiscoverySchema = z.strictObject({
 });
 
 /**
- * Publisher Deployment Report
- *
- * Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
- *
- * Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
- */
-export const publisherDeploymentReportSchema = z.strictObject({
-  deployment_id: z
-    .string()
-    .max(48)
-    .regex(/^[a-z0-9][a-z0-9-]{0,47}$/),
-  provider: z
-    .string()
-    .min(1)
-    .max(32)
-    .regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
-  replica_key: z
-    .string()
-    .max(32)
-    .regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
-  instance: z
-    .string()
-    .max(32)
-    .regex(/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/),
-  image: z
-    .string()
-    .max(512)
-    .regex(/^[a-z0-9.-]+(:[0-9]+)?\/[a-z0-9._\/-]+@sha256:[a-f0-9]{64}$/),
-  software_version: z
-    .string()
-    .max(64)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,63}$/),
-  template_version: z
-    .string()
-    .max(32)
-    .regex(/^[A-Za-z0-9][A-Za-z0-9.+_-]{0,31}$/),
-  template_sha256: z
-    .string()
-    .max(64)
-    .regex(/^[a-f0-9]{64}$/),
-});
-
-/**
- * Publisher Deployment Observation
- *
- * A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
- */
-export const publisherDeploymentObservationSchema = z.strictObject({
-  report: publisherDeploymentReportSchema,
-  deployment_id: z.string(),
-  evidence: z.enum(["publisher_reported"]),
-  first_observed_at: z.iso.datetime({ offset: true }),
-  observed_at: z.iso.datetime({ offset: true }),
-});
-
-/**
- * Publisher Runtime Status
- *
- * The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
- *
- * This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
- */
-export const publisherRuntimeStatusSchema = z.strictObject({
-  publisher_identity_id: z.string(),
-  team_id: z.string(),
-  process_run_id: z.string(),
-  epoch: z.string().regex(/^[0-9]+$/),
-  evidence: z.enum(["control_observed"]),
-  address_family: z.enum(["ipv4", "ipv6", "unknown"]),
-  started_at: z.iso.datetime({ offset: true }),
-  observed_at: z.iso.datetime({ offset: true }),
-  last_seen_at: z.iso.datetime({ offset: true }),
-  lease_expires_at: z.iso.datetime({ offset: true }),
-  stopped_at: z.iso.datetime({ offset: true }).optional(),
-  active: z.boolean(),
-  deployment: publisherDeploymentObservationSchema.optional(),
-});
-
-/**
  * Service Protocol
  *
  * The application protocol served by the service.
  */
 export const serviceProtocolSchema = z.enum(["http", "tcp", "mysql", "postgres", "kubernetes"]);
-
-/**
- * Deployment Publisher Enrollment
- *
- * The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
- */
-export const deploymentPublisherEnrollmentSchema = z.strictObject({
-  enrollment_id: z.string(),
-  enrollment_key: z.string(),
-  deployment_id: z.string(),
-  expires_at: z.iso.datetime({ offset: true }),
-  max_members: z.int().gte(1).lte(2147483647),
-  services: z.record(z.string(), serviceProtocolSchema),
-});
-
-/**
- * Deployment Publisher
- *
- * A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
- *
- * Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
- */
-export const deploymentPublisherSchema = z.strictObject({
-  team_id: z.string(),
-  project_key: z.string(),
-  deployment_id: z.string(),
-  deployment_name: z.string(),
-  publisher_identity_id: z.string(),
-  key_id: z.string(),
-  observed_revision: z.string().regex(/^[0-9]+$/),
-  current_revision: z.string().regex(/^[0-9]+$/),
-  snapshot_at: z.iso.datetime({ offset: true }),
-  acknowledged_at: z.iso.datetime({ offset: true }).optional(),
-  healthy: z.boolean(),
-  lease_expires_at: z.iso.datetime({ offset: true }).optional(),
-  runtime: publisherRuntimeStatusSchema.optional(),
-  services: z.record(z.string(), serviceProtocolSchema),
-  revoked_at: z.iso.datetime({ offset: true }).optional(),
-});
-
-/**
- * Deployment Publisher Page
- *
- * A page of publishers belonging to a deployment.
- */
-export const deploymentPublisherPageSchema = z.strictObject({
-  publishers: z.array(deploymentPublisherSchema).max(100),
-  next_cursor: z.string().optional(),
-});
 
 /**
  * Target Encryption Exceptions
@@ -495,24 +356,3 @@ export const getDeploymentResponseSchema = deploymentSchema;
  * Updated deployment
  */
 export const updateDeploymentResponseSchema = deploymentSchema;
-
-/**
- * New or recovered bounded enrollment
- */
-export const createDeploymentPublisherEnrollmentResponseSchema =
-  deploymentPublisherEnrollmentSchema;
-
-/**
- * Deployment publisher page in bytewise publisher ID order
- */
-export const listDeploymentPublishersResponseSchema = deploymentPublisherPageSchema;
-
-/**
- * Publisher revoked
- */
-export const revokeDeploymentPublisherResponseSchema = z.void();
-
-/**
- * Publisher observation without credentials or targets
- */
-export const getDeploymentPublisherResponseSchema = deploymentPublisherSchema;

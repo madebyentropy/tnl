@@ -31,7 +31,6 @@ type Stores struct {
 	IntegrationBrowser        IntegrationBrowserStore
 	IntegrationRuntime        IntegrationRuntimeStore
 	Deployments               DeploymentStore
-	DeploymentPublishers      DeploymentPublisherStore
 	DeploymentCredentials     DeploymentCredentialStore
 	DeploymentConnect         DeploymentConnectStore
 	ProjectServices           ProjectServiceStore
@@ -126,7 +125,7 @@ func DatabaseStores(database *controlstate.Database) Stores {
 		Guests: database, GuestPublishers: database,
 		PublisherIdentities: database, DeploymentRuntime: database,
 		PublisherRuntime: database, ProjectConfiguration: database, Integrations: database, IntegrationBrowser: database, IntegrationRuntime: database,
-		ProjectServices: database, Deployments: database, DeploymentPublishers: database, DeploymentCredentials: database, DeploymentConnect: database,
+		ProjectServices: database, Deployments: database, DeploymentCredentials: database, DeploymentConnect: database,
 		LocalProjects: database, Services: database, ServiceRuns: database,
 		ServiceCertificates: database, ServiceClientCertificates: database, ServiceHTTP: database,
 		ServiceAudit: database, ConnectorPeerPairs: database, VisitorPolicy: database,

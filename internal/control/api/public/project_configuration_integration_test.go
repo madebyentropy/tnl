@@ -263,21 +263,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if err != nil || unknownReply.StatusCode() != 400 || bytes.Contains(unknownReply.Body, []byte(secret)) {
 		t.Fatal("webhook source secret was accepted or exposed", err)
 	}
-	enrollment, err := owner.CreateDeploymentPublisherEnrollment(ctx, team, project, deployment, "http-contract-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"web", "public"}, MaxMembers: new(2), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, private, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := anonymous.RedeemDeploymentPublisherEnrollment(ctx, enrollment.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if member.DeploymentId != enrollment.DeploymentId || member.DeploymentName != deployment {
-		t.Fatal("enrollment changed deployment scope")
-	}
+	member, private := historicalDeploymentMember(t, d, controlstate.DeploymentScope{TeamID: team, ProjectKey: project, ActorID: session.Identity.Identity.ID}, deployment, "web", "public")
 	proof, err := publisherproof.Sign(member.PublisherIdentityId, member.KeyId, member.DeploymentId, server.URL+"/v1/publisher/deployments/lease", private, now)
 	if err != nil {
 		t.Fatal(err)
@@ -428,7 +414,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err = publisherAsPerson.SelectServiceRun(ctx, local.ServiceId, device.Id); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("publisher lease selected a person's native run", err)
 	}
-	if err = publisherAsPerson.RevokeDeploymentPublisher(ctx, team, project, deployment, member.PublisherIdentityId); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
+	if err = publisherAsPerson.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); !errors.Is(err, clientcontrol.ErrUnauthenticated) {
 		t.Fatal("publisher lease revoked a member as a person", err)
 	}
 	namespaceRequest := controlv1.RenameDeploymentNamespaceRequest{TeamId: team, NamespaceLabel: "live", ExpectedRevision: current.Revision, IdempotencyKey: "namespace-http"}
@@ -451,7 +437,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if _, err := owner.RenameDeploymentNamespace(ctx, project, deployment, namespaceRequest); !errors.Is(err, clientcontrol.ErrStatusConflict) {
 		t.Fatal("namespace POST key accepted changed body", err)
 	}
-	if err = owner.RevokeDeploymentPublisher(ctx, team, project, deployment, member.PublisherIdentityId); err != nil {
+	if err = owner.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = anonymous.GetDeploymentPublisherAssignments(ctx, lease.AccessToken); !errors.Is(err, clientcontrol.ErrUnauthenticated) {

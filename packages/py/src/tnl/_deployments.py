@@ -32,7 +32,7 @@ from ._connections import (
     _text,
     _TLSConnection,
 )
-from ._management_client import Deployments, NativeManagement, Publishers
+from ._management_client import Deployments, NativeManagement
 from ._path_selection import PathSelection, validate_path_selection
 from ._protocol import PUBLISHER_ID, TnlError, hostname, service_name
 from ._workload import capture_workload, uses_workload
@@ -589,7 +589,6 @@ class Client:
         self._token = token if token is not None else os.environ.get("TNL_TOKEN")
         management = NativeManagement(project, self._token)
         self.deployments = Deployments(management)
-        self.publishers = Publishers(management)
         self._services = _service_protocols(services)
 
     def __repr__(self) -> str:

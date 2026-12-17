@@ -175,7 +175,7 @@ func TestIntegrationPublisherIdentitySurvivesTaskStateDeletion(t *testing.T) {
 	if err != nil || len(status.Members) != 1 || status.Members[0].PublisherIdentityID != member.PublisherIdentityID || enrollmentRequests.Load() != 0 {
 		t.Fatal("replacements enrolled another identity or used bootstrap", err)
 	}
-	if _, err := client.Enroll(ctx, enrollment.Key, public); err == nil {
+	if _, err := database.RedeemDeploymentPublisherEnrollment(ctx, enrollment.Key, public, time.Now()); err == nil {
 		t.Fatal("expired enrollment unexpectedly succeeded")
 	}
 	if err := database.RevokeDeploymentPublisher(ctx, controlstate.DeploymentScope{TeamID: team, ProjectKey: project, ActorID: actor}, deployment, member.PublisherIdentityID, time.Now()); err != nil {

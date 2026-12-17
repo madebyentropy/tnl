@@ -57,31 +57,6 @@ schemas:
           - "1"
     description: The new deployment configuration key and its expected revision.
     title: Rename Deployment Request
-  RedeemDeploymentPublisherEnrollmentRequest:
-    type: object
-    additionalProperties: false
-    required:
-      - enrollment_key
-      - public_key
-    properties:
-      enrollment_key:
-        type: string
-        maxLength: 256
-        description: Private secret used to enroll a publisher signing key.
-      public_key:
-        type: string
-        pattern: "^[A-Za-z0-9_-]{2603}$"
-        description: The replica's 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
-      deployment_id:
-        type: string
-        pattern: "^dpl_[A-Za-z0-9]{22}$"
-        description: If supplied, redeem only for this immutable deployment ID.
-      project_key:
-        type: string
-        pattern: "^[a-z][a-z0-9-]{0,62}$"
-        description: If supplied, redeem only for this project key.
-    description: An enrollment key and the replica's public key for a selected deployment.
-    title: Redeem Deployment Publisher Enrollment Request
   DeploymentPublisherIdentity:
     type: object
     required:

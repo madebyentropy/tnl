@@ -2,11 +2,9 @@ package control
 
 import (
 	"context"
-	"encoding/base64"
 	"maps"
 	"net/http"
 
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -95,23 +93,6 @@ func (c *Client) GetLocalProjectService(ctx context.Context, project, service st
 func (c *Client) GetProjectPublicMetadata(ctx context.Context, team, project string) (controlv1.ProjectPublicMetadata, error) {
 	return requestWithAccess[controlv1.ProjectPublicMetadata](ctx, c, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.GetProjectPublicMetadata(ctx, project, &controlv1.GetProjectPublicMetadataParams{TeamId: team}, editors...)
-	})
-}
-
-func (c *Client) RedeemDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey) (controlv1.DeploymentPublisherIdentity, error) {
-	return c.redeemDeploymentPublisherEnrollment(ctx, key, public, nil, nil)
-}
-
-func (c *Client) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey, deploymentID, projectKey string) (controlv1.DeploymentPublisherIdentity, error) {
-	if deploymentID == "" && projectKey == "" {
-		return c.RedeemDeploymentPublisherEnrollment(ctx, key, public)
-	}
-	return c.redeemDeploymentPublisherEnrollment(ctx, key, public, &deploymentID, &projectKey)
-}
-
-func (c *Client) redeemDeploymentPublisherEnrollment(ctx context.Context, key string, public publisherproof.PublicKey, deploymentID, projectKey *string) (controlv1.DeploymentPublisherIdentity, error) {
-	return request[controlv1.DeploymentPublisherIdentity](ctx, c, "", func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.RedeemDeploymentPublisherEnrollment(ctx, controlv1.RedeemDeploymentPublisherEnrollmentRequest{EnrollmentKey: key, PublicKey: base64.RawURLEncoding.EncodeToString(public), DeploymentId: deploymentID, ProjectKey: projectKey}, editors...)
 	})
 }
 

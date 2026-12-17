@@ -2,11 +2,11 @@ package public
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/failure"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
@@ -42,15 +42,15 @@ func (h *handler) integrationMember(w http.ResponseWriter, r *http.Request, team
 
 func integrationProblem(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, state.ErrServiceAccess), errors.Is(err, state.ErrServiceManagerRequired):
+	case failure.OnlyAny(err, state.ErrServiceAccess, state.ErrServiceManagerRequired, state.ErrAuthorityAccess):
 		writeProblem(w, 403, controlv1.Forbidden, "check team permissions and the current integration or setup reference")
-	case errors.Is(err, state.ErrProjectConfigurationInvalid):
+	case failure.Only(err, state.ErrProjectConfigurationInvalid):
 		writeProblem(w, 400, controlv1.InvalidRequest, "check the integration name, provider and compute settings")
-	case errors.Is(err, state.ErrDiscoveryCursor):
+	case failure.Only(err, state.ErrDiscoveryCursor):
 		writeProblem(w, 400, controlv1.InvalidRequest, "invalid integration cursor")
-	case errors.Is(err, state.ErrIntegrationInUse):
+	case failure.Only(err, state.ErrIntegrationInUse):
 		writeProblem(w, 409, controlv1.Conflict, "reassign or remove the environments using this integration first")
-	case errors.Is(err, state.ErrServiceConflict):
+	case failure.Only(err, state.ErrServiceConflict):
 		writeProblem(w, 409, controlv1.Conflict, "this integration name or installation is already in use")
 	default:
 		writeControlStateProblem(r.Context(), w, "manage integration", err)

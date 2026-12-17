@@ -6,13 +6,10 @@ import {
   getDeployment,
   listDeployments,
   updateDeployment,
-  createPublisherEnrollment,
-  getPublisher,
-  listPublishers,
-  revokePublisher,
+  listIntegrationPublishers,
   type Deployment,
-  type DeploymentPublisher,
-  type DeploymentPublisherEnrollment,
+  type IntegrationPublisherObservation,
+  type IntegrationPublisherPage,
 } from "@madebyentropy/tnl/control";
 
 test("HTTP operations retain canonical inputs and typed results", async () => {
@@ -45,18 +42,8 @@ test("HTTP operations retain canonical inputs and typed results", async () => {
       })
     ).data,
   );
-  assertType<DeploymentPublisherEnrollment>(
-    (
-      await createPublisherEnrollment({
-        ...options,
-        headers: { "Idempotency-Key": "setup" },
-        body: { services: ["db"] },
-      })
-    ).data,
-  );
-  assertType<DeploymentPublisher>(
-    (await getPublisher({ ...options, path: { ...options.path, publisher: "pub_selected" } })).data,
-  );
+  const integration = { ...options, path: { integration_id: "int_office" } };
+  assertType<IntegrationPublisherPage>((await listIntegrationPublishers(integration)).data);
   for (const headers of [
     new Headers({
       Authorization: "Bearer request-token",
@@ -78,9 +65,6 @@ test("HTTP operations retain canonical inputs and typed results", async () => {
         })
       ).data,
     );
-    assertType<DeploymentPublisherEnrollment>(
-      (await createPublisherEnrollment({ ...options, headers, body: { services: ["db"] } })).data,
-    );
     assertType<Deployment>((await getDeployment({ ...options, headers })).data);
     assertType<Deployment[]>((await listDeployments({ ...options, headers })).data.deployments);
     assertType<Deployment>(
@@ -92,15 +76,8 @@ test("HTTP operations retain canonical inputs and typed results", async () => {
         })
       ).data,
     );
-    assertType<DeploymentPublisher[]>(
-      (await listPublishers({ ...options, headers })).data.publishers,
-    );
-    const publisherPath = { ...options.path, publisher: "pub_selected" };
-    assertType<DeploymentPublisher>(
-      (await getPublisher({ ...options, path: publisherPath, headers })).data,
-    );
-    assertType<Response>(
-      (await revokePublisher({ ...options, path: publisherPath, headers })).response,
+    assertType<IntegrationPublisherObservation[]>(
+      (await listIntegrationPublishers({ ...integration, headers })).data.publishers,
     );
     assertType<Response>((await deleteDeployment({ ...options, headers })).response);
   }
@@ -121,8 +98,8 @@ test("HTTP operations retain canonical inputs and typed results", async () => {
     headers: { Authorization: "Bearer request-token" },
     body: { name: "customer", targets: { db: { address: "db:5432" } } },
   });
-  // @ts-expect-error publisher setup requires an explicit service allowlist.
-  createPublisherEnrollment({ ...options, headers: { "Idempotency-Key": "setup" }, body: {} });
+  // @ts-expect-error publisher inventory requires an integration, not a deployment.
+  listIntegrationPublishers(options);
   // @ts-expect-error credentials are administered outside this runtime SDK.
   registerCredential(options);
   // @ts-expect-error operations require an explicit isolated transport client.

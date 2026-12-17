@@ -22,9 +22,5 @@ export {
   getDeployment,
   listDeployments,
   updateDeployment,
-  createDeploymentPublisherEnrollment as createPublisherEnrollment,
-  getDeploymentPublisher as getPublisher,
-  listDeploymentPublishers as listPublishers,
-  revokeDeploymentPublisher as revokePublisher,
 } from "./internal/management/sdk.gen.js";
 export type * from "./internal/management/types.gen.js";

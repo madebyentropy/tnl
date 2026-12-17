@@ -13,38 +13,27 @@ from pydantic import ValidationError
 
 import tnl
 from tnl import _control, _management_client, models
-from tnl._management.pydantic_gen import PublisherDeploymentReport
-
-
-def deployment_report(provider: str) -> dict[str, object]:
-    return {
-        "deployment_id": "private-deployment",
-        "provider": provider,
-        "replica_key": "replica-1",
-        "instance": "process-1",
-        "image": "registry.example/publisher@sha256:" + "a" * 64,
-        "software_version": "v1.2.3",
-        "template_version": "1",
-        "template_sha256": "b" * 64,
-    }
 
 
 @pytest.mark.parametrize(
-    "provider", ["aws", "fly", "hetzner", "local", "private-cloud-2", "a", "a" * 32]
+    "name", ["aws", "fly", "hetzner", "local", "private-cloud-2", "a", "a" * 32]
 )
-def test_deployment_provider_is_a_bounded_label(provider: str) -> None:
-    report = PublisherDeploymentReport.model_validate(deployment_report(provider))
-    assert report.model_dump(mode="json") == deployment_report(provider)
+def test_integration_name_is_a_bounded_label(name: str) -> None:
+    spec = {"name": name, "provider": "host", "compute": "host"}
+    assert (
+        models.IntegrationSpec.model_validate(spec).model_dump(mode="json", exclude_unset=True)
+        == spec
+    )
 
 
 @pytest.mark.parametrize(
-    "provider",
+    "name",
     ["", "AWS", "-aws", "aws-", "2cloud", "private cloud", "cloud/name", "cloud\nname", "a" * 33],
 )
-def test_deployment_provider_rejects_invalid_labels(provider: str) -> None:
+def test_integration_rejects_invalid_names(name: str) -> None:
     with pytest.raises(ValidationError) as raised:
-        PublisherDeploymentReport.model_validate(deployment_report(provider))
-    assert [error["loc"] for error in raised.value.errors()] == [("provider",)]
+        models.IntegrationSpec.model_validate({"name": name, "provider": "host", "compute": "host"})
+    assert [error["loc"] for error in raised.value.errors()] == [("name",)]
 
 
 def http_control(
@@ -171,10 +160,6 @@ def test_explicit_control_wire_contract(monkeypatch: pytest.MonkeyPatch) -> None
             )
         if path == selected and method == "GET":
             return httpx.Response(200, headers={"ETag": '"3"'}, json=deployment())
-        if path == selected + "/publishers" and method == "GET":
-            return httpx.Response(200, json={"publishers": [publisher()]})
-        if path == selected + "/publishers/pub_selected" and method == "DELETE":
-            return httpx.Response(204)
         assert path == selected and method == "DELETE"
         assert request.headers["if-match"] == '"3"'
         return httpx.Response(204)
@@ -201,13 +186,11 @@ def test_explicit_control_wire_contract(monkeypatch: pytest.MonkeyPatch) -> None
                 if_match=result.etag,
             )
         assert stale.value.status == 412
-        publishers = await project.publishers.list("production")
-        assert publishers.publishers[0].publisher_identity_id == "pub_selected"
-        await project.publishers.revoke("production", "pub_selected")
+        assert not hasattr(project, "publishers")
         await project.deployments.delete("production", if_match=result.etag)
 
     asyncio.run(run())
-    assert len(calls) == 7
+    assert len(calls) == 5
 
 
 @pytest.mark.parametrize("case", ["redirect", "wrong status", "wrong ETag", "gzip", "large"])
@@ -253,22 +236,6 @@ def deployment() -> dict[str, object]:
     }
 
 
-def publisher() -> dict[str, object]:
-    return {
-        "team_id": "tm_selected",
-        "project_key": "shop",
-        "deployment_id": "dpl_0123456789ABCDEFGHIJKL",
-        "deployment_name": "production",
-        "publisher_identity_id": "pub_selected",
-        "key_id": "pkey_selected",
-        "observed_revision": "3",
-        "current_revision": "3",
-        "snapshot_at": "2026-11-13T10:00:00Z",
-        "healthy": False,
-        "services": {"db": "postgres"},
-    }
-
-
 def problem(status: int) -> dict[str, object]:
     return {
         "schema": 1,
@@ -306,7 +273,7 @@ def test_generated_inputs_keep_required_fields_and_tagged_json() -> None:
         with pytest.raises(ValidationError):
             models.CreateDeploymentRequest.model_validate(value)
     with pytest.raises(ValidationError):
-        models.CreateDeploymentPublisherEnrollmentRequest.model_validate({})
+        models.IntegrationSpec.model_validate({"name": "office", "provider": "host"})
     body = models.CreateDeploymentRequest(
         name="customer",
         targets=models.DeploymentTargets(
@@ -354,6 +321,7 @@ def test_project_management_preserves_original_keys_conditions_and_pagination(
     async def run() -> None:
         client = tnl.create_client(project="acme/shop", token="tnc_private")
         assert not hasattr(client, "credentials")
+        assert not hasattr(client, "publishers")
         body = {"name": "customer", "targets": {"db": {"address": "db.internal:5432"}}}
         created = await client.deployments.create(body, idempotency_key="original")
         recovered = await client.deployments.create(body, idempotency_key="original")
@@ -377,55 +345,17 @@ def test_project_management_preserves_original_keys_conditions_and_pagination(
     assert all(r["project"] == "acme/shop" and r["token"] == "tnc_private" for r in requests)
 
 
-def test_publisher_management_returns_real_generated_models(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    enrollment = {
-        "enrollment_key": "private_setup",
-        "enrollment_id": "enrollment-original",
-        "deployment_id": "dpl_0123456789ABCDEFGHIJKL",
-        "expires_at": "2026-11-13T10:10:00Z",
-        "max_members": 1,
-        "services": {"db": "postgres"},
-    }
-
-    def reply(request: dict[str, object]) -> object:
-        match request["operation"]:
-            case "publishers.create_enrollment":
-                return {"schema": 1, "data": enrollment}
-            case "publishers.list":
-                return {
-                    "schema": 1,
-                    "data": {"publishers": [publisher()], "next_cursor": "pub_next"},
-                }
-            case "publishers.get":
-                return {"schema": 1, "data": publisher()}
-            case "publishers.revoke":
-                return {"schema": 1}
-        raise AssertionError("unapproved operation")
-
-    requests = native(monkeypatch, reply)
-
-    async def run() -> None:
-        client = tnl.create_client(project="acme/shop", token="tnc_private")
-        setup = await client.publishers.create_enrollment(
-            "dpl_0123456789ABCDEFGHIJKL", {"services": ["db"]}, idempotency_key="setup-original"
+@pytest.mark.parametrize("publisher", ["pub_selected", "p-abc", "p-012345678901", "p-ABCDEFGHIJKL"])
+def test_publisher_inventory_rejects_non_display_ids(publisher: str) -> None:
+    with pytest.raises(ValidationError) as raised:
+        models.IntegrationPublisherPage.model_validate(
+            {
+                "publishers": [
+                    {"publisher": publisher, "state": "ready", "services": 1, "connections": 2}
+                ]
+            }
         )
-        assert isinstance(setup, models.DeploymentPublisherEnrollment)
-        assert setup.enrollment_key == "private_setup" and setup.services == {"db": "postgres"}
-        page = await client.publishers.list(
-            "dpl_0123456789ABCDEFGHIJKL", after="pub_previous", limit=1
-        )
-        item = await client.publishers.get("dpl_0123456789ABCDEFGHIJKL", "pub_selected")
-        assert isinstance(item, models.DeploymentPublisher) and item == page.publishers[0]
-        assert item.healthy is False
-        await client.publishers.revoke("dpl_0123456789ABCDEFGHIJKL", "pub_selected")
-
-    asyncio.run(run())
-    assert requests[0]["idempotency_key"] == "setup-original"
-    assert requests[0]["body"] == {"services": ["db"]}
-    assert requests[1]["after"] == "pub_previous"
-    assert requests[2]["publisher"] == requests[3]["publisher"] == "pub_selected"
+    assert [error["loc"] for error in raised.value.errors()] == [("publishers", 0, "publisher")]
 
 
 @pytest.mark.parametrize(

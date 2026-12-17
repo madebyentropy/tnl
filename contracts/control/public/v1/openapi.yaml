@@ -179,12 +179,6 @@ paths:
     $ref: "./paths/deployment-credentials.yaml#/paths/~1v1~1projects~1{project_key}~1deployment-credentials"
   /v1/projects/{project_key}/deployments/{deployment}/services/{service}/select:
     $ref: "./paths/deployment-connect.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1services~1{service}~1select"
-  /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publisher-enrollments"
-  /v1/projects/{project_key}/deployments/{deployment}/publishers:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers"
-  /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}:
-    $ref: "./paths/deployment-publishers.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1publishers~1{publisher}"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs:
     $ref: "./paths/service-runs.yaml#/paths/~1v1~1services~1{service_id}~1runs~1{service_run_id}~1connector-peer-pairs"
   /v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery:
@@ -231,8 +225,6 @@ paths:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1namespace~1rename"
   /v1/projects/{project_key}/deployments/{deployment}/rename:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1projects~1{project_key}~1deployments~1{deployment}~1rename"
-  /v1/publisher/deployments/enroll:
-    $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1enroll"
   /v1/publisher/deployments/verify:
     $ref: "./paths/deployment-runtime.yaml#/paths/~1v1~1publisher~1deployments~1verify"
   /v1/publisher/runtimes/{publisher_identity_id}/inspect:
@@ -563,14 +555,6 @@ components:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceSelection"
     DeploymentCredentialServiceProtocols:
       $ref: "./schemas/deployment-credentials.yaml#/schemas/DeploymentCredentialServiceProtocols"
-    CreateDeploymentPublisherEnrollmentRequest:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/CreateDeploymentPublisherEnrollmentRequest"
-    DeploymentPublisherEnrollment:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisherEnrollment"
-    DeploymentPublisher:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisher"
-    DeploymentPublisherPage:
-      $ref: "./schemas/deployment-publishers.yaml#/schemas/DeploymentPublisherPage"
     DeploymentTarget:
       $ref: "./schemas/deployments.yaml#/schemas/DeploymentTarget"
     DeploymentTargets:
@@ -639,8 +623,6 @@ components:
       $ref: "./schemas/projects.yaml#/schemas/AppliedDeployment"
     AppliedProjectService:
       $ref: "./schemas/projects.yaml#/schemas/AppliedProjectService"
-    RedeemDeploymentPublisherEnrollmentRequest:
-      $ref: "./schemas/deployment-runtime.yaml#/schemas/RedeemDeploymentPublisherEnrollmentRequest"
     DeploymentPublisherIdentity:
       $ref: "./schemas/deployment-runtime.yaml#/schemas/DeploymentPublisherIdentity"
     DeploymentPublisherStatus:

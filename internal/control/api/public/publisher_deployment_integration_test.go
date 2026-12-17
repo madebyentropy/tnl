@@ -57,26 +57,9 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	enrollment, err := owner.CreateDeploymentPublisherEnrollment(ctx, team, "deployment", deployment, "runtime-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"api"}, MaxMembers: new(2), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, key, err := publisherproof.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := client.RedeemDeploymentPublisherEnrollment(ctx, enrollment.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherPublic, otherKey, err := publisherproof.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := client.RedeemDeploymentPublisherEnrollment(ctx, enrollment.EnrollmentKey, otherPublic)
-	if err != nil {
-		t.Fatal(err)
-	}
+	scope := controlstate.DeploymentScope{TeamID: team, ProjectKey: "deployment", ActorID: session.Identity.Identity.ID}
+	member, key := historicalDeploymentMember(t, d, scope, deployment, "api")
+	other, otherKey := historicalDeploymentMember(t, d, scope, deployment, "api")
 	report := controlv1.PublisherDeploymentReport{DeploymentId: "local-" + strings.Repeat("a", 40), Provider: "local", ReplicaKey: "replica-1", Instance: "local-instance", Image: "ghcr.io/tnldotdev/tnl@sha256:" + strings.Repeat("a", 64), SoftwareVersion: "v1.2.3", TemplateVersion: "1", TemplateSha256: strings.Repeat("b", 64)}
 	request := func(m controlv1.DeploymentPublisherIdentity, key publisherproof.PrivateKey, action controlv1.PublisherRuntimeRequestAction, run string, epoch int64, report *controlv1.PublisherDeploymentReport) controlv1.PublisherRuntimeRequest {
 		t.Helper()
@@ -272,7 +255,7 @@ func TestIntegrationPublisherRuntimeDeployment(t *testing.T) {
 	if _, err := owner.GetProjectConfiguration(ctx, "team_foreign", "deployment", deployment); !errors.Is(err, clientcontrol.ErrNotFound) {
 		t.Fatal("foreign team read deployment", err)
 	}
-	if err := owner.RevokeDeploymentPublisher(ctx, team, "deployment", "live", member.PublisherIdentityId); err != nil {
+	if err := owner.RevokePublisherIdentity(ctx, team, member.PublisherIdentityId); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.PublisherRuntime(ctx, request(member, key, controlv1.RuntimeRenew, runB, 2, &changed)); !errors.Is(err, clientcontrol.ErrUnauthenticated) {

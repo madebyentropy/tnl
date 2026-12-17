@@ -3042,18 +3042,6 @@ type ControlDiscovery struct {
 // ControlDiscoveryManagedUrlMode Default public URL naming on the server's managed domain.
 type ControlDiscoveryManagedUrlMode string
 
-// CreateDeploymentPublisherEnrollmentRequest The services, enrollment capacity, and lifetime approved for new publishers.
-type CreateDeploymentPublisherEnrollmentRequest struct {
-	// ExpiresIn Requested or returned lifetime in seconds.
-	ExpiresIn *int `json:"expires_in,omitempty"`
-
-	// MaxMembers Maximum number of publishers that may redeem this enrollment.
-	MaxMembers *int `json:"max_members,omitempty"`
-
-	// Services Existing services to approve. Control saves their IDs and protocols. Later name reuse, new services, or protocol changes do not expand the enrollment.
-	Services []string `json:"services"`
-}
-
 // CreateDeploymentRequest A deployment name and targets for existing project service declarations.
 //
 // Examples: {"name":"staging","targets":{"web":{"address":"http://web.internal:3000","target_security":{"allow_plaintext":true}}}}
@@ -3353,62 +3341,6 @@ type DeploymentPage struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
-// DeploymentPublisher A deployment publisher and its latest saved observation, retained after revocation. Secrets, signing keys, access tokens, and targets are excluded.
-//
-// Healthy means the publisher acknowledged configuration and has a live lease. It does not prove database login or query readiness.
-type DeploymentPublisher struct {
-	// AcknowledgedAt When the publisher last confirmed its installed configuration.
-	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
-
-	// CurrentRevision The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	CurrentRevision int64 `json:"current_revision,string"`
-
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// DeploymentName The deployment's current configuration key.
-	DeploymentName string `json:"deployment_name"`
-
-	// Healthy Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
-	Healthy bool `json:"healthy"`
-
-	// KeyId The identifier of the signing or verification key.
-	KeyId string `json:"key_id"`
-
-	// LeaseExpiresAt When the current lease expires unless it is renewed.
-	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty"`
-
-	// ObservedRevision The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	ObservedRevision int64 `json:"observed_revision,string"`
-
-	// ProjectKey The portable project key derived from its Git origin and configuration path.
-	ProjectKey string `json:"project_key"`
-
-	// PublisherIdentityId The enrolled publisher identity ID.
-	PublisherIdentityId string `json:"publisher_identity_id"`
-
-	// RevokedAt When this credential or grant was revoked. Omitted if it has not been revoked.
-	RevokedAt *time.Time `json:"revoked_at,omitempty"`
-
-	// Runtime The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
-	//
-	// This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
-	Runtime *PublisherRuntimeStatus `json:"runtime,omitempty"`
-
-	// Services Captured service/protocol approval, not a claim of current reachability. Services added later are not approved.
-	Services map[string]ServiceProtocol `json:"services"`
-
-	// SnapshotAt When this publisher configuration snapshot was recorded.
-	SnapshotAt time.Time `json:"snapshot_at"`
-
-	// TeamId The stable ID of the team.
-	TeamId string `json:"team_id"`
-}
-
 // DeploymentPublisherAcknowledgement The configuration revision and hash installed by a publisher, with its health report.
 type DeploymentPublisherAcknowledgement struct {
 	// ConfigurationHash Hash identifying the exact normalized configuration.
@@ -3441,27 +3373,6 @@ type DeploymentPublisherAssignments struct {
 
 	// Services The services included in this request or response.
 	Services []DeploymentPublisherServiceAssignment `json:"services"`
-}
-
-// DeploymentPublisherEnrollment The enrollment key, approved services, capacity, and expiry for this deployment. Deliver the key privately to the publisher. Recovering an enrollment preserves those values; it does not extend or replenish them.
-type DeploymentPublisherEnrollment struct {
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// EnrollmentId The ID of the approved publisher enrollment.
-	EnrollmentId string `json:"enrollment_id"`
-
-	// EnrollmentKey Private secret used to enroll a publisher signing key.
-	EnrollmentKey string `json:"enrollment_key"`
-
-	// ExpiresAt The time after which this value or permission is no longer valid.
-	ExpiresAt time.Time `json:"expires_at"`
-
-	// MaxMembers Maximum number of publishers that may redeem this enrollment.
-	MaxMembers int `json:"max_members"`
-
-	// Services The services included in this request or response.
-	Services map[string]ServiceProtocol `json:"services"`
 }
 
 // DeploymentPublisherIdentity The enrolled publisher's identity and its deployment membership.
@@ -3504,15 +3415,6 @@ type DeploymentPublisherLeaseRequest struct {
 
 	// PublisherIdentityId The enrolled publisher identity ID.
 	PublisherIdentityId string `json:"publisher_identity_id"`
-}
-
-// DeploymentPublisherPage A page of publishers belonging to a deployment.
-type DeploymentPublisherPage struct {
-	// NextCursor Pass this value as the cursor for the next page. Omitted when there are no more results.
-	NextCursor *string `json:"next_cursor,omitempty"`
-
-	// Publishers Publishers included in this page.
-	Publishers []DeploymentPublisher `json:"publishers"`
 }
 
 // DeploymentPublisherServiceAssignment A service's approved configuration and the publisher grant used to serve it.
@@ -5615,21 +5517,6 @@ type RealizeLocalProjectServiceRequest struct {
 	WorktreeLabel *string `json:"worktree_label,omitempty"`
 }
 
-// RedeemDeploymentPublisherEnrollmentRequest An enrollment key and the replica's public key for a selected deployment.
-type RedeemDeploymentPublisherEnrollmentRequest struct {
-	// DeploymentId If supplied, redeem only for this immutable deployment ID.
-	DeploymentId *string `json:"deployment_id,omitempty"`
-
-	// EnrollmentKey Private secret used to enroll a publisher signing key.
-	EnrollmentKey string `json:"enrollment_key"`
-
-	// ProjectKey If supplied, redeem only for this project key.
-	ProjectKey *string `json:"project_key,omitempty"`
-
-	// PublicKey The replica's 1952-byte ML-DSA-65 public key, encoded as unpadded base64url.
-	PublicKey string `json:"public_key"`
-}
-
 // RedeemServiceShareRequest Supply either a share ID and secret, or a one-use handoff token. The exact publisher service run token authenticates this operation separately.
 type RedeemServiceShareRequest struct {
 	// HandoffToken A one-use token for continuing a share handoff on another hostname.
@@ -7656,39 +7543,6 @@ type UpdateDeploymentParams struct {
 	IfMatch *string `json:"If-Match,omitempty"`
 }
 
-// CreateDeploymentPublisherEnrollmentParams defines parameters for CreateDeploymentPublisherEnrollment.
-type CreateDeploymentPublisherEnrollmentParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-
-	// IdempotencyKey A caller-chosen key for retrying the same operation. Keep the key and request unchanged.
-	IdempotencyKey string `json:"Idempotency-Key"`
-}
-
-// ListDeploymentPublishersParams defines parameters for ListDeploymentPublishers.
-type ListDeploymentPublishersParams struct {
-	// After Return entries after this cursor. Use the value from the previous page.
-	After *string `form:"after,omitempty" json:"after,omitempty"`
-
-	// Limit Maximum number of entries to return in this page.
-	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
-
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
-// RevokeDeploymentPublisherParams defines parameters for RevokeDeploymentPublisher.
-type RevokeDeploymentPublisherParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
-// GetDeploymentPublisherParams defines parameters for GetDeploymentPublisher.
-type GetDeploymentPublisherParams struct {
-	// TeamId The stable ID of the team.
-	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
-}
-
 // SelectDeploymentServiceRunJSONBody defines parameters for SelectDeploymentServiceRun.
 type SelectDeploymentServiceRunJSONBody struct {
 	// Publisher The exact publisher display ID shown by `tnl status --env NAME`.
@@ -7989,9 +7843,6 @@ type UpdateDeploymentJSONRequestBody = UpdateDeploymentRequest
 // RenameDeploymentNamespaceJSONRequestBody defines body for RenameDeploymentNamespace for application/json ContentType.
 type RenameDeploymentNamespaceJSONRequestBody = RenameDeploymentNamespaceRequest
 
-// CreateDeploymentPublisherEnrollmentJSONRequestBody defines body for CreateDeploymentPublisherEnrollment for application/json ContentType.
-type CreateDeploymentPublisherEnrollmentJSONRequestBody = CreateDeploymentPublisherEnrollmentRequest
-
 // RenameDeploymentJSONRequestBody defines body for RenameDeployment for application/json ContentType.
 type RenameDeploymentJSONRequestBody = RenameDeploymentRequest
 
@@ -8012,9 +7863,6 @@ type CreatePublisherGrantJSONRequestBody = CreatePublisherGrantRequest
 
 // AcknowledgeDeploymentPublisherConfigurationJSONRequestBody defines body for AcknowledgeDeploymentPublisherConfiguration for application/json ContentType.
 type AcknowledgeDeploymentPublisherConfigurationJSONRequestBody = DeploymentPublisherAcknowledgement
-
-// RedeemDeploymentPublisherEnrollmentJSONRequestBody defines body for RedeemDeploymentPublisherEnrollment for application/json ContentType.
-type RedeemDeploymentPublisherEnrollmentJSONRequestBody = RedeemDeploymentPublisherEnrollmentRequest
 
 // AcquireDeploymentPublisherLeaseJSONRequestBody defines body for AcquireDeploymentPublisherLease for application/json ContentType.
 type AcquireDeploymentPublisherLeaseJSONRequestBody = DeploymentPublisherLeaseRequest
@@ -9057,57 +8905,6 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/namespace/rename (the `RenameDeploymentNamespace` operationId).
 	RenameDeploymentNamespace(ctx context.Context, projectKey string, deployment string, body RenameDeploymentNamespaceJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// CreateDeploymentPublisherEnrollmentWithBody Create a deployment publisher enrollment
-	//
-	// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-	//
-	// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-	//
-	// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-	CreateDeploymentPublisherEnrollmentWithBody(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// CreateDeploymentPublisherEnrollment Create a deployment publisher enrollment
-	//
-	// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-	//
-	// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-	//
-	// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-	CreateDeploymentPublisherEnrollment(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, body CreateDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// ListDeploymentPublishers List deployment publishers
-	//
-	// Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
-	//
-	// Enrollment secrets and targets are excluded.
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers (the `ListDeploymentPublishers` operationId).
-	ListDeploymentPublishers(ctx context.Context, projectKey string, deployment string, params *ListDeploymentPublishersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RevokeDeploymentPublisher Revoke a deployment publisher
-	//
-	// Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
-	//
-	// Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
-	//
-	// Corresponds with DELETE /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `RevokeDeploymentPublisher` operationId).
-	RevokeDeploymentPublisher(ctx context.Context, projectKey string, deployment string, publisher string, params *RevokeDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetDeploymentPublisher Get a deployment publisher
-	//
-	// Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `GetDeploymentPublisher` operationId).
-	GetDeploymentPublisher(ctx context.Context, projectKey string, deployment string, publisher string, params *GetDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// RenameDeploymentWithBody Rename a deployment
 	//
 	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
@@ -9334,24 +9131,6 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
 	AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
-	//
-	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-	RedeemDeploymentPublisherEnrollmentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
-	//
-	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-	RedeemDeploymentPublisherEnrollment(ctx context.Context, body RedeemDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// AcquireDeploymentPublisherLeaseWithBody Get a deployment publisher lease
 	//
@@ -11733,107 +11512,6 @@ func (c *Client) RenameDeploymentNamespace(ctx context.Context, projectKey strin
 	return c.Client.Do(req)
 }
 
-// CreateDeploymentPublisherEnrollmentWithBody Create a deployment publisher enrollment
-//
-// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-//
-// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-//
-// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-func (c *Client) CreateDeploymentPublisherEnrollmentWithBody(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateDeploymentPublisherEnrollmentRequestWithBody(c.Server, projectKey, deployment, params, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// CreateDeploymentPublisherEnrollment Create a deployment publisher enrollment
-//
-// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-//
-// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-//
-// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-func (c *Client) CreateDeploymentPublisherEnrollment(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, body CreateDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewCreateDeploymentPublisherEnrollmentRequest(c.Server, projectKey, deployment, params, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// ListDeploymentPublishers List deployment publishers
-//
-// Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
-//
-// Enrollment secrets and targets are excluded.
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers (the `ListDeploymentPublishers` operationId).
-func (c *Client) ListDeploymentPublishers(ctx context.Context, projectKey string, deployment string, params *ListDeploymentPublishersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewListDeploymentPublishersRequest(c.Server, projectKey, deployment, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RevokeDeploymentPublisher Revoke a deployment publisher
-//
-// Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
-//
-// Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
-//
-// Corresponds with DELETE /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `RevokeDeploymentPublisher` operationId).
-func (c *Client) RevokeDeploymentPublisher(ctx context.Context, projectKey string, deployment string, publisher string, params *RevokeDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRevokeDeploymentPublisherRequest(c.Server, projectKey, deployment, publisher, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetDeploymentPublisher Get a deployment publisher
-//
-// Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `GetDeploymentPublisher` operationId).
-func (c *Client) GetDeploymentPublisher(ctx context.Context, projectKey string, deployment string, publisher string, params *GetDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetDeploymentPublisherRequest(c.Server, projectKey, deployment, publisher, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // RenameDeploymentWithBody Rename a deployment
 //
 // Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
@@ -12281,44 +11959,6 @@ func (c *Client) AcknowledgeDeploymentPublisherConfigurationWithBody(ctx context
 // Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
 func (c *Client) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAcknowledgeDeploymentPublisherConfigurationRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RedeemDeploymentPublisherEnrollmentWithBody Enroll a deployment publisher
-//
-// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-func (c *Client) RedeemDeploymentPublisherEnrollmentWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemDeploymentPublisherEnrollmentRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
-//
-// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-func (c *Client) RedeemDeploymentPublisherEnrollment(ctx context.Context, body RedeemDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRedeemDeploymentPublisherEnrollmentRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -16900,326 +16540,6 @@ func NewRenameDeploymentNamespaceRequestWithBody(server string, projectKey strin
 	return req, nil
 }
 
-// NewCreateDeploymentPublisherEnrollmentRequest calls the generic CreateDeploymentPublisherEnrollment builder with application/json body
-func NewCreateDeploymentPublisherEnrollmentRequest(server string, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, body CreateDeploymentPublisherEnrollmentJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewCreateDeploymentPublisherEnrollmentRequestWithBody(server, projectKey, deployment, params, "application/json", bodyReader)
-}
-
-// NewCreateDeploymentPublisherEnrollmentRequestWithBody constructs an http.Request for the CreateDeploymentPublisherEnrollment method, with any body, and a specified content type
-func NewCreateDeploymentPublisherEnrollmentRequestWithBody(server string, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/publisher-enrollments", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	if params != nil {
-
-		var headerParam0 string
-
-		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return nil, err
-		}
-
-		req.Header.Set("Idempotency-Key", headerParam0)
-
-	}
-
-	return req, nil
-}
-
-// NewListDeploymentPublishersRequest constructs an http.Request for the ListDeploymentPublishers method
-func NewListDeploymentPublishersRequest(server string, projectKey string, deployment string, params *ListDeploymentPublishersParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/publishers", pathParam0, pathParam1)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.After != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "after", *params.After, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewRevokeDeploymentPublisherRequest constructs an http.Request for the RevokeDeploymentPublisher method
-func NewRevokeDeploymentPublisherRequest(server string, projectKey string, deployment string, publisher string, params *RevokeDeploymentPublisherParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam2 string
-
-	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "publisher", publisher, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/publishers/%s", pathParam0, pathParam1, pathParam2)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetDeploymentPublisherRequest constructs an http.Request for the GetDeploymentPublisher method
-func NewGetDeploymentPublisherRequest(server string, projectKey string, deployment string, publisher string, params *GetDeploymentPublisherParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "project_key", projectKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam1 string
-
-	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "deployment", deployment, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	var pathParam2 string
-
-	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "publisher", publisher, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/projects/%s/deployments/%s/publishers/%s", pathParam0, pathParam1, pathParam2)
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-			return nil, err
-		} else {
-			for _, qp := range strings.Split(queryFrag, "&") {
-				rawQueryFragments = append(rawQueryFragments, qp)
-			}
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
 // NewRenameDeploymentRequest calls the generic RenameDeployment builder with application/json body
 func NewRenameDeploymentRequest(server string, projectKey string, deployment string, body RenameDeploymentJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -18117,46 +17437,6 @@ func NewAcknowledgeDeploymentPublisherConfigurationRequestWithBody(server string
 	}
 
 	operationPath := fmt.Sprintf("/v1/publisher/deployments/configuration-acknowledgements")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewRedeemDeploymentPublisherEnrollmentRequest calls the generic RedeemDeploymentPublisherEnrollment builder with application/json body
-func NewRedeemDeploymentPublisherEnrollmentRequest(server string, body RedeemDeploymentPublisherEnrollmentJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewRedeemDeploymentPublisherEnrollmentRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewRedeemDeploymentPublisherEnrollmentRequestWithBody constructs an http.Request for the RedeemDeploymentPublisherEnrollment method, with any body, and a specified content type
-func NewRedeemDeploymentPublisherEnrollmentRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/deployments/enroll")
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -22373,63 +21653,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/namespace/rename (the `RenameDeploymentNamespace` operationId).
 	RenameDeploymentNamespaceWithResponse(ctx context.Context, projectKey string, deployment string, body RenameDeploymentNamespaceJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameDeploymentNamespaceResponse, error)
 
-	// CreateDeploymentPublisherEnrollmentWithBodyWithResponse Create a deployment publisher enrollment
-	//
-	// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-	//
-	// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-	//
-	// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-	CreateDeploymentPublisherEnrollmentWithBodyWithResponse(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateDeploymentPublisherEnrollmentResponse, error)
-
-	// CreateDeploymentPublisherEnrollmentWithResponse Create a deployment publisher enrollment
-	//
-	// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-	//
-	// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-	//
-	// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-	CreateDeploymentPublisherEnrollmentWithResponse(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, body CreateDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateDeploymentPublisherEnrollmentResponse, error)
-
-	// ListDeploymentPublishersWithResponse List deployment publishers
-	//
-	// Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
-	//
-	// Enrollment secrets and targets are excluded.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers (the `ListDeploymentPublishers` operationId).
-	ListDeploymentPublishersWithResponse(ctx context.Context, projectKey string, deployment string, params *ListDeploymentPublishersParams, reqEditors ...RequestEditorFn) (*ListDeploymentPublishersResponse, error)
-
-	// RevokeDeploymentPublisherWithResponse Revoke a deployment publisher
-	//
-	// Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
-	//
-	// Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with DELETE /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `RevokeDeploymentPublisher` operationId).
-	RevokeDeploymentPublisherWithResponse(ctx context.Context, projectKey string, deployment string, publisher string, params *RevokeDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*RevokeDeploymentPublisherResponse, error)
-
-	// GetDeploymentPublisherWithResponse Get a deployment publisher
-	//
-	// Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `GetDeploymentPublisher` operationId).
-	GetDeploymentPublisherWithResponse(ctx context.Context, projectKey string, deployment string, publisher string, params *GetDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublisherResponse, error)
-
 	// RenameDeploymentWithBodyWithResponse Rename a deployment
 	//
 	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
@@ -22674,24 +21897,6 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
 	AcknowledgeDeploymentPublisherConfigurationWithResponse(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcknowledgeDeploymentPublisherConfigurationResponse, error)
-
-	// RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
-	//
-	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-	RedeemDeploymentPublisherEnrollmentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemDeploymentPublisherEnrollmentResponse, error)
-
-	// RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
-	//
-	// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-	RedeemDeploymentPublisherEnrollmentWithResponse(ctx context.Context, body RedeemDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemDeploymentPublisherEnrollmentResponse, error)
 
 	// AcquireDeploymentPublisherLeaseWithBodyWithResponse Get a deployment publisher lease
 	//
@@ -25865,191 +25070,6 @@ func (r RenameDeploymentNamespaceResponse) ContentType() string {
 	return ""
 }
 
-type CreateDeploymentPublisherEnrollmentResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON201 the response for an HTTP 201 `application/json` response
-	JSON201 *DeploymentPublisherEnrollment
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON201 returns the response for an HTTP 201 `application/json` response
-func (r CreateDeploymentPublisherEnrollmentResponse) GetJSON201() *DeploymentPublisherEnrollment {
-	return r.JSON201
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r CreateDeploymentPublisherEnrollmentResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r CreateDeploymentPublisherEnrollmentResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r CreateDeploymentPublisherEnrollmentResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r CreateDeploymentPublisherEnrollmentResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r CreateDeploymentPublisherEnrollmentResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type ListDeploymentPublishersResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisherPage
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r ListDeploymentPublishersResponse) GetJSON200() *DeploymentPublisherPage {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r ListDeploymentPublishersResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r ListDeploymentPublishersResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r ListDeploymentPublishersResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r ListDeploymentPublishersResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r ListDeploymentPublishersResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type RevokeDeploymentPublisherResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r RevokeDeploymentPublisherResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r RevokeDeploymentPublisherResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RevokeDeploymentPublisherResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RevokeDeploymentPublisherResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RevokeDeploymentPublisherResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type GetDeploymentPublisherResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisher
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetDeploymentPublisherResponse) GetJSON200() *DeploymentPublisher {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetDeploymentPublisherResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetDeploymentPublisherResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetDeploymentPublisherResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetDeploymentPublisherResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetDeploymentPublisherResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
 type RenameDeploymentResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -26784,54 +25804,6 @@ func (r AcknowledgeDeploymentPublisherConfigurationResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AcknowledgeDeploymentPublisherConfigurationResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type RedeemDeploymentPublisherEnrollmentResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisherIdentity
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r RedeemDeploymentPublisherEnrollmentResponse) GetJSON200() *DeploymentPublisherIdentity {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r RedeemDeploymentPublisherEnrollmentResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r RedeemDeploymentPublisherEnrollmentResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r RedeemDeploymentPublisherEnrollmentResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r RedeemDeploymentPublisherEnrollmentResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r RedeemDeploymentPublisherEnrollmentResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -31349,93 +30321,6 @@ func (c *ClientWithResponses) RenameDeploymentNamespaceWithResponse(ctx context.
 	return ParseRenameDeploymentNamespaceResponse(rsp)
 }
 
-// CreateDeploymentPublisherEnrollmentWithBodyWithResponse Create a deployment publisher enrollment
-//
-// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-//
-// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-//
-// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-func (c *ClientWithResponses) CreateDeploymentPublisherEnrollmentWithBodyWithResponse(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateDeploymentPublisherEnrollmentResponse, error) {
-	rsp, err := c.CreateDeploymentPublisherEnrollmentWithBody(ctx, projectKey, deployment, params, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateDeploymentPublisherEnrollmentResponse(rsp)
-}
-
-// CreateDeploymentPublisherEnrollmentWithResponse Create a deployment publisher enrollment
-//
-// Approve publisher setup for selected existing services. Requires a team manager or management permission for this deployment and every selected service. Enrollment cannot outlive that permission.
-//
-// The request key belongs to the acting person or machine. It recovers the same secret only while the permissions, selected services, expiry, and remaining enrollment capacity are valid.
-//
-// Redeem the secret through the deployment publisher enrollment endpoint. This does not create AWS resources or grant general management, connector, or namespace access.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments (the `CreateDeploymentPublisherEnrollment` operationId).
-func (c *ClientWithResponses) CreateDeploymentPublisherEnrollmentWithResponse(ctx context.Context, projectKey string, deployment string, params *CreateDeploymentPublisherEnrollmentParams, body CreateDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateDeploymentPublisherEnrollmentResponse, error) {
-	rsp, err := c.CreateDeploymentPublisherEnrollment(ctx, projectKey, deployment, params, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseCreateDeploymentPublisherEnrollmentResponse(rsp)
-}
-
-// ListDeploymentPublishersWithResponse List deployment publishers
-//
-// Return authorized publishers, including revoked identities and saved observations. A scoped management credential sees only publishers whose complete service and protocol scope it covers; filtering happens before pagination. Older whole-deployment publishers require a team manager.
-//
-// Enrollment secrets and targets are excluded.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers (the `ListDeploymentPublishers` operationId).
-func (c *ClientWithResponses) ListDeploymentPublishersWithResponse(ctx context.Context, projectKey string, deployment string, params *ListDeploymentPublishersParams, reqEditors ...RequestEditorFn) (*ListDeploymentPublishersResponse, error) {
-	rsp, err := c.ListDeploymentPublishers(ctx, projectKey, deployment, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseListDeploymentPublishersResponse(rsp)
-}
-
-// RevokeDeploymentPublisherWithResponse Revoke a deployment publisher
-//
-// Revoke this publisher's identity, grants, leases, and active publications. Requires a team manager or management permission covering its complete deployment, service, and protocol scope. Older whole-deployment publishers require a manager.
-//
-// Repeating the request is safe. The last observation is kept; other publishers and shared enrollment capacity are unaffected. Applying configuration or replaying enrollment cannot restore this identity.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with DELETE /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `RevokeDeploymentPublisher` operationId).
-func (c *ClientWithResponses) RevokeDeploymentPublisherWithResponse(ctx context.Context, projectKey string, deployment string, publisher string, params *RevokeDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*RevokeDeploymentPublisherResponse, error) {
-	rsp, err := c.RevokeDeploymentPublisher(ctx, projectKey, deployment, publisher, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRevokeDeploymentPublisherResponse(rsp)
-}
-
-// GetDeploymentPublisherWithResponse Get a deployment publisher
-//
-// Read the publisher's approved scope and latest observation. Requires a team manager or permission covering this deployment and all services and protocols assigned to the publisher. Older whole-deployment publishers require a manager.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher} (the `GetDeploymentPublisher` operationId).
-func (c *ClientWithResponses) GetDeploymentPublisherWithResponse(ctx context.Context, projectKey string, deployment string, publisher string, params *GetDeploymentPublisherParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublisherResponse, error) {
-	rsp, err := c.GetDeploymentPublisher(ctx, projectKey, deployment, publisher, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetDeploymentPublisherResponse(rsp)
-}
-
 // RenameDeploymentWithBodyWithResponse Rename a deployment
 //
 // Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
@@ -31817,36 +30702,6 @@ func (c *ClientWithResponses) AcknowledgeDeploymentPublisherConfigurationWithRes
 		return nil, err
 	}
 	return ParseAcknowledgeDeploymentPublisherConfigurationResponse(rsp)
-}
-
-// RedeemDeploymentPublisherEnrollmentWithBodyWithResponse Enroll a deployment publisher
-//
-// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-func (c *ClientWithResponses) RedeemDeploymentPublisherEnrollmentWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RedeemDeploymentPublisherEnrollmentResponse, error) {
-	rsp, err := c.RedeemDeploymentPublisherEnrollmentWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRedeemDeploymentPublisherEnrollmentResponse(rsp)
-}
-
-// RedeemDeploymentPublisherEnrollmentWithResponse Enroll a deployment publisher
-//
-// Send the enrollment key and replica's ML-DSA-65 public key in the body. Retrying the same key returns the same membership without using more enrollment capacity.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/enroll (the `RedeemDeploymentPublisherEnrollment` operationId).
-func (c *ClientWithResponses) RedeemDeploymentPublisherEnrollmentWithResponse(ctx context.Context, body RedeemDeploymentPublisherEnrollmentJSONRequestBody, reqEditors ...RequestEditorFn) (*RedeemDeploymentPublisherEnrollmentResponse, error) {
-	rsp, err := c.RedeemDeploymentPublisherEnrollment(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseRedeemDeploymentPublisherEnrollmentResponse(rsp)
 }
 
 // AcquireDeploymentPublisherLeaseWithBodyWithResponse Get a deployment publisher lease
@@ -35137,134 +33992,6 @@ func ParseRenameDeploymentNamespaceResponse(rsp *http.Response) (*RenameDeployme
 	return response, nil
 }
 
-// ParseCreateDeploymentPublisherEnrollmentResponse parses an HTTP response from a CreateDeploymentPublisherEnrollmentWithResponse call
-func ParseCreateDeploymentPublisherEnrollmentResponse(rsp *http.Response) (*CreateDeploymentPublisherEnrollmentResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &CreateDeploymentPublisherEnrollmentResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
-		var dest DeploymentPublisherEnrollment
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON201 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseListDeploymentPublishersResponse parses an HTTP response from a ListDeploymentPublishersWithResponse call
-func ParseListDeploymentPublishersResponse(rsp *http.Response) (*ListDeploymentPublishersResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &ListDeploymentPublishersResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisherPage
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRevokeDeploymentPublisherResponse parses an HTTP response from a RevokeDeploymentPublisherWithResponse call
-func ParseRevokeDeploymentPublisherResponse(rsp *http.Response) (*RevokeDeploymentPublisherResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RevokeDeploymentPublisherResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetDeploymentPublisherResponse parses an HTTP response from a GetDeploymentPublisherWithResponse call
-func ParseGetDeploymentPublisherResponse(rsp *http.Response) (*GetDeploymentPublisherResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetDeploymentPublisherResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisher
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseRenameDeploymentResponse parses an HTTP response from a RenameDeploymentWithResponse call
 func ParseRenameDeploymentResponse(rsp *http.Response) (*RenameDeploymentResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -35764,39 +34491,6 @@ func ParseAcknowledgeDeploymentPublisherConfigurationResponse(rsp *http.Response
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseRedeemDeploymentPublisherEnrollmentResponse parses an HTTP response from a RedeemDeploymentPublisherEnrollmentWithResponse call
-func ParseRedeemDeploymentPublisherEnrollmentResponse(rsp *http.Response) (*RedeemDeploymentPublisherEnrollmentResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &RedeemDeploymentPublisherEnrollmentResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisherIdentity
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -38476,18 +37170,6 @@ type ServerInterface interface {
 	// RenameDeploymentNamespace Rename a deployment's DNS namespace
 	// (POST /v1/projects/{project_key}/deployments/{deployment}/namespace/rename)
 	RenameDeploymentNamespace(w http.ResponseWriter, r *http.Request, projectKey string, deployment string)
-	// CreateDeploymentPublisherEnrollment Create a deployment publisher enrollment
-	// (POST /v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments)
-	CreateDeploymentPublisherEnrollment(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, params CreateDeploymentPublisherEnrollmentParams)
-	// ListDeploymentPublishers List deployment publishers
-	// (GET /v1/projects/{project_key}/deployments/{deployment}/publishers)
-	ListDeploymentPublishers(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, params ListDeploymentPublishersParams)
-	// RevokeDeploymentPublisher Revoke a deployment publisher
-	// (DELETE /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher})
-	RevokeDeploymentPublisher(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, publisher string, params RevokeDeploymentPublisherParams)
-	// GetDeploymentPublisher Get a deployment publisher
-	// (GET /v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher})
-	GetDeploymentPublisher(w http.ResponseWriter, r *http.Request, projectKey string, deployment string, publisher string, params GetDeploymentPublisherParams)
 	// RenameDeployment Rename a deployment
 	// (POST /v1/projects/{project_key}/deployments/{deployment}/rename)
 	RenameDeployment(w http.ResponseWriter, r *http.Request, projectKey string, deployment string)
@@ -38536,9 +37218,6 @@ type ServerInterface interface {
 	// AcknowledgeDeploymentPublisherConfiguration Confirm publisher configuration
 	// (POST /v1/publisher/deployments/configuration-acknowledgements)
 	AcknowledgeDeploymentPublisherConfiguration(w http.ResponseWriter, r *http.Request)
-	// RedeemDeploymentPublisherEnrollment Enroll a deployment publisher
-	// (POST /v1/publisher/deployments/enroll)
-	RedeemDeploymentPublisherEnrollment(w http.ResponseWriter, r *http.Request)
 	// AcquireDeploymentPublisherLease Get a deployment publisher lease
 	// (POST /v1/publisher/deployments/lease)
 	AcquireDeploymentPublisherLease(w http.ResponseWriter, r *http.Request)
@@ -40335,279 +39014,6 @@ func (siw *ServerInterfaceWrapper) RenameDeploymentNamespace(w http.ResponseWrit
 	handler.ServeHTTP(w, r)
 }
 
-// CreateDeploymentPublisherEnrollment operation middleware
-func (siw *ServerInterfaceWrapper) CreateDeploymentPublisherEnrollment(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params CreateDeploymentPublisherEnrollmentParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	headers := r.Header
-
-	// ------------- Required header parameter "Idempotency-Key" -------------
-	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
-		var IdempotencyKey string
-		n := len(valueList)
-		if n != 1 {
-			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
-			return
-		}
-
-		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
-		if err != nil {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
-			return
-		}
-
-		params.IdempotencyKey = IdempotencyKey
-
-	} else {
-		err := fmt.Errorf("header parameter Idempotency-Key is required, but not found")
-		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateDeploymentPublisherEnrollment(w, r, projectKey, deployment, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// ListDeploymentPublishers operation middleware
-func (siw *ServerInterfaceWrapper) ListDeploymentPublishers(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListDeploymentPublishersParams
-
-	// ------------- Optional query parameter "after" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "after", r.URL.Query(), &params.After, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
-		}
-		return
-	}
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ListDeploymentPublishers(w, r, projectKey, deployment, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RevokeDeploymentPublisher operation middleware
-func (siw *ServerInterfaceWrapper) RevokeDeploymentPublisher(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "publisher" -------------
-	var publisher string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "publisher", r.PathValue("publisher"), &publisher, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "publisher", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params RevokeDeploymentPublisherParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RevokeDeploymentPublisher(w, r, projectKey, deployment, publisher, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetDeploymentPublisher operation middleware
-func (siw *ServerInterfaceWrapper) GetDeploymentPublisher(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "project_key" -------------
-	var projectKey string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "project_key", r.PathValue("project_key"), &projectKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "project_key", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "deployment" -------------
-	var deployment string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "deployment", r.PathValue("deployment"), &deployment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deployment", Err: err})
-		return
-	}
-
-	// ------------- Path parameter "publisher" -------------
-	var publisher string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "publisher", r.PathValue("publisher"), &publisher, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "publisher", Err: err})
-		return
-	}
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetDeploymentPublisherParams
-
-	// ------------- Required query parameter "team_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetDeploymentPublisher(w, r, projectKey, deployment, publisher, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // RenameDeployment operation middleware
 func (siw *ServerInterfaceWrapper) RenameDeployment(w http.ResponseWriter, r *http.Request) {
 
@@ -41246,20 +39652,6 @@ func (siw *ServerInterfaceWrapper) AcknowledgeDeploymentPublisherConfiguration(w
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AcknowledgeDeploymentPublisherConfiguration(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// RedeemDeploymentPublisherEnrollment operation middleware
-func (siw *ServerInterfaceWrapper) RedeemDeploymentPublisherEnrollment(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RedeemDeploymentPublisherEnrollment(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -43766,10 +42158,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}", wrapper.CloseServiceRun)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployment-credentials", wrapper.RegisterDeploymentCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/services/{service}/select", wrapper.SelectDeploymentServiceRun)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publisher-enrollments", wrapper.CreateDeploymentPublisherEnrollment)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers", wrapper.ListDeploymentPublishers)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}", wrapper.RevokeDeploymentPublisher)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/publishers/{publisher}", wrapper.GetDeploymentPublisher)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs", wrapper.ListConnectorPeerPairs)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/delivery", wrapper.DeliverConnectorPeerPair)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/connector-peer-pairs/{pair_id}/prepared", wrapper.ConfirmConnectorPeerPairPrepared)
@@ -43795,7 +42183,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/supplied-certificate-installed", wrapper.MarkSuppliedServiceCertificateInstalled)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/namespace/rename", wrapper.RenameDeploymentNamespace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/rename", wrapper.RenameDeployment)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/enroll", wrapper.RedeemDeploymentPublisherEnrollment)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/verify", wrapper.VerifyDeploymentIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/inspect", wrapper.InspectPublisherRuntime)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/start", wrapper.StartPublisherRuntime)

@@ -2,17 +2,14 @@ package public
 
 import (
 	"context"
-	"encoding/base64"
 	"net/http"
 	"time"
 
 	controlstate "github.com/madebyentropy/tnl/internal/control/state"
-	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 type DeploymentRuntimeStore interface {
-	RedeemScopedDeploymentPublisherEnrollment(context.Context, string, publisherproof.PublicKey, string, string, time.Time) (controlstate.DeploymentPublisherIdentity, error)
 	AcquireDeploymentPublisherLease(context.Context, string, string, string, string, time.Time) (controlstate.DeploymentPublisherLease, error)
 	VerifyDeploymentIdentity(context.Context, string, string, string, string, time.Time) (controlstate.DeploymentPublisherVerification, error)
 	GetDeploymentPublisherAssignments(context.Context, string, time.Time) (controlstate.DeploymentPublisherAssignments, error)
@@ -75,36 +72,6 @@ func (h *handler) deploymentPublisherStore(w http.ResponseWriter) (DeploymentRun
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return store, ok
-}
-
-func (h *handler) RedeemDeploymentPublisherEnrollment(w http.ResponseWriter, r *http.Request) {
-	store, ok := h.deploymentPublisherStore(w)
-	if !ok {
-		return
-	}
-	var body controlv1.RedeemDeploymentPublisherEnrollmentRequest
-	if decodeJSON(w, r, &body) != nil {
-		writeProblem(w, 400, controlv1.InvalidRequest, "invalid deployment enrollment")
-		return
-	}
-	public, err := base64.RawURLEncoding.Strict().DecodeString(body.PublicKey)
-	if err != nil || len(public) != publisherproof.PublicKeySize || base64.RawURLEncoding.EncodeToString(public) != body.PublicKey {
-		writeProblem(w, 400, controlv1.InvalidRequest, "invalid ML-DSA-65 public key")
-		return
-	}
-	var deploymentID, projectKey string
-	if body.DeploymentId != nil {
-		deploymentID = *body.DeploymentId
-	}
-	if body.ProjectKey != nil {
-		projectKey = *body.ProjectKey
-	}
-	result, err := store.RedeemScopedDeploymentPublisherEnrollment(r.Context(), body.EnrollmentKey, public, deploymentID, projectKey, time.Now())
-	if err != nil {
-		projectConfigurationProblem(r.Context(), w, "redeem deployment enrollment", err)
-		return
-	}
-	writeJSON(w, 200, result)
 }
 
 func (h *handler) AcquireDeploymentPublisherLease(w http.ResponseWriter, r *http.Request) {

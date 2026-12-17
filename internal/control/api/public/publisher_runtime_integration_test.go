@@ -120,18 +120,7 @@ func TestIntegrationPublisherRuntimeHTTPObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := owner.CreateDeploymentPublisherEnrollment(ctx, m.TeamID, "egress", deployment, "runtime-enrollment", controlv1.CreateDeploymentPublisherEnrollmentRequest{Services: []string{"api", "db"}, MaxMembers: new(2), ExpiresIn: new(600)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	public, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member, err := client.RedeemDeploymentPublisherEnrollment(ctx, e.EnrollmentKey, public)
-	if err != nil {
-		t.Fatal(err)
-	}
+	member, key := historicalDeploymentMember(t, d, controlstate.DeploymentScope{TeamID: m.TeamID, ProjectKey: "egress", ActorID: session.Identity.Identity.ID}, deployment, "api", "db")
 	read := func(id string) *controlv1.PublisherRuntimeStatus {
 		t.Helper()
 		page, err := owner.ListPublisherIdentities(ctx, m.TeamID, "")

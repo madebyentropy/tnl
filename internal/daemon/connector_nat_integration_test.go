@@ -254,11 +254,7 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	var sequence int
 	exchange := func() {
 		t.Helper()
-		var random [64]byte
-		if _, err := rand.Read(random[:]); err != nil {
-			t.Fatal(err)
-		}
-		message := fmt.Sprintf("%08d:%s\n", sequence, hex.EncodeToString(random[:]))
+		message := scenario.message(t, sequence)
 		_ = connection.SetDeadline(time.Now().Add(15 * time.Second))
 		if _, err := io.WriteString(connection, message); err != nil {
 			t.Fatal("retained TCP write", err)
@@ -280,7 +276,11 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		t.Fatal("first application exchange bypassed the kernel-blocked direct path")
 	}
 	network.apply(t, ctx, "relay-restore")
-	connectorNATWaitPath(t, ctx, scenario.Direct, exchange)
+	if scenario.Exercise != "" {
+		connectorNATRestoreDirect(t, ctx, scenario, &network, exchange)
+	} else {
+		connectorNATWaitPath(t, ctx, scenario.Direct, exchange)
+	}
 	if !scenario.Direct {
 		for _, side := range []string{"connector", "publisher"} {
 			var result connectorNATObservation
@@ -312,6 +312,9 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 		return
 	}
 	connectorNATDirectOnly(t, ctx, scenario, &network, exchange)
+	if scenario.Exercise != "" {
+		network.exercise(t, ctx, scenario, exchange)
+	}
 	if scenario.Quality != "" {
 		connectorNATQuality(t, ctx, scenario, &network, exchange)
 	}
@@ -363,6 +366,20 @@ func runConnectorNATClient(t *testing.T, ctx context.Context, scenario connector
 	connectorNATWaitPath(t, ctx, false, exchange)
 	exchange()
 	t.Logf("direct proof retained TCP messages=%d", sequence)
+}
+
+func (scenario connectorNATScenario) message(t *testing.T, sequence int) string {
+	t.Helper()
+	size := 64
+	if scenario.Exercise != "" {
+		// make each echo span multiple maximum-size peer packets.
+		size = 8 << 10
+	}
+	random := make([]byte, size)
+	if _, err := rand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprintf("%08d:%s\n", sequence, hex.EncodeToString(random))
 }
 
 func connectorNATDirectOnly(t *testing.T, ctx context.Context, scenario connectorNATScenario, network *connectorNATNetwork, exchange func()) {

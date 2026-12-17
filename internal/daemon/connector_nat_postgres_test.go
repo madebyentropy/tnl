@@ -39,6 +39,26 @@ func runConnectorNATPostgres(t *testing.T, ctx context.Context, scenario connect
 	probe := newPostgresContinuityProbe(t, ctx, connection)
 	check := func() { t.Helper(); probe.check(t, ctx) }
 	check()
+	if scenario.Exercise != "" {
+		if scenario.Exercise == "handoff" {
+			// keep peer UDP blocked so direct delivery cannot hide a failed
+			// source-IP change on the relay connections.
+			for _, action := range []string{"uplink-away", "uplink-home"} {
+				network.apply(t, ctx, action)
+				network.progress(t, ctx, action, 35*time.Second, check)
+				network.apply(t, ctx, action+"-check")
+			}
+		}
+		network.apply(t, ctx, "relay-restore")
+		connectorNATRestoreDirect(t, ctx, scenario, network, check)
+		connectorNATDirectOnly(t, ctx, scenario, network, check)
+		if scenario.Exercise != "handoff" {
+			network.exercise(t, ctx, scenario, check)
+		}
+		probe.commit(t, ctx)
+		t.Logf("retained PostgreSQL transaction through %s and commit: %d checks", scenario.Exercise, probe.steps)
+		return
+	}
 	network.apply(t, ctx, "relay-restore")
 	connectorNATWaitPath(t, ctx, true, check)
 	connectorNATDirectOnly(t, ctx, scenario, network, check)

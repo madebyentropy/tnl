@@ -263,6 +263,50 @@ Each layout also gets an independent peer-to-peer UDP check before tnl starts.
 `no-hairpin` blocks private and IPv6 shortcuts. It must stay relayed, not find
 an unintended path around the router.
 
+## nightly network changes
+
+```sh
+mise exec -- task go:test:integration:network-nightly
+mise exec -- task go:test:integration:network-nightly SCENARIO=nightly-postgres-mixed SEED=729184
+mise exec -- task go:test:integration:network-nightly REPLAY=path/to/trace.json
+```
+
+Each case keeps one TCP connection (`connector`), HTTP upgrade (`ingress`),
+or PostgreSQL transaction (`postgres`) open throughout the changes.
+
+| Case                                                                         | Changes                                                                                                                                                                                                                                                           |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nightly-postgres-handoff`                                                   | Switch the connector to a second interface, default route, and NAT address, then back. With direct UDP blocked, both relay addresses must see each new source. Check the original transaction for 35 seconds on each uplink, restore direct delivery, and commit. |
+| `nightly-connector-mtu`, `nightly-ingress-mtu`                               | Silently drop peer UDP packets larger than 1280 IP bytes, first going to the publisher and then coming back. Require actual drops and large echoes with both relays blocked.                                                                                      |
+| `nightly-connector-ladder`, `nightly-ingress-ladder`                         | Apply nine profiles for ten seconds each. Each router shapes outgoing peer UDP independently. The lab checks both queues for traffic, then clears the impairment and proves direct delivery.                                                                      |
+| `nightly-connector-mixed`, `nightly-ingress-mixed`, `nightly-postgres-mixed` | Shuffle eight profiles, vary their duration and packet loss seeds, and switch between relay A alone and relay B alone mid-sequence.                                                                                                                               |
+
+The profiles vary upload and download rates, delay, jitter, queue size, and
+burst loss. They leave control and relays unshaped so a degraded direct path
+can give way to a relay. The Linux engine needs netem seed support.
+
+By default, mixed cases use seed `729184`. On the full campaign `SEED` adds
+a second sequence for each workload. On a single mixed case it selects just
+that seed. CI uses the GitHub run ID, so a rerun keeps the same sequence.
+
+Look in `bench-results/network-nightly` or the 30-day `network-results-<attempt>`
+artifact. `trace.json` records the steps, durations, queue settings and seeds
+before startup. Replay uses those values even if the generator changes. Kernel
+scheduling and actual packet timing can vary. `timeline.json` records each
+interval's start, verified exchanges, last reply, longest exchange in nanoseconds,
+and the last observed paths on both sides. Queue snapshots use zero-based step
+numbers. The campaign continues after a failed case and reports all failures.
+
+To explore shorter outages and one-way failures in virtual time, run:
+
+```sh
+mise exec -- task go:test:fuzz PACKAGES=./internal/transport/peer FUZZ='^FuzzPeerNetworkChanges$' TIME=2m
+```
+
+The Go fuzzer changes the two directions of each relay and direct path between
+two in-memory peer endpoints. It checks probe expiry and packet delivery after
+the network settles. Go saves failing inputs separately from Linux lab traces.
+
 ## when a case fails
 
 The task prints the case name and the time spent starting the containers,

@@ -2,9 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
-	"fmt"
 	"testing"
 
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
@@ -34,11 +31,7 @@ func runIngressNATClient(t *testing.T, ctx context.Context, scenario connectorNA
 	sequence := 0
 	exchange := func() {
 		t.Helper()
-		var nonce [64]byte
-		if _, err := rand.Read(nonce[:]); err != nil {
-			t.Fatal(err)
-		}
-		message := fmt.Sprintf("%08d:%s\n", sequence, hex.EncodeToString(nonce[:]))
+		message := scenario.message(t, sequence)
 		if err := visitor.echo(message); err != nil {
 			t.Fatal(err)
 		}
@@ -85,6 +78,10 @@ func runIngressNATClient(t *testing.T, ctx context.Context, scenario connectorNA
 	case "relay-recovery":
 		ingressNATRelayRecovery(t, ctx, &network, exchange)
 	default:
+		if scenario.Exercise != "" {
+			network.exercise(t, ctx, scenario, exchange)
+			break
+		}
 		network.apply(t, ctx, "block")
 		exchange()
 		connectorNATWaitPath(t, ctx, false, exchange)

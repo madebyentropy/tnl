@@ -17,24 +17,27 @@ const (
 )
 
 type visitorAdmission struct {
-	mu               sync.Mutex
-	server           *Server
-	key              trafficKey
-	limits           TrafficLimits
-	source           netip.Addr
-	state            visitorCapacityState
-	processPending   bool
-	activating       string
-	metered          bool // ordinary byte accounting, not target permission.
-	deadline         time.Time
-	upload, download int64
-	release          func()
-	copyReady        chan struct{}
+	mu                 sync.Mutex
+	server             *Server
+	key                trafficKey
+	limits             TrafficLimits
+	source             netip.Addr
+	state              visitorCapacityState
+	processPending     bool
+	activating         string
+	metered            bool // ordinary byte accounting, not target permission.
+	deadline           time.Time
+	activationDeadline time.Time
+	upload, download   int64
+	release            func()
+	copyReady          chan struct{}
 }
 
 func (s *Server) newServiceAdmission() *visitorAdmission {
+	now := time.Now()
 	return &visitorAdmission{server: s, release: func() {}, copyReady: make(chan struct{}),
-		deadline: time.Now().Add(s.config.Pending.Timeout), upload: s.config.Pending.UploadBytes, download: s.config.Pending.DownloadBytes}
+		deadline: now.Add(s.config.Pending.Timeout), activationDeadline: now.Add(s.activationTimeout),
+		upload: s.config.Pending.UploadBytes, download: s.config.Pending.DownloadBytes}
 }
 
 // unknown policy waits and restricted selections need process pending capacity.

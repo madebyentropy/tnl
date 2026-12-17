@@ -26,12 +26,12 @@ func (c *activationControl) RequestHTTPActivation(_ context.Context, id string, 
 	return c.draining, c.err
 }
 
-func TestColdHTTPUsesOnePendingBudget(t *testing.T) {
+func TestColdHTTPUsesOneActivationBudget(t *testing.T) {
 	for _, test := range []struct {
 		name              string
 		open, lease, want time.Duration
 	}{
-		{"configured pending timeout", 0, time.Minute, 30 * time.Second},
+		{"cold start", 0, 2 * time.Minute, 90 * time.Second},
 		{"shorter open timeout", 7 * time.Second, time.Minute, 7 * time.Second},
 		{"shorter lease", 0, 18 * time.Second, 18 * time.Second},
 	} {

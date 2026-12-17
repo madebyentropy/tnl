@@ -89,20 +89,21 @@ type Server struct {
 	closeOnce      sync.Once
 	closeErr       error
 
-	mu             sync.Mutex
-	connections    map[net.Conn]bool // true for public visitors, false during inspection.
-	backends       map[net.Conn]struct{}
-	pending        int
-	admitted       [connectionKinds]int
-	serving        bool
-	closing        bool
-	done           chan struct{}
-	active         sync.WaitGroup
-	nextBackend    atomic.Uint64
-	nextServiceRun atomic.Uint64
-	traffic        *trafficAdmission
-	servicePorts   tcpport.Inventory
-	services       *ServiceRouting
+	mu                sync.Mutex
+	connections       map[net.Conn]bool // true for public visitors, false during inspection.
+	backends          map[net.Conn]struct{}
+	pending           int
+	admitted          [connectionKinds]int
+	serving           bool
+	closing           bool
+	done              chan struct{}
+	active            sync.WaitGroup
+	nextBackend       atomic.Uint64
+	nextServiceRun    atomic.Uint64
+	traffic           *trafficAdmission
+	servicePorts      tcpport.Inventory
+	services          *ServiceRouting
+	activationTimeout time.Duration
 }
 
 func New(listener net.Listener, config Config) (*Server, error) {
@@ -152,9 +153,11 @@ func New(listener net.Listener, config Config) (*Server, error) {
 		config.RTTHostname != "" && (config.RTTHostname == config.ServerHostname || config.RTTHostname == config.RelayHostname || config.MaxRTTConnections <= 0) {
 		return nil, errors.New("ingress RTT requires a distinct infrastructure hostname, handler, and positive capacity")
 	}
+	activationTimeout := 90 * time.Second
 	if config.OpenTimeout <= 0 {
-		// one pending budget covers cold activation, selection and opening.
 		config.OpenTimeout = config.Pending.Timeout
+	} else {
+		activationTimeout = min(activationTimeout, config.OpenTimeout)
 	}
 	openContext, cancelOpens := context.WithCancel(context.Background())
 	admissions, stopAdmissions := context.WithCancel(context.Background())
@@ -163,18 +166,19 @@ func New(listener net.Listener, config Config) (*Server, error) {
 	}
 	traffic := newTrafficAdmission(config.Traffic, config.Pending)
 	server := &Server{
-		listener:       listener,
-		config:         config,
-		openContext:    openContext,
-		cancelOpens:    cancelOpens,
-		admissions:     admissions,
-		stopAdmissions: stopAdmissions,
-		connections:    make(map[net.Conn]bool),
-		backends:       make(map[net.Conn]struct{}),
-		done:           make(chan struct{}),
-		traffic:        traffic,
-		servicePorts:   servicePorts,
-		services:       config.ServiceRouting,
+		listener:          listener,
+		config:            config,
+		openContext:       openContext,
+		cancelOpens:       cancelOpens,
+		admissions:        admissions,
+		stopAdmissions:    stopAdmissions,
+		connections:       make(map[net.Conn]bool),
+		backends:          make(map[net.Conn]struct{}),
+		done:              make(chan struct{}),
+		traffic:           traffic,
+		servicePorts:      servicePorts,
+		services:          config.ServiceRouting,
+		activationTimeout: activationTimeout,
 	}
 	if server.services == nil {
 		server.services = NewServiceRouting()

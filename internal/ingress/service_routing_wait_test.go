@@ -12,7 +12,7 @@ import (
 )
 
 func waitForOrdinaryEndpoint(ctx context.Context, routing *ServiceRouting, lease ingressv1.IngressLease) error {
-	_, err := routing.waitForEndpoint(ctx, "route.example", lease, netip.MustParseAddr("192.0.2.4"), func(ingressv1.HTTPActivationTarget) (bool, error) {
+	_, err := routing.waitForEndpoint(ctx, ctx, "route.example", lease, netip.MustParseAddr("192.0.2.4"), func(ingressv1.HTTPActivationTarget) (bool, error) {
 		return false, errors.New("unexpected activation")
 	})
 	return err

@@ -48,7 +48,7 @@ func activationTargets(entries *[]ingressv1.OnDemandHTTPService, runs map[string
 // a fresh miss is final unless control advertised this exact hostname. after
 // requesting compute, borrow candidates only from a snapshot that still names
 // the same assignment and endpoint. never hold the routing lock during I/O.
-func (r *ServiceRouting) waitForEndpoint(ctx context.Context, hostname string, lease ingressv1.IngressLease, source netip.Addr, activate func(ingressv1.HTTPActivationTarget) (bool, error)) ([]*serviceRoute, error) {
+func (r *ServiceRouting) waitForEndpoint(ctx, cold context.Context, hostname string, lease ingressv1.IngressLease, source netip.Addr, activate func(ingressv1.HTTPActivationTarget) (bool, error)) ([]*serviceRoute, error) {
 	entered := time.Now()
 	var requested ingressv1.HTTPActivationTarget
 	var recheck time.Time
@@ -89,6 +89,7 @@ func (r *ServiceRouting) waitForEndpoint(ctx context.Context, hostname string, l
 			if err != nil {
 				return nil, err
 			}
+			ctx = cold
 			// only a draining publisher failed to record this service's
 			// demand. wait for a refresh and retry at most once per second.
 			recheck = time.Time{}

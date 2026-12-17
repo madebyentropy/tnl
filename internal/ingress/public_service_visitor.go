@@ -117,11 +117,19 @@ func (p *Server) acceptPublic(ctx context.Context, connection net.Conn, source, 
 		}
 	}
 	admission.deadline = setupDeadline
-	setup, finish := context.WithDeadline(ctx, setupDeadline)
+	// selection owns the pending deadline. only an admitted cold activation
+	// may extend it, and never past the original caller or serving deadline.
+	setup, finish := context.WithCancel(ctx)
 	defer finish()
 	stopSetup := context.AfterFunc(p.admissions, finish)
 	defer stopSetup()
 	selected, err := p.selectPublicRun(setup, lease, source, destination, hostname, admission)
+	if admission.activating != "" {
+		setupDeadline = admission.deadline
+		if diagnostic != nil {
+			diagnostic.setupDeadline, diagnostic.deadlineKind = setupDeadline, "activation"
+		}
+	}
 	if diagnostic != nil {
 		diagnostic.service, diagnostic.visitor = selected.serviceID, selected.visitorID
 		diagnostic.phase, diagnostic.denial = "selection", string(selected.denialReason)

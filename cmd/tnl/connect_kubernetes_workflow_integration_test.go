@@ -136,16 +136,23 @@ func TestIntegrationCLIConnectKubernetesChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	command := exec.CommandContext(ctx, workflowExecutable(t), "connect", "cluster", "--env", "production", "--namespace", "orders",
-		"--kube-token-file", token, "--state-dir", person, "--", executable, "-test.run=^TestKubernetesVisitorProcess$",
-		"-tnl-test-tier=integration", "-tnl-kube-visitor-hostname="+service.Endpoint.Hostname)
-	command.Dir = root
-	command.Env = append(command.Environ(), "KUBECONFIG="+global, "SSL_CERT_FILE="+ca, "GODEBUG=x509usefallbackroots=0", "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true")
-	out, err := command.Output()
-	if err != nil {
-		t.Fatalf("client-go child: %v %s", err, out)
+	run := func(t *testing.T, child ...string) string {
+		t.Helper()
+		args := []string{"connect", "cluster", "--env", "production", "--namespace", "orders",
+			"--kube-token-file", token, "--state-dir", person, "--"}
+		command := exec.CommandContext(ctx, workflowExecutable(t), append(args, child...)...)
+		command.Dir = root
+		command.Env = append(command.Environ(), "KUBECONFIG="+global, "SSL_CERT_FILE="+ca, "GODEBUG=x509usefallbackroots=0", "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true")
+		var diagnostics strings.Builder
+		command.Stderr = &diagnostics
+		out, err := command.Output()
+		if err != nil {
+			t.Fatalf("%s child: %v %s %s", child[0], err, out, diagnostics.String())
+		}
+		return string(out)
 	}
-	private, _, _ := strings.Cut(string(out), "\n")
+	out := run(t, executable, "-test.run=^TestKubernetesVisitorProcess$", "-tnl-test-tier=integration", "-tnl-kube-visitor-hostname="+service.Endpoint.Hostname)
+	private, _, _ := strings.Cut(out, "\n")
 	if !filepath.IsAbs(private) || private == global {
 		t.Fatal("child did not receive a separate kubeconfig", private)
 	}
@@ -154,6 +161,17 @@ func TestIntegrationCLIConnectKubernetesChild(t *testing.T) {
 			t.Fatal("child configuration outlived its owner", err)
 		}
 	}
+	t.Run("kubectl", func(t *testing.T) {
+		if _, err := exec.LookPath("kubectl"); err != nil {
+			t.Skip("kubectl is not installed")
+		}
+		// --raw exercises the real client and exec credential without requiring
+		// the cluster fixture to implement Kubernetes API discovery.
+		out := run(t, "kubectl", "get", "--raw=/api/v1/namespaces/orders/pods")
+		if strings.TrimSpace(out) != `{"kind":"PodList","items":[]}` {
+			t.Fatalf("kubectl output: %q", out)
+		}
+	})
 	if data, err := os.ReadFile(global); err != nil || string(data) != original {
 		t.Fatal("foreground child modified the global kubeconfig", err)
 	}

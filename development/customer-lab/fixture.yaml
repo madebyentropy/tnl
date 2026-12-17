@@ -4,6 +4,9 @@ Parameters:
   Samples:
     Type: Number
     Default: 0
+  ActivationSamples:
+    Type: Number
+    Default: 0
   PublisherCPU:
     Type: String
     Default: "256"
@@ -239,6 +242,7 @@ Resources:
             - !Sub "-tnl-lab-bucket=${Artifacts}"
             - !Sub "-tnl-lab-account=${AWS::AccountId}"
             - !Sub "-tnl-lab-ecs-samples=${Samples}"
+            - !Sub "-tnl-lab-activation-samples=${ActivationSamples}"
             - !Sub "-tnl-lab-ecs-cpu=${PublisherCPU}"
           LogConfiguration:
             LogDriver: awslogs

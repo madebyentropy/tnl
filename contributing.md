@@ -240,16 +240,18 @@ This creates billable resources. The task builds the Linux binaries, runs
 PostgreSQL and HTTPS through the integration in an isolated VPC, then removes
 its two stacks, retained certificate bucket and temporary image tags.
 
-To measure Fargate startup separately from activation and scaling:
+To time the first authenticated PostgreSQL query and verified HTTPS response
+from zero, or measure Fargate startup separately:
 
 ```sh
+mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:activation ACCOUNT=123456789012 BUCKET=example-lab-artifacts
 mise exec aqua:aws/aws-cli@2.37.11 -- task go:test:integration:customer-lab:ecs ACCOUNT=123456789012 BUCKET=example-lab-artifacts
 ```
 
-This also creates billable resources. Only the fixture sets the desired count.
-Set `SAMPLES=2` through `12` (default 6) and `CPU=256`, `512` or `1024`
-(512, 1024 or 2048 MiB). The last task also runs the PostgreSQL and HTTPS
-capacity tests. See the
+Both create billable resources. Set `SAMPLES=2` through `12` (default 6).
+`activation` starts each task through the customer Lambda. `ecs` starts
+each task directly and runs capacity tests on the last one. For `ecs`,
+set `CPU=256`, `512` or `1024` (512, 1024 or 2048 MiB). See the
 [lab notes](development/customer-lab/ecs.md) for what each timer measures.
 
 To check concurrent certificate renewal separately, use the lab profile and

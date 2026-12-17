@@ -54,11 +54,12 @@ func TestIntegrationAWSTargetCertificate(t *testing.T) {
 }
 
 var (
-	labRun     = flag.String("tnl-lab-run", "", "unique customer lab stack suffix")
-	labAccount = flag.String("tnl-lab-account", "", "customer lab AWS account")
-	labBucket  = flag.String("tnl-lab-bucket", "", "customer lab artifact bucket")
-	labSamples = flag.Int("tnl-lab-ecs-samples", 0, "measure this many ECS starts instead of the handoff suite")
-	labCPU     = flag.Int("tnl-lab-ecs-cpu", 256, "publisher task CPU units")
+	labRun         = flag.String("tnl-lab-run", "", "unique customer lab stack suffix")
+	labAccount     = flag.String("tnl-lab-account", "", "customer lab AWS account")
+	labBucket      = flag.String("tnl-lab-bucket", "", "customer lab artifact bucket")
+	labSamples     = flag.Int("tnl-lab-ecs-samples", 0, "measure this many ECS starts instead of the handoff suite")
+	labActivations = flag.Int("tnl-lab-activation-samples", 0, "measure this many visitor-triggered starts instead of the handoff suite")
+	labCPU         = flag.Int("tnl-lab-ecs-cpu", 256, "publisher task CPU units")
 )
 
 // the fixture runs as a single task in its own VPC. expose only the public
@@ -117,6 +118,9 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 	if !regexp.MustCompile(`^[a-z0-9]{6,12}$`).MatchString(*labRun) || !regexp.MustCompile(`^[0-9]{12}$`).MatchString(*labAccount) || *labBucket == "" {
 		t.Fatal("supply the lab run, account and artifact bucket")
 	}
+	if *labActivations != 0 && (*labSamples != 0 || *labActivations < 2 || *labActivations > 12 || *labCPU != 256) {
+		t.Fatal("use 2 to 12 visitor starts with the default task size and no capacity sweep")
+	}
 	ctx := t.Context()
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
@@ -143,7 +147,7 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 	t.Log("fixture ready for customer stack reports")
 	name := "tnl-ecs-" + *labRun
 	svc, httpServices := assignLabPostgres(t, f, cfg, name, net.JoinHostPort(host, "5432"), web)
-	if *labSamples > 0 {
+	if *labSamples > 0 || *labActivations > 0 {
 		connect, open := labPostgresClient(t, f, svc, password, nil)
 		visit := func() (*pgx.Conn, func()) {
 			local, stop := connect("")

@@ -16,11 +16,15 @@ const { values } = parseArgs({
     account: { type: "string" },
     zone: { type: "string" },
     "ecs-samples": { type: "string" },
+    "activation-samples": { type: "string" },
     cpu: { type: "string" },
   },
 });
 const sampleCount = z.coerce.number().int().min(2).max(12).optional();
 const samples = sampleCount.parse(values["ecs-samples"]);
+const activations = sampleCount.parse(values["activation-samples"]);
+if (activations && (samples || values.cpu !== undefined))
+  throw new Error("Visitor activation uses the standard publisher task and scaling policies.");
 const cpu = z.enum(["256", "512", "1024"]).default("256").parse(values.cpu);
 const run = randomBytes(6).toString("hex");
 const bucket = z
@@ -199,6 +203,7 @@ const networkId = createStack(network, "development/customer-lab/fixture.yaml", 
   Artifacts: bucket,
   Image: `${uri}@${fixtureImage}`,
   Samples: String(samples ?? 0),
+  ActivationSamples: String(activations ?? 0),
   PublisherCPU: cpu,
 });
 cleanup.defer(() => {
@@ -547,7 +552,7 @@ function changeDiscovery() {
   signal("updated");
 }
 
-let needUpdate = !samples;
+let needUpdate = !samples && !activations;
 async function until(description: string, minutes: number, check: () => boolean) {
   const deadline = Date.now() + minutes * 60_000;
   while (!check()) {
@@ -590,7 +595,7 @@ await until("PostgreSQL tests", 56, () => {
         "--log-stream-names",
         `test/fixture/${task.split("/").at(-1)}`,
         "--query",
-        samples
+        samples || activations
           ? "events[?contains(message, 'customer_lab_') || contains(message, 'PASS') || contains(message, 'FAIL') || contains(message, 'panic:')].message"
           : "events[].message",
       ),
@@ -604,8 +609,6 @@ await until("PostgreSQL tests", 56, () => {
   }
   return true;
 });
-console.log(
-  samples
-    ? "ECS startup and capacity measurements complete."
-    : "Fargate activation, handoff, scale-in, rollback and cutoff passed.",
-);
+if (activations) console.log("Visitor activation measurements complete.");
+else if (samples) console.log("ECS startup and capacity measurements complete.");
+else console.log("Fargate activation, handoff, scale-in, rollback and cutoff passed.");

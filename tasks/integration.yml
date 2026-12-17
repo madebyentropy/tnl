@@ -458,6 +458,13 @@ tasks:
     cmds:
       - node scripts/test/customer-lab.ts --account={{.ACCOUNT | shellQuote}} --bucket={{.BUCKET | shellQuote}} --zone={{.ZONE | default "usw2-az3" | shellQuote}}
 
+  customer-lab:activation:
+    desc: Time concurrent PostgreSQL and HTTPS visitors starting Fargate from zero
+    requires:
+      vars: [ACCOUNT, BUCKET]
+    cmds:
+      - node scripts/test/customer-lab.ts --account={{.ACCOUNT | shellQuote}} --bucket={{.BUCKET | shellQuote}} --zone={{.ZONE | default "usw2-az3" | shellQuote}} --activation-samples={{.SAMPLES | default "6" | shellQuote}}
+
   customer-lab:ecs:
     desc: Measure Fargate startup from zero and single-task capacity in the disposable customer lab
     requires:

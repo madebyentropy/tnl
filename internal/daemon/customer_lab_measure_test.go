@@ -19,20 +19,31 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// measure from the fixture's UpdateService call, without a launcher or a
-// scaling policy. never reuse a task, connector, or visitor TLS connection.
+// start either with visitors and the deployed launcher or with the fixture's
+// UpdateService call. never reuse a task, connector, or visitor TLS connection.
 func measureLabECS(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, name, service string, web *labHTTP, sites labHTTPServices, connect func() (*pgx.Conn, func())) {
 	client := ecs.NewFromConfig(cfg)
 	ctx := t.Context()
-	var previous, revision string
-	for n := 1; n <= *labSamples; n++ {
-		if n == *labSamples {
+	samples := max(*labSamples, *labActivations)
+	var previous, revision, lastActivation string
+	var queries, responses []time.Duration
+	for n := 1; n <= samples; n++ {
+		if n == samples {
 			revision = startLabRollout(t, client, name)
 			waitLabService(t, cfg, name, 0)
 		}
+		var db *pgx.Conn
+		var stop func()
+		var ack, query, httpElapsed time.Duration
 		start := time.Now()
-		setLabCount(t, client, name, 1)
-		ack := time.Since(start)
+		if *labActivations > 0 {
+			// do not wait for readiness before sending either visitor. only the
+			// launcher's own UpdateService request can start the first task.
+			db, stop, query, httpElapsed = firstLabVisitors(t, start, web, sites, connect)
+		} else {
+			setLabCount(t, client, name, 1)
+			ack = time.Since(start)
+		}
 		var task, firstHTTP, lastHTTP string
 		var registered, dbReady, allReady time.Time
 		// use control's own timestamps rather than the time of the next ECS
@@ -53,13 +64,16 @@ func measureLabECS(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, nam
 			return err == nil, err
 		})
 		previous = task
-		privateWait(t, time.Minute, func(context.Context) (bool, error) {
-			_, a := web.ingress.RunRoutingValidity(firstHTTP)
-			_, b := web.ingress.RunRoutingValidity(lastHTTP)
-			return a.After(time.Now()) && b.After(time.Now()), nil
-		})
-		routed := time.Since(start)
-		db, stop, query, httpElapsed := firstLabVisitors(t, start, web, sites, connect)
+		var routed time.Duration
+		if *labSamples > 0 {
+			privateWait(t, time.Minute, func(context.Context) (bool, error) {
+				_, a := web.ingress.RunRoutingValidity(firstHTTP)
+				_, b := web.ingress.RunRoutingValidity(lastHTTP)
+				return a.After(time.Now()) && b.After(time.Now()), nil
+			})
+			routed = time.Since(start)
+			db, stop, query, httpElapsed = firstLabVisitors(t, start, web, sites, connect)
+		}
 		result, err := client.DescribeTasks(ctx, &ecs.DescribeTasksInput{Cluster: &name, Tasks: []string{task}})
 		if err != nil || len(result.Tasks) != 1 {
 			t.Fatal("describe new task", err)
@@ -76,8 +90,21 @@ func measureLabECS(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, nam
 			(SELECT count(*) FROM control.integration_publishers)`).Scan(&orders, &publishers); err != nil || orders != 1 || publishers != n {
 			t.Fatal("expected one shared certificate and one new publisher per start", orders, publishers, err)
 		}
-		t.Logf("ecs_start n=%d cpu=%d fresh=%t rollout=%t request=%s ack=%s created=%s pull_start=%s pull_end=%s running=%s registered=%s db_ready=%s all_ready=%s routed=%s query=%s https=%s",
-			n, *labCPU, n == 1, revision != "", start.UTC().Format(time.RFC3339Nano), ack, job.CreatedAt.Sub(start), job.PullStartedAt.Sub(start), job.PullStoppedAt.Sub(start), job.StartedAt.Sub(start), registered.Sub(start), dbReady.Sub(start), allReady.Sub(start), routed, query, httpElapsed)
+		if *labActivations > 0 {
+			var activation string
+			if err := f.inspect.QueryRowContext(ctx, `SELECT id FROM control.publisher_activations`).Scan(&activation); err != nil || activation == lastActivation {
+				t.Fatal("new visitors did not trigger a new activation", err)
+			}
+			lastActivation = activation
+			t.Logf("visitor_start n=%d fresh=%t rollout=%t request=%s created=%s pull_start=%s pull_end=%s running=%s registered=%s db_ready=%s all_ready=%s query=%s https=%s",
+				n, n == 1, revision != "", start.UTC().Format(time.RFC3339Nano), job.CreatedAt.Sub(start), job.PullStartedAt.Sub(start), job.PullStoppedAt.Sub(start), job.StartedAt.Sub(start), registered.Sub(start), dbReady.Sub(start), allReady.Sub(start), query, httpElapsed)
+			queries = append(queries, query)
+			responses = append(responses, httpElapsed)
+			waitLabService(t, cfg, name, 1)
+		} else {
+			t.Logf("ecs_start n=%d cpu=%d fresh=%t rollout=%t request=%s ack=%s created=%s pull_start=%s pull_end=%s running=%s registered=%s db_ready=%s all_ready=%s routed=%s query=%s https=%s",
+				n, *labCPU, n == 1, revision != "", start.UTC().Format(time.RFC3339Nano), ack, job.CreatedAt.Sub(start), job.PullStartedAt.Sub(start), job.PullStoppedAt.Sub(start), job.StartedAt.Sub(start), registered.Sub(start), dbReady.Sub(start), allReady.Sub(start), routed, query, httpElapsed)
+		}
 		if n == *labSamples {
 			checkLabProtection(t, client, name, task)
 			first := web.nextSample(t)
@@ -97,6 +124,13 @@ func measureLabECS(t *testing.T, f *privateSeparatedFixture, cfg aws.Config, nam
 		waitLabTaskStopped(t, cfg, name, task)
 		waitLabService(t, cfg, name, 0)
 		t.Logf("ecs_zero n=%d stopped=%s", n, time.Since(sleep))
+	}
+	if *labActivations > 0 {
+		for protocol, times := range map[string][]time.Duration{"postgres": queries, "https": responses} {
+			slices.Sort(times)
+			median := (times[(samples-1)/2] + times[samples/2]) / 2
+			t.Logf("visitor_summary protocol=%s samples=%d min=%s median=%s max=%s", protocol, samples, times[0], median, times[samples-1])
+		}
 	}
 }
 

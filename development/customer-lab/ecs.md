@@ -1,32 +1,34 @@
 # Fargate startup and capacity
 
 Use the [customer lab commands](../../contributing.md) in a dedicated AWS
-account. Run `customer-lab:postgres` to time a visitor starting a publisher
-from zero. Run `customer-lab:ecs` to separate ECS startup from the time spent
-signaling demand. Use the same region, Availability Zone and regional image
-repository when comparing builds.
+account. Use the same region, Availability Zone and regional image repository
+when comparing builds.
 
 ## What the timers include
 
-The visitor test starts an authenticated PostgreSQL connection and a verified
-HTTPS request together, before a task exists. The stack's activation Lambda
-asks ECS for one task when desired count is zero. The fixture also sends two
-duplicate activation requests while increasing capacity from one to two.
-Later it closes all sockets, keeps the local listener, waits for Service Auto
-Scaling to reach zero, deploys at zero and connects again.
+`customer-lab:activation` times concurrent PostgreSQL and HTTPS visitors from
+zero. For each `visitor_start`, time zero is just before starting the connector
+and sending the HTTPS request. The timer includes control authorization, the
+customer Lambda, ECS startup and both connections. `visitor_summary` reports
+the minimum, median and maximum for each protocol.
 
-The direct test removes the scaling policies. For each `ecs_start`, time zero
-is just before the fixture calls `UpdateService` to go from zero to one.
-The fixture waits for that task to stop before the next sample. It requests
-a new deployment at zero before the final sample.
+`customer-lab:ecs` removes the scaling policies. Each `ecs_start` begins just
+before the fixture calls `UpdateService` to go from zero to one. Visitors
+connect only after ingress can route both HTTP services.
 
-| Offset from request                            | Source                                                                  |
-| ---------------------------------------------- | ----------------------------------------------------------------------- |
-| `ack`                                          | Return from `UpdateService`                                             |
-| `created`, `pull_start`, `pull_end`, `running` | ECS task timestamps                                                     |
-| `registered`, `db_ready`, `all_ready`          | Control's publisher and service run records                             |
-| `routed`                                       | First observation of both HTTP runs at ingress                          |
-| `query`, `https`                               | First successful responses, with new connections started after `routed` |
+Both tests close the sockets, request zero tasks and wait for the old task to
+stop between samples. The last sample follows a deployment at zero. Only
+`customer-lab:postgres` waits for automatic idle scale-in. It also tests
+duplicate activation during scale-out and reuses the original listener
+after the last task stops.
+
+| Offset from request                            | Source                                                            |
+| ---------------------------------------------- | ----------------------------------------------------------------- |
+| `ack`                                          | Return from the fixture's `UpdateService` call (`ecs_start` only) |
+| `created`, `pull_start`, `pull_end`, `running` | ECS task timestamps                                               |
+| `registered`, `db_ready`, `all_ready`          | Control's publisher and service run records                       |
+| `routed`                                       | First observation of both HTTP runs at ingress (`ecs_start` only) |
+| `query`, `https`                               | First authenticated query and first verified HTTPS response       |
 
 The database query checks the current backend in `pg_stat_ssl` for TLS 1.3.
 HTTPS checks the server certificate, status and echoed path. The first task

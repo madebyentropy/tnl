@@ -1,6 +1,10 @@
 -- name: ListLiveIngressRuns :many
 -- heartbeat deadlines and signing input always come from the current snapshot.
-SELECT run.id,run.run_token_digest,run.state='ready' AS routable,
+-- preserve the authority of existing visitors without advertising a path
+-- for new visitors on a withdrawn run.
+SELECT run.id,run.run_token_digest,(run.state='ready' AND NOT EXISTS (
+    SELECT 1 FROM control.service_run_withdrawals w WHERE w.service_run_id=run.id
+))::boolean AS routable,
     LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
     recovery.id AS recovery_episode_id
 FROM control.service_runs run JOIN control.services service ON service.id=run.service_id

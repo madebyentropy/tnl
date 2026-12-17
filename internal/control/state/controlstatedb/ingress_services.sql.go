@@ -175,7 +175,9 @@ func (q *Queries) ListIngressServiceRuns(ctx context.Context, arg ListIngressSer
 }
 
 const listLiveIngressRuns = `-- name: ListLiveIngressRuns :many
-SELECT run.id,run.run_token_digest,run.state='ready' AS routable,
+SELECT run.id,run.run_token_digest,(run.state='ready' AND NOT EXISTS (
+    SELECT 1 FROM control.service_run_withdrawals w WHERE w.service_run_id=run.id
+))::boolean AS routable,
     LEAST(run.serving_until,run.certificate_expires_at,service.expires_at)::timestamptz AS valid_until,
     recovery.id AS recovery_episode_id
 FROM control.service_runs run JOIN control.services service ON service.id=run.service_id
@@ -201,6 +203,8 @@ type ListLiveIngressRunsRow struct {
 }
 
 // heartbeat deadlines and signing input always come from the current snapshot.
+// preserve the authority of existing visitors without advertising a path
+// for new visitors on a withdrawn run.
 func (q *Queries) ListLiveIngressRuns(ctx context.Context, arg ListLiveIngressRunsParams) ([]ListLiveIngressRunsRow, error) {
 	rows, err := q.db.Query(ctx, listLiveIngressRuns, arg.IngressPoolID, arg.Now)
 	if err != nil {

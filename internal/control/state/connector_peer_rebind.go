@@ -69,7 +69,7 @@ func (d *Database) RebindConnectorPeerPair(ctx context.Context, serviceID, pairI
 	if err != nil || subject != p.Subject || !subject.VerifySignature(authority.PublicKey, message, r.Signature) {
 		return result, ErrServiceAccess
 	}
-	if _, err = connectorPeerPublisherAuthority(ctx, tx, run, clock.current()); err != nil {
+	if _, _, err = connectorPeerPublisherAuthority(ctx, tx, run, clock.current()); err != nil {
 		return result, err
 	}
 	pair, err := q.GetConnectorPeerPairForOwner(ctx, controlstatedb.GetConnectorPeerPairForOwnerParams{SubjectKind: subject.Kind, SubjectID: connectorPairSubjectID(subject), ServiceRunID: run.ID, OwnerKey: p.IdempotencyKey})

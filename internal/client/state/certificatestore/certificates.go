@@ -32,6 +32,7 @@ var ErrCertificateExpired = errors.New("clientstate: application certificate is 
 type CertificateCache struct {
 	server              string
 	files               Storage
+	shared              *sharedRecord
 	teamID              string
 	publisherIdentityID string
 	plan                controlv1.CertificatePlan
@@ -62,13 +63,15 @@ type storedCertificate struct {
 }
 
 type certificateFile struct {
-	Version   int                       `json:"version"`
-	Server    string                    `json:"server"`
-	Team      string                    `json:"team_id"`
-	Publisher string                    `json:"publisher_identity_id"`
-	Plan      controlv1.CertificatePlan `json:"plan"`
-	Pending   *storedCertificate        `json:"pending,omitempty"`
-	Current   *storedCertificate        `json:"current,omitempty"`
+	revision   string
+	Assignment string                    `json:"assignment_id,omitempty"`
+	Version    int                       `json:"version"`
+	Server     string                    `json:"server"`
+	Team       string                    `json:"team_id"`
+	Publisher  string                    `json:"publisher_identity_id"`
+	Plan       controlv1.CertificatePlan `json:"plan"`
+	Pending    *storedCertificate        `json:"pending,omitempty"`
+	Current    *storedCertificate        `json:"current,omitempty"`
 }
 
 func (storedCertificate) String() string   { return "private publisher certificate material" }
@@ -88,11 +91,19 @@ func (f *certificateFile) destroy() {
 // New binds the shared certificate engine to one protected storage scope.
 // storage is already isolated to this exact server, team and publisher.
 func New(files Storage, scope Scope, plan controlv1.CertificatePlan) (*CertificateCache, error) {
-	if !opaqueid.Valid(scope.PublisherIdentityID, opaqueid.PublisherIdentityPrefix) {
+	if files == nil || !opaqueid.Valid(scope.PublisherIdentityID, opaqueid.PublisherIdentityPrefix) {
 		return nil, errors.New("clientstate: enrolled publisher identity is required for certificate cache")
 	}
+	cache, err := newCache(scope, plan)
+	if err == nil {
+		cache.files = files
+	}
+	return cache, err
+}
+
+func newCache(scope Scope, plan controlv1.CertificatePlan) (*CertificateCache, error) {
 	server, err := naming.CanonicalControlURL(scope.ControlURL)
-	if files == nil || err != nil || server != scope.ControlURL || strings.TrimSpace(scope.TeamID) != scope.TeamID {
+	if err != nil || server != scope.ControlURL || strings.TrimSpace(scope.TeamID) != scope.TeamID {
 		return nil, errors.New("clientstate: certificate state store and exact ownership are required")
 	}
 	// guest publishers have no team. the real publisher identity, server, and
@@ -105,7 +116,7 @@ func New(files Storage, scope Scope, plan controlv1.CertificatePlan) (*Certifica
 	if err != nil {
 		return nil, err
 	}
-	return &CertificateCache{server: server, files: files, teamID: scope.TeamID, publisherIdentityID: scope.PublisherIdentityID, plan: plan, planJSON: string(encoded)}, nil
+	return &CertificateCache{server: server, teamID: scope.TeamID, publisherIdentityID: scope.PublisherIdentityID, plan: plan, planJSON: string(encoded)}, nil
 }
 
 func certificateFilename(plan string) string {
@@ -113,11 +124,11 @@ func certificateFilename(plan string) string {
 	return "certificate-" + hex.EncodeToString(digest[:]) + ".json"
 }
 
-// Lock serializes issuance across tasks sharing this durable directory. a
-// separate short mutation lock lets readers observe complete atomic snapshots.
+// Lock serializes issuance in a local publisher directory. shared publishers
+// converge on one pending CSR by conditional writes instead of a network lock.
 func (r *CertificateCache) Lock(ctx context.Context) (io.Closer, error) {
 	digest := sha256.Sum256([]byte(r.plan.CacheKey))
-	return r.files.Lock(ctx, fmt.Sprintf("issuance-%x.lock", digest))
+	return r.lock(ctx, fmt.Sprintf("issuance-%x.lock", digest))
 }
 
 func (r *CertificateCache) read(ctx context.Context) (certificateFile, error) {
@@ -130,25 +141,31 @@ type planInventory map[string]bool
 
 func (r *CertificateCache) readWithInventory(ctx context.Context, inventory *planInventory) (certificateFile, error) {
 	var value certificateFile
-	data, found, err := r.files.Read(ctx, certificateFilename(r.planJSON), maxCertificateFileBytes)
+	var data []byte
+	var found bool
+	var err error
+	var assignment string
+	if r.shared != nil {
+		assignment = r.shared.assignment
+		data, value.revision, err = r.shared.Load(ctx, r.shared.key, maxCertificateFileBytes)
+		found = value.revision != ""
+	} else {
+		data, found, err = r.files.Read(ctx, certificateFilename(r.planJSON), maxCertificateFileBytes)
+		if err == nil && *inventory == nil {
+			_, *inventory, err = r.checkpoints(ctx)
+		}
+		if err == nil && found != (*inventory)[r.planJSON] {
+			err = identityFileError(ErrPublisherStateConflict)
+		}
+	}
 	defer clear(data)
 	if err != nil {
 		return value, err
 	}
-	if *inventory == nil {
-		_, index, err := r.checkpoints(ctx)
-		if err != nil {
-			return value, err
-		}
-		*inventory = index
-	}
-	if found != (*inventory)[r.planJSON] {
-		return value, identityFileError(ErrPublisherStateConflict)
-	}
 	if !found {
-		return certificateFile{Version: 1, Server: r.server, Team: r.teamID, Publisher: r.publisherIdentityID, Plan: r.plan}, nil
+		return certificateFile{Version: 1, Server: r.server, Team: r.teamID, Publisher: r.publisherIdentityID, Assignment: assignment, Plan: r.plan}, nil
 	}
-	if json.Unmarshal(data, &value, json.RejectUnknownMembers(true)) != nil || value.Version != 1 || value.Server != r.server || value.Team != r.teamID || value.Publisher != r.publisherIdentityID || !certificateidentity.SamePlan(value.Plan, r.plan) || value.Pending == nil && value.Current == nil {
+	if json.Unmarshal(data, &value, json.RejectUnknownMembers(true)) != nil || value.Version != 1 || value.Server != r.server || value.Team != r.teamID || value.Publisher != r.publisherIdentityID || value.Assignment != assignment || !certificateidentity.SamePlan(value.Plan, r.plan) || value.Pending == nil && value.Current == nil {
 		value.destroy()
 		return certificateFile{}, identityFileError(ErrPublisherStateConflict)
 	}
@@ -172,13 +189,19 @@ func (r *CertificateCache) write(ctx context.Context, value certificateFile) err
 	if len(data) > maxCertificateFileBytes {
 		return identityFileError(ErrPublisherStateConflict)
 	}
+	if r.shared != nil {
+		if value.revision == "" {
+			return r.shared.Create(ctx, r.shared.key, data)
+		}
+		return r.shared.Replace(ctx, r.shared.key, value.revision, data)
+	}
 	return r.files.Write(ctx, certificateFilename(r.planJSON), data)
 }
 
 func (r *CertificateCache) material(ctx context.Context, hostname string, staged, supplied bool) (result Material, found bool, resultErr error) {
 	// the first write and its plan checkpoint are separate atomic records.
 	// join the short mutation, not the issuance lock held during control calls.
-	lock, err := r.files.Lock(ctx, certificateFilename(r.planJSON)+".lock")
+	lock, err := r.lock(ctx, certificateFilename(r.planJSON)+".lock")
 	if err != nil {
 		return Material{}, false, err
 	}
@@ -196,6 +219,9 @@ func (r *CertificateCache) material(ctx context.Context, hostname string, staged
 	stored := value.Current
 	if staged {
 		stored = value.Pending
+		if r.shared != nil {
+			r.shared.observe(value.revision)
+		}
 	}
 	if stored == nil || len(stored.CertificatePEM) == 0 {
 		return Material{}, false, nil
@@ -210,7 +236,7 @@ func (r *CertificateCache) material(ctx context.Context, hostname string, staged
 		loaded, err = certificate(stored.PrivateKeyDER, stored.CertificatePEM, hostname, r.plan.Identifiers)
 	}
 	if err == nil && staged {
-		err = r.files.Sync(ctx, certificateFilename(r.planJSON))
+		err = r.syncRecord(ctx)
 	}
 	if err != nil {
 		return Material{}, true, err
@@ -229,7 +255,7 @@ func (r *CertificateCache) pending(ctx context.Context, hostname string, replace
 	if !certificateidentity.Covers(r.plan.Identifiers, hostname) {
 		return Pending{}, errors.New("clientstate: certificate plan does not cover hostname")
 	}
-	lock, err := r.files.Lock(ctx, certificateFilename(r.planJSON)+".lock")
+	lock, err := r.lock(ctx, certificateFilename(r.planJSON)+".lock")
 	if err != nil {
 		return Pending{}, err
 	}
@@ -240,7 +266,7 @@ func (r *CertificateCache) pending(ctx context.Context, hostname string, replace
 			result = Pending{}
 		}
 	}()
-	checkpointLock, err := r.files.Lock(ctx, "certificate-plans.lock")
+	checkpointLock, err := r.lock(ctx, "certificate-plans.lock")
 	if err != nil {
 		return Pending{}, err
 	}
@@ -251,6 +277,18 @@ func (r *CertificateCache) pending(ctx context.Context, hostname string, replace
 	}
 	defer value.destroy()
 	persist := ctx
+	if r.shared != nil {
+		// another runtime can finish renewal between Staged and Pending. a
+		// fresh current certificate or staged result wins over a new order.
+		if replace {
+			if value.Pending == nil || !r.shared.matches(value.revision) {
+				return Pending{}, ErrRecordChanged
+			}
+		} else if value.Pending != nil && len(value.Pending.CertificatePEM) > 0 ||
+			value.Pending == nil && value.Current != nil && time.Now().Before(value.Current.RenewAt) {
+			return Pending{}, ErrRecordChanged
+		}
+	}
 	if value.Pending == nil || replace {
 		first := value.Pending == nil && value.Current == nil
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -273,7 +311,19 @@ func (r *CertificateCache) pending(ctx context.Context, hostname string, replace
 		if err := r.write(ctx, value); err != nil {
 			return Pending{}, err
 		}
-		if first {
+		if r.shared != nil {
+			// never send a superseded request to control.
+			snapshot, err := r.read(ctx)
+			if err != nil {
+				return Pending{}, err
+			}
+			defer snapshot.destroy()
+			if snapshot.Pending == nil || len(snapshot.Pending.CertificatePEM) > 0 || !bytes.Equal(snapshot.Pending.CSRDER, csr) {
+				return Pending{}, ErrRecordChanged
+			}
+			value.revision = snapshot.revision
+		}
+		if first && r.shared == nil {
 			// a confirmed first write must finish its checkpoint under the
 			// same locks. cancellation still withholds the key from the caller.
 			var stop context.CancelFunc
@@ -285,11 +335,13 @@ func (r *CertificateCache) pending(ctx context.Context, hostname string, replace
 	if err != nil {
 		return Pending{}, err
 	}
-	if err := r.files.Sync(persist, certificateFilename(r.planJSON)); err != nil {
+	if err := r.syncRecord(persist); err != nil {
 		return Pending{}, err
 	}
 	// the complete plan checkpoint is durable before a CSR can leave this process.
-	if err := r.checkpoint(persist); err != nil {
+	if r.shared != nil {
+		r.shared.observe(value.revision)
+	} else if err := r.checkpoint(persist); err != nil {
 		return Pending{}, err
 	}
 	return Pending{Key: key, CSRDER: bytes.Clone(value.Pending.CSRDER), keyDER: bytes.Clone(value.Pending.PrivateKeyDER), scope: r.pendingScope()}, nil
@@ -308,7 +360,7 @@ func (r *CertificateCache) Stage(ctx context.Context, hostname string, pending P
 	if pending.Key == nil || pending.scope != r.pendingScope() || len(pending.keyDER) == 0 || issuanceID == "" {
 		return Material{}, errors.New("clientstate: pending certificate scope or material is invalid")
 	}
-	lock, err := r.files.Lock(ctx, certificateFilename(r.planJSON)+".lock")
+	lock, err := r.lock(ctx, certificateFilename(r.planJSON)+".lock")
 	if err != nil {
 		return Material{}, err
 	}
@@ -324,7 +376,14 @@ func (r *CertificateCache) Stage(ctx context.Context, hostname string, pending P
 	}
 	defer value.destroy()
 	if value.Pending == nil || !bytes.Equal(value.Pending.CSRDER, pending.CSRDER) || !bytes.Equal(value.Pending.PrivateKeyDER, pending.keyDER) {
+		if r.shared != nil {
+			return Material{}, ErrRecordChanged
+		}
 		return Material{}, errors.New("clientstate: pending certificate changed before staging")
+	}
+	if r.shared != nil && len(value.Pending.CertificatePEM) > 0 {
+		// even an identical CSR does not authorize replacing a staged result.
+		return Material{}, ErrRecordChanged
 	}
 	staged := &storedCertificate{PrivateKeyDER: bytes.Clone(pending.keyDER), CSRDER: bytes.Clone(pending.CSRDER), CertificatePEM: bytes.Clone(certificatePEM), RenewAt: renewAt.UTC(), IssuanceID: issuanceID}
 	defer clear(staged.PrivateKeyDER)
@@ -350,7 +409,7 @@ func (r *CertificateCache) Promote(ctx context.Context, hostname, issuanceID str
 	if !certificateidentity.Covers(r.plan.Identifiers, hostname) {
 		return errors.New("clientstate: certificate plan does not cover hostname")
 	}
-	lock, err := r.files.Lock(ctx, certificateFilename(r.planJSON)+".lock")
+	lock, err := r.lock(ctx, certificateFilename(r.planJSON)+".lock")
 	if err != nil {
 		return err
 	}
@@ -360,10 +419,13 @@ func (r *CertificateCache) Promote(ctx context.Context, hostname, issuanceID str
 		return err
 	}
 	defer value.destroy()
-	if value.Pending == nil && value.Current != nil && value.Current.IssuanceID == issuanceID {
-		return r.files.Sync(ctx, certificateFilename(r.planJSON))
+	if (value.Pending == nil || r.shared != nil) && value.Current != nil && value.Current.IssuanceID == issuanceID {
+		return r.syncRecord(ctx)
 	}
 	if value.Pending == nil || value.Pending.IssuanceID != issuanceID || len(value.Pending.CertificatePEM) == 0 {
+		if r.shared != nil {
+			return ErrRecordChanged
+		}
 		return errors.New("clientstate: acknowledged certificate does not match staged material")
 	}
 	if _, err = certificate(value.Pending.PrivateKeyDER, value.Pending.CertificatePEM, hostname, r.plan.Identifiers); err != nil {
@@ -377,6 +439,9 @@ func (r *CertificateCache) Promote(ctx context.Context, hostname, issuanceID str
 }
 
 func (r *CertificateCache) pendingScope() string {
+	if r.shared != nil {
+		return r.shared.key
+	}
 	encoded, _ := json.Marshal([]string{r.server, r.teamID, r.publisherIdentityID, r.planJSON})
 	return string(encoded)
 }

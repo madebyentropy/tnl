@@ -1393,6 +1393,12 @@ type ControlServiceRun struct {
 	AssignmentsOpen            pgtype.Bool
 }
 
+type ControlServiceRunWithdrawal struct {
+	ServiceRunID string
+	WithdrawnAt  pgtype.Timestamptz
+	DrainUntil   pgtype.Timestamptz
+}
+
 type ControlServiceSourceOwner struct {
 	ServiceID      string
 	TeamID         string

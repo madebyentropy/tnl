@@ -299,17 +299,23 @@ UPDATE control.service_runs SET state = 'starting'
 WHERE id = sqlc.arg(id) AND service_id = sqlc.arg(service_id)
     AND run_number = sqlc.arg(run_number) AND state = 'ready' AND closed_at IS NULL;
 
+-- name: WithdrawServiceRun :exec
+INSERT INTO control.service_run_withdrawals(service_run_id,withdrawn_at,drain_until)
+VALUES ($1,$2,$3) ON CONFLICT (service_run_id) DO NOTHING;
+
 -- name: RenewServiceRun :one
-UPDATE control.service_runs run SET publisher_expires_at = LEAST(sqlc.arg(publisher_expires_at),service.expires_at,publisher_grant.expires_at),
+UPDATE control.service_runs run SET publisher_expires_at = LEAST(sqlc.arg(publisher_expires_at),service.expires_at,publisher_grant.expires_at,withdrawal.drain_until),
     healthy=sqlc.arg(healthy),stream_capacity=sqlc.arg(stream_capacity),reported_streams=sqlc.arg(reported_streams),
     serving_observed_at=GREATEST(run.serving_observed_at,sqlc.arg(serving_observed_at)),
     serving_until=LEAST(CASE
         WHEN sqlc.arg(serving_observed_at)<run.serving_observed_at THEN run.serving_until
         WHEN sqlc.arg(serving_observed_at)=run.serving_observed_at THEN LEAST(run.serving_until,sqlc.arg(serving_until))
         ELSE sqlc.arg(serving_until) END,
-        service.expires_at,publisher_grant.expires_at,run.certificate_expires_at)
-FROM control.services service, control.publisher_grants publisher_grant, control.publisher_identities publisher
+        service.expires_at,publisher_grant.expires_at,run.certificate_expires_at,withdrawal.drain_until)
+FROM control.services service LEFT JOIN control.service_run_withdrawals withdrawal ON withdrawal.service_run_id=sqlc.arg(id),
+    control.publisher_grants publisher_grant, control.publisher_identities publisher
 WHERE run.id = sqlc.arg(id) AND run.run_number = sqlc.arg(run_number)
+    AND (withdrawal.drain_until IS NULL OR withdrawal.drain_until>GREATEST(sqlc.arg(now),run.serving_observed_at))
     AND run.service_id = sqlc.arg(service_id)
     AND run.run_token_digest = sqlc.arg(run_token_digest)
     AND run.closed_at IS NULL AND run.serving_until > sqlc.arg(now)

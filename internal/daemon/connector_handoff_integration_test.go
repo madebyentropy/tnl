@@ -1,0 +1,136 @@
+package daemon
+
+import (
+	"context"
+	"net"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
+	publisherservice "github.com/madebyentropy/tnl/internal/publisher/service"
+	"github.com/madebyentropy/tnl/internal/testutil"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
+)
+
+type handoffProtection struct{ visitors atomic.Int32 }
+
+func (p *handoffProtection) Acquire(context.Context) (func(), error) {
+	p.visitors.Add(1)
+	return func() { p.visitors.Add(-1) }, nil
+}
+
+func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
+	testutil.RequireTestTier(t, testutil.TestTierIntegration)
+	f := newServiceRuntimeFixture(t, false, nil)
+	db, err := pgx.ParseConfig(f.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port)))
+	service, err := f.identity.routes.CreateService(t.Context(), f.identity.teamID, "handoff", "handoff",
+		controlv1.ServiceMetadata{Protocol: controlv1.Postgres, PublisherPool: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var first, second, third handoffProtection
+	withdraw := make(chan time.Time, 1)
+	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
+		c.Withdraw, c.VisitorProtection = withdraw, &first
+	})
+	person, err := f.identity.authority.IdentityContext(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := connectorstream.NewControl(f.identity.routes, f.identity.state, person.Identity.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control := &rebindingControl{Control: client, t: t}
+	withdrawn := make(chan time.Time, 1)
+	quic, tcp := f.connectors()
+	listener, stop := startRuntimeConnector(t, f, service, connectorstream.Config{
+		Control: control, IdentityID: person.Identity.Id, RelayQUIC: quic, RelayWebSocket: tcp,
+		ObserveWithdrawal: func(until time.Time) { withdrawn <- until },
+	})
+	defer stop()
+	address := listener.Addr().(*net.TCPAddr)
+	db.Host, db.Port = address.IP.String(), uint16(address.Port)
+	db.TLSConfig, db.Fallbacks = f.visitorRoots.Clone(), nil
+	db.TLSConfig.ServerName = service.Endpoint.Hostname
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	defer cancel()
+	open := func() *pgx.Conn {
+		t.Helper()
+		c, err := pgx.ConnectConfig(ctx, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	a := open()
+	defer a.Close(ctx)
+	transaction := newPostgresContinuityProbe(t, ctx, a)
+	transaction.check(t, ctx)
+	original := readRebindingObservation(t, f, service.Id)
+	withdrawSecond := make(chan time.Time, 1)
+	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
+		c.Withdraw, c.VisitorProtection = withdrawSecond, &second
+	})
+	deadline := time.Now().Add(time.Hour)
+	withdraw <- deadline
+	select {
+	case until := <-withdrawn:
+		if !until.After(time.Now()) || until.After(deadline.Add(time.Second)) {
+			t.Fatal("connector lost the drain deadline", until)
+		}
+	case <-ctx.Done():
+		t.Fatal("connector did not learn of withdrawal")
+	}
+	b := open()
+	defer b.Close(ctx)
+	replacement := newPostgresContinuityProbe(t, ctx, b)
+	replacement.check(t, ctx)
+	if transaction.pid == replacement.pid || control.selections.Load() != 2 || first.visitors.Load() != 1 || second.visitors.Load() != 1 {
+		t.Fatalf("expected one visitor on each publisher: selections=%d visitors=%d/%d", control.selections.Load(), first.visitors.Load(), second.visitors.Load())
+	}
+	transaction.check(t, ctx)
+	transaction.commit(t, ctx)
+	if err := a.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	privateWait(t, 10*time.Second, func(call context.Context) (bool, error) {
+		var closed bool
+		err := f.inspect.QueryRowContext(call, `SELECT closed_at IS NOT NULL FROM control.service_runs WHERE id=$1`, original.runID).Scan(&closed)
+		return closed && first.visitors.Load() == 0, err
+	})
+	replacement.check(t, ctx)
+	replacement.commit(t, ctx)
+	if second.visitors.Load() != 1 {
+		t.Fatal("closing the first visitor released protection on the replacement")
+	}
+	// a later rollout finds this listener idle. the publisher must still
+	// let the connector observe withdrawal before closing its transport.
+	if err := b.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
+		return second.visitors.Load() == 0, nil
+	})
+	startPrivateHTTPPublisher(t, f, service, target, func(c *publisherservice.RunConfig) {
+		c.VisitorProtection = &third
+	})
+	withdrawSecond <- deadline
+	select {
+	case <-withdrawn:
+	case <-ctx.Done():
+		t.Fatal("idle connector missed the second withdrawal")
+	}
+	c := open()
+	defer c.Close(ctx)
+	if err := c.Ping(ctx); err != nil || control.selections.Load() != 3 || third.visitors.Load() != 1 {
+		t.Fatal("idle listener did not hand off to the third publisher", err, control.selections.Load(), third.visitors.Load())
+	}
+}

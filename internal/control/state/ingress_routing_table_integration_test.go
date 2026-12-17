@@ -14,7 +14,7 @@ func TestIntegrationRoutingSnapshotSelectsLatestBeforeFiltering(t *testing.T) {
 	for _, name := range []string{
 		"ready", "closed", "publisher expiry boundary", "certificate expiry boundary",
 		"relay expiry boundary", "healthy surviving relay", "first readiness needs both relays",
-		"unhealthy", "replacement not ready", "replacement ready", "another hostname",
+		"unhealthy", "withdrawn", "replacement not ready", "replacement ready", "another hostname",
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newServicePublicationFixture(t)
@@ -33,6 +33,21 @@ func TestIntegrationRoutingSnapshotSelectsLatestBeforeFiltering(t *testing.T) {
 			hostname := f.prepared.Hostname
 			at := f.now
 			switch name {
+			case "withdrawn":
+				deadline := at.Add(time.Hour).Truncate(time.Microsecond)
+				for _, until := range []*time.Time{&deadline, nil, new(deadline.Add(time.Hour))} {
+					at = at.Add(time.Second)
+					next, err := f.database.HeartbeatServiceRun(t.Context(), f.service.ID, f.run.RunID, f.run.Token,
+						at, ServiceRunHealth{Healthy: true, ActiveStreams: 1, StreamCapacity: 64, DrainUntil: until})
+					if err != nil || !next.Healthy || next.State != "ready" || !next.ExpiresAt.After(ready.ExpiresAt) || len(next.Connections) != 2 {
+						t.Fatal("withdrawal lost the authority to serve existing visitors", next, err)
+					}
+				}
+				var saved time.Time
+				if err := f.database.pool.QueryRow(t.Context(), `SELECT drain_until FROM control.service_run_withdrawals WHERE service_run_id=$1`, f.run.RunID).Scan(&saved); err != nil || !saved.Equal(deadline) {
+					t.Fatal("late heartbeat changed the withdrawal deadline", saved, err)
+				}
+				want = false
 			case "closed":
 				if err := f.database.CloseServiceRun(t.Context(), f.service.ID, f.run.RunID, f.run.Token, f.now); err != nil {
 					t.Fatal(err)

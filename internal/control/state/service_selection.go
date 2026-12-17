@@ -124,6 +124,7 @@ const routableServiceRunSQL = `SELECT run.id,run.run_number,LEAST(run.publisher_
 	    JOIN LATERAL control.publisher_service_permission(run.publisher_identity_id,run.publisher_grant_id,run.service_id,$2) permission ON true
 	    JOIN control.publisher_identity_keys signing ON signing.id=run.publisher_key_id AND signing.publisher_identity_id=run.publisher_identity_id
 	    WHERE run.service_id=$1 AND run.state='ready' AND run.healthy AND run.closed_at IS NULL AND run.publisher_expires_at>$2
+	    AND NOT EXISTS (SELECT 1 FROM control.service_run_withdrawals w WHERE w.service_run_id=run.id)
 	    AND (g.kind='service' OR signing.retired_at IS NULL)
 	    AND run.certificate_expires_at>$2
 	    AND ($5='' OR run.certificate_hostname=$5)

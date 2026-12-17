@@ -71,6 +71,7 @@ type ServiceRunState struct {
 type ServiceRunHealth struct {
 	Healthy                       bool
 	StreamCapacity, ActiveStreams int32
+	DrainUntil                    *time.Time
 }
 
 func serviceAssignmentSeedContext(id string) string { return "service-slot-seed/" + id }
@@ -848,6 +849,15 @@ func (d *Database) HeartbeatServiceRun(ctx context.Context, serviceID, runID, to
 	}
 	if permission.Valid {
 		servingUntil = minTime(servingUntil, permission.Time)
+	}
+	// record the first deadline under the run lock before calculating either
+	// lease. a late ordinary heartbeat is subject to the same fixed cutoff.
+	if report.DrainUntil != nil {
+		if err := q.WithdrawServiceRun(ctx, controlstatedb.WithdrawServiceRunParams{
+			ServiceRunID: run.ID, WithdrawnAt: timestamptz(clock.current()), DrainUntil: timestamptz(*report.DrainUntil),
+		}); err != nil {
+			return result, err
+		}
 	}
 	run, err = q.RenewServiceRun(ctx, controlstatedb.RenewServiceRunParams{
 		ID: runID, ServiceID: serviceID, RunNumber: run.RunNumber,

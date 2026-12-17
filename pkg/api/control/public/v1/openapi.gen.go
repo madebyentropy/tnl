@@ -2699,6 +2699,9 @@ type ConnectorPeerPairRelay struct {
 //
 // Publisher installation and relay claims keep their separate deadlines.
 type ConnectorPeerPairRenewal struct {
+	// DrainUntil When present, use another service run for new connections. Existing streams can continue on this pair until the publisher's drain deadline while their permissions remain current.
+	DrainUntil *time.Time `json:"drain_until,omitempty"`
+
 	// Endpoint The service's visitor hostname and public port. HTTP uses shared port 443, including while public access is disabled. Other protocols use zero when no public port is reserved; temporary disablement keeps an existing reservation.
 	//
 	// Only `public=true` enables ingress. This is separate from a machine-local connector port and from publisher-to-target TLS trust.
@@ -6001,6 +6004,9 @@ type ServiceRunDeclaration struct {
 type ServiceRunHeartbeat struct {
 	// ActiveStreams Number of visitor streams currently in use.
 	ActiveStreams int32 `json:"active_streams"`
+
+	// DrainUntil Withdraw this run from new connections. The publisher lets existing connections finish until this deadline and keeps renewing its authority. The first deadline is final. Omitting it on a later heartbeat does not reopen the run.
+	DrainUntil *time.Time `json:"drain_until,omitempty"`
 
 	// Healthy Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
 	Healthy bool `json:"healthy"`

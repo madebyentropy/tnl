@@ -25,6 +25,10 @@ func TestIntegrationServiceEndpointDNSRetryMigration(t *testing.T) {
 	}
 }
 
+func TestIntegrationServiceRunWithdrawalMigration(t *testing.T) {
+	checkPopulatedDNSSchemaUpgrade(t, 22)
+}
+
 func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	t.Helper()
 	ctx := t.Context()
@@ -334,6 +338,20 @@ func checkPopulatedDNSSchemaUpgrade(t *testing.T, priorVersion int64) {
 	if err := reopened.Readiness(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// both a skipped upgrade and an adjacent upgrade must preserve runtime
+	// grants. even a role with broad default privileges cannot reopen a run.
+	withdraw := controlstatedb.WithdrawServiceRunParams{
+		ServiceRunID: "srun_0123456789ABCDEFGHIJKL", WithdrawnAt: timestamptz(now), DrainUntil: timestamptz(now.Add(time.Hour)),
+	}
+	if err := controlstatedb.New(reopened.pool).WithdrawServiceRun(ctx, withdraw); err != nil {
+		t.Fatal("pooled role cannot withdraw an existing run", err)
+	}
+	var protected bool
+	if err := runtime.QueryRow(ctx, `SELECT NOT has_table_privilege('control.service_run_withdrawals','UPDATE,DELETE,TRUNCATE')
+		FROM control.service_run_withdrawals WHERE service_run_id=$1 AND drain_until=$2`, withdraw.ServiceRunID, withdraw.DrainUntil).Scan(&protected); err != nil || !protected {
+		t.Fatal("withdrawal missing or mutable through the serving role", err)
+	}
+	oldRead(runtime)
 	// an old writer still updates through the new triggers; a reopened runtime
 	// can run the new projection with its existing table grants.
 	if _, err := runtime.Exec(ctx, `UPDATE control.publisher_grants SET expires_at=$1 WHERE id='grant'`, now.Add(time.Hour)); err != nil {

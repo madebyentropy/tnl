@@ -152,7 +152,7 @@ func (h *handler) connectorPair(w http.ResponseWriter, r *http.Request, serviceI
 		return
 	}
 	if pairID != "" {
-		writeJSON(w, 200, controlv1.ConnectorPeerPairRenewal{Pair: connectorPairResponse(result), RunValidUntil: result.RunValidUntil,
+		writeJSON(w, 200, controlv1.ConnectorPeerPairRenewal{Pair: connectorPairResponse(result), RunValidUntil: result.RunValidUntil, DrainUntil: result.DrainUntil,
 			Protocol: controlv1.ServiceProtocol(result.Metadata.Protocol), TrustRevision: result.Metadata.TrustRevision,
 			Endpoint:          controlv1.ServiceEndpoint{Hostname: result.Metadata.Endpoint.Hostname, Port: result.Metadata.Endpoint.Port, Public: result.Metadata.Endpoint.Public},
 			VisitorPermission: visitorTokenResponse(result.VisitorPermission)})

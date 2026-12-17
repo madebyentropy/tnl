@@ -26,6 +26,16 @@ var ErrCertificateExpired = certificatestore.ErrCertificateExpired
 // permissions, inode pinning, atomic rename, fsync or cross-process locks.
 type certificateFiles struct{ files *PrivateDirectory }
 
+// OpenCertificateRecords opens the host integration's certificate directory
+// without opening client SQLite or a persistent publisher identity.
+func OpenCertificateRecords(path string) (certificatestore.Records, error) {
+	files, err := OpenPrivateDirectory(path)
+	if err != nil {
+		return nil, err
+	}
+	return certificatestore.FileRecords{Files: certificateFiles{files}}, nil
+}
+
 func (f certificateFiles) Read(ctx context.Context, name string, limit int64) ([]byte, bool, error) {
 	if err := context.Cause(ctx); err != nil {
 		return nil, false, err

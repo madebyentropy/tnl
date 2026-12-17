@@ -17,6 +17,47 @@ import (
 	quic "github.com/quic-go/quic-go"
 )
 
+type protectVisitor func(context.Context) (func(), error)
+
+func (f protectVisitor) Acquire(ctx context.Context) (func(), error) { return f(ctx) }
+
+func TestPublicVisitorDrainWhileProtectingTask(t *testing.T) {
+	for _, protocol := range []config.ProtocolName{config.ProtocolTCP, config.ProtocolHTTP} {
+		t.Run(string(protocol), func(t *testing.T) {
+			_, bound, ref, _ := privateFixture(t, "127.0.0.1:1")
+			header := privateHeader(t, ref)
+			bound.prepared.managedProtocol = protocol
+			if protocol == config.ProtocolHTTP {
+				header.PublicService.DestinationPort = 443
+			}
+			client, server := net.Pipe()
+			defer client.Close()
+			defer server.Close()
+			released, rejected := false, false
+			bound.protection = protectVisitor(func(context.Context) (func(), error) {
+				if err := bound.startDrain(time.Now().Add(time.Minute)); err != nil {
+					t.Fatal(err)
+				}
+				return func() { released = true }, nil
+			})
+			serve, err := bound.admitPublicVisitor(t.Context(), ref, header, publicVisitorDelivery{
+				connection: server,
+				accept:     func() error { t.Fatal("accepted during drain"); return nil },
+				reject:     func(tunnelv1.ErrorCode) error { rejected = true; return nil },
+			})
+			if err != nil || serve == nil || rejected {
+				t.Fatal("relay reader did not delegate protection to a reserved worker", err)
+			}
+			if err := serve(); err != nil || !rejected || !released {
+				t.Fatal("stale admission or leaked protection", err, rejected, released)
+			}
+			if err := bound.joinDrain(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestPublicVisitorLocalResetKeepsPhysicalCleanupDistinct(t *testing.T) {
 	for _, reset := range []error{&yamux.StreamError{ErrorCode: 17}, &quic.StreamError{ErrorCode: 17}} {
 		if !publicVisitorRoutineError(reset) || httpAdmissionRoutineError(reset) {

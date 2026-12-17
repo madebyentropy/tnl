@@ -140,6 +140,7 @@ func (p *Prepared) currentPolicy() bool {
 // relay services. neither the run token nor cached TLS key enters any log.
 type Bound struct {
 	telemetry  *clienttelemetry.Scope
+	protection VisitorProtection
 	runContext context.Context
 	prepared   *Prepared
 	*boundState

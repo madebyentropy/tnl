@@ -135,7 +135,7 @@ func (d *Database) ClaimConnectorPeerPairLeg(ctx context.Context, lease RelayLea
 		delivered[proof.ConnectionSlot].AssignmentRevision != proof.AssignmentRevision || delivered[proof.ConnectionSlot].RelayLease != lease {
 		return result, ErrServiceAccess
 	}
-	publisherUntil, err := connectorPeerPublisherAuthority(ctx, tx, run, checkedNow())
+	publisherUntil, _, err := connectorPeerPublisherAuthority(ctx, tx, run, checkedNow())
 	if err != nil {
 		return result, err
 	}

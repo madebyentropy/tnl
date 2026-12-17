@@ -1,0 +1,464 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: tnl customer lab - disposable publisher transport and storage probes
+
+Parameters:
+  Integration:
+    Type: String
+    AllowedPattern: "[a-z][a-z0-9-]{0,47}"
+  Compute:
+    Type: String
+    Default: microvm
+    AllowedValues: [microvm, ecs]
+  Vpc:
+    Type: AWS::EC2::VPC::Id
+  Subnet:
+    Type: AWS::EC2::Subnet::Id
+  PublicEgress:
+    Type: String
+    AllowedValues: [None, ServiceManaged]
+    Default: None
+  ControlUrl:
+    Type: String
+    Default: https://control.tnl.dev
+    AllowedPattern: "https://[a-z0-9.-]+(:[0-9]+)?"
+  AllowClassicalControlTLS:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+  Artifacts:
+    Type: String
+    Default: ""
+    AllowedPattern: "[a-z0-9.-]*"
+  GuestDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "([a-f0-9]{64})?"
+  LauncherDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "([a-f0-9]{64})?"
+  Repository:
+    Type: String
+    Default: tnl-integration-lab
+    AllowedPattern: "[a-z0-9-]+"
+  ImageDigest:
+    Type: String
+    Default: ""
+    AllowedPattern: "([a-f0-9]{64})?"
+  HoldSeconds:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    MaxValue: 3600
+
+Rules:
+  MicroVMArtifacts:
+    RuleCondition: !Equals [!Ref Compute, microvm]
+    Assertions:
+      - Assert: !Not [!Contains [[!Ref Artifacts, !Ref GuestDigest, !Ref LauncherDigest], ""]]
+        AssertDescription: Supply Artifacts, GuestDigest and LauncherDigest for MicroVMs.
+  ECSImage:
+    RuleCondition: !Equals [!Ref Compute, ecs]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ImageDigest, ""]]
+        AssertDescription: Supply ImageDigest for ECS.
+
+Conditions:
+  AllocateAddresses: !Equals [!Ref PublicEgress, ServiceManaged]
+  MicroVM: !Equals [!Ref Compute, microvm]
+  ECS: !Equals [!Ref Compute, ecs]
+
+Resources:
+  Certificates:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Certificates
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt Certificates.Arn, !Sub "${Certificates.Arn}/*"]
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+  Logs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/tnl/lab/${Integration}"
+      RetentionInDays: 3
+  EgressOnly:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      VpcId: !Ref Vpc
+      GroupDescription: Outbound control, S3 and relay transports
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: udp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+  OperatorRole:
+    Type: AWS::IAM::Role
+    Condition: MicroVM
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Network
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:CreateNetworkInterface
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/${Subnet}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${EgressOnly}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+              - Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+                Condition:
+                  StringEquals:
+                    ec2:ManagedResourceOperator: network-connectors.lambda.amazonaws.com
+        - !If
+          - AllocateAddresses
+          - PolicyName: PublicEgress
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: ec2:AllocateAddress
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*"
+                - Effect: Allow
+                  Action: ec2:AssociateAddress
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:elastic-ip/*"
+                  Condition:
+                    StringLike:
+                      aws:ResourceTag/aws:lambda:networkConnectorId: nc-*
+                - Effect: Allow
+                  Action: [ec2:AllocateAddress, ec2:AssociateAddress]
+                  Resource: !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*"
+                  Condition:
+                    StringEquals:
+                      ec2:ManagedResourceOperator: network-connectors.lambda.amazonaws.com
+          - !Ref AWS::NoValue
+  Egress:
+    Type: AWS::Lambda::NetworkConnector
+    Condition: MicroVM
+    Properties:
+      Name: !Ref Integration
+      OperatorRole: !GetAtt OperatorRole.Arn
+      Configuration:
+        VpcEgressConfiguration:
+          SubnetIds: [!Ref Subnet]
+          SecurityGroupIds: [!Ref EgressOnly]
+          NetworkProtocol: IPv4
+          AssociatedComputeResourceTypes: [MicroVm]
+          ElasticIpConfiguration:
+            Type: !Ref PublicEgress
+  BuildRole:
+    Type: AWS::IAM::Role
+    Condition: MicroVM
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Image
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${Artifacts}/${GuestDigest}.zip"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+  Image:
+    Type: AWS::Lambda::MicrovmImage
+    Condition: MicroVM
+    Properties:
+      Name: !Ref Integration
+      BaseImageArn: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:aws:microvm-image:al2023-1"
+      BaseImageVersion: "4"
+      BuildRoleArn: !GetAtt BuildRole.Arn
+      Description: tnl customer lab
+      CodeArtifact:
+        Uri: !Sub "s3://${Artifacts}/${GuestDigest}.zip"
+      Logging:
+        CloudWatch:
+          LogGroup: !Ref Logs
+      EgressNetworkConnectors: []
+      CpuConfigurations:
+        - Architecture: ARM_64
+      Resources:
+        - MinimumMemoryInMiB: 1024
+      AdditionalOsCapabilities: []
+      Hooks:
+        Port: 9000
+        MicrovmImageHooks:
+          Ready: ENABLED
+          ReadyTimeoutInSeconds: 30
+        MicrovmHooks:
+          Run: ENABLED
+          RunTimeoutInSeconds: 10
+          Terminate: ENABLED
+          TerminateTimeoutInSeconds: 5
+      EnvironmentVariables:
+        - Key: REGION
+          Value: !Ref AWS::Region
+        - Key: CERTIFICATE_BUCKET
+          Value: !Ref Certificates
+        - Key: CONTROL_URL
+          Value: !Ref ControlUrl
+        - Key: ALLOW_CLASSICAL_CONTROL_TLS
+          Value: !Ref AllowClassicalControlTLS
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: !If [MicroVM, lambda.amazonaws.com, ecs-tasks.amazonaws.com]
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Runtime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - !If
+                - MicroVM
+                - Effect: Allow
+                  Action: [logs:CreateLogStream, logs:PutLogEvents]
+                  Resource: !GetAtt Logs.Arn
+                - Effect: Allow
+                  Action: [ecs:GetTaskProtection, ecs:UpdateTaskProtection]
+                  Resource: !Sub "arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${Cluster}/*"
+              # S3 returns AccessDenied for absent objects without ListBucket.
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt Certificates.Arn
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub "${Certificates.Arn}/certificates/*"
+  LauncherRole:
+    Type: AWS::IAM::Role
+    Condition: MicroVM
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: Launch
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+              - Effect: Allow
+                Action: lambda:RunMicrovm
+                Resource: !GetAtt Image.ImageArn
+              - Effect: Allow
+                Action: lambda:PassNetworkConnector
+                Resource:
+                  - !GetAtt Egress.Arn
+                  - !GetAtt Egress.LatestVersionArn
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:aws:network-connector:aws-network-connector:NO_INGRESS"
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: !GetAtt ExecutionRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: lambda.amazonaws.com
+  Launcher:
+    Type: AWS::Lambda::Function
+    Condition: MicroVM
+    Properties:
+      Architectures: [arm64]
+      Runtime: provided.al2023
+      Handler: bootstrap
+      Code:
+        S3Bucket: !Ref Artifacts
+        S3Key: !Sub "${LauncherDigest}.zip"
+      Role: !GetAtt LauncherRole.Arn
+      MemorySize: 256
+      Timeout: 20
+      LoggingConfig:
+        LogGroup: !Ref Logs
+      Environment:
+        Variables:
+          IMAGE_ARN: !GetAtt Image.ImageArn
+          IMAGE_VERSION: !GetAtt Image.LatestActiveImageVersion
+          PUBLISHER_ROLE: !GetAtt ExecutionRole.Arn
+          PUBLISHER_LOG_GROUP: !Ref Logs
+          MAX_SECONDS: "90"
+          NO_INGRESS: !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:aws:network-connector:aws-network-connector:NO_INGRESS"
+          VPC_EGRESS: !GetAtt Egress.LatestVersionArn
+
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Condition: ECS
+    Properties:
+      ClusterName: !Ref Integration
+  PullRole:
+    Type: AWS::IAM::Role
+    Condition: ECS
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: ImageAndLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  [ecr:BatchCheckLayerAvailability, ecr:GetDownloadUrlForLayer, ecr:BatchGetImage]
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${Repository}"
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt Logs.Arn
+  Task:
+    Type: AWS::ECS::TaskDefinition
+    Condition: ECS
+    Properties:
+      Family: !Ref Integration
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ExecutionRoleArn: !GetAtt PullRole.Arn
+      TaskRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: publisher
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.${AWS::URLSuffix}/${Repository}@sha256:${ImageDigest}"
+          Essential: true
+          ReadonlyRootFilesystem: true
+          StopTimeout: 120
+          Environment:
+            - Name: REGION
+              Value: !Ref AWS::Region
+            - Name: CERTIFICATE_BUCKET
+              Value: !Ref Certificates
+            - Name: CONTROL_URL
+              Value: !Ref ControlUrl
+            - Name: ALLOW_CLASSICAL_CONTROL_TLS
+              Value: !Ref AllowClassicalControlTLS
+            - Name: HOLD
+              Value: !Sub "${HoldSeconds}s"
+          HealthCheck:
+            Command: [CMD, /guest, health]
+            Interval: 5
+            StartPeriod: 60
+            Timeout: 3
+            Retries: 3
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref Logs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: task
+  Service:
+    Type: AWS::ECS::Service
+    Condition: ECS
+    Properties:
+      Cluster: !Ref Cluster
+      ServiceName: !Ref Integration
+      TaskDefinition: !Ref Task
+      LaunchType: FARGATE
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: !If [AllocateAddresses, ENABLED, DISABLED]
+          SecurityGroups: [!Ref EgressOnly]
+          Subnets: [!Ref Subnet]
+      DeploymentConfiguration:
+        Strategy: ROLLING
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+        EarlySuccessCriteria:
+          Enable: true
+          HealthyPercent: 100
+          SourceServiceRevisionCleanup: DEFERRED
+  Capacity:
+    Type: AWS::ApplicationAutoScaling::ScalableTarget
+    Condition: ECS
+    Properties:
+      MinCapacity: 1
+      MaxCapacity: 2
+      ResourceId: !Sub "service/${Cluster}/${Service.Name}"
+      ScalableDimension: ecs:service:DesiredCount
+      ServiceNamespace: ecs
+      RoleARN: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/ecs.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_ECSService"
+  Scaling:
+    Type: AWS::ApplicationAutoScaling::ScalingPolicy
+    Condition: ECS
+    Properties:
+      PolicyName: !Sub "${Integration}-cpu"
+      PolicyType: TargetTrackingScaling
+      ScalingTargetId: !Ref Capacity
+      TargetTrackingScalingPolicyConfiguration:
+        TargetValue: 60
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ECSServiceAverageCPUUtilization
+        ScaleInCooldown: 120
+        ScaleOutCooldown: 30
+
+Outputs:
+  Launcher:
+    Condition: MicroVM
+    Value: !Ref Launcher
+  Service:
+    Condition: ECS
+    Value: !Ref Service
+  LogGroup:
+    Value: !Ref Logs
+  CertificateBucket:
+    Value: !Ref Certificates

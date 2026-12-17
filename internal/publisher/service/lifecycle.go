@@ -64,8 +64,15 @@ type Telemetry interface {
 	BeginScope(telemetryv1.TransportReportRole) *clienttelemetry.Scope
 }
 
+// VisitorProtection holds the hosting task through physical visitor cleanup.
+// one task can own several runs. each admission has its own setup deadline.
+type VisitorProtection interface {
+	Acquire(context.Context) (release func(), err error)
+}
+
 type RunConfig struct {
-	Telemetry Telemetry
+	Telemetry         Telemetry
+	VisitorProtection VisitorProtection
 	// framework is optional; unknown generated enum values are omitted.
 	Framework        telemetryv1.PublicationReadyFramework
 	PreferredRegions []string
@@ -117,6 +124,9 @@ type RunConfig struct {
 	resolvedTargetTLS *tls.Config
 	HeartbeatInterval time.Duration
 	DrainTime         time.Duration
+	// Withdraw delivers the planned deadline for this exact run. unlike
+	// cancellation, it keeps the run renewing until visitors finish.
+	Withdraw <-chan time.Time
 	// shutdown deadline is owned by the composing operation and includes drain
 	// and exact-run cleanup. without an active fence the first value is fixed;
 	// with a fence later values may only narrow the first local stop cap.
@@ -157,8 +167,10 @@ type RunStatus struct {
 	Connected                                  [2]bool
 	// transports belong to the connected sessions in this observation, not
 	// attempted dials or a remembered transport preference.
-	Transports [2]tunnel.Transport
-	Draining   bool
+	Transports    [2]tunnel.Transport
+	Draining      bool
+	DrainUntil    time.Time
+	ActiveStreams int
 }
 
 func (RunConfig) String() string   { return "service publisher configuration" }
@@ -452,6 +464,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	runCtx, stopRun := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRun()
 	bound.runContext = runCtx
+	bound.protection = config.VisitorProtection
 	bound.telemetry = telemetry
 	bound.connectivityOptions = telemetry.Connectivity(config.Connectivity)
 	bound.pathSelection = config.PathSelection
@@ -562,6 +575,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		bound.mu.Lock()
 		active := bound.reservedStreams
 		bound.mu.Unlock()
+		status.ActiveStreams = active
 		status.TargetHealthy = config.Healthy(ctx)
 		owner := prepared.policyOwner
 		var observation, aliasObservation visitorlease.Request
@@ -575,6 +589,9 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			aliasObservation.Deadline, _ = ctx.Deadline()
 		}
 		health := controlv1.ServiceRunHeartbeat{Healthy: status.TargetHealthy, StreamCapacity: config.StreamCapacity, ActiveStreams: int32(active)}
+		if status.Draining {
+			health.DrainUntil = new(status.DrainUntil)
+		}
 		state, err = config.Control.HeartbeatServiceRun(ctx, config.ServiceID, setup.ServiceRunId, runToken, health)
 		if err == nil {
 			controlUntil := state.PublisherExpiresAt
@@ -645,20 +662,44 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	}
 	completed := false
 	publisherExpires := state.PublisherExpiresAt
+	// a planned withdrawal and final cleanup share a single physical join.
+	// workers are fenced synchronously, but their closes cannot block renewal.
+	var visitorsJoined chan struct{}
+	var visitorErr error
+	handoff, stopHandoff := context.WithCancel(ctx)
+	drainVisitors := func(until time.Time, planned bool) {
+		if visitorsJoined != nil {
+			return
+		}
+		interrupt := bound.fenceDrain(until)
+		status.Ready, status.Draining, status.DrainUntil = false, true, until
+		status.LastCheck = time.Now()
+		report()
+		visitorsJoined = make(chan struct{})
+		go func() {
+			defer close(visitorsJoined)
+			diagnostics.phase(ctx, "visitors", until)
+			visitorErr = errors.Join(interrupt(), bound.joinDrain())
+			if planned && visitorErr == nil {
+				bound.awaitPeerRetirement(handoff)
+			}
+			diagnostics.finish(ctx, "visitors", visitorErr)
+		}()
+	}
 	defer func() {
+		stopHandoff()
 		until := config.ShutdownDeadline()
 		if publisherExpires.Before(until) {
 			until = publisherExpires
 		}
+		if status.Draining && status.DrainUntil.Before(until) {
+			until = status.DrainUntil
+		}
 		diagnostics.phase(ctx, "shutdown_requested", until)
 		finish, join := config.cleanupContext(ctx, until)
 		defer func() { result = errors.Join(result, join()) }()
-		interrupt := bound.fenceDrain(until)
-		status.Ready, status.Draining = false, true
-		status.LastCheck = time.Now()
-		report()
+		drainVisitors(until, false)
 		drained := make(chan error, 1)
-		visitorsJoined := make(chan struct{})
 		peersJoined := make(chan struct{})
 		if peersDone == nil {
 			close(peersJoined)
@@ -684,17 +725,13 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			invalidate()
 		}
 		go func() {
-			diagnostics.phase(ctx, "visitors", until)
-			interruptionErr := interrupt()
-			visitorErr := bound.joinDrain()
-			diagnostics.finish(ctx, "visitors", errors.Join(interruptionErr, visitorErr))
-			close(visitorsJoined)
+			<-visitorsJoined
 			stopPeers()
 			<-peersJoined
 			diagnostics.phase(ctx, "relay_control", until)
 			pathErr := paths.StopAdmissions(finish)
 			diagnostics.finish(ctx, "relay_control", pathErr)
-			drained <- errors.Join(interruptionErr, visitorErr, pathErr)
+			drained <- errors.Join(visitorErr, pathErr)
 		}()
 		deadline := finish.Done()
 	drain:
@@ -797,6 +834,9 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 			return true, ErrPrivateStream
 		}
 		deadline := state.PublisherExpiresAt
+		if status.Draining && status.DrainUntil.Before(deadline) {
+			deadline = status.DrainUntil
+		}
 		if limit := time.Now().Add(5 * time.Second); ready && limit.Before(deadline) {
 			deadline = limit
 		}
@@ -852,7 +892,7 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		connectionsReady := connected[0] != nil && connected[1] != nil || ready && (connected[0] != nil || connected[1] != nil)
 		_, certificateErr := prepared.currentCertificate()
 		bound.mu.Lock()
-		current := !bound.closed
+		current := !bound.closed && bound.drainUntil.IsZero()
 		bound.mu.Unlock()
 		return ctx.Err() == nil && current && prepared.currentPolicy() && certificateErr == nil &&
 			status.ConfigurationCurrent && status.TargetHealthy && state.PublisherExpiresAt.After(now) && connectionsReady
@@ -868,6 +908,8 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 	currentReadiness := func(connected [2]SlotSession, now time.Time) bool {
 		return localReadiness(connected, now) && heartbeatOK && controlReadiness()
 	}
+	withdraw := config.Withdraw
+	var cutoff <-chan time.Time
 	for {
 		connected, changed := paths.Snapshot()
 		if ready && heartbeatOK && (connected[0] == nil || connected[1] == nil) {
@@ -950,6 +992,31 @@ func Publish(ctx context.Context, config RunConfig) (result error) {
 		}
 		expires := time.NewTimer(time.Until(state.PublisherExpiresAt))
 		select {
+		case until, ok := <-withdraw:
+			expires.Stop()
+			withdraw = nil
+			if !ok {
+				continue
+			}
+			if !until.After(time.Now()) {
+				return context.DeadlineExceeded
+			}
+			timer := time.NewTimer(time.Until(until))
+			defer timer.Stop()
+			cutoff = timer.C
+			drainVisitors(until, true)
+			// publish withdrawal immediately. the local fence also covers
+			// stale ingress tables and openings on existing connector peers.
+			if stop, err := refreshHeartbeat(false); stop {
+				return err
+			}
+		case <-visitorsJoined:
+			expires.Stop()
+			completed = true
+			return nil
+		case <-cutoff:
+			expires.Stop()
+			return context.DeadlineExceeded
 		case <-prepared.serviceHTTPRequests.Completed():
 			expires.Stop()
 			completed = true

@@ -153,3 +153,32 @@ func (p *PeerSession) observeOwnerLocked(next peerLease) {
 	close(p.changed)
 	p.changed = make(chan struct{})
 }
+
+// an idle connector has a peer but no visitor. let it learn about withdrawal
+// on renewal and retire the pair before closing its carrier. one outstanding
+// owner lease bounds the wait even for clients that don't support handoff.
+func (b *Bound) awaitPeerRetirement(ctx context.Context) {
+	b.mu.Lock()
+	type retirement struct {
+		done  <-chan struct{}
+		until time.Time
+	}
+	var peers []retirement
+	for _, p := range b.connectorPeers {
+		if p.currentLocked() {
+			peers = append(peers, retirement{p.done, p.owner.until})
+		}
+	}
+	b.mu.Unlock()
+	for _, p := range peers {
+		timer := time.NewTimer(time.Until(p.until))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-p.done:
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}

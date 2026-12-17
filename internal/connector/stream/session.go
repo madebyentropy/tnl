@@ -11,10 +11,10 @@ import (
 // Session exposes the prepared connector engine without a machine-local listener.
 // its caller owns the lifetime; Close joins streams, renewals and retirement.
 type Session struct {
-	connection *connectorConnection
-	config     Config
-	once       sync.Once
-	err        error
+	*peerSet
+	config Config
+	once   sync.Once
+	err    error
 }
 
 // Prepare keeps the setup budget separate from the retained session lifetime.
@@ -50,25 +50,24 @@ func Prepare(lifetime, setup context.Context, config Config) (_ *Session, result
 		return nil, err
 	}
 	owned = true
-	return &Session{connection: connection, config: config}, nil
+	return &Session{peerSet: newPeerSet(lifetime, connection, config), config: config}, nil
 }
 
-func (s *Session) Context() context.Context { return s.connection.ctx }
+func (s *Session) Context() context.Context { return s.ctx }
 
 func (s *Session) Forward(ctx context.Context, local net.Conn) error {
 	if local == nil {
 		return ErrServiceConnection
 	}
-	return newStdioOperation(ctx, local).forward(s.connection)
+	return newStdioOperation(ctx, local).forward(s.peerSet)
 }
 
 func (s *Session) Close() error {
 	s.once.Do(func() {
-		cleanup := s.config.cleanup
-		defer cleanup.close()
-		s.err = s.connection.Close(cleanup.context())
-		if err := s.config.Control.Close(cleanup.context()); err != nil {
-			s.err = errors.Join(s.err, &CleanupError{Err: err})
+		operation, cleanup := s.peerSet.close(s.config)
+		s.err = operation
+		if cleanup != nil {
+			s.err = errors.Join(s.err, &CleanupError{Err: cleanup})
 		}
 	})
 	return s.err

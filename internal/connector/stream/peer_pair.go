@@ -112,6 +112,7 @@ func renewConnectorPair(ctx context.Context, control Control, signer Signer, run
 	permission := renewal.VisitorPermission
 	permission.ExpiresAt = started.Add(permission.ExpiresAt.Sub(renewal.Pair.ObservedAt))
 	if permission.ServiceTrustRevision == nil || *permission.ServiceTrustRevision < 1 || *permission.ServiceTrustRevision != renewal.TrustRevision ||
+		renewal.DrainUntil != nil && (renewal.RunValidUntil.After(*renewal.DrainUntil) || renewal.Pair.ExpiresAt.After(*renewal.DrainUntil)) ||
 		!renewal.RunValidUntil.After(renewal.Pair.ObservedAt) || !validConnectorPermission(run, permission) ||
 		!renewal.VisitorPermission.ExpiresAt.After(renewal.Pair.ObservedAt) || renewal.VisitorPermission.ExpiresAt.After(renewal.Pair.ExpiresAt) ||
 		renewal.Pair.PublisherPreparedUntil != nil && renewal.Pair.PublisherPreparedUntil.After(renewal.Pair.ExpiresAt) {

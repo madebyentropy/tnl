@@ -83,7 +83,7 @@ func (o *stdioOperation) serve(config Config) (result error) {
 	})
 }
 
-func (o *stdioOperation) forward(connection *connectorConnection) (result error) {
+func (o *stdioOperation) forward(connection *peerSet) (result error) {
 	defer func() { result = o.finish(result) }()
 	defer o.complete()
 	return connection.Forward(o.ctx, o.local)

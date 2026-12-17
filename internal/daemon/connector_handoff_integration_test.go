@@ -132,7 +132,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	}
 	target := net.JoinHostPort(db.Host, strconv.Itoa(int(db.Port)))
 	service, publisher := assignedPostgres(t, f, target)
-	var first, second, third handoffProtection
+	var first, second, third, fourth handoffProtection
 	withdraw := make(chan time.Time, 1)
 	startAssignedPublisher(t, f, publisher, &first, withdraw)
 	person, err := f.identity.authority.IdentityContext(t.Context())
@@ -155,7 +155,7 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	db.Host, db.Port = address.IP.String(), uint16(address.Port)
 	db.TLSConfig, db.Fallbacks = f.visitorRoots.Clone(), nil
 	db.TLSConfig.ServerName = service.Endpoint.Hostname
-	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 65*time.Second)
 	defer cancel()
 	open := func() *pgx.Conn {
 		t.Helper()
@@ -273,7 +273,8 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
 		return second.visitors.Load() == 0, nil
 	})
-	startAssignedPublisher(t, f, publisher, &third, nil)
+	withdrawThird := make(chan time.Time, 1)
+	startAssignedPublisher(t, f, publisher, &third, withdrawThird)
 	var publishers, orders int
 	if err := f.inspect.QueryRowContext(ctx, `SELECT count(DISTINCT r.publisher_identity_id),count(DISTINCT o.id)
 		FROM control.service_runs r LEFT JOIN control.acme_orders o ON o.service_run_id=r.id WHERE r.service_id=$1`, service.Id).Scan(&publishers, &orders); err != nil || publishers != 3 || orders != 1 {
@@ -289,5 +290,45 @@ func TestIntegrationConnectorHandoffRetainsPostgresTransaction(t *testing.T) {
 	defer c.Close(ctx)
 	if err := c.Ping(ctx); err != nil || control.selections.Load() != 3 || third.visitors.Load() != 1 {
 		t.Fatal("idle listener did not hand off to the third publisher", err, control.selections.Load(), third.visitors.Load())
+	}
+	// the old backend must lose its uncommitted transaction at cutoff,
+	// without closing a replacement already in use on the same listener.
+	held := newPostgresContinuityProbe(t, ctx, c)
+	held.check(t, ctx)
+	startAssignedPublisher(t, f, publisher, &fourth, nil)
+	cutoff := time.Now().Add(12 * time.Second)
+	withdrawThird <- cutoff
+	select {
+	case until := <-withdrawn:
+		if until.Sub(cutoff).Abs() > time.Second {
+			t.Fatal("unexpected cutoff", until, cutoff)
+		}
+	case <-ctx.Done():
+		t.Fatal("connector missed forced withdrawal")
+	}
+	d := open()
+	defer d.Close(ctx)
+	last := newPostgresContinuityProbe(t, ctx, d)
+	last.check(t, ctx)
+	held.check(t, ctx)
+	if _, err := c.WaitForNotification(ctx); err == nil || ctx.Err() != nil || time.Now().Before(cutoff.Add(-time.Second)) {
+		t.Fatal("expected source disconnect at cutoff", time.Until(cutoff), err)
+	}
+	// pgx opens a separate socket for cancellation after the disconnect.
+	// its refusal must leave the replacement transaction and listener usable.
+	select {
+	case <-c.PgConn().CleanupDone():
+	case <-ctx.Done():
+		t.Fatal("pgx did not finish cancellation")
+	}
+	privateWait(t, 5*time.Second, func(context.Context) (bool, error) {
+		return fourth.visitors.Load() == 1, nil
+	})
+	last.check(t, ctx)
+	last.commit(t, ctx)
+	e := open()
+	defer e.Close(ctx)
+	if err := e.Ping(ctx); err != nil || control.selections.Load() != 4 || fourth.visitors.Load() != 2 {
+		t.Fatal("cutoff stopped the replacement listener", err, control.selections.Load(), fourth.visitors.Load())
 	}
 }

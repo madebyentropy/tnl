@@ -26,6 +26,48 @@ func (c *activationControl) RequestHTTPActivation(_ context.Context, id string, 
 	return c.draining, c.err
 }
 
+func TestColdHTTPUsesOnePendingBudget(t *testing.T) {
+	for _, test := range []struct {
+		name              string
+		open, lease, want time.Duration
+	}{
+		{"configured pending timeout", 0, time.Minute, 30 * time.Second},
+		{"shorter open timeout", 7 * time.Second, time.Minute, 7 * time.Second},
+		{"shorter lease", 0, 18 * time.Second, 18 * time.Second},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				config, base, _ := serviceSelectionConfig(t, 0, true)
+				control := &activationControl{PublicServiceControl: base}
+				config.Control = control
+				config.OpenTimeout, config.Pending.Timeout = test.open, 30*time.Second
+				lease := config.CurrentLease()
+				lease.ServingUntil = time.Now().Add(test.lease)
+				config.CurrentLease = func() ingressv1.IngressLease { return lease }
+				server := serviceSelectionServer(t, config)
+				snapshot, err := base.ReadIngressServices(t.Context(), lease.IngressId, ingressv1.IngressLeaseIdentity{
+					IngressId: lease.IngressId, IngressRunId: lease.IngressRunId, IngressLeaseRevision: lease.IngressLeaseRevision,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot.OnDemandHttp = new([]ingressv1.OnDemandHTTPService{{Target: ingressv1.HTTPActivationTarget{
+					Hostname: "route.example", EndpointRevision: 1, ServiceId: base.service,
+					AssignmentId: publicServiceTestID(t, opaqueid.IntegrationAssignmentPrefix),
+				}}})
+				start := time.Now()
+				if err := server.services.apply(start, lease, snapshot); err != nil {
+					t.Fatal(err)
+				}
+				err = rejectServiceSelection(t, t.Context(), server)
+				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != test.want || len(control.requests) != 1 {
+					t.Fatal("cold activation ended after", time.Since(start), "requests", len(control.requests), err)
+				}
+			})
+		})
+	}
+}
+
 func TestHTTPActivationWaitsForMatchingRun(t *testing.T) {
 	for _, mode := range []string{"anonymous", "restricted", "unknown", "denied", "changed IP policy", "reassigned", "withdrawn", "deadline", "dispatch failure", "draining", "previous VM draining", "lease replaced", "canceled"} {
 		t.Run(mode, func(t *testing.T) {

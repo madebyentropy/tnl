@@ -24,8 +24,6 @@ import (
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 )
 
-const defaultOpenTimeout = 10 * time.Second
-
 // keep a failed preferred relay from consuming the visitor concurrency budget
 // while another connected relay can still serve the service.
 const alternateAttemptTimeout = 250 * time.Millisecond
@@ -155,7 +153,8 @@ func New(listener net.Listener, config Config) (*Server, error) {
 		return nil, errors.New("ingress RTT requires a distinct infrastructure hostname, handler, and positive capacity")
 	}
 	if config.OpenTimeout <= 0 {
-		config.OpenTimeout = defaultOpenTimeout
+		// one pending budget covers cold activation, selection and opening.
+		config.OpenTimeout = config.Pending.Timeout
 	}
 	openContext, cancelOpens := context.WithCancel(context.Background())
 	admissions, stopAdmissions := context.WithCancel(context.Background())

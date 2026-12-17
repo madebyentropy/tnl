@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 )
@@ -18,7 +19,7 @@ func forwardPostgresAuthentication(client, backend net.Conn) error {
 	}
 	length := binary.BigEndian.Uint32(size[:])
 	if length < 8 || length > 64<<10 {
-		return ErrEndpoint
+		return &VisitorProtocolRefusal{err: ErrEndpoint}
 	}
 	startup := make([]byte, int(length))
 	copy(startup, size[:])
@@ -30,7 +31,9 @@ func forwardPostgresAuthentication(client, backend net.Conn) error {
 		// admission on this socket does not bind a backend PID/key to the
 		// original principal or service. refuse even TLS-wrapped cancellation
 		// until that ownership is established; never forward an unbound key.
-		return ErrEndpoint
+		// pgx can send this on a fresh socket after losing the original
+		// connection. that socket may already belong to a different run.
+		return &VisitorProtocolRefusal{err: ErrEndpoint}
 	}
 	if _, err := backend.Write(startup); err != nil {
 		return err
@@ -63,7 +66,7 @@ func forwardPostgresAuthentication(client, backend net.Conn) error {
 			return err
 		}
 		if header[0] == 'E' {
-			return ErrEndpoint
+			return &VisitorProtocolRefusal{err: ErrEndpoint}
 		}
 		if header[0] != 'R' || code == 12 {
 			continue
@@ -77,7 +80,7 @@ func forwardPostgresAuthentication(client, backend net.Conn) error {
 		}
 		responseLength := binary.BigEndian.Uint32(responseHeader[1:])
 		if responseHeader[0] != 'p' || responseLength < 4 || responseLength > 64<<10 {
-			return ErrEndpoint
+			return &VisitorProtocolRefusal{err: ErrEndpoint}
 		}
 		response := make([]byte, int(responseLength)+1)
 		copy(response, responseHeader[:])
@@ -92,8 +95,8 @@ func forwardPostgresAuthentication(client, backend net.Conn) error {
 			packet[0] = 'E'
 			binary.BigEndian.PutUint32(packet[1:], uint32(4+len(body)))
 			copy(packet[5:], body)
-			_, _ = client.Write(packet)
-			return ErrEndpoint
+			_, err := client.Write(packet)
+			return errors.Join(&VisitorProtocolRefusal{err: ErrEndpoint}, err)
 		}
 		_, err = backend.Write(response)
 		clear(response)

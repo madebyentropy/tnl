@@ -410,6 +410,8 @@ for (const compute of ["ecs", "microvm"]) {
     SecurityGroups: output("Clients"),
     PublicEgress: "ServiceManaged",
     IdleSeconds: "60",
+    // exceed the two-minute process lease but reach forced cutoff in the lab.
+    DrainSeconds: "180",
     ControlUrl: "https://control.private.integration.test",
     PairingDigest: pairing,
     Repository: repository,
@@ -419,8 +421,6 @@ for (const compute of ["ecs", "microvm"]) {
   };
   stacks.set(name, createStack(name, file, parameters));
 }
-for (const id of stacks.values()) waitStack(id, "create");
-
 async function until(description: string, minutes: number, check: () => boolean) {
   const deadline = Date.now() + minutes * 60_000;
   while (!check()) {
@@ -428,7 +428,50 @@ async function until(description: string, minutes: number, check: () => boolean)
     await delay(5000);
   }
 }
-await until("PostgreSQL tests", 36, () => {
+const imageArn = `arn:aws:lambda:${uri.split(".")[3]}:${account}:microvm-image:tnl-vm-${run}`;
+function microvms() {
+  return z
+    .array(
+      z.object({
+        microvmId: z.string().startsWith("microvm-"),
+        imageArn: z.literal(imageArn),
+        state: z.string(),
+      }),
+    )
+    .parse(
+      capture(
+        "lambda-microvms",
+        "list-microvms",
+        "--image-identifier",
+        imageArn,
+        "--query",
+        "items",
+      ),
+    );
+}
+// destroying the image while a guest is running leaves a failed stack.
+// on failure stop the demand source before removing only this run's guests.
+await using guests = new AsyncDisposableStack();
+for (const id of stacks.values()) waitStack(id, "create");
+guests.defer(async () => {
+  if (!stopped) {
+    aws("ecs", "stop-task", ...cluster, "--task", task);
+    aws("ecs", "wait", "tasks-stopped", ...cluster, "--tasks", task);
+    stopped = true;
+  }
+  const terminating = new Set<string>();
+  await until("fixture guests to terminate", 3, () => {
+    const active = microvms().filter((vm) => vm.state !== "TERMINATED");
+    for (const vm of active) {
+      if (vm.state !== "TERMINATING" && !terminating.has(vm.microvmId)) {
+        aws("lambda-microvms", "terminate-microvm", "--microvm-identifier", vm.microvmId);
+        terminating.add(vm.microvmId);
+      }
+    }
+    return active.length === 0;
+  });
+});
+await until("PostgreSQL tests", 46, () => {
   const state = z
     .object({
       lastStatus: z.string(),
@@ -460,20 +503,9 @@ await until("PostgreSQL tests", 36, () => {
   }
   return true;
 });
-const imageArn = `arn:aws:lambda:${uri.split(".")[3]}:${account}:microvm-image:tnl-vm-${run}`;
 await until("both idle VMs to terminate", 2, () => {
-  const states = z
-    .array(z.string())
-    .parse(
-      capture(
-        "lambda-microvms",
-        "list-microvms",
-        "--image-identifier",
-        imageArn,
-        "--query",
-        "items[].state",
-      ),
-    );
-  return states.length === 2 && states.every((s) => s === "TERMINATED");
+  const vms = microvms();
+  return vms.length === 2 && vms.every((vm) => vm.state === "TERMINATED");
 });
-console.log("ECS handoff passed; both MicroVMs terminated.");
+guests.move();
+console.log("ECS handoff, scale-in, rollback and cutoff passed; both MicroVMs terminated.");

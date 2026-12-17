@@ -639,7 +639,7 @@ func acceptPostgresTLS(client net.Conn) error {
 		}
 	}
 	if request != managedPostgresSSL {
-		return ErrEndpoint
+		return &VisitorProtocolRefusal{err: ErrEndpoint}
 	}
 	_, err := client.Write([]byte{'S'})
 	return err

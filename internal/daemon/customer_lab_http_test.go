@@ -57,7 +57,7 @@ func newLabHTTP(t *testing.T, f *privateSeparatedFixture, host string, port int)
 		TLSClientConfig: f.visitorRoots.Clone(), DisableKeepAlives: true,
 	}
 	t.Cleanup(transport.CloseIdleConnections)
-	web.client = &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	web.client = &http.Client{Transport: transport, Timeout: max(15*time.Second, f.controlConfig.PendingTimeout+5*time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return web
 }
 

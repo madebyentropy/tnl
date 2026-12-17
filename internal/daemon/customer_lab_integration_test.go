@@ -117,6 +117,8 @@ func TestIntegrationAWSPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, host := customerLab(t)
+	// AWS cold starts can take longer than the default ten seconds.
+	f.controlConfig.PendingTimeout = 30 * time.Second
 	web := newLabHTTP(t, f, host, 8443)
 	password := rand.Text()
 	if _, err = f.inspect.ExecContext(ctx, `CREATE ROLE lab_visitor LOGIN PASSWORD '`+password+`'`); err != nil {
@@ -306,16 +308,8 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 	t.Log("transaction started", first.runID, "backend", transaction.pid)
 	if compute == "ecs" {
 		exerciseHTTP(false)
-		_, err = ecs.NewFromConfig(cfg).UpdateService(ctx, &ecs.UpdateServiceInput{Cluster: &name, Service: &name, ForceNewDeployment: true})
-		if err != nil {
-			t.Fatal(err)
-		}
-		select {
-		case deadline := <-warning:
-			t.Log("planned withdrawal with", time.Until(deadline), "remaining")
-		case <-time.After(6 * time.Minute):
-			t.Fatal("no withdrawal after deployment")
-		}
+		startLabRollout(t, ecs.NewFromConfig(cfg), name)
+		waitLabWithdrawal(t, warning)
 	} else {
 		transaction.commit(t, ctx)
 		if err = a.Close(ctx); err != nil {
@@ -369,12 +363,17 @@ func exerciseLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Confi
 			pinned, stop := connect(pin)
 			return open(pinned), stop
 		})
+		exerciseLabRollback(t, f, cfg, name, svc.Id, replacement)
 	}
 	replacement.check(t, ctx)
 	replacement.commit(t, ctx)
 	t.Log("second backend", replacement.pid, "committed; two publisher identities used one certificate")
 	if err = b.Close(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if compute == "ecs" {
+		exerciseLabCutoff(t, f, cfg, name, svc.Id, warning, func() *pgx.Conn { return open(local) })
+		exerciseHTTP(false)
 	}
 	stop()
 	if compute == "microvm" {

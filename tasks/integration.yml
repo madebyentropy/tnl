@@ -444,6 +444,13 @@ tasks:
     cmds:
       - go -C tools/testharness run . dns
 
+  customer-lab:certificates:
+    desc: Race certificate renewal against a disposable AWS S3 bucket
+    requires:
+      vars: [ACCOUNT]
+    cmds:
+      - go test -race -v ./development/customer-lab -run='^TestIntegrationS3CertificateRenewal$' -count=1 -timeout=3m -args -tnl-test-tier=customer-lab -tnl-lab-account={{.ACCOUNT | shellQuote}}
+
   customer-lab:postgres:
     desc: Exercise PostgreSQL handoff and cold start on disposable AWS infrastructure
     requires:

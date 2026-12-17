@@ -240,6 +240,13 @@ This creates billable resources. The task builds the Linux binaries, runs
 PostgreSQL and HTTPS through both publishers in an isolated VPC, checks termination,
 then removes its three stacks, retained certificate buckets and build artifacts.
 
+To check concurrent certificate renewal separately, use the lab profile and
+region. This creates and removes one private S3 bucket:
+
+```sh
+mise exec -- task go:test:integration:customer-lab:certificates ACCOUNT=123456789012
+```
+
 Measure shared peer and visitor memory in native Go and JS/WASM:
 
 ```sh

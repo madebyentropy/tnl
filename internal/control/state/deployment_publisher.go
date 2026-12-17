@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -23,12 +22,6 @@ import (
 var ErrDeploymentPublisher = errors.New("deployment lease or enrollment is unavailable")
 
 const DeploymentPublisherLeaseLifetime = 2 * time.Minute
-
-// ConfigureProjectPublisherLimits is called before control starts serving.
-// all control processes must use the same overrides.
-func (d *Database) ConfigureProjectPublisherLimits(limits map[string]int) {
-	d.projectPublisherLimits = maps.Clone(limits)
-}
 
 type DeploymentPublisherIdentity struct {
 	TeamID              string `json:"team_id"`

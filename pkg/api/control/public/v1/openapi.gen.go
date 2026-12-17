@@ -9177,7 +9177,9 @@ type ClientInterface interface {
 
 	// RegisterIntegrationPublisherWithBody Register or renew a publisher
 	//
-	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+	//
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9186,7 +9188,9 @@ type ClientInterface interface {
 
 	// RegisterIntegrationPublisher Register or renew a publisher
 	//
-	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+	//
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -12064,7 +12068,9 @@ func (c *Client) GetAssignedEnvironment(ctx context.Context, reqEditors ...Reque
 
 // RegisterIntegrationPublisherWithBody Register or renew a publisher
 //
-// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+//
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12083,7 +12089,9 @@ func (c *Client) RegisterIntegrationPublisherWithBody(ctx context.Context, conte
 
 // RegisterIntegrationPublisher Register or renew a publisher
 //
-// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+//
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -21945,7 +21953,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
 	//
-	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+	//
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21954,7 +21964,9 @@ type ClientWithResponsesInterface interface {
 
 	// RegisterIntegrationPublisherWithResponse Register or renew a publisher
 	//
-	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+	// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+	//
+	// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -30781,7 +30793,9 @@ func (c *ClientWithResponses) GetAssignedEnvironmentWithResponse(ctx context.Con
 
 // RegisterIntegrationPublisherWithBodyWithResponse Register or renew a publisher
 //
-// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+//
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30796,7 +30810,9 @@ func (c *ClientWithResponses) RegisterIntegrationPublisherWithBodyWithResponse(c
 
 // RegisterIntegrationPublisherWithResponse Register or renew a publisher
 //
-// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume. A warm publisher can have no assignments.
+// Prove the installation and a fresh process key. A verified installation awaiting approval returns a conflict without issuing a lease. Renew with the same key before the lease expires. An expired process cannot resume.
+//
+// A warm publisher can have no assignments. When a project reaches its publisher limit, new shared hosts and ECS tasks skip that project until a renewal can admit them. A new app publisher or MicroVM for that project receives `429` and can retry.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

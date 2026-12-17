@@ -79,18 +79,35 @@ func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceEnrollment(t 
 			if _, err := d.RedeemPublisherEnrollment(ctx, key, public, now); !errors.Is(err, want) {
 				t.Fatal("redeemed historical independent enrollment", err)
 			}
-			other.GrantID, other.Scope = mustOpaqueID(t, opaqueid.PublisherGrantPrefix), scope
-			if _, err := q.InsertPublisherGrant(ctx, controlstatedb.InsertPublisherGrantParams{
-				ID: other.GrantID, PublisherIdentityID: other.ID, CreatedByIdentityID: text(r.ActorID),
-				Kind: "service", ServiceID: text(id), Protocols: []string{"http"}, CreatedAt: timestamptz(now),
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := d.GetServiceForPublisher(ctx, id, other, now); !errors.Is(err, ErrServiceAccess) {
+			previous := historicalExactHTTPPublisher(t, d, r, id)
+			if _, err := d.GetServiceForPublisher(ctx, id, previous, now); !errors.Is(err, ErrServiceAccess) {
 				t.Fatal("historical independent grant obtained publication authority", err)
 			}
 		})
 	}
+}
+
+// seed rows from a previous writer. current enrollment refuses this scope.
+func historicalExactHTTPPublisher(t *testing.T, d *Database, r ApplyProjectConfigurationRequest, id string) PublisherIdentity {
+	t.Helper()
+	public, _, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := d.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rollbackTestTransaction(t, tx)
+	scope := servicePublisherScope{teamID: r.TeamID, serviceID: id, protocols: publisherProtocols{"http"}}
+	p, err := insertPublisher(t.Context(), controlstatedb.New(tx), scope, "previous", "installed", r.ActorID, "", "team", "", public, nil, r.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return p
 }
 
 func TestIntegrationPublisherAllocationRejectsUnrelatedExactServiceGrant(t *testing.T) {

@@ -28,6 +28,7 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	f := newCompanyHTTPFixture(t, "host_registration")
 	session := f.basic("owner")
 	team := session.Identity.Memberships[0].TeamId
+	f.d.ConfigureProjectPublisherLimits(map[string]int{team + "/sample": 2})
 	origin := f.server.URL
 	h, err := NewHandler(Config{ControlURL: origin, ManagedURLMode: naming.ManagedURLModeGenerated, DNSAutomation: true}, DatabaseStores(f.d), f.d, nil)
 	if err != nil {
@@ -199,6 +200,21 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	if !appLease.ExpiresAt.Equal(now.Add(2 * time.Minute)) {
 		t.Fatal("countersigning extended the process lease", appLease.ExpiresAt)
+	}
+	_, extraKey, err := publisherproof.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra, err := integrationproof.Registration(origin, ref.Reference, "", &selection, extraKey, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra.Evidence, err = integrationproof.HostPublisher(origin, extra, host, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.RegisterIntegrationPublisher(ctx, extra); !errors.Is(err, clientcontrol.ErrRateLimited) {
+		t.Fatal("a third publisher must wait for project capacity", err)
 	}
 	appToken, err := authority.ExchangePublisherAssertion(ctx, appLease.PublisherIdentityId, appLease.Assignments[0].GrantId, appLease.KeyId, appKey)
 	if err != nil {

@@ -82,7 +82,7 @@ type Config struct {
 	HostedAdoptionExcludedTeams      []string `name:"hosted-adoption-excluded-team" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_TEAMS" help:"Exact team IDs excluded from hosted adoption, including internal and monitoring teams."`
 	HostedAdoptionExcludedPublishers []string `name:"hosted-adoption-excluded-publisher" env:"TNLD_HOSTED_ADOPTION_EXCLUDED_PUBLISHERS" help:"Exact publisher identity IDs excluded from hosted adoption."`
 
-	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."`
+	ProjectPublisherLimits map[string]int `name:"project-publisher-limit" env:"TNLD_PROJECT_PUBLISHER_LIMITS" help:"Limit live publishers per project (TEAM_ID/PROJECT_KEY=LIMIT). Each process counts once across environments. Omit for no project limit."`
 
 	ControlListen                string             `name:"control-listen" env:"TNLD_CONTROL_LISTEN" help:"Control listener for native HTTPS or a private HTTP backend behind a trusted HTTPS proxy."`
 	ControlHTTPListen            string             `name:"control-http-listen" env:"TNLD_CONTROL_HTTP_LISTEN" help:"Optional HTTP redirect and readiness listener for native control HTTPS."`

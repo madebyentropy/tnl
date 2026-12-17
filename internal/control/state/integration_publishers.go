@@ -293,6 +293,10 @@ func (d *Database) RegisterIntegrationPublisher(ctx context.Context, proof Verif
 		proof.IntegrationID+"/"+proof.ComputeID); err != nil {
 		return result, err
 	}
+	assignments, err = d.limitPublisherAssignments(ctx, tx, team, proof, assignments, clock)
+	if err != nil {
+		return result, err
+	}
 	q := controlstatedb.New(tx)
 	deadline := minTime(proof.ExpiresAt, proof.VerifiedAt.Add(time.Minute))
 	result, err = saveIntegrationPublisher(ctx, tx, q, proof, team, issuer, appAssignment, clock, &deadline)

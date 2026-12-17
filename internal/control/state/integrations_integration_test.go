@@ -665,15 +665,11 @@ func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {
 	}
 	// an older serving process can still mint an exact grant. the shared
 	// database permission function must reject it on assigned services.
-	member, err := controlstatedb.New(d.pool).GetTeamActorContext(ctx, controlstatedb.GetTeamActorContextParams{TeamID: r.TeamID, IdentityID: r.ActorID})
-	if err != nil {
-		t.Fatal(err)
-	}
 	service, err := d.GetService(ctx, production.Services[0].ServiceID, r.ActorID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	unrelated, _ := reviewPublisher(t, d, service, r.ActorID, member.ActorMembershipID, uint64(member.PolicyRevision), now)
+	unrelated := historicalExactHTTPPublisher(t, d, r, service.ID)
 	if _, err := d.PrepareServiceRun(ctx, service.ID, unrelated, "unrelated", now, ServiceRunRequest{Metadata: service.ServiceMetadata}); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("unrelated exact grant bypassed integration assignment", err)
 	}

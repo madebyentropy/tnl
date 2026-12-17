@@ -5756,7 +5756,7 @@
             "type": "integer"
           },
           "type": "object",
-          "description": "Set a publisher identity quota for a project (TEAM_ID/PROJECT_KEY=LIMIT). Omit to use no project quota."
+          "description": "Limit live publishers per project (TEAM_ID/PROJECT_KEY=LIMIT). Each process counts once across environments. Omit for no project limit."
         },
         "control_listen": {
           "type": "string",

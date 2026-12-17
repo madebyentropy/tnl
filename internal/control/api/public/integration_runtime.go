@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/control/state"
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
@@ -163,6 +164,10 @@ func (h *handler) RegisterIntegrationPublisher(w http.ResponseWriter, r *http.Re
 	}
 	proof.ExpiresAt = proof.VerifiedAt.Add(2 * time.Minute)
 	pub, err := store.RegisterIntegrationPublisher(ctx, proof, time.Now())
+	if failure.Only(err, state.ErrProjectPublisherLimit) {
+		writeProblem(w, http.StatusTooManyRequests, controlv1.RateLimited, "project publisher limit reached")
+		return
+	}
 	if err != nil {
 		publisherProblem(ctx, w, "register integration publisher", err)
 		return

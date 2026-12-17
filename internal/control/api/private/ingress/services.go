@@ -27,6 +27,16 @@ func (s *service) ReadIngressServices(ctx context.Context, id string, body ingre
 		return result, s.privateStateError(ctx, err)
 	}
 	result.ObservedAt, result.ValidUntil = current.ObservedAt, current.ValidUntil
+	if s.activationEnabled() && len(current.OnDemandHTTP) > 0 {
+		targets := make([]ingressv1.OnDemandHTTPService, 0, len(current.OnDemandHTTP))
+		for _, entry := range current.OnDemandHTTP {
+			targets = append(targets, ingressv1.OnDemandHTTPService{Ip: entry.IP, Target: ingressv1.HTTPActivationTarget{
+				ServiceId: entry.Target.ServiceID, AssignmentId: entry.Target.AssignmentID,
+				Hostname: entry.Target.Hostname, EndpointRevision: entry.Target.EndpointRevision,
+			}})
+		}
+		result.OnDemandHttp = &targets
+	}
 	result.Runs = make([]ingressv1.IngressServiceRun, 0, len(current.Runs))
 	for _, run := range current.Runs {
 		result.Runs = append(result.Runs, ingressv1.IngressServiceRun(ingressRunState(run)))

@@ -25,8 +25,70 @@ schemas:
         items:
           $ref: "../openapi.yaml#/components/schemas/IngressServiceRunState"
         description: Authorized runs with no available relay. Existing peer visitors may continue or await recovery until valid_until. These runs cannot admit new visitors. Omission means no such authority was supplied.
+      on_demand_http:
+        type: array
+        items:
+          $ref: "../openapi.yaml#/components/schemas/OnDemandHTTPService"
+        description: Exact public HTTP services eligible for activation until this snapshot expires. Omission disables activation.
     description: Service routing information valid until the stated deadline.
     title: Ingress Services
+  OnDemandHTTPService:
+    type: object
+    additionalProperties: false
+    required:
+      - target
+    properties:
+      target:
+        $ref: "../openapi.yaml#/components/schemas/HTTPActivationTarget"
+      ip:
+        $ref: "../../../../public/v1/schemas/visitor-policy.yaml#/schemas/VisitorPolicyIP"
+    description: Check this service's optional source IP policy before requesting compute. This entry cannot forward visitor traffic.
+    title: On-demand HTTP Service
+  HTTPActivationTarget:
+    type: object
+    additionalProperties: false
+    required:
+      - service_id
+      - assignment_id
+      - hostname
+      - endpoint_revision
+    properties:
+      service_id:
+        $ref: "../openapi.yaml#/components/schemas/ServiceID"
+      assignment_id:
+        type: string
+        pattern: "^ia_[A-Za-z0-9]{22}$"
+        description: Immutable integration assignment for this environment.
+      hostname:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: Canonical public HTTP hostname. Publisher-specific names cannot start compute.
+      endpoint_revision:
+        type: integer
+        format: int64
+        minimum: 1
+        description: The endpoint revision observed by ingress.
+    description: One public HTTP service under a specific integration assignment.
+    title: HTTP Activation Target
+  HTTPActivationRequest:
+    type: object
+    additionalProperties: false
+    required:
+      - lease
+      - target
+      - observed_source_ip
+    properties:
+      lease:
+        $ref: "../openapi.yaml#/components/schemas/IngressLeaseIdentity"
+      target:
+        $ref: "../openapi.yaml#/components/schemas/HTTPActivationTarget"
+      observed_source_ip:
+        type: string
+        maxLength: 45
+        description: The original IPv4 or IPv6 address observed by ingress before visitor authentication.
+    description: Demand observed on a pending HTTPS connection under the current ingress lease.
+    title: HTTP Activation Request
   IngressServiceRun:
     allOf:
       - $ref: "../openapi.yaml#/components/schemas/IngressServiceRunState"

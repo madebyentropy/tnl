@@ -24,6 +24,7 @@ type visitorAdmission struct {
 	source           netip.Addr
 	state            visitorCapacityState
 	processPending   bool
+	activating       string
 	metered          bool // ordinary byte accounting, not target permission.
 	deadline         time.Time
 	upload, download int64
@@ -66,10 +67,34 @@ func (v *visitorAdmission) admitPendingLocked() string {
 	return ""
 }
 
+// before a run exists, charge the pending service and source once. keep both
+// slots until promotion or close, including when activation fails.
+func (v *visitorAdmission) admitActivation(service string, source netip.Addr) string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.processPending || v.state != pendingCapacity || !v.deadline.After(time.Now()) {
+		return "pending_expired"
+	}
+	if v.activating != "" {
+		if v.activating != service || v.source != source {
+			return "service_already_selected"
+		}
+		return ""
+	}
+	releaseBudget, reason := v.server.traffic.acquirePending(trafficKey{service: service}, source)
+	if releaseBudget == nil {
+		return reason
+	}
+	release := v.release
+	v.release = func() { release(); releaseBudget() }
+	v.activating, v.source = service, source
+	return ""
+}
+
 func (v *visitorAdmission) selectRun(key trafficKey, limits TrafficLimits, source netip.Addr, anonymous bool) string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.state != pendingCapacity || v.key.service != "" {
+	if v.state != pendingCapacity || v.key.service != "" || v.activating != "" && (v.activating != key.service || v.source != source) {
 		return "service_already_selected"
 	}
 	if !limits.Valid() {
@@ -91,7 +116,7 @@ func (v *visitorAdmission) selectRun(key trafficKey, limits TrafficLimits, sourc
 		if reason := v.admitPendingLocked(); reason != "" {
 			return reason
 		}
-		budgetRelease, reason := v.server.traffic.acquirePending(key, source)
+		budgetRelease, reason := v.server.traffic.acquirePendingRun(key, source, v.activating != "")
 		if budgetRelease == nil {
 			return reason
 		}

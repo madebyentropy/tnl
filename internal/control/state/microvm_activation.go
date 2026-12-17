@@ -37,10 +37,10 @@ type MicroVMDemand struct {
 
 func (*MicroVMDemand) Error() string { return "on-demand publisher is starting" }
 
-// the caller has authorized this visitor under the service owner guard.
+// the caller has authorized the source under the service owner guard.
 // serialize cold demand on one assignment, never on the whole integration.
 // a live but unusable run (including a full or draining one) is not a cold start.
-func requestMicroVM(ctx context.Context, tx pgx.Tx, service string, subject VisitorSubject, clock authorizationClock, authorizedUntil time.Time) (*MicroVMDemand, error) {
+func requestMicroVM(ctx context.Context, tx pgx.Tx, service string, clock authorizationClock, recheck func(string) error) (*MicroVMDemand, error) {
 	var demand MicroVMDemand
 	var launcher, region string
 	err := tx.QueryRow(ctx, `SELECT a.id,proof.id,proof.launcher_arn,i.region
@@ -63,6 +63,11 @@ func requestMicroVM(ctx context.Context, tx pgx.Tx, service string, subject Visi
 		WHERE r.service_id=$1 AND r.closed_at IS NULL AND r.publisher_expires_at>$2`,
 		service, clock.current()).Scan(&live, &preparing, &busy); err != nil {
 		return nil, err
+	}
+	if live {
+		if err := recheck(demand.AssignmentID); err != nil {
+			return nil, err
+		}
 	}
 	switch {
 	case busy:
@@ -146,11 +151,10 @@ func requestMicroVM(ctx context.Context, tx pgx.Tx, service string, subject Visi
 			return nil, err
 		}
 	}
-	until, _, err := VisitorSubjectAccess(ctx, tx, service, subject, clock.current())
-	if err != nil {
+	if err := recheck(demand.AssignmentID); err != nil {
 		return nil, err
 	}
-	if !minTime(authorizedUntil, until).After(clock.current()) || start && !demand.LaunchBefore.After(clock.current()) {
+	if start && !demand.LaunchBefore.After(clock.current()) {
 		return nil, ErrServiceAccess
 	}
 	return &demand, nil

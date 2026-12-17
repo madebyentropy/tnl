@@ -13,6 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/policy/ippolicy"
 	"github.com/madebyentropy/tnl/internal/policy/serviceendpoint"
 	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 	"github.com/madebyentropy/tnl/pkg/protocol/tunnelv1"
 )
 
@@ -80,6 +81,7 @@ type ServiceRouting struct {
 	validUntil     time.Time
 	runs           map[string]*serviceRoute
 	endpoints      map[serviceEndpoint][]*serviceRoute
+	onDemand       map[string]httpActivation
 	visitors       map[*routedVisitor]struct{}
 	stopping       []*routedVisitor
 	changed        chan struct{}
@@ -271,20 +273,9 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 		if route.sourceKey == [32]byte{} {
 			return ErrServiceAdmission
 		}
-		if run.Ip != nil {
-			if len(run.Ip.Key) != 32 || len(run.Ip.Prefixes) > 2048 {
-				return ErrServiceAdmission
-			}
-			key := [32]byte(run.Ip.Key)
-			prefixes := make([]ippolicy.Entry, 0, len(run.Ip.Prefixes))
-			for _, prefix := range run.Ip.Prefixes {
-				prefixes = append(prefixes, ippolicy.Entry{Family: string(prefix.Family), Bits: prefix.PrefixLength, Digest: prefix.Digest})
-			}
-			ip, err := ippolicy.New(key, prefixes)
-			if err != nil {
-				return err
-			}
-			route.ip = &ip
+		route.ip, err = routingIP(run.Ip)
+		if err != nil {
+			return err
 		}
 		endpoint := serviceEndpoint{port: run.Port}
 		if run.Protocol == "http" {
@@ -313,6 +304,10 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 		if len(route.run.ConnectedRelays) != 0 {
 			endpoints[endpoint] = []*serviceRoute{route}
 		}
+	}
+	onDemand, err := activationTargets(snapshot.OnDemandHttp, runs)
+	if err != nil {
+		return err
 	}
 	r.mu.Lock()
 	now = time.Now()
@@ -359,6 +354,7 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 		route.sequence = counter
 	}
 	r.lease, r.startedAt, r.observedAt, r.runs, r.endpoints = cloneIngressLease(lease), started, snapshot.ObservedAt, runs, endpoints
+	r.onDemand = onDemand
 	r.validUntil = privateMinTime(snapshotDeadline, lease.ServingUntil)
 	r.stopping = append(r.stopping, r.expireVisitorsLocked(now)...)
 	close(r.updated)
@@ -366,6 +362,21 @@ func (r *ServiceRouting) apply(started time.Time, lease ingressv1.IngressLease, 
 	r.wake()
 	r.mu.Unlock()
 	return nil
+}
+
+func routingIP(policy *controlv1.VisitorPolicyIP) (*ippolicy.Policy, error) {
+	if policy == nil {
+		return nil, nil
+	}
+	if len(policy.Key) != 32 || len(policy.Prefixes) > 2048 {
+		return nil, ErrServiceAdmission
+	}
+	prefixes := make([]ippolicy.Entry, 0, len(policy.Prefixes))
+	for _, prefix := range policy.Prefixes {
+		prefixes = append(prefixes, ippolicy.Entry{Family: string(prefix.Family), Bits: prefix.PrefixLength, Digest: prefix.Digest})
+	}
+	ip, err := ippolicy.New([32]byte(policy.Key), prefixes)
+	return &ip, err
 }
 
 // cloneServiceRoute owns mutable snapshot fields at both routing boundaries.
@@ -530,46 +541,6 @@ func (r *ServiceRouting) reserveHTTP(route *serviceRoute, relay ingressv1.Servic
 		}
 	}
 	return ErrServiceAdmission
-}
-
-// waitForEndpoint keeps a first connection inside its original setup budget
-// while independently scheduled routing catches up with a newly ready run.
-// a cache hit never waits; a fresh miss is final. this never requests a refresh.
-func (r *ServiceRouting) waitForEndpoint(ctx context.Context, hostname string, lease ingressv1.IngressLease) error {
-	entered := time.Now()
-	for {
-		r.mu.Lock()
-		now := time.Now()
-		available := false
-		if !r.closed && samePrivateLease(r.lease, lease) && lease.ServingUntil.After(now) && !lease.Draining {
-			for _, route := range r.endpoints[serviceEndpoint{hostname: hostname, port: 443}] {
-				if ctx.Err() != nil {
-					break
-				}
-				if route.hostnameUntil(hostname).After(now) {
-					available = true
-					break
-				}
-			}
-		}
-		finished := r.closed || !lease.ServingUntil.After(now) || lease.Draining || !r.startedAt.Before(entered)
-		updated := r.updated
-		r.mu.Unlock()
-		if err := context.Cause(ctx); err != nil {
-			return err
-		}
-		if available {
-			return nil
-		}
-		if finished {
-			return ErrServiceAdmission
-		}
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case <-updated:
-		}
-	}
 }
 
 // waitForRelayReplacement borrows new relay assignments for the same run only

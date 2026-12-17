@@ -348,6 +348,9 @@ type Querier interface {
 	// for new visitors on a withdrawn run.
 	ListLiveIngressRuns(ctx context.Context, arg ListLiveIngressRunsParams) ([]ListLiveIngressRunsRow, error)
 	ListMaintenanceControls(ctx context.Context) ([]ControlMaintenanceControl, error)
+	// only exact canonical endpoints can wake an assignment. include the binding
+	// through startup so ingress can fence a pending visitor across refreshes.
+	ListOnDemandHTTPServices(ctx context.Context, ingressPoolID string) ([]ListOnDemandHTTPServicesRow, error)
 	ListOperatorNameserverHostnames(ctx context.Context) ([]string, error)
 	ListPreviewServices(ctx context.Context, previewID string) ([]string, error)
 	ListProjectDeployments(ctx context.Context, arg ListProjectDeploymentsParams) ([]ControlDeployment, error)

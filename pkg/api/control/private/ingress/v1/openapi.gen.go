@@ -84,6 +84,33 @@ func (e PublicServiceVisitorStatusState) Valid() bool {
 	}
 }
 
+// HTTPActivationRequest Demand observed on a pending HTTPS connection under the current ingress lease.
+type HTTPActivationRequest struct {
+	// Lease The process run and revision identifying the current ingress lease.
+	Lease IngressLeaseIdentity `json:"lease"`
+
+	// ObservedSourceIp The original IPv4 or IPv6 address observed by ingress before visitor authentication.
+	ObservedSourceIp string `json:"observed_source_ip"`
+
+	// Target One public HTTP service under a specific integration assignment.
+	Target HTTPActivationTarget `json:"target"`
+}
+
+// HTTPActivationTarget One public HTTP service under a specific integration assignment.
+type HTTPActivationTarget struct {
+	// AssignmentId Immutable integration assignment for this environment.
+	AssignmentId string `json:"assignment_id"`
+
+	// EndpointRevision The endpoint revision observed by ingress.
+	EndpointRevision int64 `json:"endpoint_revision"`
+
+	// Hostname Canonical public HTTP hostname. Publisher-specific names cannot start compute.
+	Hostname string `json:"hostname"`
+
+	// ServiceId The unique ID of a saved service. It stays the same across service runs.
+	ServiceId ServiceID `json:"service_id"`
+}
+
 // Identifier An opaque identifier or address in the format required by the field.
 type Identifier = string
 
@@ -344,6 +371,9 @@ type IngressServices struct {
 	// ObservedAt When the server observed this state.
 	ObservedAt time.Time `json:"observed_at"`
 
+	// OnDemandHttp Exact public HTTP services eligible for activation until this snapshot expires. Omission disables activation.
+	OnDemandHttp *[]OnDemandHTTPService `json:"on_demand_http,omitempty"`
+
 	// Runs Service runs with at least one connected relay available for new visitors.
 	Runs []IngressServiceRun `json:"runs"`
 
@@ -356,6 +386,15 @@ type IngressServices struct {
 
 // IngressTrafficLimits Fixed public-endpoint traffic limits for one service run, enforced separately by each ingress process. Omitted totals are unlimited. Connector capacity is controlled separately.
 type IngressTrafficLimits = externalRef0.TrafficLimits
+
+// OnDemandHTTPService Check this service's optional source IP policy before requesting compute. This entry cannot forward visitor traffic.
+type OnDemandHTTPService struct {
+	// Ip Hashed source-address rules and the key used to check them.
+	Ip *externalRef0.VisitorPolicyIP `json:"ip,omitempty"`
+
+	// Target One public HTTP service under a specific integration assignment.
+	Target HTTPActivationTarget `json:"target"`
+}
 
 // Problem An error response with a stable code and a human-readable explanation.
 type Problem struct {
@@ -694,6 +733,9 @@ type ObserveServiceRecoveryJSONRequestBody = ServiceRecoveryObservationRequest
 // ReadIngressServicesJSONRequestBody defines body for ReadIngressServices for application/json ContentType.
 type ReadIngressServicesJSONRequestBody = IngressLeaseIdentity
 
+// RequestHTTPActivationJSONRequestBody defines body for RequestHTTPActivation for application/json ContentType.
+type RequestHTTPActivationJSONRequestBody = HTTPActivationRequest
+
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -994,6 +1036,32 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services (the `ReadIngressServices` operationId).
 	ReadIngressServices(ctx context.Context, ingressId IngressID, body ReadIngressServicesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RequestHTTPActivationWithBody Request an on-demand HTTP publisher
+	//
+	// Send the exact public hostname and assignment from the current routing
+	// snapshot after checking the visitor's source IP and pending capacity.
+	// Control checks the lease, endpoint, assignment and source again.
+	// Wait for a routable service run within the original connection deadline.
+	// This request does not grant visitor access or select a service run.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+	RequestHTTPActivationWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RequestHTTPActivation Request an on-demand HTTP publisher
+	//
+	// Send the exact public hostname and assignment from the current routing
+	// snapshot after checking the visitor's source IP and pending capacity.
+	// Control checks the lease, endpoint, assignment and source again.
+	// Wait for a routable service run within the original connection deadline.
+	// This request does not grant visitor access or select a service run.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+	RequestHTTPActivation(ctx context.Context, ingressId IngressID, body RequestHTTPActivationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetIngressPoolPorts Get ingress listener ports
@@ -1453,6 +1521,52 @@ func (c *Client) ReadIngressServicesWithBody(ctx context.Context, ingressId Ingr
 // Corresponds with POST /internal/v1/ingresses/{ingress_id}/services (the `ReadIngressServices` operationId).
 func (c *Client) ReadIngressServices(ctx context.Context, ingressId IngressID, body ReadIngressServicesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReadIngressServicesRequest(c.Server, ingressId, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RequestHTTPActivationWithBody Request an on-demand HTTP publisher
+//
+// Send the exact public hostname and assignment from the current routing
+// snapshot after checking the visitor's source IP and pending capacity.
+// Control checks the lease, endpoint, assignment and source again.
+// Wait for a routable service run within the original connection deadline.
+// This request does not grant visitor access or select a service run.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+func (c *Client) RequestHTTPActivationWithBody(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRequestHTTPActivationRequestWithBody(c.Server, ingressId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RequestHTTPActivation Request an on-demand HTTP publisher
+//
+// Send the exact public hostname and assignment from the current routing
+// snapshot after checking the visitor's source IP and pending capacity.
+// Control checks the lease, endpoint, assignment and source again.
+// Wait for a routable service run within the original connection deadline.
+// This request does not grant visitor access or select a service run.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+func (c *Client) RequestHTTPActivation(ctx context.Context, ingressId IngressID, body RequestHTTPActivationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRequestHTTPActivationRequest(c.Server, ingressId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -2118,6 +2232,53 @@ func NewReadIngressServicesRequestWithBody(server string, ingressId IngressID, c
 	return req, nil
 }
 
+// NewRequestHTTPActivationRequest calls the generic RequestHTTPActivation builder with application/json body
+func NewRequestHTTPActivationRequest(server string, ingressId IngressID, body RequestHTTPActivationJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRequestHTTPActivationRequestWithBody(server, ingressId, "application/json", bodyReader)
+}
+
+// NewRequestHTTPActivationRequestWithBody constructs an http.Request for the RequestHTTPActivation method, with any body, and a specified content type
+func NewRequestHTTPActivationRequestWithBody(server string, ingressId IngressID, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ingress_id", ingressId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/internal/v1/ingresses/%s/services/activate", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -2392,6 +2553,32 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services (the `ReadIngressServices` operationId).
 	ReadIngressServicesWithResponse(ctx context.Context, ingressId IngressID, body ReadIngressServicesJSONRequestBody, reqEditors ...RequestEditorFn) (*ReadIngressServicesResponse, error)
+
+	// RequestHTTPActivationWithBodyWithResponse Request an on-demand HTTP publisher
+	//
+	// Send the exact public hostname and assignment from the current routing
+	// snapshot after checking the visitor's source IP and pending capacity.
+	// Control checks the lease, endpoint, assignment and source again.
+	// Wait for a routable service run within the original connection deadline.
+	// This request does not grant visitor access or select a service run.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+	RequestHTTPActivationWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RequestHTTPActivationResponse, error)
+
+	// RequestHTTPActivationWithResponse Request an on-demand HTTP publisher
+	//
+	// Send the exact public hostname and assignment from the current routing
+	// snapshot after checking the visitor's source IP and pending capacity.
+	// Control checks the lease, endpoint, assignment and source again.
+	// Wait for a routable service run within the original connection deadline.
+	// This request does not grant visitor access or select a service run.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+	RequestHTTPActivationWithResponse(ctx context.Context, ingressId IngressID, body RequestHTTPActivationJSONRequestBody, reqEditors ...RequestEditorFn) (*RequestHTTPActivationResponse, error)
 }
 
 type GetIngressPoolPortsResponse struct {
@@ -3011,6 +3198,47 @@ func (r ReadIngressServicesResponse) ContentType() string {
 	return ""
 }
 
+type RequestHTTPActivationResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r RequestHTTPActivationResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RequestHTTPActivationResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RequestHTTPActivationResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RequestHTTPActivationResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RequestHTTPActivationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetIngressPoolPortsWithResponse Get ingress listener ports
 //
 // Read the port ranges assigned to the ingress pool. Bind these listeners before registering the ingress process.
@@ -3384,6 +3612,44 @@ func (c *ClientWithResponses) ReadIngressServicesWithResponse(ctx context.Contex
 		return nil, err
 	}
 	return ParseReadIngressServicesResponse(rsp)
+}
+
+// RequestHTTPActivationWithBodyWithResponse Request an on-demand HTTP publisher
+//
+// Send the exact public hostname and assignment from the current routing
+// snapshot after checking the visitor's source IP and pending capacity.
+// Control checks the lease, endpoint, assignment and source again.
+// Wait for a routable service run within the original connection deadline.
+// This request does not grant visitor access or select a service run.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+func (c *ClientWithResponses) RequestHTTPActivationWithBodyWithResponse(ctx context.Context, ingressId IngressID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RequestHTTPActivationResponse, error) {
+	rsp, err := c.RequestHTTPActivationWithBody(ctx, ingressId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRequestHTTPActivationResponse(rsp)
+}
+
+// RequestHTTPActivationWithResponse Request an on-demand HTTP publisher
+//
+// Send the exact public hostname and assignment from the current routing
+// snapshot after checking the visitor's source IP and pending capacity.
+// Control checks the lease, endpoint, assignment and source again.
+// Wait for a routable service run within the original connection deadline.
+// This request does not grant visitor access or select a service run.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /internal/v1/ingresses/{ingress_id}/services/activate (the `RequestHTTPActivation` operationId).
+func (c *ClientWithResponses) RequestHTTPActivationWithResponse(ctx context.Context, ingressId IngressID, body RequestHTTPActivationJSONRequestBody, reqEditors ...RequestEditorFn) (*RequestHTTPActivationResponse, error) {
+	rsp, err := c.RequestHTTPActivation(ctx, ingressId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRequestHTTPActivationResponse(rsp)
 }
 
 // ParseGetIngressPoolPortsResponse parses an HTTP response from a GetIngressPoolPortsWithResponse call
@@ -3820,6 +4086,38 @@ func ParseReadIngressServicesResponse(rsp *http.Response) (*ReadIngressServicesR
 	return response, nil
 }
 
+// ParseRequestHTTPActivationResponse parses an HTTP response from a RequestHTTPActivationWithResponse call
+func ParseRequestHTTPActivationResponse(rsp *http.Response) (*RequestHTTPActivationResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RequestHTTPActivationResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// GetIngressPoolPorts Get ingress listener ports
@@ -3861,6 +4159,9 @@ type ServerInterface interface {
 	// ReadIngressServices Get ingress routing information
 	// (POST /internal/v1/ingresses/{ingress_id}/services)
 	ReadIngressServices(w http.ResponseWriter, r *http.Request, ingressId IngressID)
+	// RequestHTTPActivation Request an on-demand HTTP publisher
+	// (POST /internal/v1/ingresses/{ingress_id}/services/activate)
+	RequestHTTPActivation(w http.ResponseWriter, r *http.Request, ingressId IngressID)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -4278,6 +4579,32 @@ func (siw *ServerInterfaceWrapper) ReadIngressServices(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// RequestHTTPActivation operation middleware
+func (siw *ServerInterfaceWrapper) RequestHTTPActivation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ingress_id" -------------
+	var ingressId IngressID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ingress_id", r.PathValue("ingress_id"), &ingressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ingress_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestHTTPActivation(w, r, ingressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -4401,6 +4728,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/rtt-certificate", wrapper.GetIngressRTTCertificate)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/internal/v1/ingress-pools/{pool_id}/ports", wrapper.GetIngressPoolPorts)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/services", wrapper.ReadIngressServices)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/services/activate", wrapper.RequestHTTPActivation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/public-services/admit", wrapper.AdmitPublicServiceVisitor)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/public-services/status", wrapper.PublicServiceVisitorStatus)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/internal/v1/ingresses/{ingress_id}/public-services/promote", wrapper.PromotePublicServiceVisitor)

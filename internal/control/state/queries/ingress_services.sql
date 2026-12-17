@@ -1,3 +1,22 @@
+-- name: ListOnDemandHTTPServices :many
+-- only exact canonical endpoints can wake an assignment. include the binding
+-- through startup so ingress can fence a pending visitor across refreshes.
+SELECT service.id AS service_id, service.certificate_hostname, service.endpoint_revision, a.id AS assignment_id
+FROM control.integrations i
+JOIN control.integration_assignments a ON a.integration_id=i.id AND a.revoked_at IS NULL
+JOIN control.deployments d ON d.id=a.environment_id AND d.deleted_at IS NULL
+JOIN control.applied_project_services b ON b.deployment_id=d.id
+JOIN control.services service ON service.id=b.service_id
+WHERE i.compute='microvm' AND i.removed_at IS NULL AND i.installation_id IS NOT NULL
+    AND service.ingress_pool_id=sqlc.arg(ingress_pool_id) AND service.protocol='http'
+    AND service.service_port=443 AND service.public AND service.enabled AND service.deleted_at IS NULL
+    AND service.expires_at IS NULL
+    AND EXISTS (SELECT 1 FROM control.service_endpoints e
+        WHERE e.service_id=service.id AND e.hostname=service.certificate_hostname
+        AND e.domain_id=service.domain_id AND e.ingress_pool_id=service.ingress_pool_id
+        AND e.public AND e.retired_at IS NULL)
+ORDER BY service.id;
+
 -- name: ListLiveIngressRuns :many
 -- heartbeat deadlines and signing input always come from the current snapshot.
 -- preserve the authority of existing visitors without advertising a path

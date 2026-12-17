@@ -52,6 +52,10 @@ type wiringControl struct {
 	promotedLoad  int64
 }
 
+func (c *wiringControl) RequestHTTPActivation(context.Context, string, ingressv1.HTTPActivationRequest) (bool, error) {
+	return false, ingress.ErrServiceAdmission
+}
+
 func (c *wiringControl) ReadIngressServices(_ context.Context, id string, lease ingressv1.IngressLeaseIdentity) (ingressv1.IngressServices, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

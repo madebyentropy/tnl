@@ -64,10 +64,25 @@ func (s *Server) selectPublicRun(ctx context.Context, lease ingressv1.IngressLea
 				selected.denialReason = controlv1.ObservationCapacity
 				return selected, ErrServiceAdmission
 			}
-			if err := s.services.waitForEndpoint(ctx, hostname, lease); err != nil {
-				return selected, err
+			addr := source.Addr().Unmap()
+			runs, result = s.services.waitForEndpoint(ctx, hostname, lease, addr, func(target ingressv1.HTTPActivationTarget) (bool, error) {
+				current, err := s.lease(time.Now())
+				if err != nil || !samePrivateLease(current, lease) {
+					return false, ErrServiceAdmission
+				}
+				if reason := capacity.admitActivation(target.ServiceId, addr); reason != "" {
+					s.rejectCapacity(reason)
+					selected.denialReason = controlv1.ObservationCapacity
+					return false, ErrServiceAdmission
+				}
+				return s.config.Control.RequestHTTPActivation(ctx, lease.IngressId, ingressv1.HTTPActivationRequest{
+					Lease:  ingressv1.IngressLeaseIdentity{IngressId: lease.IngressId, IngressRunId: lease.IngressRunId, IngressLeaseRevision: lease.IngressLeaseRevision},
+					Target: target, ObservedSourceIp: addr.String(),
+				})
+			})
+			if result != nil {
+				return selected, result
 			}
-			runs = s.services.candidates(hostname, 443, lease, time.Now())
 		}
 		if len(runs) == 0 {
 			return selected, ErrServiceAdmission

@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/madebyentropy/tnl/internal/control/activation"
 	controlingress "github.com/madebyentropy/tnl/internal/control/api/private/ingress"
 	controlprocess "github.com/madebyentropy/tnl/internal/control/api/private/process"
 	controlrelay "github.com/madebyentropy/tnl/internal/control/api/private/relay"
@@ -49,6 +50,7 @@ func (d *daemon) startPrivateControlAPIs(_ context.Context, settings privateCont
 	}
 	ingressHandler, err := controlingress.NewHandler(controlingress.Config{
 		Store: d.database, Processes: processes, LeaseDuration: settings.ingressLeaseDuration,
+		DispatchMicroVM: activation.New(d.database).Dispatch, AcceptingNewWork: func() bool { return !d.draining.Load() },
 	})
 	if err != nil {
 		return err

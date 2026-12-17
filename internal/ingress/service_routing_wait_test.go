@@ -3,10 +3,20 @@ package ingress
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	ingressv1 "github.com/madebyentropy/tnl/pkg/api/control/private/ingress/v1"
 )
+
+func waitForOrdinaryEndpoint(ctx context.Context, routing *ServiceRouting, lease ingressv1.IngressLease) error {
+	_, err := routing.waitForEndpoint(ctx, "route.example", lease, netip.MustParseAddr("192.0.2.4"), func(ingressv1.HTTPActivationTarget) (bool, error) {
+		return false, errors.New("unexpected activation")
+	})
+	return err
+}
 
 func TestServiceRoutingFirstConnectionWaitsOnlyForBackgroundInstallation(t *testing.T) {
 	for _, found := range []bool{false, true} {
@@ -26,7 +36,7 @@ func TestServiceRoutingFirstConnectionWaitsOnlyForBackgroundInstallation(t *test
 				deadline, _ := ctx.Deadline()
 				done := make(chan error, 2)
 				for range 2 {
-					go func() { done <- routing.waitForEndpoint(ctx, "route.example", lease) }()
+					go func() { done <- waitForOrdinaryEndpoint(ctx, routing, lease) }()
 				}
 				synctest.Wait()
 				select {
@@ -53,7 +63,7 @@ func TestServiceRoutingFirstConnectionWaitsOnlyForBackgroundInstallation(t *test
 				}
 				if found {
 					before := time.Now()
-					if err := routing.waitForEndpoint(ctx, "route.example", lease); err != nil || !time.Now().Equal(before) {
+					if err := waitForOrdinaryEndpoint(ctx, routing, lease); err != nil || !time.Now().Equal(before) {
 						t.Fatal("a cache hit waited for another snapshot", err)
 					}
 				}
@@ -78,7 +88,7 @@ func TestServiceRoutingFirstConnectionRetainsCancellationAndShutdown(t *testing.
 					lease.ServingUntil = time.Now()
 				}
 				done := make(chan error, 1)
-				go func() { done <- routing.waitForEndpoint(ctx, "route.example", lease) }()
+				go func() { done <- waitForOrdinaryEndpoint(ctx, routing, lease) }()
 				synctest.Wait()
 				want := ErrServiceAdmission
 				switch stop {

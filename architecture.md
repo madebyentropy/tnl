@@ -83,6 +83,12 @@ region, rotating among them before considering other regions. Control supplies
 the connected relay regions and the service's routing setting. Exact publisher
 hostnames still select one run; existing visitor connections keep their publisher.
 
+Control also lists the exact public HTTP hostnames that can start a MicroVM.
+On a cold connection, ingress checks the source IP and pending capacity, asks
+control to activate the service, then waits for the normal routing refresh.
+The publisher still verifies visitor access. A publisher-specific hostname
+never starts compute.
+
 ### services through a connector
 
 A local `tnl` connector reaches a service without ingress:

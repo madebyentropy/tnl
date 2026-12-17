@@ -83,8 +83,7 @@ const definitions: Record<TnlErrorCode, { class: FailureClass; retry: Retry; mes
   "sdk.publisher_setup_required": {
     class: "invalid",
     retry: "after_change",
-    message:
-      "no namespace publisher is set up; run tnl publisher setup --namespace, then try again",
+    message: "run tnl auth login before publishing a temporary URL",
   },
   "sdk.publisher_credential_file_invalid": {
     class: "invalid",

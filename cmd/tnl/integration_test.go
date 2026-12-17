@@ -48,9 +48,9 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	root := filepath.Join(dir, "host state")
-	args := []string{"--no-telemetry", "--cwd", dir, "integration", "pair", "office", "--team", "shop", "--server", server.URL, "--registration", registration, "--state-dir", root}
+	args := []string{"--no-telemetry", "--cwd", dir, "publisher", "pair", "office", "--team", "shop", "--server", server.URL, "--registration", registration, "--state-dir", root}
 	var stdout, stderr bytes.Buffer
-	if err := run(t.Context(), args, &stdout, &stderr); err != nil || stderr.Len() != 0 || !strings.Contains(stdout.String(), server.URL+"/setup/host/"+ref) || !strings.Contains(stdout.String(), "sha256:") || !strings.Contains(stdout.String(), "tnl integration run office") {
+	if err := run(t.Context(), args, &stdout, &stderr); err != nil || stderr.Len() != 0 || !strings.Contains(stdout.String(), server.URL+"/setup/host/"+ref) || !strings.Contains(stdout.String(), "sha256:") || !strings.Contains(stdout.String(), "tnl publisher serve --state-dir") {
 		t.Fatal("pair", err, stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -58,11 +58,25 @@ func TestIntegrationCLIPairsHostOutsideProject(t *testing.T) {
 		t.Fatal("repeat pairing", err, calls.Load())
 	}
 	key := filepath.Join(root, "integrations", "office", "installation.key")
+	local := func(action string, extra ...string) error {
+		stdout.Reset()
+		return run(t.Context(), append([]string{"--no-telemetry", "--cwd", dir, "publisher", action, "--state-dir", root}, extra...), &stdout, &stderr)
+	}
+	if err := local("status", "--output=json"); err != nil || !strings.Contains(stdout.String(), `"processes":[]`) ||
+		!strings.Contains(stdout.String(), `"name":"office"`) || strings.Contains(stdout.String(), ref) || calls.Load() != 1 {
+		t.Fatal("local status must not register a process or print setup credentials", err)
+	}
 	if err := os.Remove(key); err != nil {
 		t.Fatal(err)
 	}
 	if err := run(t.Context(), args, &stdout, &stderr); err == nil || calls.Load() != 1 {
 		t.Fatal("missing key was silently replaced")
+	}
+	if err := local("unpair"); err != nil {
+		t.Fatal(err)
+	}
+	if err := local("serve"); err == nil || calls.Load() != 1 {
+		t.Fatal("unpaired host tried to register")
 	}
 }
 
@@ -105,6 +119,7 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 	var item controlv1.Integration
 	var setup string
 	var reads int
+	var denyNextPage bool
 	run := policyDiagnosticCLI(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -127,6 +142,22 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 				page = controlv1.IntegrationPage{Integrations: []controlv1.Integration{}, NextCursor: new("second")}
 			}
 			_ = json.NewEncoder(w).Encode(page)
+		case "GET /v1/integrations/" + id + "/publishers":
+			switch r.URL.Query().Get("cursor") {
+			case "":
+				_, _ = w.Write([]byte(`{"publishers":[{"publisher":"p-aaaaaaaaaaaa","state":"ready","services":3,"connections":6}],"next_cursor":"a+b/c"}`))
+			case "a+b/c":
+				if denyNextPage {
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(controlv1.Problem{Code: controlv1.Forbidden})
+					return
+				}
+				_, _ = w.Write([]byte(`{"publishers":[{"publisher":"p-bbbbbbbbbbbb","state":"idle","services":0,"connections":0}]}`))
+			default:
+				t.Error("changed publisher cursor")
+				w.WriteHeader(400)
+			}
 		case "PATCH /v1/integrations/" + id:
 			var body controlv1.RenameIntegrationJSONRequestBody
 			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -160,5 +191,16 @@ func TestIntegrationCLIUsesSelectedServerAndImmutableID(t *testing.T) {
 	}
 	if err != nil || json.Unmarshal([]byte(out), &shown) != nil || shown.Spec.Name != "production" || shown.SetupURL != setup || shown.IntegrationId != id {
 		t.Fatal("show after rename", out, diag, err)
+	}
+	out, diag, err = run("integration", "publishers", "production")
+	if err != nil || diag != "" || strings.Join(strings.Fields(out), " ") != "PUBLISHER STATUS SERVICES CONNECTIONS p-aaaaaaaaaaaa ready 3 6 p-bbbbbbbbbbbb idle 0 0" {
+		t.Fatal("publisher pages after rename", out, diag, err)
+	}
+	mu.Lock()
+	denyNextPage = true
+	mu.Unlock()
+	out, diag, err = run("integration", "publishers", "production")
+	if err == nil || out != "" || !strings.Contains(diag, "Only team administrators") {
+		t.Fatal("lost permission while paging: expected guidance without a partial list", out, diag, err)
 	}
 }

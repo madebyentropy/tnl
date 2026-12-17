@@ -94,6 +94,15 @@ def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
                 )
             assert method == "POST"
             return httpx.Response(200, json={**record, "paired": True, "can_use": True})
+        if path == "/v1/integrations/int_office/publishers":
+            assert method == "GET" and request.url.params["cursor"] == "a+b/c"
+            process = {
+                "publisher": "p-abcdefghijkl",
+                "state": "ready",
+                "services": 2,
+                "connections": 4,
+            }
+            return httpx.Response(200, json={"publishers": [process]})
         if path == "/v1/integrations/int_office/use":
             assert method == "PUT" and json.loads(request.content) == {
                 "membership_id": "member",
@@ -118,6 +127,9 @@ def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
         assert (await integrations.get_setup("setup_one")).spec == pending.spec
         approved = await integrations.approve("setup_one")
         assert approved.paired and approved.can_use
+        page = await integrations.publishers(approved.integration_id, cursor="a+b/c")
+        assert page.publishers[0].publisher == "p-abcdefghijkl"
+        assert page.publishers[0].state == models.IntegrationPublisherObservationState.READY
         await integrations.set_use(approved.integration_id, "member", allow=True)
         await integrations.rename(approved.integration_id, "shared")
         await integrations.remove(approved.integration_id)
@@ -125,7 +137,7 @@ def test_team_integrations(monkeypatch: pytest.MonkeyPatch) -> None:
             await integrations.approve("../other")
 
     asyncio.run(run())
-    assert len(calls) == 7
+    assert len(calls) == 8
 
 
 def test_explicit_control_wire_contract(monkeypatch: pytest.MonkeyPatch) -> None:

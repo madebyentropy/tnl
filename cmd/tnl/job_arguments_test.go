@@ -19,12 +19,12 @@ func TestBackgroundFlagSpellingsShareOneValue(t *testing.T) {
 		{[]string{"--bg", "--background=false"}, false},
 		{[]string{"--background=false", "--bg"}, true},
 	} {
-		for _, invocation := range [][]string{{"publish", "3000"}, {"connect", "orders"}, {"publisher", "serve"}} {
+		for _, invocation := range [][]string{{"publish", "3000"}, {"connect", "orders"}} {
 			var flags cli
 			parse := commandForTest(&flags, io.Discard)
 			args := append(slices.Clone(invocation), tc.args...)
 			_, err := parse(args)
-			chosen := flags.Publish.Background || flags.Connect.Start.Background || flags.Publisher.Serve.Background
+			chosen := flags.Publish.Background || flags.Connect.Start.Background
 			if err != nil || chosen != tc.want {
 				t.Fatalf("%v: %t, %v; want %t", args, chosen, err, tc.want)
 			}

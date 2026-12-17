@@ -288,7 +288,7 @@ test("publisher config accepts an exact HTTPS control origin and rejects URL cre
     readerRate: 5,
     minutes: 45,
     holdMinutes: 5,
-    cli: "/path/to/tnl",
+    controlTokenFile: "/private/control-token",
     controlURL: "https://control.fixture.test",
     serviceID: "svc_fixture",
     deploymentID: "dpl_fixture",

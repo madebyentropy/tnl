@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import {
+  control,
+  type DeploymentPublisher,
+  listPublishers,
+  revokePublisher,
+} from "@madebyentropy/tnl/control";
 import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
-import { parseArgs, promisify } from "node:util";
+import { parseArgs } from "node:util";
 import playwright, {
   type Browser,
   type BrowserContext,
@@ -110,44 +115,45 @@ const endsAt = Date.now() + config.minutes * 60_000;
 const deadline = setTimeout(() => stop("deadline"), endsAt - Date.now());
 const startIntervalSeconds = config.startIntervalSeconds ?? 3;
 const paceStart = publisherStartPacer(startIntervalSeconds * 1_000);
-const execute = promisify(execFile);
-const scope = [
-  "--deployment",
-  config.deploymentID,
-  "--project-key",
-  config.projectKey,
-  "--team",
-  config.teamID,
-  "--server",
-  config.controlURL,
-  "--output",
-  "json",
-];
+// browser volunteers own individual identities, not integration leases. keep
+// the controller's management access local and reread it for long campaigns.
+const deploymentPath = { project_key: config.projectKey, deployment: config.deploymentID };
+const query = { team_id: config.teamID };
+const management = (signal: AbortSignal) => {
+  const auth = readFileSync(config.controlTokenFile, "utf8").trim();
+  assert(auth && !/\s/.test(auth), "expected one control access token");
+  return {
+    client: control({ baseUrl: config.controlURL, auth }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+    cache: "no-store" as const,
+    redirect: "manual" as const,
+  };
+};
 const object = z.record(z.string(), z.unknown());
-const cli = async (args: string[], signal?: AbortSignal) =>
-  object.parse(
-    JSON.parse(
-      (
-        await execute(config.cli, ["--no-config", "publisher", ...args, ...scope], {
-          timeout: 20_000,
-          signal,
-        })
-      ).stdout,
-    ),
-  );
-async function inventory(signal?: AbortSignal) {
-  const publishers: z.infer<typeof object>[] = [];
+async function inventory(signal: AbortSignal) {
+  const publishers: DeploymentPublisher[] = [];
   const cursors = new Set<string>();
   let after: string | undefined;
   do {
-    const page = await cli(
-      ["list", "--limit", "100", ...(after ? ["--after", after] : [])],
-      signal,
-    );
-    publishers.push(...z.array(object).parse(page.publishers));
-    after = z.optional(z.string()).parse(page.next_cursor);
-    if (after) {
-      assert(!cursors.has(after), "publisher inventory repeated its cursor");
+    const result = await listPublishers({
+      ...management(signal),
+      path: deploymentPath,
+      query: { ...query, limit: 100, ...(after ? { after } : {}) },
+    });
+    assert(result.response?.status === 200 && result.data, "cannot list browser publishers");
+    for (const publisher of result.data.publishers) {
+      assert(
+        publisher.team_id === config.teamID &&
+          publisher.project_key === config.projectKey &&
+          publisher.deployment_id === config.deploymentID &&
+          /^pub_[A-Za-z0-9]+$/.test(publisher.publisher_identity_id),
+        "publisher outside the campaign scope",
+      );
+      publishers.push(publisher);
+    }
+    after = result.data.next_cursor;
+    if (after !== undefined) {
+      assert(after && !cursors.has(after), "invalid publisher inventory cursor");
       cursors.add(after);
     }
   } while (after);
@@ -173,7 +179,7 @@ const identities = new Set<string>();
 const enrolled = new Set<string>();
 const captures = new Set<Promise<void>>();
 const failures: unknown[] = [];
-let before: z.infer<typeof object>[] = [];
+let before: DeploymentPublisher[] = [];
 let existing = new Set<string>();
 let seed: Slot | undefined;
 let seedStopped = false;
@@ -602,8 +608,11 @@ emit("start", {
 });
 try {
   before = await inventory(lifetime.signal);
-  existing = new Set(before.map((publisher) => z.string().parse(publisher.publisher_identity_id)));
-  assert(existing.has(config.seedPublisherID));
+  existing = new Set(before.map((publisher) => publisher.publisher_identity_id));
+  assert(
+    before.some((p) => p.publisher_identity_id === config.seedPublisherID && !p.revoked_at),
+    "missing or revoked seed publisher",
+  );
   const response = await fetch(`https://${fleet.site}/__keepalive/peers`, {
     signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(10_000)]),
   });
@@ -711,8 +720,12 @@ try {
       for (let id = pending.pop(); id; id = pending.pop()) {
         const publisherID = id;
         await clean(async () => {
-          const result = await cli(["revoke", publisherID], cleanup);
-          assert.equal(result.revoked, true);
+          const result = await revokePublisher({
+            ...management(cleanup),
+            path: { ...deploymentPath, publisher: publisherID },
+            query,
+          });
+          assert.equal(result.response?.status, 204, "cannot revoke browser publisher");
           identities.delete(publisherID);
           own();
           emit("identity_revoked", { publisherID });

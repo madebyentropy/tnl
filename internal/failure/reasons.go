@@ -312,7 +312,7 @@ var definitions = map[Reason]Definition{
 	},
 	PublisherSelectionInvalid: {
 		Class: Invalid, Message: "scoped publisher selection conflicts with publication options",
-		Action: "select one --enroll-key, --publisher, or --publisher-credential-file; its grant selects the URL and team", Retry: RetryAfterChange,
+		Action: "select one --enroll-key, --publisher-identity, or --publisher-credential-file; its grant selects the URL and team", Retry: RetryAfterChange,
 	},
 	PublisherGrantMismatch: {
 		Class: Invalid, Message: "the selected publisher grant does not match this publication",
@@ -414,11 +414,11 @@ var definitions = map[Reason]Definition{
 	},
 	PublisherCertificateStateMissing: {
 		Class: NotFound, Message: "this replica's durable publisher certificate state is missing",
-		Action: "restore this replica's identity directory and select it with --identity-dir", Retry: RetryAfterChange,
+		Action: "restore the publisher's certificate storage before restarting it", Retry: RetryAfterChange,
 	},
 	PublisherEnrollmentRequired: {
 		Class: Unauthenticated, Message: "this publisher needs a new enrollment key",
-		Action: "request fresh enrollment for the saved service with tnl publisher enroll; set TNL_ENROLL_KEY and restart with the persistent state volume", Retry: RetryAfterChange,
+		Action: "restore the original private publisher state or obtain a new enrollment key from the service administrator", Retry: RetryAfterChange,
 	},
 	InstalledPublishRunPending: {
 		Class: Unavailable, Message: "the saved service's previous service run is still closing",

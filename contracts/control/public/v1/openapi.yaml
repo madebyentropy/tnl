@@ -131,6 +131,8 @@ paths:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations"
   /v1/integrations/{integration_id}:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}"
+  /v1/integrations/{integration_id}/publishers:
+    $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}~1publishers"
   /v1/integrations/{integration_id}/use:
     $ref: "./paths/integrations.yaml#/paths/~1v1~1integrations~1{integration_id}~1use"
   /v1/integration-setups:
@@ -517,6 +519,10 @@ components:
       $ref: "./schemas/integrations.yaml#/schemas/Integration"
     IntegrationPage:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationPage"
+    IntegrationPublisherPage:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherPage"
+    IntegrationPublisherObservation:
+      $ref: "./schemas/integrations.yaml#/schemas/IntegrationPublisherObservation"
     IntegrationSetup:
       $ref: "./schemas/integrations.yaml#/schemas/IntegrationSetup"
     IntegrationInstallation:

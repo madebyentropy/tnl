@@ -151,8 +151,11 @@ failures. If `sourceSummaryReceived` is false, warning evidence is unknown.
 
 `js:keepalive:publishers` replaces the temporary publisher controllers. Copy
 `publisher.example.json` outside the checkout and fill in the existing deployment,
-seed profile, certificate fingerprint, and native CLI path. Pass the pinned
-release manifest separately.
+seed profile and certificate fingerprint. Pass the pinned release manifest
+separately. Set `controlTokenFile` to a private file on the controller containing
+one current control access token for the selected server with management access
+to the deployment. Keep it refreshed through cleanup. The controller reads the
+file before each inventory or revocation request. It sends no token to workers.
 
 Set `browserBuild.releaseID` to that approved manifest's ID and
 `browserBuild.publisherRevision` to the clean source commit embedded in its

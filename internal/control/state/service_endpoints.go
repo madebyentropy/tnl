@@ -18,7 +18,8 @@ func deploymentServicePlacement(s ProjectServiceConfiguration) ServicePlacement 
 
 // endpoint identity is durable across runs, publisher replicas and deployment-key
 // renames. deployment moves never silently broaden certificate authority.
-func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment, actor string, placement ServicePlacement, public, automation bool, now time.Time) error {
+func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service, deployment, actor string, namespaces deploymentNamespaces, binding ProjectServiceConfiguration, automation bool, now time.Time) error {
+	placement, public := deploymentServicePlacement(binding), projectServicePublic(binding)
 	if err := placement.Validate(); err != nil || placement.WorktreeKey != "" || placement.WorktreeLabel != "" {
 		return errors.Join(ErrProjectConfigurationInvalid, err)
 	}
@@ -29,6 +30,9 @@ func (d *Database) ensureServiceEndpoint(ctx context.Context, tx pgx.Tx, service
 	}
 	if placement.DomainID != "" {
 		domain = placement.DomainID
+	}
+	if placement.Hostname == "" && namespaces[domain] != "" {
+		namespace = namespaces[domain]
 	}
 	// a desired deployment move changes the endpoint, not the service's identity or
 	// visitor grants. the apply transaction has already revoked old publishers.

@@ -42,6 +42,28 @@ export const integrationPageSchema = z.strictObject({
 });
 
 /**
+ * Publisher process
+ *
+ * The most recent state known to control for a publisher with a current lease.
+ */
+export const integrationPublisherObservationSchema = z.strictObject({
+  publisher: z.string().regex(/^p-[a-z2-7]{12}$/),
+  state: z.enum(["idle", "preparing", "ready", "draining", "unavailable"]),
+  services: z.int().gte(0),
+  connections: z.int().gte(0),
+});
+
+/**
+ * Integration publishers
+ *
+ * Up to 100 current publisher processes in display ID order.
+ */
+export const integrationPublisherPageSchema = z.strictObject({
+  publishers: z.array(integrationPublisherObservationSchema).max(100),
+  next_cursor: z.string().optional(),
+});
+
+/**
  * Verified installation
  *
  * Infrastructure details verified by control for a team administrator to review before approval.
@@ -438,6 +460,11 @@ export const removeIntegrationResponseSchema = z.void();
  * Integration renamed
  */
 export const renameIntegrationResponseSchema = z.void();
+
+/**
+ * Current publisher processes, including publishers waiting for assignments.
+ */
+export const listIntegrationPublishersResponseSchema = integrationPublisherPageSchema;
 
 /**
  * Permission saved

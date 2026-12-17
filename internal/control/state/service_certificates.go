@@ -29,9 +29,12 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
 	var kind string
-	if err := tx.QueryRow(ctx, `SELECT g.kind FROM control.publisher_grants g
+	var assigned bool
+	if err := tx.QueryRow(ctx, `SELECT g.kind,EXISTS(SELECT 1 FROM control.integration_publisher_scopes s
+		    WHERE s.publisher_identity_id=g.publisher_identity_id AND s.grant_id=g.id)
+		FROM control.publisher_grants g
 		WHERE g.id=$1 AND g.publisher_identity_id=$2
-		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind); err != nil {
+		AND EXISTS(SELECT 1 FROM control.publisher_service_permission($2,$1,$3,$4))`, grant, publisher, service.ID, now).Scan(&kind, &assigned); err != nil {
 		return CertificatePlan{}, publisherLookupError(err, ErrServiceAccess)
 	}
 	scope := service.CertificateScope
@@ -51,7 +54,9 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		}
 	}
 	dedicated := config.ValidPublisherCertificateScope(service.CertificateHostname, service.RunAliasParent, scope)
-	if kind == DeploymentCredentialGrant && !dedicated {
+	// a portable credential may select only one service. only the assigned
+	// integration can share the environment wildcard across those services.
+	if kind == DeploymentCredentialGrant && !assigned && !dedicated {
 		scope = service.CertificateHostname
 	}
 	if scope != service.CertificateHostname {
@@ -60,14 +65,18 @@ func serviceCertificatePlan(ctx context.Context, tx pgx.Tx, service controlstate
 		    FROM control.applied_project_services assignment
 		    JOIN control.deployments g ON g.id=assignment.deployment_id AND g.deleted_at IS NULL
 		    JOIN control.service_namespace_claims claim ON claim.deployment_id=g.id
-		      AND claim.namespace=$3 AND claim.retired_at IS NULL
+		      AND claim.namespace=$3 AND claim.domain_id=$5 AND claim.retired_at IS NULL
 		    WHERE assignment.service_id=$1 AND (
 		      EXISTS(SELECT 1 FROM control.integration_publisher_environment($2,$6,$7) current
 		        WHERE current.environment_id=g.id)
 		      OR EXISTS(SELECT 1 FROM control.deployment_publisher_members member
 		        WHERE member.deployment_id=g.id AND member.publisher_identity_id=$2))
-		      AND (claim.namespace=g.namespace OR (claim.namespace=$4 AND claim.domain_id=$5)))`,
-			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now).Scan(&allowed); err != nil {
+		      AND (claim.namespace=g.namespace OR claim.namespace=$4 OR
+		        ($8 AND EXISTS(SELECT 1 FROM control.service_endpoints ep
+		          WHERE ep.deployment_id=g.id AND ep.service_id=$1 AND ep.domain_id=claim.domain_id
+		          AND ep.namespace=claim.namespace AND ep.hostname=$9 AND ep.service_run_id IS NULL
+		          AND ep.retired_at IS NULL))))`,
+			service.ID, publisher, scope, service.RunAliasParent, service.DomainID, grant, now, assigned, service.CertificateHostname).Scan(&allowed); err != nil {
 			return CertificatePlan{}, err
 		}
 		if !allowed {
@@ -108,7 +117,12 @@ func assignmentCertificatePlan(ctx context.Context, tx pgx.Tx, publisher, grant 
 	if err != nil {
 		return CertificatePlan{}, err
 	}
-	digest := sha256.Sum256([]byte(plan.CacheKey))
+	key := plan.CacheKey
+	if len(plan.Identifiers) == 1 && plan.Identifiers[0] == "*."+plan.Scope {
+		// an exact certificate for the bare parent has the same scope.
+		key = plan.Identifiers[0]
+	}
+	digest := sha256.Sum256([]byte(key))
 	plan.CacheKey = assignmentCertificatePrefix + assignment + "/" + hex.EncodeToString(digest[:])
 	return plan, nil
 }

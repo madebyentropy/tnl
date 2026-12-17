@@ -84,6 +84,62 @@ class IntegrationPage(BaseModel):
     )
 
 
+class IntegrationPublisherObservationState(StrEnum):
+    """`idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+
+    `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+    """
+
+    IDLE = "idle"
+    PREPARING = "preparing"
+    READY = "ready"
+    DRAINING = "draining"
+    UNAVAILABLE = "unavailable"
+
+
+class IntegrationPublisherObservation(BaseModel):
+    """Publisher process
+
+    The most recent state known to control for a publisher with a current lease.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    publisher: Annotated[str, Field(pattern=r"^p-[a-z2-7]{12}$")] = Field(
+        ...,
+        description="Display ID of this process. Use it to select this publisher for a connection.",
+    )
+    state: IntegrationPublisherObservationState = Field(
+        ...,
+        description="""`idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+
+`draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.""",
+    )
+    services: Annotated[int, Field(ge=0)] = Field(
+        ...,
+        description="Number of services currently assigned to this publisher across all environments.",
+    )
+    connections: Annotated[int, Field(ge=0)] = Field(
+        ...,
+        description="Number of ready publisher connections to current relays, excluding visitor streams.",
+    )
+
+
+class IntegrationPublisherPage(BaseModel):
+    """Integration publishers
+
+    Up to 100 current publisher processes in display ID order.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    publishers: Annotated[list[IntegrationPublisherObservation], Field(max_length=100)] = Field(
+        ..., description="One observation per publisher process, across all assigned projects."
+    )
+    next_cursor: str | None = Field(
+        default=None,
+        description="Pass this value unchanged to read the next page. Omitted on the last page.",
+    )
+
+
 class IntegrationSetup(BaseModel):
     """Verified installation
 
@@ -776,6 +832,26 @@ class RenameIntegrationResponse(RootModel[None]):
     """Integration renamed"""
 
     root: None
+
+
+class ListIntegrationPublishersPath(BaseModel):
+    integration_id: str = Field(
+        ..., description="The stable ID returned when the integration was created."
+    )
+
+
+class ListIntegrationPublishersQuery(BaseModel):
+    team_id: ResourceId = Field(..., description="The stable ID of the team.")
+    cursor: Annotated[str, Field(max_length=2048)] | None = Field(
+        default=None,
+        description="Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.",
+    )
+
+
+class ListIntegrationPublishersResponse(RootModel[IntegrationPublisherPage]):
+    """Current publisher processes, including publishers waiting for assignments."""
+
+    root: IntegrationPublisherPage
 
 
 class SetIntegrationUseBody(BaseModel):

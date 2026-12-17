@@ -278,8 +278,7 @@ class NativeRuntime:
                         ),
                         "sdk.certificate_invalid": "the supplied certificate and key are invalid",
                         "sdk.publisher_setup_required": (
-                            "no namespace publisher is set up; run tnl publisher setup"
-                            " --namespace, then try again"
+                            "run tnl auth login before publishing a temporary URL"
                         ),
                         "sdk.publisher_credential_file_invalid": (
                             "the selected publisher file is invalid; check the file"

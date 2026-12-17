@@ -151,6 +151,14 @@ class Integrations:
         result = await self._management.request("integrations.list", cursor=cursor)
         return _validated(models.IntegrationPage, result.get("data"))
 
+    async def publishers(
+        self, integration_id: str, *, cursor: str = ""
+    ) -> models.IntegrationPublisherPage:
+        result = await self._management.request(
+            "integrations.publishers", integration_id=integration_id, cursor=cursor
+        )
+        return _validated(models.IntegrationPublisherPage, result.get("data"))
+
     async def get_setup(self, reference: str) -> models.IntegrationSetup:
         result = await self._management.request("integrations.get_setup", reference=reference)
         return _validated(models.IntegrationSetup, result.get("data"))

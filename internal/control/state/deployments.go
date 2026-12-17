@@ -180,11 +180,8 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 	if err != nil {
 		return result, err
 	}
-	namespace, err := d.deploymentNamespaceName(ctx, tx, r.TeamID, project.ProjectLabel, c.Settings.DomainID, r.Name)
+	namespaces, err := d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, project.ProjectLabel, r.Name, "", c, false)
 	if err != nil {
-		return result, err
-	}
-	if err = lockDeploymentConfigurationNames(ctx, tx, namespace, c); err != nil {
 		return result, err
 	}
 	id, err = opaqueid.New("dpl_")
@@ -200,7 +197,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 		return result, projectConstraintError(err)
 	}
 	apply := ApplyProjectConfigurationRequest{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ProjectLabel: project.ProjectLabel, ActorID: r.ActorID, Now: r.Now, DNSAutomation: r.DNSAutomation}
-	if err = d.ensureDeploymentNamespace(ctx, tx, apply, id, r.Name, *c.Settings, r.Name); err != nil {
+	if err = namespaces.claim(ctx, tx, apply, id, r.Name, *c.Settings); err != nil {
 		return result, err
 	}
 	for _, name := range sortedProjectKeys(c.Services) {
@@ -212,7 +209,7 @@ func (d *Database) CreateDeployment(ctx context.Context, r CreateDeploymentReque
 			return result, err
 		}
 		selection := c.Services[name]
-		if err = d.ensureServiceEndpoint(ctx, tx, serviceID, id, r.ActorID, deploymentServicePlacement(selection), projectServicePublic(selection), r.DNSAutomation, r.Now); err != nil {
+		if err = d.ensureServiceEndpoint(ctx, tx, serviceID, id, r.ActorID, namespaces, selection, r.DNSAutomation, r.Now); err != nil {
 			return result, err
 		}
 	}

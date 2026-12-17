@@ -38,8 +38,11 @@ request_id=$(uuidgen)
 )
 ```
 
-Once a new volunteer enrolls and serves, revoke the old Worker identity with
-`tnl publisher revoke OLD_PUBLISHER_ID --team keepalive`.
+Once a new volunteer enrolls and serves, use the control API as a team
+administrator to revoke the old Worker identity. Send
+`DELETE /v1/publisher-identities/{publisher_identity_id}?team_id={team_id}`
+with the previous credential's `approval.client_id` and `approval.team_id`.
+Expect HTTP 204. The Worker identity is separate from volunteer browsers.
 
 ## Load tests
 

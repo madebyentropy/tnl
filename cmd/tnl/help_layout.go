@@ -276,17 +276,15 @@ func inputHelp(name string, meta cliflags.Help) string {
 }
 
 var missingInputHelp = map[string]string{
-	"output":                "Output format.",
-	"state-dir":             "Client state directory.",
-	"system-state-dir":      "Private supervisor state directory.",
-	"email":                 "Recipient's verified sign-in email.",
-	"expires-in":            "Invitation lifetime.",
-	"url":                   "Service ID, public hostname, or HTTPS origin.",
-	"invitation-id":         "Invitation ID to revoke.",
-	"secret":                "One-use invitation secret.",
-	"authors":               "Who can leave feedback.",
-	"publisher-identity-id": "Saved publisher identity ID.",
-	"grant-id":              "Publisher grant ID.",
+	"output":           "Output format.",
+	"state-dir":        "Client state directory.",
+	"system-state-dir": "Private supervisor state directory.",
+	"email":            "Recipient's verified sign-in email.",
+	"expires-in":       "Invitation lifetime.",
+	"url":              "Service ID, public hostname, or HTTPS origin.",
+	"invitation-id":    "Invitation ID to revoke.",
+	"secret":           "One-use invitation secret.",
+	"authors":          "Who can leave feedback.",
 }
 
 func flagMetavar(f *pflag.Flag, meta cliflags.Help) string {
@@ -361,7 +359,7 @@ func flagGroup(cmd *cobra.Command, f *pflag.Flag) string {
 			return "Output"
 		case "foreground", "bg", "background", "install", "system", "system-state-dir", "server-ca-file", "service-name":
 			return "Run mode"
-		case "enroll-key", "enrolled", "identity-file", "identity-dir", "binding-file", "publisher-credential-file", "publisher-identity":
+		case "enroll-key", "enrolled", "publisher-credential-file", "publisher-identity":
 			return "Publisher credentials"
 		case "anonymous", "ip", "allow-classical-visitor-tls", "require-post-quantum":
 			return "Visitor access"

@@ -23,6 +23,7 @@ _max_body = 2 << 20
 _operations = {
     "integrations.create": "createIntegration",
     "integrations.list": "listIntegrations",
+    "integrations.publishers": "listIntegrationPublishers",
     "integrations.rename": "renameIntegration",
     "integrations.remove": "removeIntegration",
     "integrations.set_use": "setIntegrationUse",

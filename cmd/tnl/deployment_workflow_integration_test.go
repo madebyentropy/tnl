@@ -37,9 +37,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/madebyentropy/tnl/internal/client/project/meta"
-	"github.com/madebyentropy/tnl/internal/client/project/resolve"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
-	"github.com/madebyentropy/tnl/internal/client/team"
 	controlauthority "github.com/madebyentropy/tnl/internal/control/api/authority"
 	controlingress "github.com/madebyentropy/tnl/internal/control/api/private/ingress"
 	controlrelay "github.com/madebyentropy/tnl/internal/control/api/private/relay"
@@ -485,7 +483,7 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	startHost := func(previous ...string) (string, context.CancelFunc, <-chan struct{}) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
-		_, joined := f.command(t, ctx, cancel, host)
+		_, joined := f.command(t, ctx, cancel, serveHostArgs(host))
 		var id string
 		workflowWait(t, 35*time.Second, func() bool {
 			cluster, public := readyPublishers("cluster"), readyPublishers("external")
@@ -501,6 +499,35 @@ func TestIntegrationCLIApplyDeploymentServeConnect(t *testing.T) {
 	}
 	first, _, _ := startHost()
 	second, stopSecond, secondJoined := startHost(first)
+	inventory := cliCall(t, t.Context(), []string{"--no-config", "integration", "publishers", "office", "--server", f.url, "--team", team, "--state-dir", person, "--output=json"})
+	var processes controlv1.IntegrationPublisherPage
+	if err := json.Unmarshal(inventory, &processes); err != nil || len(processes.Publishers) != 2 {
+		t.Fatal("expected one observation per process across both environments", err, string(inventory))
+	}
+	want := []string{first, second}
+	slices.Sort(want)
+	for i, p := range processes.Publishers {
+		if p.Publisher != want[i] || p.Services != 2 || p.Connections != 4 || p.State != "ready" {
+			t.Fatal("wrong publisher observation", p)
+		}
+	}
+	// control can see both connections before the publisher's next startup
+	// heartbeat confirms that the public endpoint is ready.
+	workflowWait(t, 25*time.Second, func() bool {
+		var status deployment.HostStatus
+		data := cliCall(t, t.Context(), []string{"publisher", "status", "--state-dir", host.StateDir, "--output=json"})
+		if err := json.Unmarshal(data, &status); err != nil || len(status.Processes) != 2 {
+			return false
+		}
+		ids := make(map[string]bool)
+		for _, process := range status.Processes {
+			ids[process.Publisher] = process.State == "ready" && process.Ready == 2 && process.Services == 2
+		}
+		return ids[first] && ids[second]
+	})
+	if err := run(t.Context(), []string{"publisher", "unpair", "--state-dir", host.StateDir}, io.Discard, io.Discard); err == nil {
+		t.Fatal("removed pairing while publishers were running")
+	}
 	report := cliCall(t, t.Context(), []string{"--config", configuration, "status", "--env", "cluster", "--server-only", "--state-dir", person})
 	for _, value := range []string{first, second, "office", "ready"} {
 		if !bytes.Contains(report, []byte(value)) {
@@ -896,9 +923,14 @@ func approveWorkflowIntegration(t *testing.T, database *controlstate.Database, t
 	}
 }
 
-func (f *cliWorkflow) pairHost(t *testing.T, person, name string) []string {
+func (f *cliWorkflow) pairHost(t *testing.T, person, name string) deployment.Host {
 	t.Helper()
-	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person}, "pair host", io.Discard)
+	return f.pairTeamHost(t, person, name, "", filepath.Join(t.TempDir(), "host"))
+}
+
+func (f *cliWorkflow) pairTeamHost(t *testing.T, person, name, selected, state string) deployment.Host {
+	t.Helper()
+	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person, ProjectTeam: selected}, "pair host", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -908,9 +940,8 @@ func (f *cliWorkflow) pairHost(t *testing.T, person, name string) []string {
 		t.Fatal(err)
 	}
 	team := current.Team()
-	state := f.state(t, "host-"+name)
 	var host deployment.HostPairing
-	data := cliCall(t, t.Context(), []string{"--no-config", "integration", "pair", name, "--server", f.url, "--team", team.DisplayName, "--state-dir", state, "--output=json"})
+	data := cliCall(t, t.Context(), []string{"--no-config", "publisher", "pair", name, "--server", f.url, "--team", team.DisplayName, "--state-dir", state, "--output=json"})
 	if err = json.Unmarshal(data, &host); err != nil || host.Setup.Reference == "" {
 		t.Fatal("host pairing", err)
 	}
@@ -918,7 +949,11 @@ func (f *cliWorkflow) pairHost(t *testing.T, person, name string) []string {
 	if err != nil || !approved.Paired || !approved.CanUse {
 		t.Fatal("approve paired host", err)
 	}
-	return []string{"--no-config", "integration", "run", name, "--state-dir", state}
+	return deployment.Host{Name: name, StateDir: state}
+}
+
+func serveHostArgs(host deployment.Host) []string {
+	return []string{"publisher", "serve", "--state-dir", host.StateDir}
 }
 
 func (f *cliWorkflow) state(t *testing.T, name string) string {
@@ -972,33 +1007,11 @@ func (f *cliWorkflow) command(t *testing.T, ctx context.Context, cancel context.
 	})
 }
 
-// portable credentials can only serve pre-integration deployments. seed
-// those through control: every remote CLI push assigns an integration.
-func saveUnassignedDeployment(t *testing.T, session *team.Session, path, state, name string, revision int64) controlv1.AppliedProjectConfiguration {
+func pushWorkflowEnvironment(t *testing.T, path, state, name string) controlv1.AppliedProjectConfiguration {
 	t.Helper()
-	ctx := t.Context()
-	project, err := resolve.Load(ctx, resolve.Options{ConfigPath: path, Deployment: name}, state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	source, err := project.SourceIdentity(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	declaration, err := resolve.Declaration(ctx, project, team.Context{}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	protocols := controlv1.ProjectServiceDeclarations{}
-	for service, binding := range declaration.Services {
-		protocols[service] = *binding.Protocol
-	}
-	result, err := session.Authenticated().Control.ApplyProjectConfiguration(ctx, source.Key, controlv1.ApplyProjectConfigurationRequest{
-		TeamId: *project.Config.Team, Deployment: name, ExpectedRevision: revision,
-		Source:       &controlv1.GitProjectSource{GitOrigin: source.Source.GitOrigin, ConfigurationPath: source.Source.ConfigurationPath},
-		ProjectLabel: &source.Label, Configuration: declaration, ServiceDeclarations: protocols,
-	})
-	if err != nil {
+	var result controlv1.AppliedProjectConfiguration
+	data := cliCall(t, t.Context(), []string{"--config", path, "push", name, "--state-dir", state, "--output=json"})
+	if err := json.Unmarshal(data, &result); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -1041,7 +1054,7 @@ func (w workflowLifecycleLog) run(ctx context.Context, args []string) error {
 	case slices.Contains(args, "publish"):
 		return run(ctx, append(slices.Clone(args), "--output=ndjson"), w, io.Discard)
 	default:
-		// publisher serve reports deployment state on stderr.
+		// publisher serve reports process readiness on stderr.
 		return run(ctx, args, io.Discard, w)
 	}
 }
@@ -1053,7 +1066,7 @@ func (w workflowLifecycleLog) Write(value []byte) (int, error) {
 		ConnectorRequired bool   `json:"connector_required"`
 	}
 	ready := json.Unmarshal(value, &record) == nil && (record.Type == "ready" || record.ConnectorRequired)
-	if w.ready != nil && (ready || bytes.Contains(value, []byte("  ready\n"))) {
+	if w.ready != nil && (ready || bytes.Contains(value, []byte(": 1/1 ready.")) || bytes.Contains(value, []byte(": 2/2 ready."))) {
 		w.ready()
 	}
 	return len(value), nil

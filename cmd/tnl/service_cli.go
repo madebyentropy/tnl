@@ -267,13 +267,13 @@ func (a *commandApp) newServiceCommand() *cobra.Command {
 	bindExactJobID(cServiceStart, func() string { return f.Service.Start.Job })
 	cService.AddCommand(cServiceStart)
 	cServiceRemove := &cobra.Command{Use: "remove", Short: "Stop an installed job and remove its local definition.",
-		Long: "Stop an installed job and remove its local definition. This discards the local publisher identity or releases the connector's remembered local port."}
+		Long: "Stop an installed job and remove its local definition. This releases a connector's remembered port. A paired host stays paired until you run tnl publisher unpair."}
 	a.leaf(cServiceRemove, &f.Service.Remove, func(call commandCall) error {
 		return runServiceRemove(call.ctx, f.Service.Remove, a.out)
 	})
 	bindExactJobID(cServiceRemove, func() string { return f.Service.Remove.Job })
 	cService.AddCommand(cServiceRemove)
-	cServiceServe := &cobra.Command{Use: "serve", Short: "Run the enrolled system publisher service.", Hidden: true}
+	cServiceServe := &cobra.Command{Use: "serve", Short: "Run the installed supervisor.", Hidden: true}
 	a.leaf(cServiceServe, &f.Service.Serve, func(call commandCall) error {
 		return runServiceServe(call.ctx, f.Service.Serve)
 	})

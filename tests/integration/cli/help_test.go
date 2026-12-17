@@ -67,7 +67,11 @@ func TestIntegrationCLIHelpAudiences(t *testing.T) {
 			t.Fatalf("incomplete reference:\n%s", text)
 		}
 	}
-	for _, topic := range [][]string{{"publish"}, {"connect", "start"}, {"publisher", "serve"}} {
+	serve := helpText(nil, "publisher", "serve", "--help")
+	if !strings.Contains(serve, "--install") || !strings.Contains(serve, "--certificates") || strings.Contains(serve, "--deployment") || strings.Contains(serve, "--identity-file") {
+		t.Fatalf("unexpected publisher help:\n%s", serve)
+	}
+	for _, topic := range [][]string{{"publish"}, {"connect", "start"}} {
 		text := helpText(nil, append(topic, "--help")...)
 		for _, flag := range []string{"--bg", "--background", "--foreground", "--install"} {
 			if !strings.Contains(text, flag) {

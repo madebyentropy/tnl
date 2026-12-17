@@ -535,14 +535,14 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 	}
 	ctx, finishCommand := observability.ClientCommand(ctx, parsedCommand)
 	defer func() { finishCommand(result) }()
-	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Integration.Run.Install || flags.Connect.Start.Install {
+	if flags.Publish.Install || flags.Publisher.Serve.Install || flags.Connect.Start.Install {
 		var finishInstall func(error)
 		ctx, finishInstall = observability.ClientOperation(ctx, "client.install")
 		defer func() { finishInstall(result) }()
 	}
 	telemetryCommand, telemetryAction, tracked := selectedTelemetryCommand(parsed)
-	serving := parsedCommand == "runtime publisher" || parsedCommand == "runtime serve" || parsedCommand == "runtime connections serve" || parsedCommand == "service serve" || parsedCommand == "publisher serve" || parsedCommand == "publish <service-or-target>" || parsedCommand == "connect start <name>"
-	launcher := flags.Publish.Background || flags.Connect.Start.Background || flags.Publisher.Serve.Background
+	serving := parsedCommand == "runtime publisher" || parsedCommand == "runtime serve" || parsedCommand == "runtime connections serve" || parsedCommand == "service serve" || parsedCommand == "publish <service-or-target>" || parsedCommand == "connect start <name>"
+	launcher := flags.Publish.Background || flags.Connect.Start.Background
 	if launcher {
 		// only the launched serving process opens telemetry state.
 		tracked, serving = false, false
@@ -553,7 +553,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		enabled, preferenceErr = clientstate.TelemetryEnabledAt(ctx, root)
 	}
 	disabled := flags.NoTelemetry || preferenceErr != nil || !enabled
-	config := clienttelemetry.Config{Root: root, MinimalOnly: parsedCommand == "service serve" || flags.Publish.Install || flags.Publisher.Serve.Install || flags.Connect.Start.Install,
+	config := clienttelemetry.Config{Root: root, MinimalOnly: parsedCommand == "service serve" || flags.Publish.Install || flags.Connect.Start.Install,
 		Notice: func(notice clienttelemetry.Notice) error { return notice.Write(a.errOut) }}
 	if parsedCommand == "service serve" {
 		options, err := flags.Service.Serve.options()
@@ -571,9 +571,8 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 	}
 	flags.Publish.TelemetryDisabled = flags.NoTelemetry || flags.Publish.Install && disabled
 	flags.Connect.Start.telemetryDisabled = flags.NoTelemetry || flags.Connect.Start.Install && disabled
-	flags.Publisher.Serve.telemetryDisabled = flags.NoTelemetry || flags.Publisher.Serve.Install && disabled
 	flags.Publish.telemetry, flags.Connect.Start.telemetry = collector, collector
-	flags.Publisher.Serve.telemetry, flags.Service.Serve.telemetry = collector, collector
+	flags.Service.Serve.telemetry = collector
 	flags.Runtime.Serve.telemetry, flags.Runtime.Connections.telemetry = collector, collector
 	flags.Runtime.Publisher.telemetry = collector
 	flags.Runtime.Connections.disabled = flags.NoTelemetry
@@ -589,7 +588,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		}()
 	}
 	call := commandCall{ctx: ctx, command: parsed, started: func() { failureStage = telemetryv1.Command }}
-	if parsedCommand == "publisher serve" || parsedCommand == "connect start <name>" || parsedCommand == "publish <service-or-target>" {
+	if parsedCommand == "connect start <name>" || parsedCommand == "publish <service-or-target>" {
 		return handle(call)
 	}
 	if projectSensitiveCommand(parsedCommand) {
@@ -637,11 +636,7 @@ func commandObservabilityRole(command string, flags cli) observability.Role {
 			return observability.RolePublisher
 		}
 	case "publisher serve":
-		if !flags.Publisher.Serve.Background && !flags.Publisher.Serve.Install {
-			return observability.RolePublisher
-		}
-	case "integration run <name>":
-		if !flags.Integration.Run.Install {
+		if !flags.Publisher.Serve.Install {
 			return observability.RolePublisher
 		}
 	case "runtime serve", "service serve":
@@ -667,7 +662,11 @@ func commandFailureReason(command string) failure.Reason {
 		return failure.ClientStateUnavailable
 	case strings.HasPrefix(command, "tnl auth "):
 		return failure.Authentication
-	case strings.HasPrefix(command, "tnl publish"):
+	case command == "tnl publisher status", command == "tnl publisher unpair":
+		return failure.ClientStateUnavailable
+	case command == "tnl publisher pair":
+		return failure.TeamUnavailable
+	case command == "tnl publish", command == "tnl publisher serve":
 		return failure.TunnelUnavailable
 	case strings.HasPrefix(command, "tnl connect"):
 		return failure.TunnelUnavailable
@@ -708,8 +707,6 @@ func canonicalParsedCommand(command string) string {
 		return "auth login"
 	case "publish":
 		return "publish <service-or-target>"
-	case "publisher enroll":
-		return "publisher enroll <service-or-address>"
 	case "share link create":
 		return "share link create <url>"
 	case "share team create":

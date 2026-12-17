@@ -62,7 +62,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(controlv1.IntegrationPublisherLease{
-				TeamId: "tm_" + id, PublisherIdentityId: "pub_" + id, KeyId: "pkey_" + id, DisplayId: "p-abc",
+				TeamId: "tm_" + id, PublisherIdentityId: "pub_" + id, KeyId: "pkey_" + id, DisplayId: "p-abcdefghijkl",
 				Assignments: []controlv1.IntegrationPublisherAssignment{}, ExpiresAt: time.Now().Add(time.Minute),
 			})
 		default:
@@ -104,6 +104,9 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		engine := Engine{Registry: registry, Observe: func(_ Job, status Status) error {
 			if status.State == JobReady {
+				if err := host.Unpair(ctx); !errors.Is(err, deployment.ErrHostRunning) {
+					t.Fatal("installed publisher lost its installation lock", err)
+				}
 				cancel()
 			}
 			return nil
@@ -113,6 +116,9 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 		if err != nil || !ready {
 			t.Fatal("restored host did not register", err)
 		}
+		if status, err := host.Status(ctx); err != nil || len(status.Processes) != 0 {
+			t.Fatal("stopped job retained a local process", err)
+		}
 	}
 	if len(keys) != 2 {
 		t.Fatal("missing process registrations")
@@ -120,6 +126,11 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	first, second := <-keys, <-keys
 	if first == second {
 		t.Fatal("supervisor reused a process key")
+	}
+	other := job
+	other.Server = "https://different.example.test"
+	if _, err := (Engine{Registry: registry}).serveHost(ctx, other, 3); !errors.Is(err, ErrUnsafeState) {
+		t.Fatal("restored a different control URL", err)
 	}
 	job.Integration.Reference = "setup_abcdefghijkl0123456789"
 	if _, err := (Engine{Registry: registry}).serveHost(ctx, job, 3); !errors.Is(err, ErrUnsafeState) {

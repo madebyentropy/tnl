@@ -94,7 +94,7 @@ def test_requests_bound_responses_and_never_follow_redirects(
 @pytest.mark.parametrize(
     "code,hint",
     [
-        ("runtime.publisher_setup_required", "tnl publisher setup --namespace"),
+        ("runtime.publisher_setup_required", "tnl auth login"),
         ("runtime.publisher_credential_file_invalid", "publisher file"),
     ],
 )

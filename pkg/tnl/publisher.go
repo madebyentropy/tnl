@@ -5,11 +5,10 @@ import (
 	"errors"
 	"os"
 
-	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
-	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	clientserver "github.com/madebyentropy/tnl/internal/client/server"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/httpclient"
+	"github.com/madebyentropy/tnl/internal/publisher/adhoc"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 )
 
@@ -29,9 +28,9 @@ const (
 var ErrPublisherScope = publisheridentity.ErrScope
 var ErrPublisherSelection = publisheridentity.ErrSelection
 
-// PreparePublisherIdentity loads a selected namespace identity
-// using protected local state. it closes the database before returning; Open
-// opens its own certificate state for the duration of each publication.
+// PreparePublisherIdentity uses the selected namespace identity or prepares
+// one from a saved sign-in on first use. a rejected identity is never replaced.
+// it closes the database before returning; Open owns its certificate state.
 func PreparePublisherIdentity(ctx context.Context, options Options) (*PublisherIdentity, error) {
 	ctx = httpclient.WithClassicalControlTLS(ctx, options.AllowClassicalControlTLS)
 	state, _, _, publisher, err := preparePublisher(ctx, options)
@@ -106,19 +105,14 @@ func preparePublisher(ctx context.Context, options Options) (*clientstate.Databa
 	if err != nil {
 		return fail(err)
 	}
-	control, err := clientcontrol.New(server, options.HTTPClient, "")
-	if err != nil {
-		return fail(err)
-	}
-	authority, err := clientauthority.New(server, options.HTTPClient, "")
-	if err != nil {
-		return fail(err)
-	}
 	var selectedIdentity *publisheridentity.Native
 	if options.PublisherIdentity != nil {
 		selectedIdentity = options.PublisherIdentity.value
 	}
-	native, err := publisheridentity.ResolveAdHoc(ctx, profile, publisheridentity.NativeControl{Services: control, Allocations: control}, authority, server, "", "", "", options.PublisherCredentialFile, options.EnrollmentKey, options.PublisherIdentityID, selectedIdentity)
+	native, err := adhoc.PrepareNamespace(ctx, database, profile, adhoc.NamespaceOptions{
+		Server: server, HTTPClient: options.HTTPClient, CredentialFile: options.PublisherCredentialFile,
+		EnrollmentKey: options.EnrollmentKey, IdentityID: options.PublisherIdentityID, Publisher: selectedIdentity,
+	})
 	if err != nil {
 		return fail(err)
 	}

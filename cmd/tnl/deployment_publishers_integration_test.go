@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,20 +21,19 @@ import (
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
 	connectorstream "github.com/madebyentropy/tnl/internal/connector/stream"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
-	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
-// this invokes the real CLI once for both identities in one process, against
-// real control/authority, PostgreSQL, ingress, relays and the managed TLS path.
-// the shared workflow fixture supplies local certificate and DNS workers.
-func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
+// two installations in one supervisor must never share authority, target
+// settings or certificates, even when both teams push the same project.
+func TestIntegrationCLIInstalledHostsCrossTeamIsolation(t *testing.T) {
 	if !cliWorkflowInChild(t) {
 		return
 	}
 	f := newCLIWorkflow(t)
-	for _, name := range []string{"TNL_DEPLOYMENT_IDENTITY", "TNL_DEPLOYMENT_ENROLL_KEY", "TNL_SERVER", "TNL_TEAM", "TNL_ACCESS_TOKEN"} {
+	for _, name := range []string{"TNL_SERVER", "TNL_TEAM", "TNL_ACCESS_TOKEN"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
 			t.Fatal(err)
@@ -40,7 +41,7 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	}
 	person := f.state(t, "person")
 	f.loginPerson(t, person)
-	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person}, "fixed deployments", io.Discard)
+	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person}, "installed hosts", io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,8 +72,15 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 		}
 	}
 	configuration := filepath.Join(root, "tnl.json")
-	var identities []credentialfile.DeploymentFile
-	var identityPaths, bindingPaths []string
+	state := filepath.Join(t.TempDir(), "hosts")
+	supervisor := filepath.Join(t.TempDir(), "supervisor")
+	registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: supervisor, User: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	var hosts []deployment.Host
+	var jobIDs []string
 	var applied []controlv1.AppliedProjectConfiguration
 	for i, team := range teams {
 		token := []string{"team-a-token", "team-b-token"}[i]
@@ -82,65 +90,58 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, token)
 		}))
-		defer target.Close()
-		caName := []string{"a.pem", "b.pem"}[i]
-		if err := os.WriteFile(filepath.Join(root, caName), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}), 0600); err != nil {
-			t.Fatal(err)
-		}
+		t.Cleanup(target.Close)
 		via := []string{"office-a", "office-b"}[i]
 		writeJSON(configuration, map[string]any{"version": 1, "tnl": map[string]any{"server": f.url, "team": team, "environments": map[string]any{"production": map[string]any{"via": via, "services": map[string]any{
 			"api": map[string]any{"http": map[string]any{"address": target.URL, "tls": map[string]any{"hostname": "example.com", "ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: target.Certificate().Raw}))}}, "access": "team"},
 		}}}}})
-		result := saveUnassignedDeployment(t, session, configuration, person, "production", 0)
-		applied = append(applied, result)
-		path := filepath.Join(t.TempDir(), "identity.json")
-		cliCall(t, t.Context(), []string{"--no-config", "publisher", "provision", "--server", f.url, "--team", team, "--deployment", "production", "--service", "api", "--project-key", result.ProjectKey, "--instance", "default", "--output-file", path, "--state-dir", person})
-		identity, err := credentialfile.ReadDeployment(path)
+		host := f.pairTeamHost(t, person, via, team, state)
+		applied = append(applied, pushWorkflowEnvironment(t, configuration, person, "production"))
+		job, err := registry.InstallHost(t.Context(), host, deployment.HostCertificates{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		identities = append(identities, identity)
-		identityPaths = append(identityPaths, path)
-		bindingPath := filepath.Join(t.TempDir(), "binding.json")
-		writeJSON(bindingPath, installedjobs.DeploymentBinding{Version: 1, Scope: installedjobs.ScopeForDeployment(identity)})
-		bindingPaths = append(bindingPaths, bindingPath)
+		hosts = append(hosts, host)
+		jobIDs = append(jobIDs, job.ID)
 	}
-	if identities[0].Member.ProjectKey != identities[1].Member.ProjectKey || identities[0].Member.DeploymentName != identities[1].Member.DeploymentName || identities[0].Instance != identities[1].Instance || identities[0].PrivateKey == identities[1].PrivateKey || identities[0].Member.DeploymentId == identities[1].Member.DeploymentId {
-		t.Fatal("fixture did not exercise same-name cross-team identities")
+	if applied[0].ProjectKey != applied[1].ProjectKey || *applied[0].AssignmentId == *applied[1].AssignmentId || jobIDs[0] == jobIDs[1] {
+		t.Fatal("expected separate jobs for the same project on two teams")
+	}
+	for _, operation := range []string{"serve", "status", "unpair"} {
+		err := run(t.Context(), []string{"publisher", operation, "--state-dir", state}, io.Discard, io.Discard)
+		if hint := commandGuidanceOf(err); hint == nil || !strings.Contains(hint.message, "--name") || !strings.Contains(hint.message, "office-a, office-b") {
+			t.Fatal("expected a choice between the two local installations", operation, err)
+		}
 	}
 	inspect, err := pgx.Connect(t.Context(), f.databaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer inspect.Close(t.Context())
-	state := filepath.Join(t.TempDir(), "worker")
-	identityDir := filepath.Join(t.TempDir(), "identity")
-	args := []string{"--no-config", "publisher", "serve", "--state-dir", state, "--identity-dir", identityDir}
-	for i, path := range identityPaths {
-		args = append(args, "--identity-file", path, "--binding-file", bindingPaths[i])
-	}
-	start := func() (context.CancelFunc, chan error) {
+	start := func() func() {
 		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
+		done := make(chan struct{})
+		var result error
 		go func() {
-			done <- run(ctx, append([]string{"--no-telemetry"}, args...), io.Discard, workflowLifecycleLog{t: t})
+			defer close(done)
+			result = runServiceServe(ctx, serviceServeCommand{systemStateFlags: systemStateFlags{SystemStateDir: supervisor, User: true}})
 		}()
-		t.Cleanup(func() {
+		stop := sync.OnceFunc(func() {
+			t.Helper()
 			cancel()
 			select {
 			case <-done:
+				if result != nil {
+					t.Error("host supervisor failed", result)
+				}
 			case <-time.After(20 * time.Second):
-				t.Error("fixed deployment process did not join")
+				t.Error("host supervisor did not join")
 			}
 		})
-		return cancel, done
+		t.Cleanup(stop)
+		return stop
 	}
-	registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: state, StandaloneDeployments: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer registry.Close()
-	stop, done := start()
+	stop := start()
 	ready := func() {
 		t.Helper()
 		workflowWait(t, 25*time.Second, func() bool {
@@ -149,21 +150,21 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 		})
 	}
 	ready()
-	type runState struct{ id, issuance string }
+	type runState struct{ id, issuance, publisher string }
 	current := func(index int) runState {
 		t.Helper()
 		var state runState
-		if err := inspect.QueryRow(t.Context(), `SELECT id,certificate_issuance_id FROM control.service_runs WHERE publisher_identity_id=$1 AND service_id=$2 AND closed_at IS NULL`, identities[index].Member.PublisherIdentityId, *applied[index].Services[0].ServiceId).Scan(&state.id, &state.issuance); err != nil {
+		if err := inspect.QueryRow(t.Context(), `SELECT id,certificate_issuance_id,publisher_identity_id FROM control.service_runs WHERE service_id=$1 AND closed_at IS NULL`, *applied[index].Services[0].ServiceId).Scan(&state.id, &state.issuance, &state.publisher); err != nil {
 			t.Fatal(err)
 		}
 		return state
 	}
 	runs := []runState{current(0), current(1)}
-	if runs[0].issuance == runs[1].issuance {
-		t.Fatal("teams shared certificate issuance")
+	if runs[0].issuance == runs[1].issuance || runs[0].publisher == runs[1].publisher {
+		t.Fatal("teams shared certificate issuance or process authority")
 	}
 	// real visitor connections verify each independent managed certificate and
-	// each deployment's independently assigned target.
+	// each environment's independently assigned target.
 	var visitorClients []*http.Client
 	var visitorAddresses []string
 	var visitorKeys [][]byte
@@ -171,7 +172,7 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	startVisitor := func(index int) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
-		ready, joined := f.command(t, ctx, cancel, []string{"--no-config", "connect", "api", "--team", teams[index], "--listen", visitorAddresses[index], "--server", f.url, "--state-dir", person}, connectorstream.ErrServiceConnection, clientcontrol.ErrNotFound)
+		ready, joined := f.command(t, ctx, cancel, []string{"--no-config", "connect", *applied[index].Services[0].ServiceId, "--team", teams[index], "--listen", visitorAddresses[index], "--server", f.url, "--state-dir", person}, connectorstream.ErrServiceConnection, clientcontrol.ErrNotFound)
 		visitorJoined[index] = joined
 		select {
 		case <-ready:
@@ -233,19 +234,7 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 			return response.StatusCode == 200 && string(body) == want && response.TLS != nil && len(response.TLS.PeerCertificates) > 0 && bytes.Equal(response.TLS.PeerCertificates[0].RawSubjectPublicKeyInfo, visitorKeys[index])
 		})
 	}
-	jobs, err := registry.List(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var jobA string
-	for _, job := range jobs {
-		if job.PublisherIdentityID == identities[0].Member.PublisherIdentityId {
-			jobA = job.ID
-		}
-	}
-	if jobA == "" {
-		t.Fatal("publisher A did not get a registered job ID")
-	}
+	jobA := jobIDs[0]
 	if err := registry.Stop(t.Context(), jobA); err != nil {
 		t.Fatal(err)
 	}
@@ -263,18 +252,15 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	}
 	ready()
 	startVisitor(0)
-	if current(0).issuance != runs[0].issuance || current(1) != runs[1] {
+	if current(0).issuance != runs[0].issuance || current(0).publisher == runs[0].publisher || current(1) != runs[1] {
 		t.Fatal("restarting A lost its certificate or restarted B")
 	}
 	beforeUpdate := current(0)
 	replacementTarget := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "updated-team-a")
 	}))
-	defer replacementTarget.Close()
-	if err := os.WriteFile(filepath.Join(root, "a.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: replacementTarget.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// applying an A-only revision changes A's target while B keeps its exact run.
+	t.Cleanup(replacementTarget.Close)
+	// pushing a revision for A changes its target while B keeps its exact run.
 	var document map[string]any
 	data, err := os.ReadFile(configuration)
 	if err != nil {
@@ -291,10 +277,11 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	service["address"] = replacementTarget.URL
 	service["tls"].(map[string]any)["ca"] = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: replacementTarget.Certificate().Raw}))
 	writeJSON(configuration, document)
-	saveUnassignedDeployment(t, session, configuration, person, "production", applied[0].Revision)
+	applied[0] = pushWorkflowEnvironment(t, configuration, person, "production")
 	workflowWait(t, 35*time.Second, func() bool {
-		status, err := session.Authenticated().Control.GetProjectConfiguration(t.Context(), teams[0], applied[0].ProjectKey, "production")
-		return err == nil && len(status.Members) == 1 && status.Members[0].Healthy && status.Members[0].ObservedRevision > applied[0].Revision
+		var replacement string
+		err := inspect.QueryRow(t.Context(), `SELECT id FROM control.service_runs WHERE service_id=$1 AND closed_at IS NULL AND state='ready' AND healthy`, *applied[0].Services[0].ServiceId).Scan(&replacement)
+		return err == nil && replacement != beforeUpdate.id
 	})
 	if current(1) != runs[1] {
 		t.Fatal("updating A restarted B")
@@ -306,7 +293,14 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	startVisitor(0)
 	assertVisitor(0, "updated-team-a")
 	assertVisitor(1, "team-b-token")
-	if err := session.Authenticated().Control.RevokeDeploymentPublisher(t.Context(), teams[0], applied[0].ProjectKey, "production", identities[0].Member.PublisherIdentityId); err != nil {
+	if err := registry.Stop(t.Context(), jobA); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.WaitStopped(t.Context(), jobA); err != nil {
+		t.Fatal(err)
+	}
+	cliCall(t, t.Context(), []string{"publisher", "unpair", "--state-dir", state, "--name", hosts[0].Name})
+	if err := registry.Start(t.Context(), jobA); err != nil {
 		t.Fatal(err)
 	}
 	workflowWait(t, 15*time.Second, func() bool {
@@ -319,18 +313,14 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 		return false
 	})
 	if current(1) != runs[1] {
-		t.Fatal("revoking A restarted B")
+		t.Fatal("unpairing A restarted B")
 	}
 	joinVisitor(0)
 	assertVisitor(1, "team-b-token")
 	stop()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	close(done)
 	joinVisitor(1)
-	// a new invocation keeps B's durable issuance; revoked A stays blocked.
-	stop, done = start()
+	// the supervisor must not substitute B for the missing A installation.
+	stop = start()
 	workflowWait(t, 25*time.Second, func() bool {
 		jobs, _ := registry.List(t.Context())
 		blocked, healthy := false, false
@@ -349,27 +339,9 @@ func TestIntegrationFixedDeploymentsCrossTeamIsolation(t *testing.T) {
 	startVisitor(1)
 	assertVisitor(1, "team-b-token")
 	stop()
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	close(done)
 	joinVisitor(1)
-	// alternate paths and instance labels cannot create another owner for a key.
-	duplicate := identities[1]
-	duplicate.Instance = "other-instance"
-	duplicatePath := filepath.Join(t.TempDir(), "duplicate.json")
-	if err := credentialfile.WriteDeployment(duplicatePath, duplicate); err != nil {
-		t.Fatal(err)
+	selected, err := deployment.SelectHost(state, "")
+	if err != nil || selected.Name != hosts[1].Name || f.deploymentEnrollmentRequests.Load() != 0 {
+		t.Fatal("remaining host lost its pairing or attempted enrollment", err)
 	}
-	before := f.deploymentEnrollmentRequests.Load()
-	if err := run(t.Context(), []string{"--no-config", "publisher", "serve", "--identity-file", identityPaths[1], "--identity-file", duplicatePath, "--state-dir", state, "--identity-dir", identityDir}, io.Discard, io.Discard); err == nil {
-		t.Fatal("duplicate owner accepted")
-	}
-	if f.deploymentEnrollmentRequests.Load() != before {
-		t.Fatal("fixed-list command attempted enrollment")
-	}
-	if bytes.Equal([]byte(identities[0].PrivateKey), []byte(identities[1].PrivateKey)) {
-		t.Fatal("independent signing keys lost")
-	}
-	t.Log("one real CLI invocation served same-name deployments from different teams; verified visitor bytes, independent signing/certificates, unchanged B run across A stop/start/apply/revoke, durable B issuance after process restart, and duplicate owner rejection")
 }

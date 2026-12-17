@@ -48,7 +48,7 @@ func TestCLIExposesTeamDomainRouteAndFinalAdminCommands(t *testing.T) {
 		"domain claim", "domain default", "domain list", "domain status", "domain release", "domain transfer", "url list", "url inventory", "url available", "url delete",
 		"url access show", "url access set", "auth browser", "team feedback get", "team feedback set",
 		"share invite create", "share invite accept", "share invite list", "share invite revoke",
-		"publisher enroll", "publisher setup", "publisher provision", "publisher current", "publisher list", "publisher revoke", "publisher grant add", "publisher grant revoke",
+		"publisher pair", "publisher serve", "publisher status", "publisher unpair", "integration publishers",
 		"service install", "service start", "service remove", "stop",
 		"admin server status", "admin relays list", "admin relays drain", "admin maintenance list",
 		"admin maintenance allow", "admin maintenance block",
@@ -65,6 +65,24 @@ func TestCLIExposesTeamDomainRouteAndFinalAdminCommands(t *testing.T) {
 	}
 	if _, err := parser([]string{"host", "list"}); err == nil {
 		t.Fatal("obsolete host command was accepted")
+	}
+	for _, command := range []string{"setup", "provision", "enroll", "current", "list", "revoke", "grant"} {
+		if commands["publisher "+command] || commands["publisher "+command+" add"] {
+			t.Fatalf("obsolete publisher command %q", command)
+		}
+	}
+	for _, args := range [][]string{
+		{"integration", "pair", "office", "--team", "shop"},
+		{"integration", "run", "office"},
+		{"publisher", "serve", "office"},
+		{"publisher", "serve", "--deployment", "production"},
+		{"publisher", "serve", "--identity-file", "replica.json"},
+		{"publisher", "serve", "--enroll-key", "-"},
+		{"publisher", "serve", "--bg"},
+	} {
+		if _, err := parser(args); err == nil {
+			t.Fatalf("obsolete arguments were accepted: %v", args)
+		}
 	}
 	if _, err := parser([]string{"route", "list"}); err == nil {
 		t.Fatal("obsolete route command was accepted")
@@ -309,12 +327,12 @@ func TestFinalPublisherVisitorAndRuntimeCommandArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"publisher", "enroll", "--namespace"}, "publisher enroll <service-or-address>"},
-		{[]string{"publisher", "enroll", "svc_0123456789abcdefghijkl"}, "publisher enroll <service-or-address>"},
-		{[]string{"publisher", "list"}, "publisher list"},
-		{[]string{"publisher", "revoke", "pub_0123456789abcdefghijkl"}, "publisher revoke <publisher-identity-id>"},
-		{[]string{"publisher", "grant", "add", "pub_0123456789abcdefghijkl", "--namespace"}, "publisher grant add <publisher-identity-id>"},
-		{[]string{"publisher", "grant", "revoke", "pub_0123456789abcdefghijkl", "pgr_0123456789abcdefghijkl"}, "publisher grant revoke <publisher-identity-id> <grant-id>"},
+		{[]string{"publisher", "pair", "office", "--team", "shop"}, "publisher pair <name>"},
+		{[]string{"publisher", "serve"}, "publisher serve"},
+		{[]string{"publisher", "serve", "--install"}, "publisher serve"},
+		{[]string{"publisher", "status"}, "publisher status"},
+		{[]string{"publisher", "unpair", "--name", "office"}, "publisher unpair"},
+		{[]string{"integration", "publishers", "office"}, "integration publishers <name>"},
 		{[]string{"url", "access", "show", "orders.example"}, "url access show <url>"},
 		{[]string{"url", "access", "set", "orders.example", "restricted", "--ip", "192.0.2.1"}, "url access set <url> <mode>"},
 		{[]string{"auth", "browser", "app.example"}, "auth browser <url>"},

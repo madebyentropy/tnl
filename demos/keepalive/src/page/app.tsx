@@ -30,8 +30,7 @@ const labels = {
   hosting: "This tab is hosting.",
   stopping: "Stopping hosting…",
 } as const;
-const pluralRequests = (requests: number) =>
-  `${requests.toLocaleString()} ${requests === 1 ? "request" : "requests"}`;
+const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`;
 
 const TurnView = lazy(() => import("./turn.tsx"));
 const PathView = lazy(() => import("./path.tsx"));
@@ -323,14 +322,14 @@ function App(props: { bootstrap: boolean }) {
               ? `You can close this tab or ${props.bootstrap ? "host" : "volunteer"} again.`
               : "You can close this tab."}
           </p>
-          <p>{pluralRequests(finished() ?? 0)} handled</p>
+          <p>{count(finished() ?? 0, "request")} handled</p>
         </Show>
         <p>
           {unavailable()
             ? "0 reachable hosts"
             : hosts() === 0
               ? "— tabs · — hosts"
-              : `~${visitors().toLocaleString()} ${visitors() === 1 ? "tab" : "tabs"} · ${hosts().toLocaleString()} ${hosts() === 1 ? "host" : "hosts"}`}
+              : `~${count(visitors(), "tab")} · ${count(hosts(), "host")}`}
         </p>
         <Show when={hosting()?.saturated ?? observed()?.saturated}>
           <p>Some hosts aren’t shown.</p>

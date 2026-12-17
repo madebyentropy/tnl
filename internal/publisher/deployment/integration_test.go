@@ -57,7 +57,7 @@ func (f *runtimeFixture) RegisterIntegrationPublisher(_ context.Context, r contr
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.checks.Add(1)
-	key, _, err := integrationproof.VerifyProcess(f.ControlURL(), r, time.Now())
+	key, until, err := integrationproof.VerifyProcess(f.ControlURL(), r, time.Now())
 	if err != nil || f.key != nil && !bytes.Equal(key, f.key) {
 		return controlv1.IntegrationPublisherLease{}, ErrAssignment
 	}
@@ -65,7 +65,7 @@ func (f *runtimeFixture) RegisterIntegrationPublisher(_ context.Context, r contr
 		f.key = key
 	}
 	lease := f.lease
-	lease.ExpiresAt = time.Now().Add(2 * time.Minute)
+	lease.ExpiresAt = until.Add(2*time.Minute - publisherproof.AssertionLifetime)
 	return lease, f.renewErr
 }
 
@@ -104,7 +104,7 @@ func runtimeForTest(t *testing.T, count int) (IntegrationRuntime, *runtimeFixtur
 	}
 	f := &runtimeFixture{lease: controlv1.IntegrationPublisherLease{
 		TeamId: id(opaqueid.TeamPrefix), PublisherIdentityId: id(opaqueid.PublisherIdentityPrefix),
-		KeyId: id(opaqueid.PublisherIdentityKeyPrefix), DisplayId: "p-abc", Assignments: []controlv1.IntegrationPublisherAssignment{},
+		KeyId: id(opaqueid.PublisherIdentityKeyPrefix), DisplayId: "p-abcdefghijkl", Assignments: []controlv1.IntegrationPublisherAssignment{},
 	}, envs: map[string]controlv1.AssignedEnvironment{}}
 	for range count {
 		a := controlv1.IntegrationPublisherAssignment{AssignmentId: id(opaqueid.IntegrationAssignmentPrefix), GrantId: id(opaqueid.PublisherGrantPrefix), EnvironmentId: id("dpl_")}
@@ -322,6 +322,9 @@ func TestDisposableRuntimeRejectsInvalidLease(t *testing.T) {
 		name string
 		edit func(*IntegrationRuntime, *controlv1.IntegrationPublisherLease)
 	}{
+		{"invalid display ID", func(_ *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) {
+			l.DisplayId = l.PublisherIdentityId
+		}},
 		{"missing assignments", func(_ *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) { l.Assignments = nil }},
 		{"duplicate grant", func(_ *IntegrationRuntime, l *controlv1.IntegrationPublisherLease) {
 			l.Assignments[1].GrantId = l.Assignments[0].GrantId

@@ -10,7 +10,7 @@
   "holdMinutes": 5,
   "startIntervalSeconds": 3,
   "audienceRampSeconds": 600,
-  "cli": "/path/to/tnl",
+  "controlTokenFile": "/private/control-token",
   "controlURL": "https://control.tnl.dev",
   "serviceID": "svc_REPLACE",
   "deploymentID": "dpl_REPLACE",

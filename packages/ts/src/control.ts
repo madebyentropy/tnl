@@ -10,6 +10,7 @@ export function control(options?: Config) {
 }
 export {
   listIntegrations,
+  listIntegrationPublishers,
   createIntegration,
   renameIntegration,
   removeIntegration,

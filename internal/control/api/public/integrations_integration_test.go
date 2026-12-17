@@ -100,7 +100,8 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); !errors.Is(err, clientcontrol.ErrStatusConflict) {
 		t.Fatal("unapproved host registered")
 	}
-	if _, err := owner.ApproveIntegration(ctx, team, ref.Reference); err != nil {
+	approved, err := owner.ApproveIntegration(ctx, team, ref.Reference)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []controlv1.IntegrationPublisherRequest{request(now, process, host), request(now, host, host), request(now.Add(-time.Minute), host, process)} {
@@ -111,6 +112,18 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	warm, err := publisher.RegisterIntegrationPublisher(ctx, before)
 	if err != nil || len(warm.Assignments) != 0 || !warm.ExpiresAt.Equal(now.Add(2*time.Minute)) {
 		t.Fatal("warm publisher lease", err)
+	}
+	inventory, err := owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "idle" || inventory[0].Services != 0 || inventory[0].Connections != 0 {
+		t.Fatal("missing idle publisher", inventory, err)
+	}
+	response, err := f.server.Client().Get(origin + "/v1/integrations/" + approved.IntegrationId + "/publishers?team_id=" + team)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized || response.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("anonymous publisher inventory", response.StatusCode, response.Header.Get("Cache-Control"))
 	}
 	protocol := controlv1.Postgres
 	save := controlv1.ApplyProjectConfigurationRequest{TeamId: team, Source: &testProjectSource, Deployment: "production", Via: &report.Spec.Name,
@@ -127,6 +140,10 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	if _, err := publisher.RegisterIntegrationPublisher(ctx, before); err == nil {
 		t.Fatal("older proof renewed lease")
+	}
+	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "preparing" || inventory[0].Services != 1 {
+		t.Fatal("missing assigned publisher", inventory, err)
 	}
 	grant := lease.Assignments[0].GrantId
 	if _, err := authority.ExchangePublisherAssertion(ctx, lease.PublisherIdentityId, grant, lease.KeyId, host); err == nil {
@@ -149,6 +166,10 @@ func TestIntegrationHostPublisherHTTP(t *testing.T) {
 	}
 	if _, err := publisher.GetAssignedEnvironment(ctx, token); err == nil {
 		t.Fatal("retired environment still visible")
+	}
+	inventory, err = owner.IntegrationPublishers(ctx, team, approved.IntegrationId)
+	if err != nil || len(inventory) != 1 || inventory[0].Publisher != warm.DisplayId || inventory[0].State != "idle" || inventory[0].Services != 0 {
+		t.Fatal("retired assignment kept services in the publisher inventory", inventory, err)
 	}
 }
 

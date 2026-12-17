@@ -98,10 +98,14 @@ func ClientCommand(ctx context.Context, command string) (context.Context, func(e
 		operation = "client.auth.logout"
 	case "auth browser <url>":
 		operation = "client.auth.browser"
-	case "publisher enroll", "publisher enroll <service-id>":
-		operation = "client.enroll"
-	case "publisher setup":
-		operation = "client.publisher.setup"
+	case "publisher pair <name>":
+		operation = "client.publisher.pair"
+	case "publisher status":
+		operation = "client.publisher.status"
+	case "publisher unpair":
+		operation = "client.publisher.unpair"
+	case "integration publishers <name>":
+		operation = "client.integration.publishers"
 	case "service install", "service register":
 		operation = "client.install"
 	case "runtime endpoint", "runtime owner-endpoint":

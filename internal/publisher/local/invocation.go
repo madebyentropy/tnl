@@ -167,15 +167,10 @@ func (a *appRuntime) invocation(ctx context.Context, request publisherprotocol.I
 		if err != nil {
 			return publisherprotocol.Registration{}, err
 		}
-		control, err := clientcontrol.New(server, nil, "")
-		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		authority, err := clientauthority.New(server, nil, "")
-		if err != nil {
-			return publisherprotocol.Registration{}, err
-		}
-		native, err = publisheridentity.ResolveAdHoc(ctx, profile, publisheridentity.NativeControl{Services: control, Allocations: control}, authority, server, "", "", "", file, "", request.PublisherIdentityId, nil)
+		native, err = publisheradhoc.PrepareNamespace(ctx, a.state, profile, publisheradhoc.NamespaceOptions{
+			Server: server, ProjectTeam: valueOrEmpty(a.project.Config.Team),
+			CredentialFile: file, IdentityID: request.PublisherIdentityId,
+		})
 		if err != nil {
 			if file != "" && errors.Is(err, publisheridentity.ErrScope) {
 				return publisherprotocol.Registration{}, credentialfile.ErrInvalid

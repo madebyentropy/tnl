@@ -71,7 +71,7 @@ func TestDeploymentDatabaseWorkflow(t *testing.T) {
 		_, _ = io.WriteString(w, "walkthrough app\n")
 	}))
 	t.Cleanup(app.Close)
-	hostArgs := f.pairHost(t, person, "office")
+	hostArgs := serveHostArgs(f.pairHost(t, person, "office"))
 	approveWorkflowIntegration(t, f.database, team, session.Identity().Identity.Id, "aws-sibling")
 	project := deploymentDatabaseProject(t, f.url, team, app.URL)
 	push := func(env string) controlv1.AppliedProjectConfiguration {

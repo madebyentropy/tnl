@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	"github.com/madebyentropy/tnl/internal/publisher/toolbar"
 )
 
@@ -22,8 +22,7 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 		return
 	}
 	f := newCLIWorkflow(t)
-	t.Setenv("TNL_DEMO_LABEL", "aws:us-east-1")
-	person, task := f.state(t, "person"), f.state(t, "demo")
+	person := f.state(t, "person")
 	f.loginPerson(t, person)
 	session, err := openTeamSession(t.Context(), remoteFlags{ServerURL: f.url, StateDir: person}, "demo workflow", io.Discard)
 	if err != nil {
@@ -49,7 +48,8 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 	if err := os.WriteFile(config, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	applied := saveUnassignedDeployment(t, session, config, person, "uptime", 0)
+	host := f.pairHost(t, person, "demo")
+	applied := pushWorkflowEnvironment(t, config, person, "uptime")
 	if len(applied.Services) != 1 || applied.Services[0].ServiceId == nil {
 		t.Fatal(applied)
 	}
@@ -58,29 +58,75 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 	if err != nil || saved.Endpoint == nil {
 		t.Fatal(err)
 	}
-	credential := filepath.Join(t.TempDir(), "demo.json")
-	cliCall(t, t.Context(), []string{"--config", config, "publisher", "provision", "--deployment", "uptime", "--service", "probe", "--instance", "uptime-1", "--output-file", credential, "--state-dir", person})
-	key, err := os.ReadFile(credential)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity := filepath.Join(t.TempDir(), "identity")
 	client := &http.Client{Timeout: 5 * time.Second}
-	var previousRun string
-	for restart := range 2 {
-		args := []string{"--no-config", "publisher", "serve", "--server", f.url, "--deployment", "uptime", "--project-key", applied.ProjectKey,
-			"--instance", "uptime-1", "--state-dir", task, "--identity-dir", identity, "--demo"}
-		if restart == 0 {
-			args = append(args, "--identity-file", credential)
+	var previousRun, previousPublisher string
+	for range 2 {
+		runtime, err := host.Runtime(t.Context(), deployment.HostCertificates{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.Demo = &demo.Options{Label: "aws:us-east-1"}
+		ready := make(chan string, 1)
+		failed := make(chan error, 1)
+		runtime.PublicationFailed = func(_ string, err error) {
+			select {
+			case failed <- err:
+			default:
+			}
+		}
+		runtime.Observe = func(s deployment.IntegrationStatus) {
+			if s.Current && s.Ready == 1 {
+				select {
+				case ready <- s.DisplayID:
+				default:
+				}
+			}
 		}
 		ctx, stop := context.WithCancel(t.Context())
-		ready, joined := f.command(t, ctx, stop, args)
+		joined := make(chan struct{})
+		var result error
+		go func() {
+			defer close(joined)
+			result = runtime.Serve(ctx)
+		}()
+		t.Cleanup(func() {
+			stop()
+			select {
+			case <-joined:
+			case <-time.After(15 * time.Second):
+				t.Error("demo did not join")
+			}
+		})
 		select {
-		case <-ready:
+		case publisher := <-ready:
+			if publisher == previousPublisher {
+				t.Fatal("demo reused its process identity")
+			}
+			previousPublisher = publisher
+		case <-joined:
+			t.Fatal("demo exited before readiness", result)
+		case err := <-failed:
+			t.Fatal("demo publication failed", err)
 		case <-time.After(30 * time.Second):
 			t.Fatal("demo not ready")
 		}
 		origin := "https://" + saved.Endpoint.Hostname
+		// the ingress routing table follows the publisher's ready heartbeat.
+		// wait for the page before sending the challenge once.
+		var page []byte
+		workflowWait(t, 10*time.Second, func() bool {
+			response, err := client.Get(origin)
+			if err != nil {
+				return false
+			}
+			defer response.Body.Close()
+			page, err = io.ReadAll(response.Body)
+			return err == nil && response.StatusCode == http.StatusOK
+		})
+		_, script := toolbar.Script()
+		if !strings.Contains(string(page), script) {
+			t.Fatal("inline demo missing real toolbar")
+		}
 		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/ping?challenge=fresh-123", nil)
 		response, err := client.Do(request)
 		if err != nil {
@@ -95,29 +141,18 @@ func TestIntegrationCLIPersistentDemoUsesSavedService(t *testing.T) {
 			t.Fatal(response.StatusCode, state, err)
 		}
 		previousRun = state.NetworkPath.ServiceRunID
-		response, err = client.Get(origin)
-		if err != nil {
-			t.Fatal(err)
-		}
-		page, err := io.ReadAll(response.Body)
-		_ = response.Body.Close()
-		_, script := toolbar.Script()
-		if err != nil || !strings.Contains(string(page), script) {
-			t.Fatal("inline demo missing real toolbar", err)
-		}
 		stop()
 		select {
 		case <-joined:
+			if result != nil {
+				t.Fatal(result)
+			}
 		case <-time.After(15 * time.Second):
 			t.Fatal("demo did not join")
 		}
 		current, err := session.Authenticated().Control.GetService(t.Context(), serviceID)
 		if err != nil || current.Endpoint == nil || current.Endpoint.Hostname != saved.Endpoint.Hostname {
 			t.Fatal("demo lost saved URL", err)
-		}
-		after, err := os.ReadFile(credential)
-		if err != nil || !bytes.Equal(after, key) {
-			t.Fatal("demo changed identity", err)
 		}
 	}
 }

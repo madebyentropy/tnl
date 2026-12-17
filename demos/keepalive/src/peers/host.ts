@@ -2,7 +2,7 @@ import * as z from "zod/mini";
 import { fleet } from "../fleet.ts";
 
 export const HOST_PARENT: string = fleet.parent;
-export const SHARED_HOST = `https://site.${HOST_PARENT}`;
+export const SHARED_HOST = `https://${fleet.hostname}`;
 export const PEERS_PATH = "/__keepalive/peers";
 export const releaseIDSchema = z.string().check(z.regex(/^[a-f0-9]{64}$/));
 export const runIDSchema = z.string().check(z.regex(/^srun_[A-Za-z0-9]{22}$/));

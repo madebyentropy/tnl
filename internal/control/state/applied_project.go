@@ -284,6 +284,11 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 		integrationID = integration.ID
 		r.Configuration.Services = maps.Clone(r.Configuration.Services)
 		for key, service := range r.Configuration.Services {
+			// portable app publishers can have an exact alias. integration
+			// publishers require the dedicated wildcard for the whole pool.
+			if service.RunAliasParent != "" && service.CertificateScope == "" {
+				return result, ErrProjectConfigurationInvalid
+			}
 			if service.TargetDiscovery == nil {
 				continue
 			}
@@ -459,6 +464,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 	if err = lockAppliedProjectPublications(ctx, tx, r.TeamID, r.ProjectKey); err != nil {
 		return result, err
 	}
+	var namespaces deploymentNamespaces
 	if c.Settings != nil {
 		namespace := ""
 		for _, deployment := range deployments {
@@ -466,13 +472,8 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 				namespace = deployment.Namespace
 			}
 		}
-		if namespace == "" {
-			namespace, err = d.deploymentNamespaceName(ctx, tx, r.TeamID, row.ProjectLabel, c.Settings.DomainID, r.Deployment)
-			if err != nil {
-				return result, err
-			}
-		}
-		if err = lockDeploymentConfigurationNames(ctx, tx, namespace, c); err != nil {
+		namespaces, err = d.lockDeploymentConfigurationNames(ctx, tx, r.TeamID, row.ProjectLabel, r.Deployment, namespace, c, integrationID != "")
+		if err != nil {
 			return result, err
 		}
 	}
@@ -550,7 +551,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 		deploymentID = id
-		if err = d.ensureDeploymentNamespace(ctx, tx, r, id, name, *c.Settings, name); err != nil {
+		if err = namespaces.claim(ctx, tx, r, id, name, *c.Settings); err != nil {
 			return result, err
 		}
 		if r.Via != "" {
@@ -636,7 +637,7 @@ func (d *Database) applyProjectConfigurationAttempt(ctx context.Context, r Apply
 			return result, err
 		}
 		if entry.ServiceID.Valid && entry.DeploymentID.Valid {
-			if err = d.ensureServiceEndpoint(ctx, tx, entry.ServiceID.String, entry.DeploymentID.String, r.ActorID, deploymentServicePlacement(s), projectServicePublic(s), r.DNSAutomation, r.Now); err != nil {
+			if err = d.ensureServiceEndpoint(ctx, tx, entry.ServiceID.String, entry.DeploymentID.String, r.ActorID, namespaces, s, r.DNSAutomation, r.Now); err != nil {
 				return result, err
 			}
 		}

@@ -582,6 +582,33 @@ func (e HealthResponseStatus) Valid() bool {
 	}
 }
 
+// Defines values for IntegrationPublisherObservationState.
+const (
+	IntegrationPublisherDraining    IntegrationPublisherObservationState = "draining"
+	IntegrationPublisherIdle        IntegrationPublisherObservationState = "idle"
+	IntegrationPublisherPreparing   IntegrationPublisherObservationState = "preparing"
+	IntegrationPublisherReady       IntegrationPublisherObservationState = "ready"
+	IntegrationPublisherUnavailable IntegrationPublisherObservationState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the IntegrationPublisherObservationState enum.
+func (e IntegrationPublisherObservationState) Valid() bool {
+	switch e {
+	case IntegrationPublisherDraining:
+		return true
+	case IntegrationPublisherIdle:
+		return true
+	case IntegrationPublisherPreparing:
+		return true
+	case IntegrationPublisherReady:
+		return true
+	case IntegrationPublisherUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IntegrationSpecCompute.
 const (
 	IntegrationSpecComputeEcs     IntegrationSpecCompute = "ecs"
@@ -4298,6 +4325,37 @@ type IntegrationPublisherLease struct {
 	TeamId string `json:"team_id"`
 }
 
+// IntegrationPublisherObservation The most recent state known to control for a publisher with a current lease.
+type IntegrationPublisherObservation struct {
+	// Connections Number of ready publisher connections to current relays, excluding visitor streams.
+	Connections int `json:"connections"`
+
+	// Publisher Display ID of this process. Use it to select this publisher for a connection.
+	Publisher string `json:"publisher"`
+
+	// Services Number of services currently assigned to this publisher across all environments.
+	Services int `json:"services"`
+
+	// State `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+	//
+	// `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+	State IntegrationPublisherObservationState `json:"state"`
+}
+
+// IntegrationPublisherObservationState `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+//
+// `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+type IntegrationPublisherObservationState string
+
+// IntegrationPublisherPage Up to 100 current publisher processes in display ID order.
+type IntegrationPublisherPage struct {
+	// NextCursor Pass this value unchanged to read the next page. Omitted on the last page.
+	NextCursor *string `json:"next_cursor,omitempty"`
+
+	// Publishers One observation per publisher process, across all assigned projects.
+	Publishers []IntegrationPublisherObservation `json:"publishers"`
+}
+
 // IntegrationPublisherRequest One disposable process proves its own key and the paired infrastructure that runs it.
 type IntegrationPublisherRequest struct {
 	// ActivationId For a MicroVM only, the activation from the run hook.
@@ -7496,6 +7554,15 @@ type RenameIntegrationParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
+// ListIntegrationPublishersParams defines parameters for ListIntegrationPublishers.
+type ListIntegrationPublishersParams struct {
+	// TeamId The stable ID of the team.
+	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
+
+	// Cursor Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.
+	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
+}
+
 // SetIntegrationUseJSONBody defines parameters for SetIntegrationUse.
 type SetIntegrationUseJSONBody struct {
 	// Allow Set to true to grant use or false to revoke it.
@@ -8665,6 +8732,15 @@ type ClientInterface interface {
 	//
 	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
 	RenameIntegration(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ListIntegrationPublishers List integration publishers
+	//
+	// Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+	//
+	// A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+	//
+	// Corresponds with GET /v1/integrations/{integration_id}/publishers (the `ListIntegrationPublishers` operationId).
+	ListIntegrationPublishers(ctx context.Context, integrationId string, params *ListIntegrationPublishersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SetIntegrationUseWithBody Set integration use permission
 	//
@@ -11032,6 +11108,25 @@ func (c *Client) RenameIntegrationWithBody(ctx context.Context, integrationId st
 // Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
 func (c *Client) RenameIntegration(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRenameIntegrationRequest(c.Server, integrationId, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListIntegrationPublishers List integration publishers
+//
+// Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+//
+// A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+//
+// Corresponds with GET /v1/integrations/{integration_id}/publishers (the `ListIntegrationPublishers` operationId).
+func (c *Client) ListIntegrationPublishers(ctx context.Context, integrationId string, params *ListIntegrationPublishersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListIntegrationPublishersRequest(c.Server, integrationId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -15657,6 +15752,75 @@ func NewRenameIntegrationRequestWithBody(server string, integrationId string, pa
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewListIntegrationPublishersRequest constructs an http.Request for the ListIntegrationPublishers method
+func NewListIntegrationPublishersRequest(server string, integrationId string, params *ListIntegrationPublishersParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "integration_id", integrationId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/integrations/%s/publishers", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "team_id", params.TeamId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Cursor != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "cursor", *params.Cursor, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -22091,6 +22255,17 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PATCH /v1/integrations/{integration_id} (the `RenameIntegration` operationId).
 	RenameIntegrationWithResponse(ctx context.Context, integrationId string, params *RenameIntegrationParams, body RenameIntegrationJSONRequestBody, reqEditors ...RequestEditorFn) (*RenameIntegrationResponse, error)
 
+	// ListIntegrationPublishersWithResponse List integration publishers
+	//
+	// Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+	//
+	// A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/integrations/{integration_id}/publishers (the `ListIntegrationPublishers` operationId).
+	ListIntegrationPublishersWithResponse(ctx context.Context, integrationId string, params *ListIntegrationPublishersParams, reqEditors ...RequestEditorFn) (*ListIntegrationPublishersResponse, error)
+
 	// SetIntegrationUseWithBodyWithResponse Set integration use permission
 	//
 	// Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
@@ -24992,6 +25167,54 @@ func (r RenameIntegrationResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r RenameIntegrationResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ListIntegrationPublishersResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *IntegrationPublisherPage
+	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
+	ApplicationproblemJSONDefault *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListIntegrationPublishersResponse) GetJSON200() *IntegrationPublisherPage {
+	return r.JSON200
+}
+
+// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
+func (r ListIntegrationPublishersResponse) GetApplicationproblemJSONDefault() *Problem {
+	return r.ApplicationproblemJSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListIntegrationPublishersResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListIntegrationPublishersResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListIntegrationPublishersResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListIntegrationPublishersResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -30939,6 +31162,23 @@ func (c *ClientWithResponses) RenameIntegrationWithResponse(ctx context.Context,
 	return ParseRenameIntegrationResponse(rsp)
 }
 
+// ListIntegrationPublishersWithResponse List integration publishers
+//
+// Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+//
+// A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/integrations/{integration_id}/publishers (the `ListIntegrationPublishers` operationId).
+func (c *ClientWithResponses) ListIntegrationPublishersWithResponse(ctx context.Context, integrationId string, params *ListIntegrationPublishersParams, reqEditors ...RequestEditorFn) (*ListIntegrationPublishersResponse, error) {
+	rsp, err := c.ListIntegrationPublishers(ctx, integrationId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListIntegrationPublishersResponse(rsp)
+}
+
 // SetIntegrationUseWithBodyWithResponse Set integration use permission
 //
 // Team administrators can allow or deny a current membership permission to assign this integration. This does not grant project management or visitor access. Revocation blocks future pushes without stopping existing publishers.
@@ -34607,6 +34847,39 @@ func ParseRenameIntegrationResponse(rsp *http.Response) (*RenameIntegrationRespo
 	switch {
 	case rsp.StatusCode == 204:
 		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.ApplicationproblemJSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListIntegrationPublishersResponse parses an HTTP response from a ListIntegrationPublishersWithResponse call
+func ParseListIntegrationPublishersResponse(rsp *http.Response) (*ListIntegrationPublishersResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListIntegrationPublishersResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest IntegrationPublisherPage
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Problem
@@ -38630,6 +38903,9 @@ type ServerInterface interface {
 	// RenameIntegration Rename an integration
 	// (PATCH /v1/integrations/{integration_id})
 	RenameIntegration(w http.ResponseWriter, r *http.Request, integrationId string, params RenameIntegrationParams)
+	// ListIntegrationPublishers List integration publishers
+	// (GET /v1/integrations/{integration_id}/publishers)
+	ListIntegrationPublishers(w http.ResponseWriter, r *http.Request, integrationId string, params ListIntegrationPublishersParams)
 	// SetIntegrationUse Set integration use permission
 	// (PUT /v1/integrations/{integration_id}/use)
 	SetIntegrationUse(w http.ResponseWriter, r *http.Request, integrationId string, params SetIntegrationUseParams)
@@ -39608,6 +39884,61 @@ func (siw *ServerInterfaceWrapper) RenameIntegration(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RenameIntegration(w, r, integrationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListIntegrationPublishers operation middleware
+func (siw *ServerInterfaceWrapper) ListIntegrationPublishers(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "integration_id" -------------
+	var integrationId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "integration_id", r.PathValue("integration_id"), &integrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "integration_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListIntegrationPublishersParams
+
+	// ------------- Required query parameter "team_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "team_id", r.URL.Query(), &params.TeamId, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "team_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "team_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListIntegrationPublishers(w, r, integrationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -44008,6 +44339,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integrations", wrapper.CreateIntegration)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/integrations/{integration_id}", wrapper.RemoveIntegration)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/v1/integrations/{integration_id}", wrapper.RenameIntegration)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/integrations/{integration_id}/publishers", wrapper.ListIntegrationPublishers)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/v1/integrations/{integration_id}/use", wrapper.SetIntegrationUse)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/integration-setups", wrapper.ReportIntegrationInstallation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/integration-setups/{reference}", wrapper.GetIntegrationSetup)

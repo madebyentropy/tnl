@@ -20,7 +20,6 @@ type completionRole string
 
 const (
 	completeService     completionRole = "project-service"
-	completeDeployment  completionRole = "deployment"
 	completeEnvironment completionRole = "environment"
 	completeClient      completionRole = "connect-client"
 	completeCommand     completionRole = "command-path"
@@ -31,7 +30,6 @@ type serviceSelection uint8
 const (
 	selectSingleService serviceSelection = iota
 	selectMultipleServices
-	selectDeploymentService
 )
 
 type completionInput struct {
@@ -64,7 +62,6 @@ func projectCompletionSpec(cmd *cobra.Command) completionSpec {
 			spec.flags[name] = input
 		}
 	}
-	addFlag("deployment", completionInput{role: completeDeployment})
 	addFlag("env", completionInput{role: completeEnvironment})
 	service := completionInput{role: completeService}
 	switch selectedPath(cmd) {
@@ -82,8 +79,6 @@ func projectCompletionSpec(cmd *cobra.Command) completionSpec {
 	case "connect start":
 		spec.argument = service
 		addFlag("client", completionInput{role: completeClient})
-	case "publisher setup", "publisher provision":
-		addFlag("service", completionInput{role: completeService, services: selectDeploymentService})
 	case "help":
 		spec.argument = completionInput{role: completeCommand}
 	}
@@ -181,16 +176,10 @@ func (input completionInput) callback(positional bool, waitServices *[]string) c
 				}
 			case selectMultipleServices:
 				used = slices.Concat(args, *waitServices)
-			case selectDeploymentService:
-				deployment, _ := cmd.Flags().GetString("deployment")
-				key, _ := cmd.Flags().GetString("project-key")
-				if deployment == "" || key != "" {
-					return cobra.NoFileCompletions(cmd, args, prefix)
-				}
 			}
 			return completeProjectServices(cmd, prefix, used, positional)
 		}
-	case completeDeployment, completeEnvironment:
+	case completeEnvironment:
 		return func(cmd *cobra.Command, args []string, prefix string) ([]cobra.Completion, cobra.ShellCompDirective) {
 			if positional && len(args) > 0 {
 				return cobra.NoFileCompletions(cmd, args, prefix)

@@ -108,6 +108,41 @@ paths:
           description: Integration removed
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"
+  /v1/integrations/{integration_id}/publishers:
+    get:
+      operationId: listIntegrationPublishers
+      summary: List integration publishers
+      description: |-
+        Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+
+        A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+      tags:
+        - integrations
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "../openapi.yaml#/components/parameters/TeamIDQuery"
+        - name: integration_id
+          in: path
+          required: true
+          description: The stable ID returned when the integration was created.
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          description: Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.
+          schema:
+            type: string
+            maxLength: 2048
+      responses:
+        "200":
+          description: Current publisher processes, including publishers waiting for assignments.
+          content:
+            application/json:
+              schema:
+                $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherPage"
+        default:
+          $ref: "../openapi.yaml#/components/responses/Problem"
   /v1/integrations/{integration_id}/use:
     put:
       operationId: setIntegrationUse

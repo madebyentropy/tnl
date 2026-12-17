@@ -9,6 +9,7 @@ import { operationInventory, record, repositoryGraph, root } from "./api-contrac
 // the stock generator owns schema parsing, dependency pruning, and runtime code.
 export const managementOperations: ReadonlySet<string> = new Set([
   "listIntegrations",
+  "listIntegrationPublishers",
   "createIntegration",
   "renameIntegration",
   "removeIntegration",

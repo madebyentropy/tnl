@@ -210,6 +210,15 @@ func deploymentBlock(deployment controlv1.Deployment) clioutput.Block {
 	for _, name := range slices.Sorted(maps.Keys(deployment.Services)) {
 		service := deployment.Services[name]
 		fields := []clioutput.Field{{Label: "protocol", Value: string(service.Protocol)}}
+		if endpoint := service.Endpoint; endpoint != nil {
+			if endpoint.Public {
+				// validateDeploymentResult has already checked the endpoint.
+				address, _ := servicePublicAddress(service.Protocol, endpoint)
+				fields = append(fields, clioutput.Field{Label: "public address", Value: address})
+			} else {
+				fields = append(fields, clioutput.Field{Label: "connector-only hostname", Value: endpoint.Hostname})
+			}
+		}
 		target := deployment.Targets[name]
 		if target.Address != nil {
 			fields = append(fields, clioutput.Field{Label: "target", Value: *target.Address})

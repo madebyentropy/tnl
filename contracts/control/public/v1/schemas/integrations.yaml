@@ -78,6 +78,64 @@ schemas:
       next_cursor:
         type: string
         description: Pass this value unchanged to read the next page. Omitted on the last page.
+  IntegrationPublisherPage:
+    title: Integration publishers
+    description: Up to 100 current publisher processes in display ID order.
+    type: object
+    additionalProperties: false
+    required:
+      - publishers
+    properties:
+      publishers:
+        type: array
+        description: One observation per publisher process, across all assigned projects.
+        maxItems: 100
+        items:
+          $ref: "../openapi.yaml#/components/schemas/IntegrationPublisherObservation"
+      next_cursor:
+        type: string
+        description: Pass this value unchanged to read the next page. Omitted on the last page.
+  IntegrationPublisherObservation:
+    title: Publisher process
+    description: The most recent state known to control for a publisher with a current lease.
+    type: object
+    additionalProperties: false
+    required:
+      - publisher
+      - state
+      - services
+      - connections
+    properties:
+      publisher:
+        type: string
+        pattern: "^p-[a-z2-7]{12}$"
+        description: Display ID of this process. Use it to select this publisher for a connection.
+      state:
+        type: string
+        description: |-
+          `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+
+          `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+        enum:
+          - idle
+          - preparing
+          - ready
+          - draining
+          - unavailable
+        x-enum-varnames:
+          - IntegrationPublisherIdle
+          - IntegrationPublisherPreparing
+          - IntegrationPublisherReady
+          - IntegrationPublisherDraining
+          - IntegrationPublisherUnavailable
+      services:
+        type: integer
+        minimum: 0
+        description: Number of services currently assigned to this publisher across all environments.
+      connections:
+        type: integer
+        minimum: 0
+        description: Number of ready publisher connections to current relays, excluding visitor streams.
   IntegrationSetup:
     title: Verified installation
     description: Infrastructure details verified by control for a team administrator to review before approval.
@@ -264,6 +322,7 @@ schemas:
         description: ID of the process public key confirmed by control.
       display_id:
         type: string
+        pattern: "^p-[a-z2-7]{12}$"
         description: Short publisher label for selecting this process.
       expires_at:
         type: string

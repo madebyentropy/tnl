@@ -39,12 +39,7 @@ func TestServiceCompletionUsesProjectNamesOnlyForNameSelectors(t *testing.T) {
 		{"share", "or", true},
 		{"share create", "or", true},
 		{"share link create", "or", false},
-		{"publisher provision --deployment production", "--service or", true},
-		{"publisher setup --deployment production", "--service or", true},
-		{"publisher setup --deployment production --project-key another-project", "--service or", false},
-		{"publisher setup", "--service or", false},
-		{"publisher enroll", "--service or", false},
-		{"publisher grant add", "--service or", false},
+		{"publisher serve", "--name or", false},
 	} {
 		t.Run(test.command+" "+test.input, func(t *testing.T) {
 			out := completeForTest(t, strings.Fields(test.command+" "+test.input)...)
@@ -201,8 +196,8 @@ func TestCompletionRolesMatchShorthandAndExcludeOtherCommands(t *testing.T) {
 		{"connect kube-credential", "", nil},
 		{"help", "command-path", nil},
 		{"wait", "project-service", map[string]completionRole{"service": "project-service"}},
-		{"publisher provision", "", map[string]completionRole{"service": "project-service", "deployment": "deployment"}},
-		{"publisher grant add", "", nil},
+		{"publisher serve", "", nil},
+		{"integration publishers", "", nil},
 	} {
 		t.Run(test.command, func(t *testing.T) {
 			cmd, rest, err := root.Find(strings.Fields(test.command))

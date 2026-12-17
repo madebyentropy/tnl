@@ -73,6 +73,7 @@ describe("HTTP management entry point", () => {
       "getIntegrationSetup",
       "getPublisher",
       "listDeployments",
+      "listIntegrationPublishers",
       "listIntegrations",
       "listPublishers",
       "removeIntegration",
@@ -110,6 +111,13 @@ describe("HTTP management entry point", () => {
         case "GET /v1/integrations":
           expect(url.searchParams.get("cursor")).toBe("a+b/c");
           return json({ integrations: [pending] });
+        case "GET /v1/integrations/int_office/publishers":
+          expect(url.searchParams.get("cursor")).toBe("a+b/c");
+          return json({
+            publishers: [
+              { publisher: "p-abcdefghijkl", state: "ready", services: 2, connections: 4 },
+            ],
+          });
         case "GET /v1/integration-setups/setup_one":
           return json({
             spec,
@@ -147,10 +155,15 @@ describe("HTTP management entry point", () => {
     const { data } = await http.approveIntegration(review);
     expect(data.can_use).toBe(true);
     const selected = { ...options, path: { integration_id: data.integration_id } };
+    const inventory = await http.listIntegrationPublishers({
+      ...selected,
+      query: { ...query, cursor: "a+b/c" },
+    });
+    expect(inventory.data.publishers[0]?.publisher).toBe("p-abcdefghijkl");
     await http.setIntegrationUse({ ...selected, body: { membership_id: "member", allow: true } });
     await http.renameIntegration({ ...selected, body: { name: "shared" } });
     await http.removeIntegration(selected);
-    expect(transport).toHaveBeenCalledTimes(7);
+    expect(transport).toHaveBeenCalledTimes(8);
   });
 
   it("uses the hosted origin for new clients and the generated client", async () => {

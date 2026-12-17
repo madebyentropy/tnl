@@ -28,7 +28,7 @@ export const publisherCampaignConfig = z.strictObject({
   holdMinutes: positive(),
   startIntervalSeconds: z.optional(positive()),
   audienceRampSeconds: z.optional(positive()),
-  cli: z.string().check(z.minLength(1)),
+  controlTokenFile: z.string().check(z.minLength(1)),
   controlURL: z.url({ protocol: /^https$/ }).check(z.refine((url) => new URL(url).origin === url)),
   serviceID: z.string().check(z.regex(/^svc_[A-Za-z0-9]+$/)),
   deploymentID: z.string().check(z.regex(/^dpl_[A-Za-z0-9]+$/)),

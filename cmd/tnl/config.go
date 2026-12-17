@@ -379,8 +379,7 @@ func projectSensitiveCommand(command string) bool {
 	return command == "push <environment>" || command == "diff <environment>" || command == "audit list" || strings.HasPrefix(command, "environment ") || strings.HasPrefix(command, "auth ") || strings.HasPrefix(command, "admin ") ||
 		command == "connect available" ||
 		strings.HasPrefix(command, "endpoint ") ||
-		strings.HasPrefix(command, "integration ") && command != "integration pair <name>" && command != "integration run <name>" ||
-		strings.HasPrefix(command, "publisher ") ||
+		strings.HasPrefix(command, "integration ") ||
 		strings.HasPrefix(command, "team ") || strings.HasPrefix(command, "domain ") || strings.HasPrefix(command, "url ") || command == "share" || strings.HasPrefix(command, "share ") || strings.HasPrefix(command, "feedback ") || strings.HasPrefix(command, "webhook ") || strings.HasPrefix(command, "alias ")
 }
 
@@ -408,6 +407,8 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Integration.List.remoteFlags, true)
 	case "integration show <name>":
 		apply(&flags.Integration.Show.remoteFlags, true)
+	case "integration publishers <name>":
+		apply(&flags.Integration.Publishers.remoteFlags, true)
 	case "integration rename <name> <new-name>":
 		apply(&flags.Integration.Rename.remoteFlags, true)
 	case "integration remove <name>":
@@ -428,16 +429,6 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.Deployment.Namespace.Rename.remoteFlags, true)
 	case "audit list":
 		apply(&flags.Audit.List.remoteFlags, true)
-	case "publisher serve":
-		serve := &flags.Publisher.Serve
-		credential := serve.AccessToken
-		if credential == "" {
-			credential = serve.EnrollmentKey
-		}
-		serve.ServerURL, _, contextErr = resolve.Server(serve.ServerURL, project.Config.Server, credential)
-		if contextErr == nil {
-			serve.ProjectTeam, contextErr = resolve.TeamForServer(serve.ServerURL, project.Config.Server, project.Config.Team)
-		}
 	case "connect available":
 		apply(&flags.Connect.Available.remoteFlags, false)
 	case "webhook use <endpoint>":
@@ -509,20 +500,6 @@ func applyProjectCommandContext(command string, project projectConfiguration, fl
 		apply(&flags.URL.Inventory.remoteFlags, true)
 	case "url available":
 		apply(&flags.URL.Available.remoteFlags, false)
-	case "publisher enroll", "publisher enroll <service-or-address>":
-		apply(&flags.Publisher.Enroll.remoteFlags, true)
-	case "publisher provision":
-		apply(&flags.Publisher.Provision.remoteFlags, true)
-	case "publisher setup":
-		apply(&flags.Publisher.Setup.remoteFlags, true)
-	case "publisher list":
-		apply(&flags.Publisher.List.remoteFlags, true)
-	case "publisher revoke <publisher-identity-id>":
-		apply(&flags.Publisher.Revoke.remoteFlags, true)
-	case "publisher grant add <publisher-identity-id>":
-		apply(&flags.Publisher.Grant.Add.remoteFlags, true)
-	case "publisher grant revoke <publisher-identity-id> <grant-id>":
-		apply(&flags.Publisher.Grant.Revoke.remoteFlags, true)
 	case "auth browser <url>":
 		apply(&flags.Auth.Browser.remoteFlags, false)
 	case "team feedback get":

@@ -78,6 +78,10 @@ func TestDeploymentReadRejectsCrossScopeAndRendersDeterministically(t *testing.T
 	if !strings.Contains(text, "db") || !strings.Contains(text, "web") || strings.Index(text, "db") > strings.Index(text, "web") {
 		t.Fatal("service presentation depends on map order")
 	}
+	if !strings.Contains(text, "https://web.example.test") || !strings.Contains(text, "db.example.test") ||
+		!strings.Contains(text, "connector-only") || strings.Contains(text, ":5432") {
+		t.Fatal("show must distinguish a public URL from a private hostname", text)
+	}
 	for _, line := range strings.Split(text, "\n") {
 		if len(line) > 72 {
 			t.Fatal("deployment output exceeded the shared renderer's width")

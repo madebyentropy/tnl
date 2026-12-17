@@ -38,6 +38,9 @@ import type {
   ListDeploymentsData,
   ListDeploymentsErrors,
   ListDeploymentsResponses,
+  ListIntegrationPublishersData,
+  ListIntegrationPublishersErrors,
+  ListIntegrationPublishersResponses,
   ListIntegrationsData,
   ListIntegrationsErrors,
   ListIntegrationsResponses,
@@ -68,6 +71,7 @@ import {
   getIntegrationSetupResponseSchema,
   listDeploymentPublishersResponseSchema,
   listDeploymentsResponseSchema,
+  listIntegrationPublishersResponseSchema,
   listIntegrationsResponseSchema,
   removeIntegrationResponseSchema,
   renameIntegrationResponseSchema,
@@ -249,6 +253,42 @@ export const renameIntegration = <ThrowOnError extends boolean = false>(
         ? Object.fromEntries(new Headers(options.headers))
         : options.headers),
     },
+  });
+
+/**
+ * List integration publishers
+ *
+ * Requires team administrator access. Returns one row per publisher with a current lease across all projects assigned to this integration.
+ *
+ * A stopped process may remain visible until its lease expires. Listing never starts compute or probes a target.
+ */
+export const listIntegrationPublishers = <ThrowOnError extends boolean = false>(
+  options: Options<ListIntegrationPublishersData, ThrowOnError>,
+): RequestResult<
+  ListIntegrationPublishersResponses,
+  ListIntegrationPublishersErrors,
+  ThrowOnError
+> =>
+  options.client.get<
+    ListIntegrationPublishersResponses,
+    ListIntegrationPublishersErrors,
+    ThrowOnError
+  >({
+    responseValidator: async (data) =>
+      await listIntegrationPublishersResponseSchema.parseAsync(data),
+    security: [
+      {
+        key: "bearerAuth",
+        scheme: "bearer",
+        type: "http",
+      },
+    ],
+    url: "/v1/integrations/{integration_id}/publishers",
+    ...options,
+    headers:
+      options.headers instanceof Headers || Array.isArray(options.headers)
+        ? Object.fromEntries(new Headers(options.headers))
+        : options.headers,
   });
 
 /**

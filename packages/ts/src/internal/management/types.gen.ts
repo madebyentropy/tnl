@@ -74,6 +74,48 @@ export type IntegrationPage = {
 };
 
 /**
+ * Integration publishers
+ *
+ * Up to 100 current publisher processes in display ID order.
+ */
+export type IntegrationPublisherPage = {
+  /**
+   * One observation per publisher process, across all assigned projects.
+   */
+  publishers: Array<IntegrationPublisherObservation>;
+  /**
+   * Pass this value unchanged to read the next page. Omitted on the last page.
+   */
+  next_cursor?: string;
+};
+
+/**
+ * Publisher process
+ *
+ * The most recent state known to control for a publisher with a current lease.
+ */
+export type IntegrationPublisherObservation = {
+  /**
+   * Display ID of this process. Use it to select this publisher for a connection.
+   */
+  publisher: string;
+  /**
+   * `idle` means no services are assigned. `preparing` means at least one service is starting. `ready` means all services have healthy runs with valid certificates and ready publisher connections.
+   *
+   * `draining` means a publisher or service run is retiring. `unavailable` means at least one service has stopped or lost readiness.
+   */
+  state: "idle" | "preparing" | "ready" | "draining" | "unavailable";
+  /**
+   * Number of services currently assigned to this publisher across all environments.
+   */
+  services: number;
+  /**
+   * Number of ready publisher connections to current relays, excluding visitor streams.
+   */
+  connections: number;
+};
+
+/**
  * Verified installation
  *
  * Infrastructure details verified by control for a team administrator to review before approval.
@@ -914,6 +956,47 @@ export type RenameIntegrationResponses = {
 
 export type RenameIntegrationResponse =
   RenameIntegrationResponses[keyof RenameIntegrationResponses];
+
+export type ListIntegrationPublishersData = {
+  body?: never;
+  path: {
+    /**
+     * The stable ID returned when the integration was created.
+     */
+    integration_id: string;
+  };
+  query: {
+    /**
+     * The stable ID of the team.
+     */
+    team_id: ResourceId;
+    /**
+     * Omit for the first page. Pass the previous page's `next_cursor` unchanged for the same team, integration and caller.
+     */
+    cursor?: string;
+  };
+  url: "/v1/integrations/{integration_id}/publishers";
+};
+
+export type ListIntegrationPublishersErrors = {
+  /**
+   * Request failed
+   */
+  default: Problem;
+};
+
+export type ListIntegrationPublishersError =
+  ListIntegrationPublishersErrors[keyof ListIntegrationPublishersErrors];
+
+export type ListIntegrationPublishersResponses = {
+  /**
+   * Current publisher processes, including publishers waiting for assignments.
+   */
+  200: IntegrationPublisherPage;
+};
+
+export type ListIntegrationPublishersResponse =
+  ListIntegrationPublishersResponses[keyof ListIntegrationPublishersResponses];
 
 export type SetIntegrationUseData = {
   /**

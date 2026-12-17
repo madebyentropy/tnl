@@ -40,15 +40,11 @@ func environmentOutput(cmd *cobra.Command, value func(string) string, passthroug
 		if boolFlag("install") {
 			return "", nil
 		}
-	case "publisher serve":
-		if !boolFlag("bg") {
-			return "", nil
-		}
 	case "connect start":
 		if boolFlag("stdio") || value("client") != "" || passthrough {
 			return "", nil
 		}
-	case "publisher setup", "share token create", "share service token create", "share service invite create":
+	case "share token create", "share service token create", "share service invite create":
 		return "", nil
 	}
 	choices := cliflags.FlagHelp(output).Choices

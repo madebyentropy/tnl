@@ -28,8 +28,6 @@ func (a *commandApp) launchBackground(call commandCall, kind background.Kind, st
 	switch kind {
 	case background.KindConnect:
 		label = "Starting connector"
-	case background.KindPublisher:
-		label = "Starting deployment publisher"
 	}
 	stopProgress := clioutput.StartProgress(call.ctx, a.out, a.errOut, !machine, label)
 	defer stopProgress()
@@ -119,9 +117,6 @@ func writeBackgroundReceipt(output, diagnostics io.Writer, entry background.Entr
 	}
 	if len(entry.ConnectCommand) != 0 {
 		return writeResult(output, clioutput.Literal(guidanceCommand(entry.ConnectCommand)))
-	}
-	if entry.Kind == background.KindPublisher {
-		return writeResult(output, clioutput.Line("Deployment publisher ready: "+entry.Target))
 	}
 	return nil
 }

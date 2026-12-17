@@ -5,7 +5,6 @@ Give a Python ASGI app a public URL with tnl. Install the [tnl CLI](https://tnl.
 ```sh
 uv add tnldev
 tnl auth login
-tnl publisher setup --namespace
 ```
 
 Python imports remain `tnl`.

@@ -50,6 +50,29 @@ func (c *Client) ListIntegrations(ctx context.Context, params controlv1.ListInte
 	})
 }
 
+func (c *Client) IntegrationPublishers(ctx context.Context, team, id string) ([]controlv1.IntegrationPublisherObservation, error) {
+	params := controlv1.ListIntegrationPublishersParams{TeamId: team}
+	all := []controlv1.IntegrationPublisherObservation{}
+	seen := map[string]bool{}
+	for {
+		page, err := requestWithAccess[controlv1.IntegrationPublisherPage](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
+			return c.api.ListIntegrationPublishers(ctx, id, &params, e...)
+		})
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page.Publishers...)
+		if page.NextCursor == nil {
+			return all, nil
+		}
+		if *page.NextCursor == "" || seen[*page.NextCursor] {
+			return nil, errors.New("invalid publisher page cursor")
+		}
+		seen[*page.NextCursor] = true
+		params.Cursor = page.NextCursor
+	}
+}
+
 func (c *Client) CreateIntegration(ctx context.Context, team string, spec controlv1.IntegrationSpec) (controlv1.Integration, error) {
 	return requestWithAccess[controlv1.Integration](ctx, c, func(ctx context.Context, e ...controlv1.RequestEditorFn) (*http.Response, error) {
 		return c.api.CreateIntegration(ctx, &controlv1.CreateIntegrationParams{TeamId: team}, spec, e...)

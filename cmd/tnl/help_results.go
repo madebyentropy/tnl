@@ -17,6 +17,25 @@ func commandHelpConstraints(cmd *cobra.Command) []string {
 
 func commandResultHelp(cmd *cobra.Command) []helpResult {
 	switch selectedPath(cmd) {
+	case "publisher pair":
+		return []helpResult{{Format: "json", Stdout: "The installation and its setup URL.", Stderr: "Diagnostics.",
+			Fields: []string{"name", "team", "server", "registration", "fingerprint", "setup"}, Ends: "After saving the installation locally.",
+			Proves: "The setup request was recorded. A team administrator must approve it before publication."}}
+	case "publisher serve":
+		return []helpResult{
+			{Mode: "foreground", Format: "human", Stderr: "Approval, assignment and readiness updates.",
+				Ends: "When the publisher stops.", Proves: "Ready services can receive visitors. Target sign-in is separate."},
+			{Mode: "install", Format: "human", Stdout: "The installed job ID and state.", Stderr: "Diagnostics.",
+				Ends: "After saving the job.", Proves: "The supervisor can start the publisher. Use tnl publisher status to check it."},
+		}
+	case "publisher status":
+		return []helpResult{{Format: "json", Stdout: "The saved installation and its local processes.", Stderr: "Diagnostics.",
+			Fields: []string{"name", "team", "server", "fingerprint", "processes"}, Ends: "After reading local state.",
+			Proves: "A saved installation alone does not prove approval or readiness."}}
+	case "integration publishers":
+		return []helpResult{{Format: "json", Stdout: "All publishers with current leases on this integration.", Stderr: "Diagnostics.",
+			Fields: []string{"publishers"}, Ends: "After reading all pages as a team administrator.",
+			Proves: "Control reported its latest observations. Listing does not start compute or probe targets."}}
 	case "publish":
 		return []helpResult{
 			{Mode: "foreground", Format: "human",

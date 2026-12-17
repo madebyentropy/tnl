@@ -12,8 +12,10 @@ import (
 
 	clientauthority "github.com/madebyentropy/tnl/internal/client/authority"
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	"github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/client/state/certificatestore"
 	"github.com/madebyentropy/tnl/internal/failure"
+	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/publisher/demo"
@@ -45,6 +47,7 @@ type IntegrationAuthority interface {
 type Evidence func(context.Context, string, controlv1.IntegrationPublisherRequest, time.Time) (controlv1.IntegrationEvidence, error)
 
 type IntegrationRuntime struct {
+	host      *Host
 	Control   IntegrationControl
 	Authority IntegrationAuthority
 	Reference string
@@ -68,6 +71,7 @@ type IntegrationStatus struct {
 	Assignments, Services, Ready, Failed, ActiveStreams int
 	Current, PendingApproval                            bool
 	DrainUntil                                          time.Time
+	LeaseExpiresAt                                      time.Time
 }
 
 type assignmentCertificates struct {
@@ -86,14 +90,40 @@ type publication func(context.Context, controlv1.DeploymentPublisherServiceAssig
 
 // Serve owns the disposable key from startup (after restore for a VM) until
 // the last service, assignment read and provider check have joined.
-func (r IntegrationRuntime) Serve(ctx context.Context) error {
+func (r IntegrationRuntime) Serve(ctx context.Context) (result error) {
+	if r.host != nil {
+		process, err := r.host.track(ctx, &r)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, process.close()) }()
+	}
 	resolver, err := discovery.New(nil, discovery.Options{})
 	if err != nil {
 		return err
 	}
 	defer resolver.Close()
 	p := AssignmentPublisher{ServerDiscovery: r.Control, Discovery: resolver, Demo: r.Demo}
+	if r.Demo != nil {
+		// the demo toolbar keeps its feedback in host state. service TLS
+		// still uses the assignment's certificate store.
+		if r.host == nil {
+			return ErrAssignment
+		}
+		db, err := state.Open(ctx, r.host.StateDir)
+		if err != nil {
+			return err
+		}
+		defer func() { result = errors.Join(result, db.Close()) }()
+		p.State, err = db.Server(ctx, r.Control.ControlURL())
+		if err != nil {
+			return err
+		}
+	}
 	return r.serve(ctx, func(ctx context.Context, a controlv1.DeploymentPublisherServiceAssignment, run service.RunConfig, native *identity.Native) error {
+		if p.State != nil {
+			run.State = p.State
+		}
 		return p.publish(ctx, a, nil, run, native)
 	})
 }
@@ -121,7 +151,7 @@ func (r IntegrationRuntime) register(ctx context.Context, private publisherproof
 		return empty, err
 	}
 	if !opaqueid.Valid(lease.TeamId, opaqueid.TeamPrefix) || !opaqueid.Valid(lease.PublisherIdentityId, opaqueid.PublisherIdentityPrefix) ||
-		!opaqueid.Valid(lease.KeyId, opaqueid.PublisherIdentityKeyPrefix) || lease.DisplayId == "" || lease.Assignments == nil ||
+		!opaqueid.Valid(lease.KeyId, opaqueid.PublisherIdentityKeyPrefix) || !naming.ValidPublisherDisplayID(lease.DisplayId) || lease.Assignments == nil ||
 		!lease.ExpiresAt.After(time.Now()) || lease.ExpiresAt.After(now.Add(2*time.Minute)) ||
 		r.ActivationID != "" && (len(lease.Assignments) != 1 || lease.Assignments[0].AssignmentId != r.AssignmentID) {
 		return empty, ErrAssignment
@@ -513,6 +543,9 @@ func (r IntegrationRuntime) serve(parent context.Context, publish publication) (
 		}
 		if r.Observe != nil {
 			status := IntegrationStatus{DisplayID: lease.DisplayId, Assignments: len(watches), Current: lease.PublisherIdentityId != "" && drain.IsZero(), DrainUntil: drain}
+			if r.host != nil {
+				status.LeaseExpiresAt = lease.ExpiresAt
+			}
 			for _, w := range watches {
 				status.Current = status.Current && w.services != nil
 				status.Services += len(w.services)

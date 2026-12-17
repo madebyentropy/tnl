@@ -71,7 +71,7 @@ func TestIntegrationCLIConnectSSHStdio(t *testing.T) {
 		}
 	}
 	hostCtx, stopHost := context.WithCancel(t.Context())
-	f.command(t, hostCtx, stopHost, host)
+	f.command(t, hostCtx, stopHost, serveHostArgs(host))
 	inspect, err := pgx.Connect(t.Context(), f.databaseURL)
 	if err != nil {
 		t.Fatal(err)

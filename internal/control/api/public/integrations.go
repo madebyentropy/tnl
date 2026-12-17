@@ -15,6 +15,7 @@ import (
 type IntegrationStore interface {
 	CreateIntegration(context.Context, string, string, state.IntegrationSpec, time.Time) (state.Integration, error)
 	ListIntegrations(context.Context, string, string, string, time.Time) (state.IntegrationPage, error)
+	ListIntegrationPublishers(context.Context, string, string, string, string, time.Time) (controlv1.IntegrationPublisherPage, error)
 	GetIntegrationSetup(context.Context, string, string, string, time.Time) (state.VerifiedInstallation, error)
 	ApproveIntegration(context.Context, string, string, string, time.Time) (state.Integration, error)
 	SetIntegrationUse(context.Context, string, string, string, string, bool, time.Time) error
@@ -41,7 +42,7 @@ func (h *handler) integrationMember(w http.ResponseWriter, r *http.Request, team
 
 func integrationProblem(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
-	case errors.Is(err, state.ErrServiceAccess):
+	case errors.Is(err, state.ErrServiceAccess), errors.Is(err, state.ErrServiceManagerRequired):
 		writeProblem(w, 403, controlv1.Forbidden, "check team permissions and the current integration or setup reference")
 	case errors.Is(err, state.ErrProjectConfigurationInvalid):
 		writeProblem(w, 400, controlv1.InvalidRequest, "check the integration name, provider and compute settings")
@@ -102,6 +103,19 @@ func (h *handler) ListIntegrations(w http.ResponseWriter, r *http.Request, param
 		result.NextCursor = &page.NextCursor
 	}
 	writeJSON(w, 200, result)
+}
+
+func (h *handler) ListIntegrationPublishers(w http.ResponseWriter, r *http.Request, id string, params controlv1.ListIntegrationPublishersParams) {
+	actor, ok := h.integrationMember(w, r, params.TeamId)
+	if !ok {
+		return
+	}
+	page, err := h.dependencies.Integrations.ListIntegrationPublishers(r.Context(), params.TeamId, actor, id, optionalServiceString(params.Cursor), time.Now())
+	if err != nil {
+		integrationProblem(w, r, err)
+		return
+	}
+	writeJSON(w, 200, page)
 }
 
 func (h *handler) GetIntegrationSetup(w http.ResponseWriter, r *http.Request, reference string, params controlv1.GetIntegrationSetupParams) {

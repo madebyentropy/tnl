@@ -18,9 +18,11 @@ import (
 	clientproject "github.com/madebyentropy/tnl/internal/client/project"
 	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	"github.com/madebyentropy/tnl/internal/config"
+	"github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/identity/credentialfile"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/testutil"
+	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
 func TestIntegrationCLINamedPublisherCredentialFileWithoutPersonSession(t *testing.T) {
@@ -103,7 +105,29 @@ func TestIntegrationCLINamedPublisherCredentialFileWithoutPersonSession(t *testi
 		t.Fatal(err)
 	}
 	credential := filepath.Join(root, "publisher.json")
-	cliCall(t, t.Context(), []string{"--no-config", "publisher", "provision", "--service-id", saved.Id, "--output-file", credential, "--server", f.url, "--team", team, "--state-dir", person})
+	// exercise the standalone publish input using a credential from control.
+	auth := session.Authenticated()
+	enrollment, err := auth.Control.CreatePublisherEnrollment(t.Context(), controlv1.CreatePublisherEnrollmentRequest{
+		TeamId: team, ServiceId: &saved.Id, Name: "standalone", Kind: controlv1.CreatePublisherEnrollmentRequestKindInstalled,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, receipt, err := identity.EnrollNative(t.Context(), session.Store(), identity.NativeControl{Services: auth.Control}, auth.Authority, enrollment.EnrollmentKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, signing, err := invocation.SigningIdentity(t.Context(), session.Store(), receipt.ClientId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := credentialfile.New(auth.ServerEndpoint, receipt, signing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := credentialfile.Write(credential, file); err != nil {
+		t.Fatal(err)
+	}
 	identity, err := credentialfile.Read(credential)
 	if err != nil {
 		t.Fatal(err)

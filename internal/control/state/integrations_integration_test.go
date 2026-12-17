@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -204,10 +205,33 @@ func integrationPublisherAccess(t *testing.T, d *Database, publisher Integration
 	return access
 }
 
+func TestIntegrationPublisherInventoryRequiresAdministration(t *testing.T) {
+	d, now, owner, team := newAuthorityTeam(t)
+	ctx := t.Context()
+	member := addAuthorityMember(t, d, now, owner, team.ID, "reader", TeamRoleMember)
+	r := ApplyProjectConfigurationRequest{TeamID: team.ID, ActorID: owner, Now: now}
+	i := approveTestInstallation(t, d, r, testInstallation(r, "shared", "microvm"))
+	if err := d.SetIntegrationUse(ctx, team.ID, owner, i.ID, member.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ListIntegrationPublishers(ctx, team.ID, member.IdentityID, i.ID, "", now); !errors.Is(err, ErrServiceAccess) {
+		t.Fatal("use permission exposed other projects' publishers", err)
+	}
+	page, err := d.ListIntegrationPublishers(ctx, team.ID, owner, i.ID, "", now)
+	if err != nil || len(page.Publishers) != 0 || page.NextCursor != nil {
+		t.Fatal("empty integration inventory", page, err)
+	}
+	var activations int
+	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_activations`).Scan(&activations); err != nil || activations != 0 {
+		t.Fatal("inventory started compute", err)
+	}
+}
+
 func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	d, now := newControlStateIntegrationDatabase(t, "integration_publishers")
 	ctx := t.Context()
 	r := selectedProjectRequest(appliedProjectRequest(t, d, now), "production")
+	r.ProjectLabel = "checkout"
 	installation := testInstallation(r, "aws-production", "ecs")
 	a := approveTestInstallation(t, d, r, installation)
 	b := approveTestInstallation(t, d, r, testInstallation(r, "aws-secondary", "ecs"))
@@ -215,6 +239,11 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 	warm, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || len(warm.Assignments) != 0 || !strings.HasPrefix(warm.DisplayID, "p-") {
 		t.Fatal("warm task before first push", err)
+	}
+	idle, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, a.ID, "", now)
+	if err != nil || len(idle.Publishers) != 1 || idle.Publishers[0].State != "idle" ||
+		idle.Publishers[0].Publisher != warm.DisplayID || idle.Publishers[0].Services != 0 || idle.Publishers[0].Connections != 0 {
+		t.Fatal("inventory lost a warm publisher", idle, err)
 	}
 	for _, change := range []func(*VerifiedPublisher){
 		func(p *VerifiedPublisher) { p.ResourceID += "-other" },
@@ -231,6 +260,13 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		}
 	}
 	r.Via = a.Name
+	invalid := r
+	invalid.Configuration.Services = map[string]ProjectServiceConfiguration{
+		"web": {Target: "app", Public: new(true), RunAliasParent: "example.test"},
+	}
+	if _, err := d.ApplyProjectConfiguration(ctx, invalid); !errors.Is(err, ErrProjectConfigurationInvalid) {
+		t.Fatal("accepted a per-process alias without a dedicated wildcard", err)
+	}
 	r.Configuration.Services["db"] = ProjectServiceConfiguration{Protocol: "postgres", Target: "db.internal:5432"}
 	r.ServiceDeclarations["db"] = "postgres"
 	push := func() AppliedProjectConfiguration {
@@ -243,6 +279,18 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		return saved
 	}
 	saved := push()
+	domains, err := d.ListTeamDomains(ctx, r.ActorID, r.TeamID)
+	if err != nil || len(domains) != 1 {
+		t.Fatal("managed domain", err)
+	}
+	team, err := controlstatedb.New(d.pool).GetTeamNaming(ctx, r.TeamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespace := "production.checkout." + team.ManagedLabel + "." + domains[0].CanonicalDomain
+	if saved.Deployments[0].Namespace != namespace {
+		t.Fatal("expected the team's managed suffix", saved.Deployments[0].Namespace, namespace)
+	}
 	pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 	if err != nil || pub.ID != warm.ID || pub.KeyID != warm.KeyID || len(pub.Assignments) != 1 || pub.Assignments[0].ID != saved.AssignmentID {
 		t.Fatal("warm task did not pick up first assignment", err)
@@ -268,18 +316,34 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 			t.Fatal("one assignment must publish all included protocols", s.Service, err)
 		}
 		plan := run.CertificatePlan
-		if plan.Scope != run.Hostname || len(plan.Identifiers) != 1 || plan.Identifiers[0] != run.Hostname {
-			t.Fatal("default certificate must cover only its service", s.Service, plan.Identifiers)
+		if run.Hostname != s.Service+"."+namespace || plan.Scope != namespace || len(plan.Identifiers) != 1 ||
+			plan.Identifiers[0] != "*."+namespace || plan.ChallengeMethod != "dns-01" {
+			t.Fatal("expected the environment wildcard", s.Service, run.Hostname, plan.Identifiers)
 		}
 		runs = append(runs, run)
 	}
-	if runs[0].CertificatePlan.CacheKey == runs[1].CertificatePlan.CacheKey {
-		t.Fatal("sibling services shared a certificate")
+	if runs[0].CertificatePlan.CacheKey != runs[1].CertificatePlan.CacheKey {
+		t.Fatal("connector-only siblings did not share a certificate")
 	}
 	other, key := testPublisherProof(t, installation, a.ID, "task-2", "", now)
 	replica, err := d.RegisterIntegrationPublisher(ctx, other, now)
 	if err != nil || replica.ID == pub.ID || replica.DisplayID == pub.DisplayID || replica.Assignments[0].GrantID == pub.Assignments[0].GrantID {
 		t.Fatal("replica reused publisher identity", err)
+	}
+	page, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, a.ID, "", now)
+	if err != nil || len(page.Publishers) != 2 || page.Publishers[0].Services != 2 || page.Publishers[1].Services != 2 {
+		t.Fatal("publisher inventory counted bindings as publishers", page, err)
+	}
+	cursor := encodeDiscoveryCursor(discoveryCursor{Kind: "integration-publishers/v1/" + a.ID, Team: r.TeamID, Actor: r.ActorID, After: page.Publishers[0].Publisher})
+	next, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, a.ID, cursor, now)
+	if err != nil || len(next.Publishers) != 1 || next.Publishers[0] != page.Publishers[1] {
+		t.Fatal("publisher cursor skipped or repeated a process", next, err)
+	}
+	if _, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, b.ID, cursor, now); !errors.Is(err, ErrDiscoveryCursor) {
+		t.Fatal("publisher cursor crossed integrations", err)
+	}
+	if expired, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, a.ID, "", pub.ExpiresAt); err != nil || len(expired.Publishers) != 0 {
+		t.Fatal("expired publishers in inventory", expired, err)
 	}
 	second := integrationPublisherAccess(t, d, replica, 0, key, now)
 	if run, err := prepare(second, env.Services[1].ServiceID, "prepare"); err != nil || run.RunID == runs[1].RunID || run.CertificatePlan.CacheKey != runs[1].CertificatePlan.CacheKey {
@@ -332,8 +396,9 @@ func TestIntegrationDisposablePublisherAssignments(t *testing.T) {
 		t.Fatal("replacement assignment missing", err)
 	}
 	renewed := integrationPublisherAccess(t, d, current, 0, private, proof.VerifiedAt)
-	if _, err := prepare(renewed, env.Services[1].ServiceID, "new"); err != nil {
-		t.Fatal(err)
+	if run, err := prepare(renewed, env.Services[1].ServiceID, "new"); err != nil ||
+		run.Hostname != runs[1].Hostname || run.CertificatePlan.CacheKey == runs[1].CertificatePlan.CacheKey {
+		t.Fatal("A -> B -> A must retain the address but replace the key", err)
 	}
 	proof.VerifiedAt = proof.ExpiresAt
 	proof.ExpiresAt = proof.VerifiedAt.Add(time.Minute)
@@ -365,9 +430,36 @@ func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {
 	if err != nil || len(pub.Assignments) != 2 {
 		t.Fatal("shared integration lost an environment", err)
 	}
+	page, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, i.ID, "", now)
+	if err != nil || len(page.Publishers) != 1 || page.Publishers[0].Publisher != pub.DisplayID ||
+		page.Publishers[0].State != "preparing" || page.Publishers[0].Services != 2 || page.Publishers[0].Connections != 0 {
+		t.Fatal("one process must count both environments' services", page, err)
+	}
+	// the same staging/web name in another project is a separate service.
+	// it belongs to this process only once renewal picks up the assignment.
+	otherProject := r
+	otherProject.ProjectKey, otherProject.ProjectLabel, otherProject.ExpectedRevision = "store", "store", 0
+	otherProject.SourceFingerprint = strings.Repeat("b", 64)
+	store, err := d.ApplyProjectConfiguration(ctx, otherProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err = d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, i.ID, "", now)
+	if err != nil || len(page.Publishers) != 1 || page.Publishers[0].Services != 2 {
+		t.Fatal("counted an assignment before the publisher received it", page, err)
+	}
+	renewed, err := d.RegisterIntegrationPublisher(ctx, proof, now)
+	if err != nil || renewed.ID != pub.ID || len(renewed.Assignments) != 3 {
+		t.Fatal("publisher did not pick up the second project", err)
+	}
+	page, err = d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, i.ID, "", now)
+	if err != nil || len(page.Publishers) != 1 || page.Publishers[0].Publisher != pub.DisplayID || page.Publishers[0].Services != 3 {
+		t.Fatal("inventory must count all three services on one publisher", page, err)
+	}
 	registerCertificatePlanRelays(t, d, now)
-	for idx, saved := range []AppliedProjectConfiguration{production, staging} {
-		access := integrationPublisherAccess(t, d, pub, idx, key, now)
+	var plans []CertificatePlan
+	for idx, saved := range []AppliedProjectConfiguration{production, staging, store} {
+		access := integrationPublisherAccess(t, d, renewed, idx, key, now)
 		env, err := d.AssignedEnvironment(ctx, access.Token, now)
 		if err != nil || env.AssignmentID != saved.AssignmentID || len(env.Services) != 1 || env.Services[0].ServiceID != saved.Services[0].ServiceID ||
 			env.Services[0].Configuration.Target != saved.Configuration.Services["web"].Target {
@@ -385,9 +477,20 @@ func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.PrepareServiceRun(ctx, own, access.PublisherIdentity, "run", now, ServiceRunRequest{Metadata: service.ServiceMetadata}); err != nil {
+		run, err := d.PrepareServiceRun(ctx, own, access.PublisherIdentity, "run", now, ServiceRunRequest{Metadata: service.ServiceMetadata})
+		if err != nil {
 			t.Fatal("independent service run", err)
 		}
+		plan := run.CertificatePlan
+		if run.Hostname != "web."+saved.Deployments[0].Namespace || !slices.Equal(plan.Identifiers, []string{"*." + saved.Deployments[0].Namespace}) {
+			t.Fatal("wrong environment certificate", run.Hostname, plan)
+		}
+		for _, previous := range plans {
+			if previous.CacheKey == plan.CacheKey || previous.Scope == plan.Scope {
+				t.Fatal("shared integration crossed project or environment boundaries")
+			}
+		}
+		plans = append(plans, plan)
 	}
 	// an older serving process can still mint an exact grant. the shared
 	// database permission function must reject it on assigned services.
@@ -403,6 +506,39 @@ func TestIntegrationPublisherEnvironmentIsolation(t *testing.T) {
 	if _, err := d.PrepareServiceRun(ctx, service.ID, unrelated, "unrelated", now, ServiceRunRequest{Metadata: service.ServiceMetadata}); !errors.Is(err, ErrServiceAccess) {
 		t.Fatal("unrelated exact grant bypassed integration assignment", err)
 	}
+	// one run loses its serving lease before the process needs to renew.
+	// until the expiration worker closes it, it still has a prepared row.
+	if _, err := d.pool.Exec(ctx, `UPDATE control.service_runs SET serving_until=serving_observed_at+interval '1 second'
+		WHERE service_id=$1 AND publisher_identity_id=$2`, service.ID, pub.ID); err != nil {
+		t.Fatal(err)
+	}
+	page, err = d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, i.ID, "", now.Add(2*time.Second))
+	if err != nil || len(page.Publishers) != 1 || page.Publishers[0].State != "unavailable" || page.Publishers[0].Services != 3 {
+		t.Fatal("stale run hidden by a current process lease", page, err)
+	}
+}
+
+func TestIntegrationAssignedNamespaceReservesProjectLabel(t *testing.T) {
+	d, now, owner, team := newAuthorityTeam(t)
+	ctx := t.Context()
+	r := selectedProjectRequest(ApplyProjectConfigurationRequest{
+		TeamID: team.ID, ActorID: owner, ProjectKey: "checkout", SourceFingerprint: strings.Repeat("a", 64),
+		Configuration: ProjectConfiguration{Services: map[string]ProjectServiceConfiguration{}}, Now: now,
+	}, "production")
+	r.Via = approveTestInstallation(t, d, r, testInstallation(r, "primary", "ecs")).Name
+	if _, err := d.ApplyProjectConfiguration(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.CreateTeamInvitation(ctx, authorityInvitationRequest(owner, team.ID, "checkout", now), now); !errors.Is(err, ErrAuthorityConflict) {
+		t.Fatal("invitation took an empty environment's namespace", err)
+	}
+	if _, err := d.CreateTeamInvitation(ctx, authorityInvitationRequest(owner, team.ID, "alice", now), now); err != nil {
+		t.Fatal(err)
+	}
+	r.ProjectKey, r.SourceFingerprint = "alice", strings.Repeat("b", 64)
+	if _, err := d.ApplyProjectConfiguration(ctx, r); !errors.Is(err, ErrServiceConflict) {
+		t.Fatal("environment took an invited member's namespace", err)
+	}
 }
 
 func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
@@ -412,6 +548,13 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 	installation := testInstallation(r, "primary", "ecs")
 	primary := approveTestInstallation(t, d, r, installation)
 	other := approveTestInstallation(t, d, r, testInstallation(r, "secondary", "ecs"))
+	custom := deploymentCustomDomain(t, d, r, now)
+	r.ProjectLabel = "checkout"
+	const namespace = "production.checkout.custom.example.test"
+	r.Configuration.Services["api"] = ProjectServiceConfiguration{DomainID: custom.ID, Target: "http://api.internal:8080", Public: new(true)}
+	r.Configuration.Services["orders"] = ProjectServiceConfiguration{DomainID: custom.ID, Protocol: "postgres", Target: "db.internal:5432"}
+	r.Configuration.Services["exact"] = ProjectServiceConfiguration{DomainID: custom.ID, Hostname: namespace, Target: "http://site.internal:8080"}
+	r = selectedProjectRequest(r, r.Deployment)
 	registerCertificatePlanRelays(t, d, now)
 	push := func(name string) AppliedProjectConfiguration {
 		t.Helper()
@@ -424,19 +567,28 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 		return saved
 	}
 	saved := push(primary.Name)
-	start := func(task string) (ServiceRunPreparation, ServiceRunState) {
+	register := func(task string) PublisherAccess {
 		t.Helper()
 		proof, key := testPublisherProof(t, installation, primary.ID, task, "", now)
 		pub, err := d.RegisterIntegrationPublisher(ctx, proof, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		access := integrationPublisherAccess(t, d, pub, 0, key, now)
-		service, err := d.GetServiceForPublisher(ctx, saved.Services[0].ServiceID, access.PublisherIdentity, now)
+		return integrationPublisherAccess(t, d, pub, 0, key, now)
+	}
+	start := func(access PublisherAccess, name string) (ServiceRunPreparation, ServiceRunState) {
+		t.Helper()
+		var id string
+		for _, s := range saved.Services {
+			if s.Service == name {
+				id = s.ServiceID
+			}
+		}
+		service, err := d.GetServiceForPublisher(ctx, id, access.PublisherIdentity, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		prep, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, task, now, ServiceRunRequest{Metadata: service.ServiceMetadata})
+		prep, err := d.PrepareServiceRun(ctx, service.ID, access.PublisherIdentity, name, now, ServiceRunRequest{Metadata: service.ServiceMetadata})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -446,10 +598,24 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 		}
 		return prep, run
 	}
-	a, first := start("task-1")
-	b, second := start("task-2")
-	if a.PublisherIdentityID == b.PublisherIdentityID || a.CertificatePlan.CacheKey != b.CertificatePlan.CacheKey {
+	a, first := start(register("task-1"), "api")
+	replacement := register("task-2")
+	b, second := start(replacement, "api")
+	if a.Hostname != "api."+namespace || !slices.Equal(a.CertificatePlan.Identifiers, []string{"*." + namespace}) ||
+		a.PublisherIdentityID == b.PublisherIdentityID || a.CertificatePlan.CacheKey != b.CertificatePlan.CacheKey {
 		t.Fatal("replicas need independent identities and one certificate plan")
+	}
+	sibling, orders := start(replacement, "orders")
+	if sibling.Hostname != "orders."+namespace || sibling.CertificatePlan.CacheKey != a.CertificatePlan.CacheKey {
+		t.Fatal("private database did not share its public sibling's wildcard")
+	}
+	exact, bare := start(replacement, "exact")
+	if !slices.Equal(exact.CertificatePlan.Identifiers, []string{namespace}) || exact.CertificatePlan.CacheKey == a.CertificatePlan.CacheKey {
+		t.Fatal("explicit bare hostname did not receive an independent exact certificate")
+	}
+	managed, web := start(replacement, "web")
+	if managed.Hostname != "web."+saved.Deployments[0].Namespace || managed.CertificatePlan.CacheKey == a.CertificatePlan.CacheKey {
+		t.Fatal("custom and managed domains shared a certificate")
 	}
 	issued := createPlanIssuanceWork(t, d, now, first, a.CertificatePlan, true, nil)
 	install := func(run ServiceRunState) error {
@@ -461,9 +627,25 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 	if err := install(second); err != nil {
 		t.Fatal("replacement could not acknowledge the shared certificate", err)
 	}
+	if err := install(orders); err != nil {
+		t.Fatal("sibling could not install the environment certificate", err)
+	}
+	for _, run := range []ServiceRunState{bare, web} {
+		if err := install(run); !errors.Is(err, ErrCertificateIssuanceInvalid) {
+			t.Fatal("installed a wildcard outside its approved scope", err)
+		}
+	}
 	pending := createPlanIssuanceWork(t, d, now, first, a.CertificatePlan, false, nil)
 	if err := d.CloseServiceRun(ctx, first.ServiceID, first.RunID, first.Token, now); err != nil {
 		t.Fatal(err)
+	}
+	page, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, primary.ID, "", now)
+	if err != nil || len(page.Publishers) != 2 {
+		t.Fatal("missing publisher with a current lease", page, err)
+	}
+	states := []string{string(page.Publishers[0].State), string(page.Publishers[1].State)}
+	if !(states[0] == "unavailable" && states[1] == "preparing" || states[1] == "unavailable" && states[0] == "preparing") {
+		t.Fatal("stopped run reported as a new publication", states)
 	}
 	recovered, err := d.CreateServiceCertificateIssuance(ctx, second.ServiceID, second.RunID, second.Token,
 		pending.Account.DirectoryURL, "recover", second.RunNumber, pending.CSRDER, now)
@@ -476,8 +658,8 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 	}
 	push(other.Name)
 	back := push(primary.Name)
-	c, third := start("task-3")
-	if back.Services[0].ServiceID != first.ServiceID || c.CertificatePlan.CacheKey == a.CertificatePlan.CacheKey {
+	c, third := start(register("task-3"), "api")
+	if back.Services[0].ServiceID != first.ServiceID || c.Hostname != a.Hostname || c.CertificatePlan.CacheKey == a.CertificatePlan.CacheKey {
 		t.Fatal("reassignment must preserve the service but replace certificate ownership")
 	}
 	if err := install(third); !errors.Is(err, ErrCertificateIssuanceInvalid) {
@@ -485,6 +667,18 @@ func TestIntegrationAssignmentCertificateRecovery(t *testing.T) {
 	}
 	if _, err := d.GetServiceCertificateIssuance(ctx, third.ServiceID, third.RunID, third.Token, issued.ID, now); !errors.Is(err, ErrCertificateIssuanceNotFound) {
 		t.Fatal("previous order visible after reassignment", err)
+	}
+	renamed, err := d.RenameDeploymentNamespace(ctx, RenameDeploymentNamespaceRequest{
+		TeamID: r.TeamID, ActorID: r.ActorID, ProjectKey: r.ProjectKey, Deployment: r.Deployment, NamespaceLabel: "live",
+		ExpectedRevision: back.Revision, IdempotencyKey: "move", Now: now,
+	})
+	if err != nil {
+		t.Fatal("rename across domains", err)
+	}
+	for _, s := range renamed.Services {
+		if s.Service == "exact" && s.Hostname != namespace || s.Service != "exact" && !strings.HasPrefix(s.Hostname, s.Service+".live.checkout.") {
+			t.Fatal("rename must move only automatic names across both domains", s)
+		}
 	}
 }
 
@@ -625,6 +819,28 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
 	service := saved.Services[0].ServiceID
+	integrations, err := d.ListIntegrations(ctx, r.TeamID, r.ActorID, "", now)
+	if err != nil || len(integrations.Integrations) != 1 {
+		t.Fatal("missing on-demand integration", err)
+	}
+	integrationID := integrations.Integrations[0].ID
+	inventory := func(at time.Time, want string, services int) {
+		t.Helper()
+		page, err := d.ListIntegrationPublishers(ctx, r.TeamID, r.ActorID, integrationID, "", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" {
+			if len(page.Publishers) != 0 {
+				t.Fatal("inactive VM reported as a publisher", page)
+			}
+			return
+		}
+		if len(page.Publishers) != 1 || string(page.Publishers[0].State) != want || page.Publishers[0].Services != services {
+			t.Fatal("unexpected VM inventory", page, want, services)
+		}
+	}
+	inventory(now, "", 0)
 	if status, err := d.GetProjectConfiguration(ctx, r.TeamID, r.ProjectKey, r.ActorID, r.Deployment); err != nil ||
 		status.Compute != "microvm" || status.Region != "us-west-2" || len(status.Publishers) != 2 || status.Publishers[0].State != "idle" || status.Publishers[1].Publisher != nil {
 		t.Fatal("cold environment status", status.Publishers, err)
@@ -683,6 +899,7 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	if launch == nil || launch.Region != "us-west-2" {
 		t.Fatal("missing launch instruction")
 	}
+	inventory(now, "", 0)
 	if err := d.pool.QueryRow(ctx, `SELECT count(*) FROM control.microvm_service_demand WHERE activation_id=$1`, launch.ActivationID).Scan(&n); err != nil || n != 2 {
 		t.Fatal("lost demand for a sibling service", n, err)
 	}
@@ -692,6 +909,7 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 		}
 	}
 	access := checkMicroVMPublisher(t, d, r, launch, now)
+	inventory(now, "preparing", 2)
 	if env, err := d.AssignedEnvironment(ctx, access.Token, now); err != nil || len(env.Services) != 2 {
 		t.Fatal("concurrent service demand lost", err)
 	}
@@ -702,6 +920,7 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	if err := d.FinishPublisherActivation(ctx, access.Token, now); err != nil {
 		t.Fatal(err)
 	}
+	inventory(now, "draining", 0)
 	if err := d.FinishPublisherActivation(ctx, access.Token, now); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("finished activation retained authority", err)
 	}
@@ -726,6 +945,7 @@ func TestIntegrationMicroVMColdStartOwnership(t *testing.T) {
 	if err := d.ConfirmMicroVMTermination(ctx, saved.AssignmentID, first.ActivationID, fixtureVM, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	inventory(now.Add(time.Minute), "", 0)
 	if _, err := d.AssignedEnvironment(ctx, access.Token, now.Add(time.Minute)); !errors.Is(err, ErrPublisherIdentity) {
 		t.Fatal("terminated VM kept assignment", err)
 	}

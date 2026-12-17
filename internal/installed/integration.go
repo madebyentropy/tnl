@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/madebyentropy/tnl/internal/failure"
 	"github.com/madebyentropy/tnl/internal/httpclient"
 	"github.com/madebyentropy/tnl/internal/naming"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
@@ -64,11 +65,8 @@ func (r *Registry) InstallHost(ctx context.Context, h deployment.Host, storage d
 func (e Engine) serveHost(ctx context.Context, job Job, attempts uint64) (bool, error) {
 	h := deployment.Host{Name: job.Name, StateDir: job.StateDir}
 	r, err := h.Runtime(ctx, job.Integration.Certificates)
-	if errors.Is(err, deployment.ErrHostMissing) || errors.Is(err, deployment.ErrHostConflict) {
-		return false, ErrUnsafeState
-	}
 	if err != nil {
-		return false, err
+		return false, hostJobError(err)
 	}
 	if r.Reference != job.Integration.Reference || r.Control.ControlURL() != job.Server {
 		return false, ErrUnsafeState
@@ -99,5 +97,14 @@ func (e Engine) serveHost(ctx context.Context, job Job, attempts uint64) (bool, 
 		}
 	}
 	err = r.Serve(work)
-	return last == JobReady, errors.Join(statusErr, err)
+	return last == JobReady, errors.Join(statusErr, hostJobError(err))
+}
+
+// the installation can be removed between reading the job and acquiring
+// its process lock. block the saved job in either case.
+func hostJobError(err error) error {
+	if failure.OnlyAny(err, deployment.ErrHostMissing, deployment.ErrHostConflict) {
+		return ErrUnsafeState
+	}
+	return err
 }

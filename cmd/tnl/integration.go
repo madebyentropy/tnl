@@ -22,8 +22,7 @@ import (
 
 type integrationCommand struct {
 	Create       integrationCreateCommand
-	Pair         pairHostCommand
-	Run          runHostCommand
+	Publishers   integrationSelection
 	List         integrationFlags
 	Show, Remove integrationSelection
 	Rename       struct {
@@ -187,11 +186,7 @@ func (a *commandApp) newIntegrationCommand() *cobra.Command {
 	add("remove", "Remove an unassigned integration from tnl.", &f.Remove, &f.Remove.integrationFlags, &f.Remove)
 	add("grant", "Allow a team member to assign environments to an integration.", &f.Grant, &f.Grant.integrationFlags, &f.Grant.integrationSelection)
 	add("revoke", "Revoke a member's permission to assign environments.", &f.Revoke, &f.Revoke.integrationFlags, &f.Revoke.integrationSelection)
-	pair := &cobra.Command{Use: "pair", Short: "Request team approval from this self-managed host."}
-	a.leaf(pair, &f.Pair, func(call commandCall) error { return a.pairHost(call.ctx, f.Pair) })
-	run := &cobra.Command{Use: "run", Short: "Serve assigned environments from this host."}
-	a.leaf(run, &f.Run, func(call commandCall) error { return a.runHost(call.ctx, f.Run) })
-	group.AddCommand(pair, run)
+	add("publishers", "List current publishers across projects as a team administrator.", &f.Publishers, &f.Publishers.integrationFlags, &f.Publishers)
 	return group
 }
 
@@ -228,6 +223,22 @@ func (a *commandApp) runIntegration(ctx context.Context, action string, flags in
 	}
 	var message string
 	switch action {
+	case "publishers":
+		publishers, err := client.IntegrationPublishers(ctx, team.Id, item.IntegrationId)
+		if err != nil {
+			if problem, ok := errors.AsType[*clientcontrol.ProblemError](err); ok && problem.Problem.Code == controlv1.Forbidden && failure.Only(err, problem) {
+				return &commandGuidance{error: err, message: "Only team administrators can list publishers for this integration."}
+			}
+			return err
+		}
+		if flags.Output == statusOutputJSON {
+			return json.NewEncoder(a.out).Encode(controlv1.IntegrationPublisherPage{Publishers: publishers})
+		}
+		rows := make([][]string, 0, len(publishers))
+		for _, p := range publishers {
+			rows = append(rows, []string{p.Publisher, string(p.State), strconv.Itoa(p.Services), strconv.Itoa(p.Connections)})
+		}
+		return writeResult(a.out, clioutput.Table([]string{"PUBLISHER", "STATUS", "SERVICES", "CONNECTIONS"}, rows, "No publishers with a current lease."))
 	case "list":
 		items, err := client.IntegrationInventory(ctx, team.Id)
 		if err != nil {

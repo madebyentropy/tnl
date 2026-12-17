@@ -53,14 +53,21 @@ var integrationPage = browserpage.New(`<p class="eyebrow">[ {{.TeamName}} / {{.P
 {{else}}<p>Self-managed host</p>{{end}}
 {{if .Paired}}
 <p class="intro">Paired. Use <code>via: "{{.Name}}"</code> in an environment to assign its services.</p>
+{{if eq .Provider "host"}}<p>On the paired host, start the publisher if it isn't already running:</p>
+<pre><code>tnl publisher serve</code></pre>
+<p>Use the same state directory you paired. If it holds several installations, add <code>--name</code> with the local installation name.</p>{{end}}
 {{else if .Installation}}
 <p class="intro">Review the installation before pairing it with {{.TeamName}}.</p>
-{{if eq .Provider "host"}}<p>Compare the publisher identity below with the host fingerprint printed by tnl.</p>{{end}}
+{{if eq .Provider "host"}}<p>Compare this fingerprint with the one printed by tnl on the host.</p>
+<div class="details">Host fingerprint <code class="destination">{{.Installation.RuntimeIdentity}}</code></div>
+<p>Approve within 24 hours of pairing. If the request expires, stop any waiting publishers and repeat the pairing command on the same host.</p>
+{{else}}
 <div class="details">Resource <code class="destination">{{.Installation.ResourceID}}</code>
 <p>Publisher identity <code class="destination">{{.Installation.RuntimeIdentity}}</code></p>
 {{if .Installation.RuntimeRoleID}}<p>Role ID <code class="destination">{{.Installation.RuntimeRoleID}}</code></p>{{end}}
 {{if .Installation.ComputeResource}}<p>Compute <code class="destination">{{.Installation.ComputeResource}}</code></p>{{end}}
 {{if .Installation.LauncherARN}}<p>Launcher <code class="destination">{{.Installation.LauncherARN}}</code></p>{{end}}</div>
+{{end}}
 <p>Publishers can serve services assigned to this integration. Approval also gives you permission to assign environments to it.</p>
 <form method="post">
 <input type="hidden" name="binding" value="{{.Binding}}">
@@ -76,7 +83,7 @@ var integrationPage = browserpage.New(`<p class="eyebrow">[ {{.TeamName}} / {{.P
 <p>Download <a href="?download=cloudformation">CloudFormation</a> · <a href="?download=pulumi">Pulumi</a> · <a href="?download=terraform">Terraform</a></p>
 {{else}}
 <p>Run this command on your host:</p>
-<pre><code>tnl integration pair {{.Name}} --team {{.TeamName}} --server {{.ControlURL}} --registration {{.ID}}</code></pre>
+<pre><code>tnl publisher pair {{.Name}} --team {{.TeamName}} --server {{.ControlURL}} --registration {{.ID}}</code></pre>
 <p>Keep the host fingerprint to check before approving.</p>
 {{end}}
 <p class="intro">Waiting for the installation to report to tnl. You can close this page and return when deployment finishes.</p>
@@ -118,6 +125,10 @@ func (h *handler) beginIntegrationLogin(w http.ResponseWriter, r *http.Request, 
 	now := time.Now()
 	team, err := h.dependencies.IntegrationBrowser.IntegrationSetupTeam(r.Context(), provider, ref, now)
 	if err != nil {
+		if provider == "host" && opaqueid.Valid(ref, opaqueid.IntegrationSetupPrefix) && failure.Only(err, state.ErrServiceAccess) {
+			writeProblem(w, http.StatusForbidden, controlv1.Forbidden, "this setup URL is no longer available; if approval expired, stop any waiting publishers and repeat the original pairing command on the host")
+			return
+		}
 		integrationProblem(w, r, err)
 		return
 	}

@@ -23,6 +23,7 @@ OPERATIONS: dict[str, tuple[str, str, int]] = {
         200,
     ),
     "listDeployments": ("GET", "/v1/projects/{project_key}/deployments", 200),
+    "listIntegrationPublishers": ("GET", "/v1/integrations/{integration_id}/publishers", 200),
     "listIntegrations": ("GET", "/v1/integrations", 200),
     "removeIntegration": ("DELETE", "/v1/integrations/{integration_id}", 204),
     "renameIntegration": ("PATCH", "/v1/integrations/{integration_id}", 204),

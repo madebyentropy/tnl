@@ -334,7 +334,7 @@ func Problem(w http.ResponseWriter, err error) {
 	case errors.Is(err, clientcontrol.ErrUnauthenticated):
 		status, code, message = 401, "runtime.authentication_required", "run tnl auth login, then start the app again"
 	case errors.Is(err, publisheridentity.ErrSetupRequired):
-		status, code, message = 409, "runtime.publisher_setup_required", "run tnl publisher setup --namespace, then start the app again"
+		status, code, message = 409, "runtime.publisher_setup_required", publisheridentity.ErrSetupRequired.Error()
 	case errors.Is(err, credentialfile.ErrInvalid):
 		status, code, message = 400, "runtime.publisher_credential_file_invalid", "check the publisher file, its permissions, and its control URL"
 	default:

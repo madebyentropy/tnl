@@ -33,6 +33,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/failure"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisheridentity "github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/invocation"
 	"github.com/madebyentropy/tnl/internal/publisher/setup"
@@ -262,6 +263,7 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 	job = installConfiguredHealthTarget(t, registry, job, binDir, binary, person)
 	installFixtureCommand(t, "chown", "-R", "0:0", filepath.Dir(person))
 	firstRun = job.Status.RunNumber
+	checkHostRestart := installPairedSystemPublisher(t, f, registry, binary, person, team.Id)
 	installFixtureCommand(t, binary, "auth", "logout", "--server", f.url, "--state-dir", person)
 	installFixtureCommand(t, "systemctl", "is-enabled", installedjobs.SystemdUnit)
 	installFixtureCommand(t, "systemctl", "daemon-reexec")
@@ -273,6 +275,7 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 	if job.ServiceID != serviceID || job.PublisherIdentityID != publisherIdentityID {
 		t.Fatal("logout/restart changed publication ownership")
 	}
+	checkHostRestart()
 	checkSeparation()
 	installFixtureCommand(t, "systemctl", "stop", installedjobs.SystemdUnit)
 	t.Cleanup(func() { _ = exec.Command("systemctl", "stop", installedjobs.SystemdUnit).Run() })
@@ -433,6 +436,7 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 	if err := os.WriteFile(override, []byte("services:\n  publisher:\n    network_mode: container:"+*publisherInstallNetwork+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	pairedComposePublisher(t, f, current.Authenticated().Control, team, target.URL, project+"-paired", image, override)
 	secret := enrollment()
 	consumedSecret := secret
 	environmentFile := filepath.Join(t.TempDir(), ".env")
@@ -483,13 +487,16 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 		})
 	}
 	ready()
-	before := installedServiceRunNumber(t, f.databaseURL, serviceID)
+	original := installedReadyRun(t, f.databaseURL, serviceID)
+	if original.publisher == publisherIdentityID {
+		t.Fatal("standalone Compose reused the system supervisor's identity")
+	}
 	compose(false, "exec", "-T", "publisher", "/fixture/inspect.test", "-test.run=^TestIntegrationPublisherInstallIdentity$", "-test.v", "-tnl-test-tier=integration", "-tnl-publisher-install-inspect", "-tnl-publisher-install-server="+f.url, "-tnl-publisher-install-target="+job.Target, "-tnl-publisher-install-url="+serviceID, "-tnl-publisher-install-team="+team.Id)
 	secret = ""
 	compose(false, "up", "--detach", "--force-recreate")
 	ready()
-	after := installedServiceRunNumber(t, f.databaseURL, serviceID)
-	if after <= before {
+	retained := installedReadyRun(t, f.databaseURL, serviceID)
+	if retained.number <= original.number || retained.publisher != original.publisher {
 		t.Fatal("retained Compose identity did not start a new run")
 	}
 	// an anonymous application GET remains denied while proof-bound readiness
@@ -516,25 +523,16 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 		return strings.Contains(compose(false, "logs", "--no-color", "publisher"), "TNL_CLIENT_PUBLISHER_ENROLLMENT_REQUIRED")
 	})
 	compose(false, "down", "--volumes")
-	// a consumed key must not resurrect the lost private key.
-	// the first enrollment ID is retained separately from container state.
-	// capture it from the operator's exact URL identities for explicit revocation.
-	identities, err := current.Authenticated().Control.ListPublisherIdentities(t.Context(), team.Id, "")
-	if err != nil {
+	// retire only the identity from the discarded standalone volume. the team
+	// also owns the system supervisor and disposable integration publishers.
+	if err := current.Authenticated().Control.RevokePublisherIdentity(t.Context(), team.Id, original.publisher); err != nil {
 		t.Fatal(err)
-	}
-	for _, identity := range identities.Identities {
-		if identity.Id != publisherIdentityID {
-			if err := current.Authenticated().Control.RevokePublisherIdentity(t.Context(), team.Id, identity.Id); err != nil {
-				t.Fatal(err)
-			}
-		}
 	}
 	secret = enrollment()
 	compose(false, "up", "--detach")
 	ready()
 	recovered, err := current.Authenticated().Control.GetService(t.Context(), serviceID)
-	if err != nil || recovered.Id != saved.Id || recovered.Endpoint == nil || *recovered.Endpoint != *saved.Endpoint || installedServiceRunNumber(t, f.databaseURL, serviceID) <= after {
+	if err != nil || recovered.Id != saved.Id || recovered.Endpoint == nil || *recovered.Endpoint != *saved.Endpoint || installedServiceRunNumber(t, f.databaseURL, serviceID) <= retained.number {
 		t.Fatal("fresh enrollment failed to recover the saved publication", err)
 	}
 	recoveredPolicy, _, err := current.Authenticated().Control.GetServiceConfiguration(t.Context(), serviceID)
@@ -542,6 +540,146 @@ func TestIntegrationPublisherInstallLifecycle(t *testing.T) {
 		t.Fatal("fresh enrollment changed the restricted service declaration", err)
 	}
 	t.Log("real Ubuntu sudo setup/interrupted retry, operator logout, complete init reboot, retained Compose restart, missing-state/consumed-key failures, and fresh scoped enrollment preserved the restricted URL without human management access")
+}
+
+// keep an idle host alongside the installed app through logout and a real
+// supervisor restart. only the operator's separate profile can approve it.
+func installPairedSystemPublisher(t *testing.T, f *cliWorkflow, registry *installedjobs.Registry, binary, person, team string) func() {
+	t.Helper()
+	host := f.pairTeamHost(t, person, "system-host", team, "/var/lib/tnl/system-host")
+	receipt := installFixtureCommand(t, binary, "publisher", "serve", "--install", "--system", "--state-dir", host.StateDir)
+	jobs, err := registry.List(t.Context())
+	if err != nil || len(jobs) != 2 {
+		t.Fatal("expected the app and the paired host", err)
+	}
+	var id string
+	for _, job := range jobs {
+		if job.Kind == installedjobs.KindIntegration && job.Name == host.Name && job.StateDir == host.StateDir && job.Server == f.url {
+			id = job.ID
+		}
+	}
+	if id == "" || !strings.Contains(receipt, id) {
+		t.Fatal("missing installed host job ID")
+	}
+	waitForPublisher := func(previous string) deployment.HostStatus {
+		t.Helper()
+		var status deployment.HostStatus
+		workflowWait(t, 25*time.Second, func() bool {
+			var err error
+			status, err = host.Status(t.Context())
+			if err != nil || len(status.Processes) != 1 {
+				return false
+			}
+			p := status.Processes[0]
+			return p.State == "waiting for services" && p.Publisher != "" && p.Publisher != previous
+		})
+		return status
+	}
+	status := waitForPublisher("")
+	return func() {
+		t.Helper()
+		waitForPublisher(status.Processes[0].Publisher)
+		installFixtureCommand(t, binary, "service", "remove", id, "--system")
+		stopped, err := host.Status(t.Context())
+		if err != nil || len(stopped.Processes) != 0 || stopped.Fingerprint != status.Fingerprint {
+			t.Fatal("removing the job must stop the process and retain its pairing", err)
+		}
+		installFixtureCommand(t, binary, "publisher", "unpair", "--state-dir", host.StateDir)
+	}
+}
+
+// pair from a one-off container, then replace the serving container without
+// passing it a server, team, project, enrollment key or installation name.
+func pairedComposePublisher(t *testing.T, f *cliWorkflow, control *clientcontrol.Client, team authorityv1.Team, target, project, image, override string) {
+	t.Helper()
+	ctx := t.Context()
+	command := func(ctx context.Context, args ...string) *exec.Cmd {
+		base := []string{"compose", "--project-name", project, "--file", "../../tests/integration/fixtures/publisher-install/paired.yaml", "--file", override}
+		cmd := exec.CommandContext(ctx, "docker", append(base, args...)...)
+		cmd.Env = append(os.Environ(), "TNL_IMAGE="+image)
+		return cmd
+	}
+	t.Cleanup(func() {
+		finish, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		if output, err := command(finish, "down", "--volumes", "--remove-orphans").CombinedOutput(); err != nil {
+			t.Errorf("paired Compose cleanup: %v\n%s", err, output)
+		}
+	})
+	compose := func(args ...string) []byte {
+		t.Helper()
+		cmd := command(ctx, args...)
+		var diagnostics bytes.Buffer
+		cmd.Stderr = &diagnostics
+		output, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("paired Compose %s: %v\n%s", args[0], err, diagnostics.String())
+		}
+		return output
+	}
+	var pairing deployment.HostPairing
+	data := compose("run", "--rm", "-T", "publisher", "publisher", "pair", "office", "--team", team.DisplayName, "--server", f.url, "--output=json")
+	if err := json.Unmarshal(data, &pairing); err != nil || pairing.Fingerprint == "" || pairing.Setup.Reference == "" {
+		t.Fatal("missing pairing evidence", err)
+	}
+	compose("up", "--detach", "publisher")
+	process := func(state string) string {
+		t.Helper()
+		var id string
+		workflowWait(t, 40*time.Second, func() bool {
+			var status deployment.HostStatus
+			data := compose("exec", "-T", "publisher", "tnl", "publisher", "status", "--output=json")
+			if err := json.Unmarshal(data, &status); err != nil || status.Fingerprint != pairing.Fingerprint || status.Server != f.url {
+				t.Fatal("serving container did not retain the paired installation", err)
+			}
+			if len(status.Processes) != 1 || status.Processes[0].State != state {
+				return false
+			}
+			id = status.Processes[0].Publisher
+			return true
+		})
+		return id
+	}
+	if process("pending approval") != "" {
+		t.Fatal("unapproved installation got a publisher lease")
+	}
+	integration, err := control.ApproveIntegration(ctx, team.Id, pairing.Setup.Reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := control.ApplyProjectConfiguration(ctx, "compose", controlv1.ApplyProjectConfigurationRequest{
+		TeamId: team.Id, Deployment: "production", Via: new("office"),
+		Source:              &controlv1.GitProjectSource{GitOrigin: "https://example.test/compose.git", ConfigurationPath: "tnl.yml"},
+		ServiceDeclarations: controlv1.ProjectServiceDeclarations{"api": "http"},
+		Configuration: controlv1.ProjectConfiguration{
+			Settings: &controlv1.DeploymentSettings{},
+			Services: map[string]controlv1.ProjectServiceConfiguration{"api": {Target: target, Access: &controlv1.ProjectServiceAccess{Team: true}}},
+			Webhooks: map[string]controlv1.ProjectWebhook{},
+		},
+	})
+	if err != nil || len(saved.Services) != 1 || saved.Services[0].ServiceId == nil {
+		t.Fatal("assign Compose service", err)
+	}
+	first := process("ready")
+	before := installedReadyRun(t, f.databaseURL, *saved.Services[0].ServiceId)
+	compose("up", "--detach", "--force-recreate", "publisher")
+	second := process("ready")
+	after := installedReadyRun(t, f.databaseURL, *saved.Services[0].ServiceId)
+	if first == "" || second == "" || second == first || after.number <= before.number || after.publisher == before.publisher {
+		t.Fatal("container replacement did not start a fresh publisher and service run")
+	}
+	if before.issuance == "" || after.issuance != before.issuance {
+		t.Fatal("container replacement lost the shared certificate")
+	}
+	compose("stop", "publisher")
+	compose("run", "--rm", "-T", "publisher", "publisher", "unpair")
+	output, err := command(ctx, "run", "--rm", "-T", "publisher", "publisher", "status").CombinedOutput()
+	if err == nil || !bytes.Contains(output, []byte("Pair this host first.")) {
+		t.Fatal("expected an unpaired installation on the shared volume", err, string(output))
+	}
+	if retained, err := control.IntegrationByName(ctx, team.Id, "office"); err != nil || retained.IntegrationId != integration.IntegrationId {
+		t.Fatal("local unpair removed the team integration", err)
+	}
 }
 
 // systemd's boot-time temporary-file cleanup must finish before commands create
@@ -688,6 +826,28 @@ func TestIntegrationPublisherInstallIdentity(t *testing.T) {
 	}
 }
 
+type installedRun struct {
+	number              int64
+	publisher, issuance string
+}
+
+func installedReadyRun(t *testing.T, databaseURL, serviceID string) installedRun {
+	t.Helper()
+	connection, err := pgx.Connect(t.Context(), databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close(t.Context())
+	var run installedRun
+	err = connection.QueryRow(t.Context(), `SELECT run_number,publisher_identity_id,certificate_issuance_id
+		FROM control.service_runs WHERE service_id=$1 AND state='ready' AND closed_at IS NULL
+		ORDER BY run_number DESC LIMIT 1`, serviceID).Scan(&run.number, &run.publisher, &run.issuance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run
+}
+
 func installedServiceRunNumber(t *testing.T, databaseURL, serviceID string) int64 {
 	t.Helper()
 	connection, err := pgx.Connect(t.Context(), databaseURL)
@@ -729,8 +889,16 @@ func buildPublisherFixtureImage(t *testing.T, image, binary string, ca []byte) {
 		t.Fatal(err)
 	}
 	files := map[string][]byte{
-		"Dockerfile": []byte("FROM docker.io/library/ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac\nCOPY tnl /usr/local/bin/tnl\nCOPY inspect.test ca.crt /fixture/\nCOPY LICENSE NOTICE THIRD_PARTY_LICENSES.txt /licenses/tnl/\nENV SSL_CERT_FILE=/fixture/ca.crt\nENTRYPOINT [\"/usr/local/bin/tnl\"]\n"),
-		"tnl":        data, "ca.crt": ca,
+		"Dockerfile": []byte(`FROM docker.io/library/ubuntu:24.04@sha256:68ee22004a9109b44973313b02ff7b1de250f1de0f5ecb628d73f579aaff33ac
+COPY tnl /usr/local/bin/tnl
+COPY inspect.test ca.crt /fixture/
+COPY LICENSE NOTICE THIRD_PARTY_LICENSES.txt /licenses/tnl/
+RUN install -d -m 0700 -o 65532 -g 65532 /state
+USER 65532:65532
+ENV SSL_CERT_FILE=/fixture/ca.crt TNL_STATE_DIR=/state
+ENTRYPOINT ["/usr/local/bin/tnl"]
+`),
+		"tnl": data, "ca.crt": ca,
 		"inspect.test": inspector,
 	}
 	for _, name := range []string{"LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.txt"} {

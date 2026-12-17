@@ -722,11 +722,7 @@ test("malformed metadata and duplicate live ownership are classified without pro
 
 test("native publisher selection errors are authored without copying private details", async () => {
   for (const [nativeCode, sdkCode, hint] of [
-    [
-      "runtime.publisher_setup_required",
-      "sdk.publisher_setup_required",
-      "tnl publisher setup --namespace",
-    ],
+    ["runtime.publisher_setup_required", "sdk.publisher_setup_required", "tnl auth login"],
     [
       "runtime.publisher_credential_file_invalid",
       "sdk.publisher_credential_file_invalid",

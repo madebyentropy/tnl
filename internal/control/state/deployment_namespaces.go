@@ -35,26 +35,23 @@ func resolveDeploymentDomain(ctx context.Context, tx pgx.Tx, team, project, name
 	return c, nil
 }
 
-func (d *Database) ensureDeploymentNamespace(ctx context.Context, tx pgx.Tx, r ApplyProjectConfigurationRequest, deploymentID, name string, settings DeploymentSettings, namespaceLabel string) error {
-	var namespace, domainID, projectLabel string
-	if err := tx.QueryRow(ctx, `SELECT g.namespace,COALESCE(g.domain_id,''),p.project_label FROM control.deployments g JOIN control.applied_projects p USING(team_id,project_key) WHERE g.id=$1 FOR UPDATE OF g`, deploymentID).Scan(&namespace, &domainID, &projectLabel); err != nil {
+// the primary namespace is saved on the environment. a binding can select
+// another verified domain, with its own claim and certificate.
+type deploymentNamespaces map[string]string
+
+func (domains deploymentNamespaces) claim(ctx context.Context, tx pgx.Tx, r ApplyProjectConfigurationRequest, deploymentID, name string, settings DeploymentSettings) error {
+	var saved, domainID string
+	if err := tx.QueryRow(ctx, `SELECT namespace,COALESCE(domain_id,'') FROM control.deployments WHERE id=$1 FOR UPDATE`, deploymentID).Scan(&saved, &domainID); err != nil {
 		return err
 	}
-	if namespace != "" {
-		if domainID != settings.DomainID {
+	namespace := domains[settings.DomainID]
+	if saved != "" {
+		if domainID != settings.DomainID || namespace != saved {
 			return ErrProjectManaged
 		}
 	} else {
-		var err error
-		namespace, err = d.deploymentNamespaceName(ctx, tx, r.TeamID, projectLabel, settings.DomainID, namespaceLabel)
-		if err != nil {
-			return err
-		}
-		if err = lockServiceClaimNames(ctx, tx, namespace); err != nil {
-			return err
-		}
 		var conflict bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.service_endpoints
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM control.service_endpoints
 			WHERE deployment_id IS DISTINCT FROM $2
 			  AND (hostname=$1 OR right(hostname,length($1)+1)='.'||$1)
 			  AND (retired_at IS NULL OR reusable_after>$3))
@@ -71,7 +68,7 @@ func (d *Database) ensureDeploymentNamespace(ctx context.Context, tx pgx.Tx, r A
 		// released claims may be reused only after their old authority has fully
 		// retired. the claim itself, rather than a friendly name, owns this scope.
 		var claimed string
-		err = tx.QueryRow(ctx, `INSERT INTO control.service_namespace_claims(namespace,deployment_id,domain_id,created_at) VALUES($1,$2,$3,$4)
+		err := tx.QueryRow(ctx, `INSERT INTO control.service_namespace_claims(namespace,deployment_id,domain_id,created_at) VALUES($1,$2,$3,$4)
 		    ON CONFLICT(namespace) DO UPDATE SET deployment_id=EXCLUDED.deployment_id,domain_id=EXCLUDED.domain_id,created_at=EXCLUDED.created_at,retired_at=NULL,reusable_after=NULL
 		    WHERE control.service_namespace_claims.deployment_id=EXCLUDED.deployment_id AND control.service_namespace_claims.retired_at IS NULL
 		      OR control.service_namespace_reusable(control.service_namespace_claims.namespace,$4)
@@ -83,6 +80,13 @@ func (d *Database) ensureDeploymentNamespace(ctx context.Context, tx pgx.Tx, r A
 			return err
 		}
 	}
+	for _, id := range sortedProjectKeys(domains) {
+		if id != settings.DomainID {
+			if err := claimDeploymentCertificateScope(ctx, tx, deploymentID, id, domains[id], r.Now); err != nil {
+				return projectConstraintError(err)
+			}
+		}
+	}
 	_, err := tx.Exec(ctx, `UPDATE control.deployments SET namespace=$2,domain_id=$3 WHERE id=$1`, deploymentID, namespace, settings.DomainID)
 	if err != nil {
 		return err
@@ -90,7 +94,7 @@ func (d *Database) ensureDeploymentNamespace(ctx context.Context, tx pgx.Tx, r A
 	return claimDeploymentName(ctx, tx, r.TeamID, r.ProjectKey, name, deploymentID, r.Now)
 }
 
-func (d *Database) deploymentNamespaceName(ctx context.Context, tx pgx.Tx, team, projectLabel, domainID, namespaceLabel string) (string, error) {
+func (d *Database) deploymentNamespaceName(ctx context.Context, tx pgx.Tx, team, projectLabel, domainID, namespaceLabel string, assigned bool) (string, error) {
 	q := controlstatedb.New(tx)
 	domain, err := q.GetPublisherDomain(ctx, controlstatedb.GetPublisherDomainParams{ID: domainID, TeamID: text(team)})
 	if err != nil {
@@ -100,7 +104,8 @@ func (d *Database) deploymentNamespaceName(ctx context.Context, tx pgx.Tx, team,
 	if err = tx.QueryRow(ctx, `SELECT managed_label,display_name,kind FROM control.teams WHERE id=$1`, team).Scan(&label, &teamName, &teamKind); err != nil {
 		return "", err
 	}
-	if d.managedURLMode != naming.ManagedURLModeGenerated && (domain.Kind == "custom" || domain.Kind == "managed" && teamKind == "organization") {
+	legacyBranch := !assigned && d.managedURLMode == naming.ManagedURLModeGenerated
+	if !legacyBranch && (domain.Kind == "custom" || teamKind == "organization") {
 		reserved, err := q.TeamMemberSlugReserved(ctx, controlstatedb.TeamMemberSlugReservedParams{TeamID: team, Label: projectLabel})
 		if err != nil {
 			return "", err
@@ -109,14 +114,8 @@ func (d *Database) deploymentNamespaceName(ctx context.Context, tx pgx.Tx, team,
 			return "", ErrServiceConflict
 		}
 	}
-	owner := domain.CanonicalDomain
-	if domain.Kind == "managed" {
-		if d.managedURLMode == naming.ManagedURLModeSimple {
-			label = teamName
-		}
-		owner = label + "." + owner
-	}
-	if d.managedURLMode == naming.ManagedURLModeGenerated {
+	owner := naming.SharedPublicURLNamespace(domain.CanonicalDomain, domain.Kind == "managed", d.managedURLMode, teamName, label)
+	if legacyBranch {
 		owner = "deploy." + owner
 	}
 	namespace, err := naming.DeploymentNamespace(namespaceLabel, projectLabel, owner)
@@ -129,12 +128,30 @@ func (d *Database) deploymentNamespaceName(ctx context.Context, tx pgx.Tx, team,
 // acquire a batch's full name set before its first claim. a later service may
 // request a certificate parent above an earlier endpoint, so per-service sorting
 // alone would leave an ancestor upgrade deadlock across different projects.
-func lockDeploymentConfigurationNames(ctx context.Context, tx pgx.Tx, namespace string, c ProjectConfiguration, additional ...string) error {
-	names := append([]string{namespace}, additional...)
+func (d *Database) lockDeploymentConfigurationNames(ctx context.Context, tx pgx.Tx, team, project, label, saved string, c ProjectConfiguration, assigned bool, additional ...string) (deploymentNamespaces, error) {
+	domains := deploymentNamespaces{c.Settings.DomainID: saved}
+	if saved != "" {
+		// renaming the environment selector does not change its DNS label.
+		label, _, _ = strings.Cut(saved, ".")
+	}
+	names := additional
 	for _, service := range c.Services {
 		names = append(names, service.Hostname, service.CertificateScope)
+		if assigned && service.Hostname == "" && service.DomainID != c.Settings.DomainID {
+			domains[service.DomainID] = ""
+		}
 	}
-	return lockServiceClaimNames(ctx, tx, names...)
+	for _, id := range sortedProjectKeys(domains) {
+		if domains[id] == "" {
+			namespace, err := d.deploymentNamespaceName(ctx, tx, team, project, id, label, assigned)
+			if err != nil {
+				return nil, err
+			}
+			domains[id] = namespace
+		}
+		names = append(names, domains[id])
+	}
+	return domains, lockServiceClaimNames(ctx, tx, names...)
 }
 
 func claimDeploymentName(ctx context.Context, tx pgx.Tx, team, project, name, deploymentID string, now time.Time) error {
@@ -152,8 +169,12 @@ func claimDeploymentName(ctx context.Context, tx pgx.Tx, team, project, name, de
 	return err
 }
 
-func retireServiceNamespace(ctx context.Context, tx pgx.Tx, deployment string, now time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE control.service_namespace_claims claim SET retired_at=$2::timestamptz,reusable_after=GREATEST($2::timestamptz+interval '7 days',COALESCE((SELECT max(not_after) FROM control.acme_orders WHERE certificate_scope=claim.namespace),$2::timestamptz)) WHERE deployment_id=$1 AND retired_at IS NULL`, deployment, now)
+func retireServiceNamespace(ctx context.Context, tx pgx.Tx, deployment string, now time.Time, retained ...string) error {
+	_, err := tx.Exec(ctx, `UPDATE control.service_namespace_claims claim SET retired_at=$2::timestamptz,
+	    reusable_after=GREATEST($2::timestamptz+interval '7 days',COALESCE((SELECT max(not_after)
+	        FROM control.acme_orders WHERE certificate_scope=claim.namespace),$2::timestamptz))
+	    WHERE deployment_id=$1 AND retired_at IS NULL
+	      AND NOT (claim.namespace=ANY(COALESCE($3::text[],'{}')))`, deployment, now, retained)
 	return err
 }
 

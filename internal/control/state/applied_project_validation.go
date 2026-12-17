@@ -177,7 +177,7 @@ func normalizeAppliedProjectService(key string, s *ProjectServiceConfiguration, 
 			return ErrProjectConfigurationInvalid
 		}
 	}
-	if (s.CertificateScope != "" || !local && s.RunAliasParent != "") && (local || s.Protocol != "http" || !projectServicePublic(*s) ||
+	if s.CertificateScope != "" && (local || s.Protocol != "http" || !projectServicePublic(*s) ||
 		!config.ValidPublisherCertificateScope(s.Hostname, s.RunAliasParent, s.CertificateScope)) {
 		return ErrProjectConfigurationInvalid
 	}

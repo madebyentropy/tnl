@@ -16,7 +16,7 @@ import (
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
 )
 
-var ErrSetupRequired = errors.New("no namespace publisher is set up; run tnl publisher setup --namespace")
+var ErrSetupRequired = errors.New("run tnl auth login before publishing a temporary URL")
 
 func namespaceScope(team, domain, namespace string) string {
 	digest := sha256.Sum256([]byte(team + "\x00" + domain + "\x00" + namespace))
@@ -57,8 +57,7 @@ func LoadLocalNamespace(ctx context.Context, state *clientstate.Store, control N
 	return n, nil
 }
 
-// LoadDefaultNamespace reads the identity selected by the last explicit local
-// setup. publication never consults a person's control session to choose it.
+// a team switch must not publish a new URL under the previous team's name.
 func LoadDefaultNamespace(ctx context.Context, state *clientstate.Store, control NativeControl, authority AssertionExchanger) (*Native, error) {
 	if state == nil {
 		return nil, ErrScope
@@ -73,6 +72,11 @@ func LoadDefaultNamespace(ctx context.Context, state *clientstate.Store, control
 	var identity authorityv1.PublisherEnrollmentResult
 	if json.Unmarshal(saved.PublicDocument, &identity) != nil || identity.ClientId != saved.ID || identity.DomainId == nil || identity.Namespace == nil || !matchesNamespace(identity, identity.TeamId, *identity.DomainId, *identity.Namespace) {
 		return nil, ErrScope
+	}
+	if team, selected, err := state.SelectedTeam(ctx); err != nil {
+		return nil, err
+	} else if selected && team != identity.TeamId {
+		return nil, ErrSetupRequired
 	}
 	n, _, err := LoadNative(ctx, state, control, authority, identity.ClientId)
 	if err != nil {
@@ -110,6 +114,18 @@ func EnsureNamespace(ctx context.Context, state *clientstate.Store, control Name
 		return nil, authorityv1.PublisherEnrollmentResult{}, ErrScope
 	}
 	return ensureSelectedEnrollment(ctx, state, control, NativeControl{Services: control, Allocations: control}, authority, enrollmentSelection{kind: "namespace", team: team, id: domain, namespace: namespace})
+}
+
+// only the initial grant request uses the person's session. the returned
+// publisher can outlive that session and the database used to prepare it.
+func EnsureSDKNamespace(ctx context.Context, state *clientstate.Store, owner OwnerControl, control NativeControl, authority EnrollmentAuthority, team, domain, namespace string, saveDefault bool) (*Native, error) {
+	if team == "" || domain == "" || namespace == "" || control.Allocations == nil {
+		return nil, ErrScope
+	}
+	native, _, err := ensureSelectedEnrollment(ctx, state, owner, control, authority, enrollmentSelection{
+		kind: "namespace", team: team, id: domain, namespace: namespace, projectScoped: !saveDefault,
+	})
+	return native, err
 }
 
 // EnsurePreviewPublisher keeps neutral allocations on a separate identity.

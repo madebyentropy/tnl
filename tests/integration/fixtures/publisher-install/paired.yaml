@@ -1,0 +1,15 @@
+services:
+  publisher:
+    image: ${TNL_IMAGE:?set the source-built fixture image}
+    command: ["publisher", "serve"]
+    environment:
+      TNL_NO_TELEMETRY: "1"
+    volumes:
+      - publisher-state:/state
+    restart: unless-stopped
+    stop_grace_period: 45s
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+volumes:
+  publisher-state:

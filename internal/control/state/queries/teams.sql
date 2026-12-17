@@ -360,18 +360,28 @@ WHERE control.member_slug_reservations.state = 'released'
 RETURNING id;
 
 -- name: TeamSharedNameInUse :one
+-- an environment reserves its namespace even before it has any services.
 SELECT EXISTS (
-    SELECT 1 FROM control.service_endpoints AS endpoint
-    JOIN control.services AS service ON service.id = endpoint.service_id
-    JOIN control.domains AS domain ON domain.id = endpoint.domain_id
-    JOIN control.teams AS team ON team.id = service.team_id
+    SELECT 1 FROM (
+        SELECT endpoint.hostname, endpoint.domain_id, service.team_id
+        FROM control.service_endpoints AS endpoint
+        JOIN control.services AS service ON service.id = endpoint.service_id
+        WHERE service.team_id = sqlc.arg(team_id)
+          AND service.deleted_at IS NULL AND endpoint.retired_at IS NULL
+        UNION ALL
+        SELECT claim.namespace, claim.domain_id, deployment.team_id
+        FROM control.service_namespace_claims AS claim
+        JOIN control.deployments AS deployment ON deployment.id = claim.deployment_id
+        WHERE deployment.team_id = sqlc.arg(team_id)
+          AND (claim.retired_at IS NULL OR NOT control.service_namespace_reusable(claim.namespace, CURRENT_TIMESTAMP))
+    ) AS owned
+    JOIN control.domains AS domain ON domain.id = owned.domain_id
+    JOIN control.teams AS team ON team.id = owned.team_id
     CROSS JOIN LATERAL (SELECT CASE domain.kind
         WHEN 'managed' THEN team.managed_label || '.' || domain.canonical_domain
         ELSE domain.canonical_domain END AS team_suffix) AS suffix
-    WHERE service.team_id = sqlc.arg(team_id)
-      AND service.deleted_at IS NULL AND endpoint.retired_at IS NULL
-      AND (endpoint.hostname = sqlc.arg(label)::text || '.' || suffix.team_suffix
-        OR endpoint.hostname LIKE '%.' || sqlc.arg(label)::text || '.' || suffix.team_suffix)
+    WHERE owned.hostname = sqlc.arg(label)::text || '.' || suffix.team_suffix
+       OR owned.hostname LIKE '%.' || sqlc.arg(label)::text || '.' || suffix.team_suffix
 );
 
 -- name: TeamMemberSlugReserved :one

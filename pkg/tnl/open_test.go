@@ -221,13 +221,13 @@ func TestOpenCancellationBeforeReadyStillCleansExactAllocation(t *testing.T) {
 	}
 }
 
-func TestOpenRequiresExplicitPublisherSetup(t *testing.T) {
+func TestOpenWithoutSignInOrSavedNamespaceNeedsLogin(t *testing.T) {
 	t.Setenv("TNL_PUBLISHER_CREDENTIAL_FILE", "")
 	if err := os.Unsetenv("TNL_PUBLISHER_CREDENTIAL_FILE"); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Open(t.Context(), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), Options{ServerURL: "https://control.example", StateDir: filepath.Join(t.TempDir(), "state"), StateProtection: ProtectionFile})
 	if !errors.Is(err, publisheridentity.ErrSetupRequired) {
-		t.Fatalf("missing setup did not identify the explicit setup step: %v", err)
+		t.Fatalf("missing sign-in did not identify the login step: %v", err)
 	}
 }

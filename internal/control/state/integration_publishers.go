@@ -30,16 +30,92 @@ type IntegrationPublisher struct {
 	Assignments                  []PublisherAssignment
 }
 
+// page by process before counting services so a publisher serving several
+// projects appears once, and a warm publisher with no assignments still appears.
+func (d *Database) ListIntegrationPublishers(ctx context.Context, team, actor, id, cursor string, now time.Time) (controlv1.IntegrationPublisherPage, error) {
+	var page controlv1.IntegrationPublisherPage
+	kind := "integration-publishers/v1/" + id
+	after, err := decodeDiscoveryCursor(cursor, kind, team, actor)
+	if err != nil || after != "" && !naming.ValidPublisherDisplayID(after) {
+		return page, ErrDiscoveryCursor
+	}
+	err = d.editIntegration(ctx, team, actor, now, func(e *integrationEdit) error {
+		var current string
+		if err := e.tx.QueryRow(ctx, `SELECT id FROM control.integrations
+			WHERE id=$1 AND team_id=$2 AND removed_at IS NULL FOR SHARE`, id, team).Scan(&current); err != nil {
+			return publisherLookupError(err, ErrServiceAccess)
+		}
+		rows, err := e.tx.Query(ctx, `WITH live AS (
+			SELECT p.publisher_identity_id,p.display_id,v.draining_at
+			FROM control.integration_publishers p
+			JOIN control.publisher_identities i ON i.id=p.publisher_identity_id AND i.revoked_at IS NULL
+			JOIN control.publisher_identity_keys k ON k.id=p.key_id AND k.retired_at IS NULL
+			LEFT JOIN control.microvm_activations v ON v.id=p.activation_id
+			WHERE p.integration_id=$1 AND p.lease_expires_at>$2 AND p.display_id>$3
+			AND (p.activation_id IS NULL OR (v.terminated_at IS NULL AND v.launch_before+$4::interval>$2))
+			ORDER BY p.display_id LIMIT 101
+		), bindings AS (
+			SELECT p.display_id,b.service_id,r.id AS run_id,r.state,r.healthy,r.certificate_expires_at,
+				LEAST(r.publisher_expires_at,r.serving_until,
+					CASE WHEN r.state='prepared' THEN r.preparation_expires_at END) AS valid_until,
+				w.drain_until,connections.n,
+				r.id IS NULL AND EXISTS(SELECT 1 FROM control.service_runs closed
+					WHERE closed.service_id=b.service_id AND closed.publisher_identity_id=p.publisher_identity_id
+					AND closed.publisher_grant_id=s.grant_id AND closed.closed_at IS NOT NULL) AS stopped
+			FROM live p
+			JOIN control.integration_publisher_scopes s USING(publisher_identity_id)
+			JOIN control.integration_assignments a ON a.id=s.assignment_id AND a.revoked_at IS NULL
+			JOIN control.applied_project_services b ON b.deployment_id=a.environment_id
+			LEFT JOIN control.service_runs r ON r.service_id=b.service_id AND r.publisher_identity_id=p.publisher_identity_id
+				AND r.publisher_grant_id=s.grant_id AND r.closed_at IS NULL
+			LEFT JOIN control.service_run_withdrawals w ON w.service_run_id=r.id
+			CROSS JOIN LATERAL (
+				SELECT count(*) AS n FROM control.service_connection_slots slot
+				JOIN control.relay_leases l USING(relay_id,relay_run_id,relay_lease_revision,relay_service_id)
+				WHERE slot.service_run_id=r.id AND slot.state='ready' AND slot.session_open
+				AND l.lease_expires_at>$2 AND l.serving_until>$2 AND NOT l.draining
+			) connections
+			WHERE EXISTS(SELECT 1 FROM control.publisher_service_permission(p.publisher_identity_id,s.grant_id,b.service_id,$2))
+		)
+		SELECT p.display_id,CASE
+			WHEN p.draining_at IS NOT NULL OR bool_or(b.drain_until>$2 AND b.valid_until>$2) THEN 'draining'
+			WHEN count(b.service_id)=0 THEN 'idle'
+			WHEN bool_or(b.stopped OR b.valid_until<=$2 OR b.drain_until IS NOT NULL OR b.state='ready' AND
+				(NOT b.healthy OR b.certificate_expires_at IS NULL OR b.certificate_expires_at<=$2 OR b.n=0)) THEN 'unavailable'
+			WHEN bool_or(b.run_id IS NULL OR b.state IN ('prepared','starting')) THEN 'preparing'
+			WHEN bool_and(b.state='ready') THEN 'ready'
+			ELSE 'unavailable' END,
+			count(b.service_id),COALESCE(sum(b.n) FILTER (WHERE b.valid_until>$2),0)::bigint
+		FROM live p LEFT JOIN bindings b USING(display_id)
+		GROUP BY p.display_id,p.draining_at ORDER BY p.display_id`, current, e.clock.current(), after, microVMHardLimit)
+		if err != nil {
+			return err
+		}
+		page.Publishers, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (controlv1.IntegrationPublisherObservation, error) {
+			var p controlv1.IntegrationPublisherObservation
+			err := row.Scan(&p.Publisher, &p.State, &p.Services, &p.Connections)
+			return p, err
+		})
+		if err == nil && len(page.Publishers) > 100 {
+			page.Publishers = page.Publishers[:100]
+			next := encodeDiscoveryCursor(discoveryCursor{Kind: kind, Team: team, Actor: actor, After: page.Publishers[99].Publisher})
+			page.NextCursor = &next
+		}
+		return err
+	})
+	return page, err
+}
+
 // report saved observations only. do not run visitor selection, reserve a
 // stream or dispatch a VM to answer a status request.
 func environmentPublishers(ctx context.Context, tx pgx.Tx, assignment string, now time.Time) ([]controlv1.EnvironmentPublisher, error) {
 	rows, err := tx.Query(ctx, `SELECT b.service,live.display_id,
-		CASE WHEN w.drain_until>$2 AND r.publisher_expires_at>$2 THEN w.drain_until END,
+		CASE WHEN w.drain_until>$2 AND r.publisher_expires_at>$2 AND r.serving_until>$2 THEN w.drain_until END,
 		CASE
 			WHEN v.draining_at IS NOT NULL THEN 'draining'
 			WHEN i.compute='microvm' AND demand.service_id IS NULL THEN 'idle'
 			WHEN live.display_id IS NULL AND v.id IS NOT NULL AND v.launch_before>$2 THEN 'starting'
-			WHEN r.publisher_expires_at<=$2 THEN 'unavailable'
+			WHEN r.publisher_expires_at<=$2 OR r.serving_until<=$2 OR r.state='prepared' AND r.preparation_expires_at<=$2 THEN 'unavailable'
 			WHEN w.drain_until>$2 THEN 'draining'
 			WHEN live.display_id IS NULL OR w.drain_until IS NOT NULL THEN 'unavailable'
 			WHEN r.id IS NULL AND EXISTS(SELECT 1 FROM control.service_runs closed

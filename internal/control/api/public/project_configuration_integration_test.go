@@ -298,7 +298,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	assertManaged := func(err error) {
 		t.Helper()
 		var problem *clientcontrol.ProblemError
-		if !errors.Is(err, clientcontrol.ErrProjectManaged) || !errors.Is(err, clientcontrol.ErrStatusConflict) || !errors.As(err, &problem) || problem.Status != 409 || problem.Problem.Code != controlv1.ProjectManaged || problem.Problem.RequestId == "" || problem.Problem.Detail != "resource is managed by project configuration; change the declaration and run tnl apply" {
+		if !errors.Is(err, clientcontrol.ErrProjectManaged) || !errors.Is(err, clientcontrol.ErrStatusConflict) || !errors.As(err, &problem) || problem.Status != 409 || problem.Problem.Code != controlv1.ProjectManaged || problem.Problem.RequestId == "" || problem.Problem.Detail != "resource is managed by project configuration; change the declaration and run tnl push NAME" {
 			t.Fatalf("managed conflict lost its code, cause or authored problem: %v", err)
 		}
 	}

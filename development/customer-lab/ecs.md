@@ -82,6 +82,18 @@ and EKS cluster permissions with a transaction open. The role ID, task
 definition, deployment, desired count, service run and backend PID stayed
 the same.
 
+### Direct Lambda startup
+
+In `us-west-2` run `f44948814ddb`, concurrent visitors reached authenticated
+PostgreSQL in 32.289 s and verified HTTPS in 33.391 s from zero. The launcher
+ran once for 1.077 s, without reserved concurrency. ECS started one task
+(0.25 vCPU, 512 MiB). The scalable target stayed at a minimum of zero and
+a maximum of two. Application Auto Scaling recorded no startup action.
+
+ECS created the task at 22:13:01.110 UTC. Image pull took 6.544 s, starting
+10.996 s after task creation. The task started at 22:13:19.285 UTC.
+These are observations from one launch, not an upper bound.
+
 ## Capacity
 
 The last task in a direct run uses a lab-only health probe to sample process

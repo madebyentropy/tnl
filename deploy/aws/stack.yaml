@@ -75,7 +75,7 @@ Parameters:
     AllowedPattern: "[a-f0-9]{64}"
   MinTasks:
     Type: Number
-    Description: Set to 0 to start on the first visitor.
+    Description: Set to 0 to scale to zero when idle. ECS starts one task during setup.
     Default: 1
     MinValue: 0
   MaxTasks:
@@ -392,9 +392,8 @@ Resources:
     Properties:
       Cluster: !Ref Cluster
       ServiceName: !Ref Integration
-      # registering Capacity raises this to the configured minimum. changing
-      # the minimum must not also reset the service's desired count.
-      DesiredCount: 0
+      # omit DesiredCount. ECS starts one setup task and CloudFormation
+      # leaves the live count to auto scaling on subsequent deployments.
       TaskDefinition: !Ref Task
       LaunchType: FARGATE
       NetworkConfiguration:

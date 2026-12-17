@@ -364,6 +364,7 @@ if (samples) {
   // the fixture is the only desired-count writer during these measurements.
   template.deleteIn(["Resources", "Scaling"]);
   template.deleteIn(["Resources", "Capacity"]);
+  template.setIn(["Resources", "Service", "Properties", "DesiredCount"], 0);
   const taskPath = ["Resources", "Task", "Properties"];
   template.setIn([...taskPath, "Cpu"], cpu);
   template.setIn([...taskPath, "Memory"], String(Number(cpu) * 2));
@@ -443,7 +444,7 @@ const parameters = {
   SecurityGroups: output("Clients"),
   PublicEgress: "ServiceManaged",
   // exceed the two-minute process lease but reach forced cutoff in the lab.
-  DrainSeconds: "180",
+  DrainSeconds: samples || values.warm ? "180" : "181",
   ControlUrl: "https://control.private.integration.test",
   PairingDigest: pairing,
   Repository: repository,
@@ -452,9 +453,31 @@ const parameters = {
 };
 const stackId = createStack(name, file, parameters);
 stacks.set(name, stackId);
-// a healthy service at zero can precede creation of the scaling policies.
-// release the first visitors only when a deployer would see the setup URL.
 waitStack(name, "create");
+if (!samples && !values.warm) {
+  // keep certificate issuance in the first timed start. stop the setup task
+  // before approval and prove that a real stack update keeps zero capacity.
+  const [setup] = z
+    .tuple([z.string().startsWith("arn:aws:ecs:")])
+    .parse(
+      capture(
+        "ecs",
+        "list-tasks",
+        "--cluster",
+        name,
+        "--service-name",
+        name,
+        "--query",
+        "taskArns",
+      ),
+    );
+  aws("ecs", "update-service", "--cluster", name, "--service", name, "--desired-count", "0");
+  aws("ecs", "wait", "tasks-stopped", "--cluster", name, "--tasks", setup);
+  const previous = resource("Task");
+  updateStack({ DrainSeconds: "180" });
+  if (resource("Task") === previous) throw new Error("Task definition did not change at zero");
+  console.log(`Stopped the setup task and rolled out a new task definition at zero on ${name}`);
+}
 function signal(phase: "ready" | "warm" | "updated") {
   aws("s3api", "put-object-tagging", ...object, "--tagging", `TagSet=[{Key=stack,Value=${phase}}]`);
 }

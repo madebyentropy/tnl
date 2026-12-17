@@ -198,7 +198,13 @@ func signalLabStack(t *testing.T, cfg aws.Config, phase string) {
 func waitLabStack(t *testing.T, cfg aws.Config, phase string) {
 	t.Helper()
 	store := s3.NewFromConfig(cfg)
-	labWait(t, 5*time.Minute, "customer stack "+phase, func(ctx context.Context) (bool, error) {
+	timeout := 5 * time.Minute
+	if phase == "ready" {
+		// initial setup includes a task health check and, for cold starts,
+		// stopping that task and deploying a new revision at zero.
+		timeout = 10 * time.Minute
+	}
+	labWait(t, timeout, "customer stack "+phase, func(ctx context.Context) (bool, error) {
 		out, err := store.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{
 			Bucket: labBucket, Key: aws.String("fixture/" + *labRun + ".json"), ExpectedBucketOwner: labAccount,
 		})
@@ -232,8 +238,8 @@ func assignLabPostgres(t *testing.T, f *privateSeparatedFixture, cfg aws.Config,
 		review.LauncherArn == nil || review.OnDemand == nil || *review.OnDemand != (*labSamples == 0 && !*labWarm) {
 		t.Fatal("unexpected stack report", err)
 	}
-	// the driver observes CREATE_COMPLETE before approval. ECS can be
-	// steady at zero while the scaling policy is still being created.
+	// the driver finishes the stack and prepares the requested capacity
+	// before approval. no setup task can serve an unapproved installation.
 	waitLabStack(t, cfg, "ready")
 	var desired int32
 	if *labWarm {

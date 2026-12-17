@@ -6,6 +6,10 @@ when comparing builds.
 
 ## What the timers include
 
+ECS starts one setup task. For cold-start tests, the driver stops it before
+approval and changes the task definition through CloudFormation at zero.
+The fixture checks that the service stays at zero through approval and push.
+
 `customer-lab:activation` times concurrent PostgreSQL and HTTPS visitors from
 zero. For each `visitor_start`, time zero is just before starting the connector
 and sending the HTTPS request. The timer includes control authorization, the
@@ -16,7 +20,8 @@ second invocation can check capacity while the first task is starting.
 `remaining_leases` counts service runs that had not closed, withdrawn or
 expired when ECS reported the task stopped.
 
-`customer-lab:ecs` removes the scaling policies. Each `ecs_start` begins just
+`customer-lab:ecs` removes the scaling policies and sets the initial count
+to zero instead. Each `ecs_start` begins just
 before the fixture calls `UpdateService` to go from zero to one. Visitors
 connect only after ingress can route both HTTP services.
 
@@ -105,7 +110,12 @@ a maximum of two. Application Auto Scaling recorded no startup action.
 
 ECS created the task at 22:13:01.110 UTC. Image pull took 6.544 s, starting
 10.996 s after task creation. The task started at 22:13:19.285 UTC.
-These are observations from one launch, not an upper bound.
+
+After the last visitor disconnected, ECS reported zero running tasks at
+18 min 55 s. The connector saw the withdrawal before the task reached
+`STOPPED` at 19 min 34 s. Deploying at zero kept the service idle. The next
+socket on the original listener reached authenticated PostgreSQL in 21.620 s
+using the existing certificate.
 
 The six visitor starts in `4d5a3cba6886` used the same task size. The
 fixture requested zero between samples. The first start issued the
@@ -123,6 +133,34 @@ The previous task had stopped without a clean shutdown. In a separate
 PostgreSQL regression, losing both relay connections put the old run back
 in `starting`, blocking activation until its lease expired. Control now
 lets the launcher check capacity as soon as that run loses both connections.
+
+In the next six starts (`565015782c97`), the first launcher invocation
+followed each request by 535, 59, 66, 76, 106 and 67 ms respectively.
+Each start used one invocation. The first task issued the certificate;
+the next five reused it. All six stops left zero outstanding service
+leases, so this run did not reproduce the stale-lease case.
+
+| Visitor    |  Minimum |   Median |  Maximum |
+| ---------- | -------: | -------: | -------: |
+| PostgreSQL | 18.609 s | 24.307 s | 26.940 s |
+| HTTPS      | 17.885 s | 23.385 s | 26.542 s |
+
+### Changing the minimum
+
+Run `75b4f8698b7e` started from zero in 28.568 s for PostgreSQL and 27.758 s
+for HTTPS. With a transaction open on backend 673, the deployer added and
+removed discovery permissions, then changed `MinTasks` from zero to one and
+back to zero. The launcher kept its identity. It lost its ECS permissions
+while warm and regained them on demand. The approved installation, publisher
+role, task definition, ECS deployment, service run and backend stayed the same.
+After the last socket closed, ECS reported zero running tasks at 18 min 3 s.
+The task stopped at 18 min 43 s. The next authenticated query through the
+original listener took 29.214 s.
+
+In warm run `012f7e5db89c`, the service reached one task and the fixture
+raised it to two. CloudFormation sent `desiredCount: 0` with the new task
+definition, even though the template value was unchanged. Both tasks
+stopped. The stack now omits `DesiredCount`.
 
 ## Capacity
 

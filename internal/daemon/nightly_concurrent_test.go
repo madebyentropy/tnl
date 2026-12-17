@@ -91,6 +91,13 @@ type workloadProgress struct {
 	LastReply    time.Time
 }
 
+func (p *workloadProgress) record(start time.Time, size int) {
+	p.Exchanges++
+	p.Bytes += int64(size)
+	p.LastReply = time.Now()
+	p.LongestReply = max(p.LongestReply, p.LastReply.Sub(start))
+}
+
 type retainedWorkload struct {
 	mu       sync.Mutex
 	progress workloadProgress
@@ -160,10 +167,7 @@ func startRetainedWorkload(t *testing.T, ctx context.Context, address string, bu
 				w.mu.Unlock()
 				return
 			}
-			w.progress.Exchanges++
-			w.progress.Bytes += int64(len(reply))
-			w.progress.LastReply = time.Now()
-			w.progress.LongestReply = max(w.progress.LongestReply, time.Since(start))
+			w.progress.record(start, len(reply))
 			w.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -183,8 +187,13 @@ func runConcurrentNAT(t *testing.T, ctx context.Context, scenario connectorNATSc
 	bulk := startRetainedWorkload(t, ctx, address, true)
 	defer bulk.stop()
 	active := map[string]*retainedWorkload{"http": interactive, "bulk": bulk}
+	var postgres workloadProgress
 	check := func() {
+		start := time.Now()
 		probe.check(t, ctx)
+		// the probe allocates its row number before sending the insert.
+		// only a verified reply counts, including outside the timed windows.
+		postgres.record(start, 0)
 		for _, w := range active {
 			w.snapshot(t)
 		}
@@ -197,7 +206,7 @@ func runConcurrentNAT(t *testing.T, ctx context.Context, scenario connectorNATSc
 		}
 		defer func() {
 			last := &n.timeline[len(n.timeline)-1]
-			last.Workloads = map[string]workloadProgress{"postgres": {Exchanges: probe.steps, LongestReply: last.LongestReply, LastReply: last.LastReply}}
+			last.Workloads = map[string]workloadProgress{"postgres": postgres}
 			for key, w := range active {
 				w.mu.Lock()
 				got := w.progress

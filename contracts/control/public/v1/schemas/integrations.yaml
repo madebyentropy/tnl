@@ -385,6 +385,39 @@ schemas:
       grant_id:
         type: string
         description: Scope to use when exchanging a signed assertion for a publisher access token.
+  DeploymentPublisherServiceAssignment:
+    type: object
+    required:
+      - service
+      - service_id
+      - grant_id
+      - trust_revision
+      - configuration
+    properties:
+      preferred_regions:
+        $ref: "./common.yaml#/schemas/PreferredRegions"
+      service:
+        type: string
+        description: The service key used in project configuration.
+      service_id:
+        type: string
+        description: The ID of the saved service.
+      grant_id:
+        type: string
+        description: The publisher's grant for this environment assignment.
+      trust_revision:
+        type: string
+        pattern: "^[1-9][0-9]*$"
+        x-go-type: int64
+        x-oapi-codegen-extra-tags:
+          json: "trust_revision,string"
+        description: "Current approved service target trust revision. The worker must match it before starting a service run. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic."
+        examples:
+          - "1"
+      configuration:
+        $ref: "../openapi.yaml#/components/schemas/ProjectServiceConfiguration"
+    description: A service's approved configuration and the publisher grant used to serve it.
+    title: Assigned Service
   AssignedEnvironment:
     title: Assigned environment
     description: Current service configuration for a single publisher assignment.

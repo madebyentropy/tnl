@@ -15,6 +15,15 @@ import (
 	controlv1 "github.com/madebyentropy/tnl/pkg/api/control/public/v1"
 )
 
+type DeploymentPublisherServiceAssignment struct {
+	PreferredRegions []string                    `json:"preferred_regions,omitempty"`
+	Service          string                      `json:"service"`
+	ServiceID        string                      `json:"service_id"`
+	GrantID          string                      `json:"grant_id"`
+	TrustRevision    int64                       `json:"trust_revision,string"`
+	Configuration    ProjectServiceConfiguration `json:"configuration"`
+}
+
 // VerifiedPublisher binds a fresh signing key to a verified provider instance.
 // the verifier, not the publisher request, supplies the identity and deadlines.
 type VerifiedPublisher struct {

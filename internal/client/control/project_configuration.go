@@ -95,36 +95,3 @@ func (c *Client) GetProjectPublicMetadata(ctx context.Context, team, project str
 		return c.api.GetProjectPublicMetadata(ctx, project, &controlv1.GetProjectPublicMetadataParams{TeamId: team}, editors...)
 	})
 }
-
-func (c *Client) AcquireDeploymentPublisherLease(ctx context.Context, body controlv1.DeploymentPublisherLeaseRequest) (controlv1.DeploymentPublisherLease, error) {
-	return request[controlv1.DeploymentPublisherLease](ctx, c, "", func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.AcquireDeploymentPublisherLease(ctx, body, editors...)
-	})
-}
-
-func (c *Client) VerifyDeploymentIdentity(ctx context.Context, body controlv1.DeploymentPublisherLeaseRequest) (controlv1.DeploymentPublisherVerification, error) {
-	return request[controlv1.DeploymentPublisherVerification](ctx, c, "", func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.VerifyDeploymentIdentity(ctx, body, editors...)
-	})
-}
-
-func (c *Client) GetDeploymentPublisherAssignments(ctx context.Context, token string) (controlv1.DeploymentPublisherAssignments, error) {
-	return c.deploymentPublisherAssignments(ctx, token, nil)
-}
-
-func (c *Client) GetDeploymentPublisherAppAssignments(ctx context.Context, token string) (controlv1.DeploymentPublisherAssignments, error) {
-	return c.deploymentPublisherAssignments(ctx, token, new(true))
-}
-
-func (c *Client) deploymentPublisherAssignments(ctx context.Context, token string, appOwned *bool) (controlv1.DeploymentPublisherAssignments, error) {
-	return requestWithTimeoutAndLimit[controlv1.DeploymentPublisherAssignments](ctx, c, c.timeout, token, 32<<20, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.GetDeploymentPublisherAssignments(ctx, &controlv1.GetDeploymentPublisherAssignmentsParams{AppOwned: appOwned}, editors...)
-	})
-}
-
-func (c *Client) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, token string, body controlv1.DeploymentPublisherAcknowledgement) error {
-	_, err := request[struct{}](ctx, c, token, func(ctx context.Context, editors ...controlv1.RequestEditorFn) (*http.Response, error) {
-		return c.api.AcknowledgeDeploymentPublisherConfiguration(ctx, body, editors...)
-	})
-	return err
-}

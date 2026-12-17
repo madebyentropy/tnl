@@ -31,7 +31,7 @@ func TestIntegrationPublisherDiagnosticsFreshness(t *testing.T) {
 	const audience = "https://control.example/v1/publisher-runtime"
 	run := strings.Repeat("a", 32)
 	observe := func(action string, epoch int64, at time.Time) error {
-		proof, err := publisherproof.Sign(p.ID, p.KeyID, publisherproof.RuntimeScope(p.GrantID, action, run, epoch, ""), audience, p.private, at)
+		proof, err := publisherproof.Sign(p.ID, p.KeyID, publisherproof.RuntimeScope(p.GrantID, action, run, epoch), audience, p.private, at)
 		if err != nil {
 			t.Fatal(err)
 		}

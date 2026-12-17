@@ -107,7 +107,7 @@ func TestIntegrationDeploymentManagementScopeAndRecovery(t *testing.T) {
 	start := PublisherRuntimeRequest{PublisherIdentityID: credential.ClientID, ScopeID: credential.GrantID, Action: "start",
 		ProcessRunID: "0123456789abcdef0123456789abcdef", SourceIP: "127.0.0.1", Audience: publisherTestAudience, Now: now}
 	start.Assertion, err = publisherproof.Sign(credential.ClientID, credential.KeyID,
-		publisherproof.RuntimeScope(start.ScopeID, start.Action, start.ProcessRunID, 0, ""), start.Audience, private, now)
+		publisherproof.RuntimeScope(start.ScopeID, start.Action, start.ProcessRunID, 0), start.Audience, private, now)
 	if err != nil {
 		t.Fatal(err)
 	}

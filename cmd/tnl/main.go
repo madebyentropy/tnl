@@ -543,7 +543,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		defer func() { finishInstall(result) }()
 	}
 	telemetryCommand, telemetryAction, tracked := selectedTelemetryCommand(parsed)
-	serving := parsedCommand == "runtime publisher" || parsedCommand == "runtime serve" || parsedCommand == "runtime connections serve" || parsedCommand == "service serve" || parsedCommand == "publish <service-or-target>" || parsedCommand == "connect start <name>"
+	serving := parsedCommand == "runtime publisher" || parsedCommand == "runtime serve" || parsedCommand == "runtime connections serve" || parsedCommand == "service serve" || parsedCommand == "publisher serve" || parsedCommand == "publish <service-or-target>" || parsedCommand == "connect start <name>"
 	launcher := flags.Publish.Background || flags.Connect.Start.Background
 	if launcher {
 		// only the launched serving process opens telemetry state.
@@ -555,7 +555,7 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		enabled, preferenceErr = clientstate.TelemetryEnabledAt(ctx, root)
 	}
 	disabled := flags.NoTelemetry || preferenceErr != nil || !enabled
-	config := clienttelemetry.Config{Root: root, MinimalOnly: parsedCommand == "service serve" || flags.Publish.Install || flags.Connect.Start.Install,
+	config := clienttelemetry.Config{Root: root, MinimalOnly: parsedCommand == "service serve" || flags.Publish.Install || flags.Publisher.Serve.Install || flags.Connect.Start.Install,
 		Notice: func(notice clienttelemetry.Notice) error { return notice.Write(a.errOut) }}
 	if parsedCommand == "service serve" {
 		options, err := flags.Service.Serve.options()
@@ -572,6 +572,8 @@ func (a *commandApp) execute(parsed *cobra.Command, handle func(commandCall) err
 		disabled = flags.NoTelemetry || !collector.Enabled()
 	}
 	flags.Publish.TelemetryDisabled = flags.NoTelemetry || flags.Publish.Install && disabled
+	flags.Publisher.Serve.telemetryDisabled = disabled
+	flags.Publisher.Serve.telemetry = collector
 	flags.Connect.Start.telemetryDisabled = flags.NoTelemetry || flags.Connect.Start.Install && disabled
 	flags.Publish.telemetry, flags.Connect.Start.telemetry = collector, collector
 	flags.Service.Serve.telemetry = collector

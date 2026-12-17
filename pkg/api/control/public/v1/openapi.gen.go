@@ -945,21 +945,6 @@ func (e PublisherConnectionState) Valid() bool {
 	}
 }
 
-// Defines values for PublisherDeploymentObservationEvidence.
-const (
-	PublisherReported PublisherDeploymentObservationEvidence = "publisher_reported"
-)
-
-// Valid indicates whether the value is a known member of the PublisherDeploymentObservationEvidence enum.
-func (e PublisherDeploymentObservationEvidence) Valid() bool {
-	switch e {
-	case PublisherReported:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for PublisherEnrollmentKind.
 const (
 	PublisherEnrollmentKindNamespace PublisherEnrollmentKind = "namespace"
@@ -2141,9 +2126,6 @@ type AppliedProjectConfiguration struct {
 
 	// Deployments The deployments included in this response.
 	Deployments *[]AppliedDeployment `json:"deployments,omitempty"`
-
-	// Members Publisher members associated with the applied configuration.
-	Members []DeploymentPublisherStatus `json:"members"`
 
 	// ProjectKey The portable project key derived from its Git origin and configuration path.
 	ProjectKey string `json:"project_key"`
@@ -3341,88 +3323,12 @@ type DeploymentPage struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
-// DeploymentPublisherAcknowledgement The configuration revision and hash installed by a publisher, with its health report.
-type DeploymentPublisherAcknowledgement struct {
-	// ConfigurationHash Hash identifying the exact normalized configuration.
-	ConfigurationHash string `json:"configuration_hash"`
-
-	// Healthy Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
-	Healthy bool `json:"healthy"`
-
-	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	Revision int64 `json:"revision,string"`
-}
-
-// DeploymentPublisherAssignments The current configuration and services assigned to a leased publisher.
-type DeploymentPublisherAssignments struct {
-	// CertificateStatePlans Every certificate plan submitted by this publisher identity. Restore each plan's private material; unrelated or older plans cannot satisfy this list.
-	CertificateStatePlans []CertificatePlan `json:"certificate_state_plans"`
-
-	// ConfigurationHash Hash identifying the exact normalized configuration.
-	ConfigurationHash string `json:"configuration_hash"`
-
-	// Member The enrolled publisher's identity and its deployment membership.
-	Member DeploymentPublisherIdentity `json:"member"`
-
-	// Revision The version of this saved record. Send the observed value when making a conditional change. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	Revision int64 `json:"revision,string"`
-
-	// Services The services included in this request or response.
-	Services []DeploymentPublisherServiceAssignment `json:"services"`
-}
-
-// DeploymentPublisherIdentity The enrolled publisher's identity and its deployment membership.
-type DeploymentPublisherIdentity struct {
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// DeploymentName The deployment's current configuration key.
-	DeploymentName string `json:"deployment_name"`
-
-	// KeyId The identifier of the signing or verification key.
-	KeyId string `json:"key_id"`
-
-	// ProjectKey The portable project key derived from its Git origin and configuration path.
-	ProjectKey string `json:"project_key"`
-
-	// PublisherIdentityId The enrolled publisher identity ID.
-	PublisherIdentityId string `json:"publisher_identity_id"`
-
-	// TeamId The stable ID of the team.
-	TeamId string `json:"team_id"`
-}
-
-// DeploymentPublisherLease A credential limited to the publisher's deployment lease.
-type DeploymentPublisherLease struct {
-	// AccessToken Bearer credential for the returned session or lease. Keep it private.
-	AccessToken string `json:"access_token"`
-
-	// ExpiresAt The time after which this value or permission is no longer valid.
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-// DeploymentPublisherLeaseRequest A signed assertion requesting a lease for one deployment publisher.
-type DeploymentPublisherLeaseRequest struct {
-	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
-	Assertion string `json:"assertion"`
-
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// PublisherIdentityId The enrolled publisher identity ID.
-	PublisherIdentityId string `json:"publisher_identity_id"`
-}
-
 // DeploymentPublisherServiceAssignment A service's approved configuration and the publisher grant used to serve it.
 type DeploymentPublisherServiceAssignment struct {
 	// Configuration A service's target, public endpoint, access rules, and protocol settings.
 	Configuration ProjectServiceConfiguration `json:"configuration"`
 
-	// GrantId The ID of the permission grant used by this credential.
+	// GrantId The publisher's grant for this environment assignment.
 	GrantId string `json:"grant_id"`
 
 	// PreferredRegions Regions in preferred order. Control can use other eligible regions when these are unavailable.
@@ -3440,63 +3346,6 @@ type DeploymentPublisherServiceAssignment struct {
 	//
 	// Examples: 1
 	TrustRevision int64 `json:"trust_revision,string"`
-}
-
-// DeploymentPublisherStatus A publisher's last observed configuration revision and health.
-type DeploymentPublisherStatus struct {
-	// AcknowledgedAt When the publisher last confirmed its installed configuration.
-	AcknowledgedAt *time.Time `json:"acknowledged_at,omitempty"`
-
-	// CurrentRevision The currently desired configuration revision, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	CurrentRevision int64 `json:"current_revision,string"`
-
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// DeploymentName The deployment's current configuration key.
-	DeploymentName string `json:"deployment_name"`
-
-	// Healthy Whether the publisher reports its assigned work as healthy. This is not a fresh visitor probe.
-	Healthy bool `json:"healthy"`
-
-	// KeyId The identifier of the signing or verification key.
-	KeyId string `json:"key_id"`
-
-	// LeaseExpiresAt When the current lease expires unless it is renewed.
-	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty"`
-
-	// ObservedRevision The configuration revision last reported by the publisher. Encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
-	//
-	// Examples: 1
-	ObservedRevision int64 `json:"observed_revision,string"`
-
-	// ProjectKey The portable project key derived from its Git origin and configuration path.
-	ProjectKey string `json:"project_key"`
-
-	// PublisherIdentityId The enrolled publisher identity ID.
-	PublisherIdentityId string `json:"publisher_identity_id"`
-
-	// Runtime The last explicitly started publisher process, retained after stop or lease expiry. Active means its lease is live.
-	//
-	// This does not prove target reachability or a fixed outgoing IP address. The source seen by control may differ from the source seen by targets and grants no access.
-	Runtime *PublisherRuntimeStatus `json:"runtime,omitempty"`
-
-	// SnapshotAt When this publisher configuration snapshot was recorded.
-	SnapshotAt time.Time `json:"snapshot_at"`
-
-	// TeamId The stable ID of the team.
-	TeamId string `json:"team_id"`
-}
-
-// DeploymentPublisherVerification Verified deployment membership and its current and previous names.
-type DeploymentPublisherVerification struct {
-	// DeploymentNames Current and retained previous configuration keys for this deployment.
-	DeploymentNames []string `json:"deployment_names"`
-
-	// Member The enrolled publisher's identity and its deployment membership.
-	Member DeploymentPublisherIdentity `json:"member"`
 }
 
 // DeploymentService The saved service, protocol, trust revision, and endpoint for a deployment binding.
@@ -5049,58 +4898,6 @@ type PublisherConnectionID = ResourceID
 // PublisherConnectionState The current state of an assigned publisher-to-relay connection.
 type PublisherConnectionState string
 
-// PublisherDeploymentObservation A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
-type PublisherDeploymentObservation struct {
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// Evidence These details are reported by the publisher, not verified against cloud state.
-	Evidence PublisherDeploymentObservationEvidence `json:"evidence"`
-
-	// FirstObservedAt When control first received this observation.
-	FirstObservedAt time.Time `json:"first_observed_at"`
-
-	// ObservedAt When the server observed this state.
-	ObservedAt time.Time `json:"observed_at"`
-
-	// Report Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
-	//
-	// Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
-	Report PublisherDeploymentReport `json:"report"`
-}
-
-// PublisherDeploymentObservationEvidence These details are reported by the publisher, not verified against cloud state.
-type PublisherDeploymentObservationEvidence string
-
-// PublisherDeploymentReport Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
-//
-// Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
-type PublisherDeploymentReport struct {
-	// DeploymentId The stable ID of the deployment.
-	DeploymentId string `json:"deployment_id"`
-
-	// Image Reported digest-pinned image reference, without a tag, scheme or credentials. Control does not inspect the running image.
-	Image string `json:"image"`
-
-	// Instance The cloud instance identifier reported by the publisher.
-	Instance string `json:"instance"`
-
-	// Provider A self-reported provider label, such as aws, fly, hetzner, or local. It does not verify cloud identity or select an integration.
-	Provider PublisherDeploymentReportProvider `json:"provider"`
-
-	// ReplicaKey The publisher-reported stable key for this deployment replica.
-	ReplicaKey string `json:"replica_key"`
-
-	// SoftwareVersion The software version reported by the publisher.
-	SoftwareVersion string `json:"software_version"`
-
-	// TemplateSha256 SHA-256 digest of the deployment template reported by the publisher.
-	TemplateSha256 string `json:"template_sha256"`
-
-	// TemplateVersion The deployment template version reported by the publisher.
-	TemplateVersion string `json:"template_version"`
-}
-
 // PublisherEnrollment A one-use secret for enrolling a publisher within the selected service or namespace.
 type PublisherEnrollment struct {
 	// DomainId An opaque resource identifier. Pass it unchanged between requests.
@@ -5286,13 +5083,8 @@ type PublisherRuntimeRequest struct {
 	// Action The process operation to perform. It must match the endpoint.
 	Action PublisherRuntimeRequestAction `json:"action"`
 
-	// Assertion An ML-DSA-65 assertion signed by the enrolled publisher key.
+	// Assertion An ML-DSA-65 assertion signed by the publisher key.
 	Assertion string `json:"assertion"`
-
-	// Deployment Deployment details covered by the publisher's signed process assertion. They are self-reported, not cloud verification or permission.
-	//
-	// Values stay fixed within a process run. Deployment, provider, replica, and instance also stay tied to this publisher identity across restarts.
-	Deployment *PublisherDeploymentReport `json:"deployment,omitempty"`
 
 	// ExpectedEpoch The process epoch from the last inspection, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
 	//
@@ -5302,21 +5094,18 @@ type PublisherRuntimeRequest struct {
 	// ProcessRunId A unique ID for this start of the publisher process.
 	ProcessRunId string `json:"process_run_id"`
 
-	// PublisherIdentityId The enrolled publisher identity ID.
+	// PublisherIdentityId The publisher identity ID.
 	PublisherIdentityId string `json:"publisher_identity_id"`
 
-	// ScopeId Immutable deployment ID for a deployment replica, or an exact live grant ID for an installed publisher.
+	// ScopeId The ID of a current grant held by this publisher.
 	ScopeId string `json:"scope_id"`
 }
 
 // PublisherRuntimeRequestAction The process operation to perform. It must match the endpoint.
 type PublisherRuntimeRequestAction string
 
-// PublisherRuntimeResponse The current process epoch, lease expiry, and any deployment lease.
+// PublisherRuntimeResponse The current process epoch and observation expiry. This response grants no publication authority.
 type PublisherRuntimeResponse struct {
-	// DeploymentLease A credential limited to the publisher's deployment lease.
-	DeploymentLease *DeploymentPublisherLease `json:"deployment_lease,omitempty"`
-
 	// Epoch The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
 	//
 	// Examples: 1
@@ -5335,9 +5124,6 @@ type PublisherRuntimeStatus struct {
 
 	// AddressFamily The IP address family observed for this publisher process.
 	AddressFamily PublisherRuntimeStatusAddressFamily `json:"address_family"`
-
-	// Deployment A publisher deployment report with receipt times and the deployment ID checked by control. The deployment and replica remain tied to this publisher identity. The report does not prove cloud state, image identity, or target health.
-	Deployment *PublisherDeploymentObservation `json:"deployment,omitempty"`
 
 	// Epoch The publisher process generation, encoded as a decimal string. Maximum: `9223372036854775807`. Keep it as a string in JavaScript, or use `BigInt` for arithmetic.
 	//
@@ -7629,12 +7415,6 @@ type RevokePublisherGrantParams struct {
 	TeamId TeamIDQuery `form:"team_id" json:"team_id"`
 }
 
-// GetDeploymentPublisherAssignmentsParams defines parameters for GetDeploymentPublisherAssignments.
-type GetDeploymentPublisherAssignmentsParams struct {
-	// AppOwned Set to true to return app-owned service bindings instead of socket targets.
-	AppOwned *bool `form:"app_owned,omitempty" json:"app_owned,omitempty"`
-}
-
 // GetServiceByHostnameParams defines parameters for GetServiceByHostname.
 type GetServiceByHostnameParams struct {
 	// TeamId The stable ID of the team.
@@ -7860,15 +7640,6 @@ type CreatePublisherEnrollmentJSONRequestBody = CreatePublisherEnrollmentRequest
 
 // CreatePublisherGrantJSONRequestBody defines body for CreatePublisherGrant for application/json ContentType.
 type CreatePublisherGrantJSONRequestBody = CreatePublisherGrantRequest
-
-// AcknowledgeDeploymentPublisherConfigurationJSONRequestBody defines body for AcknowledgeDeploymentPublisherConfiguration for application/json ContentType.
-type AcknowledgeDeploymentPublisherConfigurationJSONRequestBody = DeploymentPublisherAcknowledgement
-
-// AcquireDeploymentPublisherLeaseJSONRequestBody defines body for AcquireDeploymentPublisherLease for application/json ContentType.
-type AcquireDeploymentPublisherLeaseJSONRequestBody = DeploymentPublisherLeaseRequest
-
-// VerifyDeploymentIdentityJSONRequestBody defines body for VerifyDeploymentIdentity for application/json ContentType.
-type VerifyDeploymentIdentityJSONRequestBody = DeploymentPublisherLeaseRequest
 
 // RegisterIntegrationPublisherJSONRequestBody defines body for RegisterIntegrationPublisher for application/json ContentType.
 type RegisterIntegrationPublisherJSONRequestBody = IntegrationPublisherRequest
@@ -8907,9 +8678,9 @@ type ClientInterface interface {
 
 	// RenameDeploymentWithBody Rename a deployment
 	//
-	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 	//
-	// Update project configuration before the next apply. Repeating a completed rename is safe.
+	// Update project configuration before the next push. Repeating a completed rename is safe.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -8918,9 +8689,9 @@ type ClientInterface interface {
 
 	// RenameDeployment Rename a deployment
 	//
-	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 	//
-	// Update project configuration before the next apply. Repeating a completed rename is safe.
+	// Update project configuration before the next push. Repeating a completed rename is safe.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9105,69 +8876,6 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
 	FinishPublisherActivation(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetDeploymentPublisherAssignments Get a publisher's assigned services
-	//
-	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
-	//
-	// A `pta_` publisher token cannot read these assignments.
-	//
-	// Corresponds with GET /v1/publisher/deployments/assignments (the `GetDeploymentPublisherAssignments` operationId).
-	GetDeploymentPublisherAssignments(ctx context.Context, params *GetDeploymentPublisherAssignmentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AcknowledgeDeploymentPublisherConfigurationWithBody Confirm publisher configuration
-	//
-	// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-	AcknowledgeDeploymentPublisherConfigurationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AcknowledgeDeploymentPublisherConfiguration Confirm publisher configuration
-	//
-	// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-	AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AcquireDeploymentPublisherLeaseWithBody Get a deployment publisher lease
-	//
-	// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-	AcquireDeploymentPublisherLeaseWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// AcquireDeploymentPublisherLease Get a deployment publisher lease
-	//
-	// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-	AcquireDeploymentPublisherLease(ctx context.Context, body AcquireDeploymentPublisherLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// VerifyDeploymentIdentityWithBody Verify a publisher's deployment membership
-	//
-	// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-	//
-	// Takes any type of body and a specified content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-	VerifyDeploymentIdentityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// VerifyDeploymentIdentity Verify a publisher's deployment membership
-	//
-	// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-	//
-	// Takes a body of the `application/json` content type.
-	//
-	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-	VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
 	// GetAssignedEnvironment Read an assigned environment
 	//
 	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
@@ -9217,7 +8925,7 @@ type ClientInterface interface {
 
 	// RenewPublisherRuntimeWithBody Renew a publisher process
 	//
-	// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+	// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9226,7 +8934,7 @@ type ClientInterface interface {
 
 	// RenewPublisherRuntime Renew a publisher process
 	//
-	// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+	// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -9237,7 +8945,7 @@ type ClientInterface interface {
 	//
 	// Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 	//
-	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -9248,7 +8956,7 @@ type ClientInterface interface {
 	//
 	// Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 	//
-	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -11518,9 +11226,9 @@ func (c *Client) RenameDeploymentNamespace(ctx context.Context, projectKey strin
 
 // RenameDeploymentWithBody Rename a deployment
 //
-// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 //
-// Update project configuration before the next apply. Repeating a completed rename is safe.
+// Update project configuration before the next push. Repeating a completed rename is safe.
 //
 // Takes any type of body and a specified content type.
 //
@@ -11539,9 +11247,9 @@ func (c *Client) RenameDeploymentWithBody(ctx context.Context, projectKey string
 
 // RenameDeployment Rename a deployment
 //
-// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 //
-// Update project configuration before the next apply. Repeating a completed rename is safe.
+// Update project configuration before the next push. Repeating a completed rename is safe.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -11916,139 +11624,6 @@ func (c *Client) FinishPublisherActivation(ctx context.Context, reqEditors ...Re
 	return c.Client.Do(req)
 }
 
-// GetDeploymentPublisherAssignments Get a publisher's assigned services
-//
-// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
-//
-// A `pta_` publisher token cannot read these assignments.
-//
-// Corresponds with GET /v1/publisher/deployments/assignments (the `GetDeploymentPublisherAssignments` operationId).
-func (c *Client) GetDeploymentPublisherAssignments(ctx context.Context, params *GetDeploymentPublisherAssignmentsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetDeploymentPublisherAssignmentsRequest(c.Server, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// AcknowledgeDeploymentPublisherConfigurationWithBody Confirm publisher configuration
-//
-// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-func (c *Client) AcknowledgeDeploymentPublisherConfigurationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAcknowledgeDeploymentPublisherConfigurationRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// AcknowledgeDeploymentPublisherConfiguration Confirm publisher configuration
-//
-// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-func (c *Client) AcknowledgeDeploymentPublisherConfiguration(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAcknowledgeDeploymentPublisherConfigurationRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// AcquireDeploymentPublisherLeaseWithBody Get a deployment publisher lease
-//
-// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-func (c *Client) AcquireDeploymentPublisherLeaseWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAcquireDeploymentPublisherLeaseRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// AcquireDeploymentPublisherLease Get a deployment publisher lease
-//
-// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-func (c *Client) AcquireDeploymentPublisherLease(ctx context.Context, body AcquireDeploymentPublisherLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewAcquireDeploymentPublisherLeaseRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// VerifyDeploymentIdentityWithBody Verify a publisher's deployment membership
-//
-// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-//
-// Takes any type of body and a specified content type.
-//
-// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-func (c *Client) VerifyDeploymentIdentityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewVerifyDeploymentIdentityRequestWithBody(c.Server, contentType, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// VerifyDeploymentIdentity Verify a publisher's deployment membership
-//
-// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-//
-// Takes a body of the `application/json` content type.
-//
-// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-func (c *Client) VerifyDeploymentIdentity(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewVerifyDeploymentIdentityRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
 // GetAssignedEnvironment Read an assigned environment
 //
 // Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
@@ -12148,7 +11723,7 @@ func (c *Client) InspectPublisherRuntime(ctx context.Context, publisherIdentityI
 
 // RenewPublisherRuntimeWithBody Renew a publisher process
 //
-// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12167,7 +11742,7 @@ func (c *Client) RenewPublisherRuntimeWithBody(ctx context.Context, publisherIde
 
 // RenewPublisherRuntime Renew a publisher process
 //
-// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -12188,7 +11763,7 @@ func (c *Client) RenewPublisherRuntime(ctx context.Context, publisherIdentityId 
 //
 // Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 //
-// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 //
 // Takes any type of body and a specified content type.
 //
@@ -12209,7 +11784,7 @@ func (c *Client) StartPublisherRuntimeWithBody(ctx context.Context, publisherIde
 //
 // Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 //
-// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -17370,180 +16945,6 @@ func NewFinishPublisherActivationRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
-// NewGetDeploymentPublisherAssignmentsRequest constructs an http.Request for the GetDeploymentPublisherAssignments method
-func NewGetDeploymentPublisherAssignmentsRequest(server string, params *GetDeploymentPublisherAssignmentsParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/deployments/assignments")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.AppOwned != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "app_owned", *params.AppOwned, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "boolean", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewAcknowledgeDeploymentPublisherConfigurationRequest calls the generic AcknowledgeDeploymentPublisherConfiguration builder with application/json body
-func NewAcknowledgeDeploymentPublisherConfigurationRequest(server string, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewAcknowledgeDeploymentPublisherConfigurationRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewAcknowledgeDeploymentPublisherConfigurationRequestWithBody constructs an http.Request for the AcknowledgeDeploymentPublisherConfiguration method, with any body, and a specified content type
-func NewAcknowledgeDeploymentPublisherConfigurationRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/deployments/configuration-acknowledgements")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewAcquireDeploymentPublisherLeaseRequest calls the generic AcquireDeploymentPublisherLease builder with application/json body
-func NewAcquireDeploymentPublisherLeaseRequest(server string, body AcquireDeploymentPublisherLeaseJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewAcquireDeploymentPublisherLeaseRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewAcquireDeploymentPublisherLeaseRequestWithBody constructs an http.Request for the AcquireDeploymentPublisherLease method, with any body, and a specified content type
-func NewAcquireDeploymentPublisherLeaseRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/deployments/lease")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewVerifyDeploymentIdentityRequest calls the generic VerifyDeploymentIdentity builder with application/json body
-func NewVerifyDeploymentIdentityRequest(server string, body VerifyDeploymentIdentityJSONRequestBody) (*http.Request, error) {
-	var bodyReader io.Reader
-	buf, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	bodyReader = bytes.NewReader(buf)
-	return NewVerifyDeploymentIdentityRequestWithBody(server, "application/json", bodyReader)
-}
-
-// NewVerifyDeploymentIdentityRequestWithBody constructs an http.Request for the VerifyDeploymentIdentity method, with any body, and a specified content type
-func NewVerifyDeploymentIdentityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := fmt.Sprintf("/v1/publisher/deployments/verify")
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
 // NewGetAssignedEnvironmentRequest constructs an http.Request for the GetAssignedEnvironment method
 func NewGetAssignedEnvironmentRequest(server string) (*http.Request, error) {
 	var err error
@@ -21663,9 +21064,9 @@ type ClientWithResponsesInterface interface {
 
 	// RenameDeploymentWithBodyWithResponse Rename a deployment
 	//
-	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 	//
-	// Update project configuration before the next apply. Repeating a completed rename is safe.
+	// Update project configuration before the next push. Repeating a completed rename is safe.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21674,9 +21075,9 @@ type ClientWithResponsesInterface interface {
 
 	// RenameDeploymentWithResponse Rename a deployment
 	//
-	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+	// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 	//
-	// Update project configuration before the next apply. Repeating a completed rename is safe.
+	// Update project configuration before the next push. Repeating a completed rename is safe.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -21877,71 +21278,6 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/publisher/activation/finish (the `FinishPublisherActivation` operationId).
 	FinishPublisherActivationWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*FinishPublisherActivationResponse, error)
 
-	// GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
-	//
-	// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
-	//
-	// A `pta_` publisher token cannot read these assignments.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with GET /v1/publisher/deployments/assignments (the `GetDeploymentPublisherAssignments` operationId).
-	GetDeploymentPublisherAssignmentsWithResponse(ctx context.Context, params *GetDeploymentPublisherAssignmentsParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublisherAssignmentsResponse, error)
-
-	// AcknowledgeDeploymentPublisherConfigurationWithBodyWithResponse Confirm publisher configuration
-	//
-	// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-	AcknowledgeDeploymentPublisherConfigurationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcknowledgeDeploymentPublisherConfigurationResponse, error)
-
-	// AcknowledgeDeploymentPublisherConfigurationWithResponse Confirm publisher configuration
-	//
-	// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-	AcknowledgeDeploymentPublisherConfigurationWithResponse(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcknowledgeDeploymentPublisherConfigurationResponse, error)
-
-	// AcquireDeploymentPublisherLeaseWithBodyWithResponse Get a deployment publisher lease
-	//
-	// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-	AcquireDeploymentPublisherLeaseWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcquireDeploymentPublisherLeaseResponse, error)
-
-	// AcquireDeploymentPublisherLeaseWithResponse Get a deployment publisher lease
-	//
-	// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-	AcquireDeploymentPublisherLeaseWithResponse(ctx context.Context, body AcquireDeploymentPublisherLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*AcquireDeploymentPublisherLeaseResponse, error)
-
-	// VerifyDeploymentIdentityWithBodyWithResponse Verify a publisher's deployment membership
-	//
-	// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-	//
-	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-	VerifyDeploymentIdentityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VerifyDeploymentIdentityResponse, error)
-
-	// VerifyDeploymentIdentityWithResponse Verify a publisher's deployment membership
-	//
-	// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-	//
-	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-	//
-	// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-	VerifyDeploymentIdentityWithResponse(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifyDeploymentIdentityResponse, error)
-
 	// GetAssignedEnvironmentWithResponse Read an assigned environment
 	//
 	// Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
@@ -21993,7 +21329,7 @@ type ClientWithResponsesInterface interface {
 
 	// RenewPublisherRuntimeWithBodyWithResponse Renew a publisher process
 	//
-	// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+	// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22002,7 +21338,7 @@ type ClientWithResponsesInterface interface {
 
 	// RenewPublisherRuntimeWithResponse Renew a publisher process
 	//
-	// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+	// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22013,7 +21349,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 	//
-	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -22024,7 +21360,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 	//
-	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+	// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -25727,191 +25063,6 @@ func (r FinishPublisherActivationResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r FinishPublisherActivationResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type GetDeploymentPublisherAssignmentsResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisherAssignments
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetDeploymentPublisherAssignmentsResponse) GetJSON200() *DeploymentPublisherAssignments {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r GetDeploymentPublisherAssignmentsResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetDeploymentPublisherAssignmentsResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetDeploymentPublisherAssignmentsResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetDeploymentPublisherAssignmentsResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetDeploymentPublisherAssignmentsResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type AcknowledgeDeploymentPublisherConfigurationResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r AcknowledgeDeploymentPublisherConfigurationResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r AcknowledgeDeploymentPublisherConfigurationResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r AcknowledgeDeploymentPublisherConfigurationResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r AcknowledgeDeploymentPublisherConfigurationResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r AcknowledgeDeploymentPublisherConfigurationResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type AcquireDeploymentPublisherLeaseResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisherLease
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r AcquireDeploymentPublisherLeaseResponse) GetJSON200() *DeploymentPublisherLease {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r AcquireDeploymentPublisherLeaseResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r AcquireDeploymentPublisherLeaseResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r AcquireDeploymentPublisherLeaseResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r AcquireDeploymentPublisherLeaseResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r AcquireDeploymentPublisherLeaseResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type VerifyDeploymentIdentityResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *DeploymentPublisherVerification
-	// ApplicationproblemJSONDefault the response for an HTTP default `application/problem+json` response
-	ApplicationproblemJSONDefault *Problem
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r VerifyDeploymentIdentityResponse) GetJSON200() *DeploymentPublisherVerification {
-	return r.JSON200
-}
-
-// GetApplicationproblemJSONDefault returns the response for an HTTP default `application/problem+json` response
-func (r VerifyDeploymentIdentityResponse) GetApplicationproblemJSONDefault() *Problem {
-	return r.ApplicationproblemJSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r VerifyDeploymentIdentityResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r VerifyDeploymentIdentityResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r VerifyDeploymentIdentityResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r VerifyDeploymentIdentityResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -30335,9 +29486,9 @@ func (c *ClientWithResponses) RenameDeploymentNamespaceWithResponse(ctx context.
 
 // RenameDeploymentWithBodyWithResponse Rename a deployment
 //
-// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 //
-// Update project configuration before the next apply. Repeating a completed rename is safe.
+// Update project configuration before the next push. Repeating a completed rename is safe.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30352,9 +29503,9 @@ func (c *ClientWithResponses) RenameDeploymentWithBodyWithResponse(ctx context.C
 
 // RenameDeploymentWithResponse Rename a deployment
 //
-// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+// Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 //
-// Update project configuration before the next apply. Repeating a completed rename is safe.
+// Update project configuration before the next push. Repeating a completed rename is safe.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30669,113 +29820,6 @@ func (c *ClientWithResponses) FinishPublisherActivationWithResponse(ctx context.
 	return ParseFinishPublisherActivationResponse(rsp)
 }
 
-// GetDeploymentPublisherAssignmentsWithResponse Get a publisher's assigned services
-//
-// Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
-//
-// A `pta_` publisher token cannot read these assignments.
-//
-// Returns a wrapper object for the known response body format(s).
-//
-// Corresponds with GET /v1/publisher/deployments/assignments (the `GetDeploymentPublisherAssignments` operationId).
-func (c *ClientWithResponses) GetDeploymentPublisherAssignmentsWithResponse(ctx context.Context, params *GetDeploymentPublisherAssignmentsParams, reqEditors ...RequestEditorFn) (*GetDeploymentPublisherAssignmentsResponse, error) {
-	rsp, err := c.GetDeploymentPublisherAssignments(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetDeploymentPublisherAssignmentsResponse(rsp)
-}
-
-// AcknowledgeDeploymentPublisherConfigurationWithBodyWithResponse Confirm publisher configuration
-//
-// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-func (c *ClientWithResponses) AcknowledgeDeploymentPublisherConfigurationWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcknowledgeDeploymentPublisherConfigurationResponse, error) {
-	rsp, err := c.AcknowledgeDeploymentPublisherConfigurationWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAcknowledgeDeploymentPublisherConfigurationResponse(rsp)
-}
-
-// AcknowledgeDeploymentPublisherConfigurationWithResponse Confirm publisher configuration
-//
-// Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/configuration-acknowledgements (the `AcknowledgeDeploymentPublisherConfiguration` operationId).
-func (c *ClientWithResponses) AcknowledgeDeploymentPublisherConfigurationWithResponse(ctx context.Context, body AcknowledgeDeploymentPublisherConfigurationJSONRequestBody, reqEditors ...RequestEditorFn) (*AcknowledgeDeploymentPublisherConfigurationResponse, error) {
-	rsp, err := c.AcknowledgeDeploymentPublisherConfiguration(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAcknowledgeDeploymentPublisherConfigurationResponse(rsp)
-}
-
-// AcquireDeploymentPublisherLeaseWithBodyWithResponse Get a deployment publisher lease
-//
-// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-func (c *ClientWithResponses) AcquireDeploymentPublisherLeaseWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AcquireDeploymentPublisherLeaseResponse, error) {
-	rsp, err := c.AcquireDeploymentPublisherLeaseWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAcquireDeploymentPublisherLeaseResponse(rsp)
-}
-
-// AcquireDeploymentPublisherLeaseWithResponse Get a deployment publisher lease
-//
-// Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/lease (the `AcquireDeploymentPublisherLease` operationId).
-func (c *ClientWithResponses) AcquireDeploymentPublisherLeaseWithResponse(ctx context.Context, body AcquireDeploymentPublisherLeaseJSONRequestBody, reqEditors ...RequestEditorFn) (*AcquireDeploymentPublisherLeaseResponse, error) {
-	rsp, err := c.AcquireDeploymentPublisherLease(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseAcquireDeploymentPublisherLeaseResponse(rsp)
-}
-
-// VerifyDeploymentIdentityWithBodyWithResponse Verify a publisher's deployment membership
-//
-// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-//
-// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-func (c *ClientWithResponses) VerifyDeploymentIdentityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*VerifyDeploymentIdentityResponse, error) {
-	rsp, err := c.VerifyDeploymentIdentityWithBody(ctx, contentType, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseVerifyDeploymentIdentityResponse(rsp)
-}
-
-// VerifyDeploymentIdentityWithResponse Verify a publisher's deployment membership
-//
-// Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-//
-// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
-//
-// Corresponds with POST /v1/publisher/deployments/verify (the `VerifyDeploymentIdentity` operationId).
-func (c *ClientWithResponses) VerifyDeploymentIdentityWithResponse(ctx context.Context, body VerifyDeploymentIdentityJSONRequestBody, reqEditors ...RequestEditorFn) (*VerifyDeploymentIdentityResponse, error) {
-	rsp, err := c.VerifyDeploymentIdentity(ctx, body, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseVerifyDeploymentIdentityResponse(rsp)
-}
-
 // GetAssignedEnvironmentWithResponse Read an assigned environment
 //
 // Use a publisher access token for one current assignment. An app publisher sees only HTTP services whose listener belongs to the app. Other publishers see configured targets. A MicroVM sees only services requested during its activation.
@@ -30857,7 +29901,7 @@ func (c *ClientWithResponses) InspectPublisherRuntimeWithResponse(ctx context.Co
 
 // RenewPublisherRuntimeWithBodyWithResponse Renew a publisher process
 //
-// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30872,7 +29916,7 @@ func (c *ClientWithResponses) RenewPublisherRuntimeWithBodyWithResponse(ctx cont
 
 // RenewPublisherRuntimeWithResponse Renew a publisher process
 //
-// Renew the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. Deployment publishers also receive a deployment lease.
+// Refresh the observation of the current process run and epoch with a one-use signed assertion for this endpoint. The publisher identity and action must match the path. This does not extend the publisher's grant.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30889,7 +29933,7 @@ func (c *ClientWithResponses) RenewPublisherRuntimeWithResponse(ctx context.Cont
 //
 // Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 //
-// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -30906,7 +29950,7 @@ func (c *ClientWithResponses) StartPublisherRuntimeWithBodyWithResponse(ctx cont
 //
 // Start a process run if the previously read epoch still matches. Send a one-use signed assertion for this endpoint with the matching publisher identity and action.
 //
-// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. Deployment publishers also receive a deployment lease.
+// If the response is lost, retry with the same process run and expected epoch, but a fresh assertion. This records an observation. Only registration can renew an integration publisher's authority.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -34458,134 +33502,6 @@ func ParseFinishPublisherActivationResponse(rsp *http.Response) (*FinishPublishe
 	return response, nil
 }
 
-// ParseGetDeploymentPublisherAssignmentsResponse parses an HTTP response from a GetDeploymentPublisherAssignmentsWithResponse call
-func ParseGetDeploymentPublisherAssignmentsResponse(rsp *http.Response) (*GetDeploymentPublisherAssignmentsResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetDeploymentPublisherAssignmentsResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisherAssignments
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAcknowledgeDeploymentPublisherConfigurationResponse parses an HTTP response from a AcknowledgeDeploymentPublisherConfigurationWithResponse call
-func ParseAcknowledgeDeploymentPublisherConfigurationResponse(rsp *http.Response) (*AcknowledgeDeploymentPublisherConfigurationResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AcknowledgeDeploymentPublisherConfigurationResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case rsp.StatusCode == 204:
-		break // No content-type
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseAcquireDeploymentPublisherLeaseResponse parses an HTTP response from a AcquireDeploymentPublisherLeaseWithResponse call
-func ParseAcquireDeploymentPublisherLeaseResponse(rsp *http.Response) (*AcquireDeploymentPublisherLeaseResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &AcquireDeploymentPublisherLeaseResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisherLease
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseVerifyDeploymentIdentityResponse parses an HTTP response from a VerifyDeploymentIdentityWithResponse call
-func ParseVerifyDeploymentIdentityResponse(rsp *http.Response) (*VerifyDeploymentIdentityResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &VerifyDeploymentIdentityResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest DeploymentPublisherVerification
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest Problem
-		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.ApplicationproblemJSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
 // ParseGetAssignedEnvironmentResponse parses an HTTP response from a GetAssignedEnvironmentWithResponse call
 func ParseGetAssignedEnvironmentResponse(rsp *http.Response) (*GetAssignedEnvironmentResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -37228,18 +36144,6 @@ type ServerInterface interface {
 	// FinishPublisherActivation Finish a MicroVM activation
 	// (POST /v1/publisher/activation/finish)
 	FinishPublisherActivation(w http.ResponseWriter, r *http.Request)
-	// GetDeploymentPublisherAssignments Get a publisher's assigned services
-	// (GET /v1/publisher/deployments/assignments)
-	GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request, params GetDeploymentPublisherAssignmentsParams)
-	// AcknowledgeDeploymentPublisherConfiguration Confirm publisher configuration
-	// (POST /v1/publisher/deployments/configuration-acknowledgements)
-	AcknowledgeDeploymentPublisherConfiguration(w http.ResponseWriter, r *http.Request)
-	// AcquireDeploymentPublisherLease Get a deployment publisher lease
-	// (POST /v1/publisher/deployments/lease)
-	AcquireDeploymentPublisherLease(w http.ResponseWriter, r *http.Request)
-	// VerifyDeploymentIdentity Verify a publisher's deployment membership
-	// (POST /v1/publisher/deployments/verify)
-	VerifyDeploymentIdentity(w http.ResponseWriter, r *http.Request)
 	// GetAssignedEnvironment Read an assigned environment
 	// (GET /v1/publisher/environment)
 	GetAssignedEnvironment(w http.ResponseWriter, r *http.Request)
@@ -39621,81 +38525,6 @@ func (siw *ServerInterfaceWrapper) FinishPublisherActivation(w http.ResponseWrit
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.FinishPublisherActivation(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// GetDeploymentPublisherAssignments operation middleware
-func (siw *ServerInterfaceWrapper) GetDeploymentPublisherAssignments(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params GetDeploymentPublisherAssignmentsParams
-
-	// ------------- Optional query parameter "app_owned" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "app_owned", r.URL.Query(), &params.AppOwned, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "app_owned"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "app_owned", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.GetDeploymentPublisherAssignments(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AcknowledgeDeploymentPublisherConfiguration operation middleware
-func (siw *ServerInterfaceWrapper) AcknowledgeDeploymentPublisherConfiguration(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AcknowledgeDeploymentPublisherConfiguration(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AcquireDeploymentPublisherLease operation middleware
-func (siw *ServerInterfaceWrapper) AcquireDeploymentPublisherLease(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AcquireDeploymentPublisherLease(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// VerifyDeploymentIdentity operation middleware
-func (siw *ServerInterfaceWrapper) VerifyDeploymentIdentity(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.VerifyDeploymentIdentity(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -42199,14 +41028,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/supplied-certificate-installed", wrapper.MarkSuppliedServiceCertificateInstalled)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/namespace/rename", wrapper.RenameDeploymentNamespace)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/projects/{project_key}/deployments/{deployment}/rename", wrapper.RenameDeployment)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/verify", wrapper.VerifyDeploymentIdentity)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/inspect", wrapper.InspectPublisherRuntime)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/start", wrapper.StartPublisherRuntime)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/renew", wrapper.RenewPublisherRuntime)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/runtimes/{publisher_identity_id}/stop", wrapper.StopPublisherRuntime)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/lease", wrapper.AcquireDeploymentPublisherLease)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/publisher/deployments/assignments", wrapper.GetDeploymentPublisherAssignments)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/publisher/deployments/configuration-acknowledgements", wrapper.AcknowledgeDeploymentPublisherConfiguration)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/teams/{team_id}/service-audit", wrapper.ListServiceAudit)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/services/{service_id}/runs/{service_run_id}/service-observations", wrapper.ReportServiceRunObservations)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/publisher/services/{service_id}", wrapper.DeletePublisherService)

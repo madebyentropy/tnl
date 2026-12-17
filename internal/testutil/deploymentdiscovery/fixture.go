@@ -31,10 +31,11 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/eks"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
-	clientstate "github.com/madebyentropy/tnl/internal/client/state"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
 	"github.com/madebyentropy/tnl/internal/naming/opaqueid"
+	"github.com/madebyentropy/tnl/internal/publisher/deployment"
 	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
+	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	serverhttp "github.com/madebyentropy/tnl/internal/serverhttp"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
@@ -46,9 +47,9 @@ const targetHostname = "cluster.local.example.test"
 
 type Fixture struct {
 	Server           *httptest.Server
-	Job              installedjobs.Job
-	Key              publisherproof.PrivateKey
-	Profile          *clientstate.Store
+	host             deployment.Host
+	installation     integrationproof.Installation
+	key              publisherproof.PublicKey
 	Heartbeat        chan controlv1.ServiceRunHeartbeat
 	RunClosed        chan struct{}
 	TargetHandshake  chan struct{}
@@ -56,13 +57,14 @@ type Fixture struct {
 	DiscoveryStopped chan struct{}
 	Requests         atomic.Int32
 	TargetHandshakes atomic.Int32
-	Stops            atomic.Int32
+	Registrations    atomic.Int32
 	Closes           atomic.Int32
 	Block            atomic.Bool
 	HoldPublication  atomic.Bool
 	HoldCertificate  atomic.Bool
 	mu               sync.Mutex
-	assignment       controlv1.DeploymentPublisherAssignments
+	assignment       controlv1.AssignedEnvironment
+	lease            controlv1.IntegrationPublisherLease
 	service          controlv1.Service
 	setup            controlv1.ServiceRunSetup
 	prepare          controlv1.ServiceRunPreparation
@@ -81,15 +83,13 @@ func New(t *testing.T) *Fixture {
 		}
 		return value
 	}
-	_, key, err := publisherproof.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	member := controlv1.DeploymentPublisherIdentity{TeamId: id(opaqueid.TeamPrefix), PublisherIdentityId: id(opaqueid.PublisherIdentityPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix), DeploymentId: id("dpl_"), DeploymentName: "cloud", ProjectKey: strings.Repeat("a", 56)}
 	serviceID, runID, grantID := id(opaqueid.ServicePrefix), id(opaqueid.ServiceRunPrefix), id(opaqueid.PublisherGrantPrefix)
-	f := &Fixture{Key: key, Heartbeat: make(chan controlv1.ServiceRunHeartbeat, 16), RunClosed: make(chan struct{}, 1), TargetHandshake: make(chan struct{}, 1), DiscoveryStarted: make(chan struct{}), DiscoveryStopped: make(chan struct{}), proofs: map[string]bool{}}
+	scope := controlv1.IntegrationPublisherAssignment{AssignmentId: id(opaqueid.IntegrationAssignmentPrefix), EnvironmentId: id("dpl_"), GrantId: grantID, Name: "production", Project: "shop"}
+	member := controlv1.IntegrationPublisherLease{Team: "acme", TeamId: id(opaqueid.TeamPrefix), PublisherIdentityId: id(opaqueid.PublisherIdentityPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix), DisplayId: "p-abcdefghijkl", Assignments: []controlv1.IntegrationPublisherAssignment{scope}}
+	f := &Fixture{lease: member, Heartbeat: make(chan controlv1.ServiceRunHeartbeat, 16), RunClosed: make(chan struct{}, 1), TargetHandshake: make(chan struct{}, 1), DiscoveryStarted: make(chan struct{}), DiscoveryStopped: make(chan struct{}), proofs: map[string]bool{}}
 	protocol := controlv1.ServiceProtocol("kubernetes")
-	f.assignment = controlv1.DeploymentPublisherAssignments{Member: member, Revision: 1, ConfigurationHash: strings.Repeat("a", 64), CertificateStatePlans: []controlv1.CertificatePlan{}, Services: []controlv1.DeploymentPublisherServiceAssignment{{Service: "cluster", ServiceId: serviceID, GrantId: grantID, TrustRevision: 1, Configuration: controlv1.ProjectServiceConfiguration{Protocol: &protocol, TargetDiscovery: &controlv1.ProjectTargetDiscovery{Type: controlv1.Eks, Region: "us-east-1", Cluster: new("production")}}}}}
+	f.assignment = controlv1.AssignedEnvironment{AssignmentId: scope.AssignmentId, EnvironmentId: scope.EnvironmentId, Name: scope.Name, Project: scope.Project,
+		Revision: 1, Services: []controlv1.DeploymentPublisherServiceAssignment{{Service: "cluster", ServiceId: serviceID, GrantId: grantID, TrustRevision: 1, Configuration: controlv1.ProjectServiceConfiguration{Protocol: &protocol, TargetDiscovery: &controlv1.ProjectTargetDiscovery{Type: controlv1.Eks, Region: "us-east-1", Cluster: new("production")}}}}}
 	f.service = controlv1.Service{Id: serviceID, TeamId: member.TeamId, Name: "cluster", Protocol: protocol, Enabled: true, TrustRevision: 1, EndpointRevision: 1, PublisherPool: true, CreatedAt: time.Now(), Endpoint: &controlv1.ServiceEndpoint{Hostname: "managed.example.test", Port: 25443}}
 	f.prepare = controlv1.ServiceRunPreparation{ServiceId: serviceID, ServiceRunId: runID, TeamId: member.TeamId, PublisherIdentityId: member.PublisherIdentityId, PublisherGrantId: grantID, PublisherKeyId: member.KeyId, RunNumber: 1, Hostname: f.service.Endpoint.Hostname, DomainId: id(opaqueid.DomainPrefix), ExpiresAt: time.Now().Add(time.Minute), CertificatePlan: &controlv1.CertificatePlan{CacheKey: "group-fixture", Scope: f.service.Endpoint.Hostname, Identifiers: []string{f.service.Endpoint.Hostname}, ChallengeMethod: controlv1.Dns01}}
 	f.prepare.Traffic = controlv1.TrafficLimits{Connections: 32, Rate: 20, RatePerNs: int64(time.Second), Burst: 40, UploadBytes: 8 << 20, DownloadBytes: 16 << 20}
@@ -104,19 +104,42 @@ func New(t *testing.T) *Fixture {
 	}
 	f.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f.serve(t, w, r) }))
 	t.Cleanup(f.Server.Close)
-	serverCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.Server.Certificate().Raw})
-	f.Job = installedjobs.Job{Kind: installedjobs.KindDeployment, Name: "cloud-default", Server: f.Server.URL, ServerCAPEM: serverCA, PublisherIdentityID: member.PublisherIdentityId, DeploymentMember: &member, DeploymentInstance: "default"}
-	database, err := clientstate.OpenWithOptions(t.Context(), filepath.Join(t.TempDir(), "state"), clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = database.Close() })
-	f.Profile, err = database.Server(t.Context(), f.Server.URL)
-	if err != nil {
+	f.host = deployment.Host{StateDir: filepath.Join(t.TempDir(), "state"), Name: "cloud", HTTPClient: f.Server.Client()}
+	if _, err := f.host.Pair(t.Context(), f.Server.URL, member.Team, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.startAWSAndTarget(t)
 	return f
+}
+
+func (f *Fixture) Runtime(t *testing.T) deployment.IntegrationRuntime {
+	t.Helper()
+	r, err := f.host.Runtime(t.Context(), deployment.HostCertificates{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.TargetDiscovery = f
+	return r
+}
+
+func (f *Fixture) Installed(t *testing.T) installedjobs.Engine {
+	t.Helper()
+	original := http.DefaultTransport
+	http.DefaultTransport = f.Server.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := installedjobs.Open(t.Context(), installedjobs.OpenOptions{Root: filepath.Join(parent, "registry"), User: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	if _, err := registry.InstallHost(t.Context(), f.host, deployment.HostCertificates{}, false); err != nil {
+		t.Fatal(err)
+	}
+	return installedjobs.Engine{Registry: registry, TargetDiscovery: f, PollInterval: 5 * time.Millisecond}
 }
 
 func (f *Fixture) Assignment() controlv1.DeploymentPublisherServiceAssignment {
@@ -133,8 +156,6 @@ func (f *Fixture) SetAssignment(assignment controlv1.DeploymentPublisherServiceA
 	defer f.mu.Unlock()
 	f.assignment.Services[0] = assignment
 	f.assignment.Revision++
-	sum := sha256.Sum256([]byte(fmt.Sprint(f.assignment.Revision)))
-	f.assignment.ConfigurationHash = hex.EncodeToString(sum[:])
 }
 
 func (f *Fixture) ChangeService(change func(*controlv1.Service)) {
@@ -162,8 +183,8 @@ func write(w http.ResponseWriter, value any) {
 
 func (f *Fixture) verify(t *testing.T, proof, scope, audience string) bool {
 	t.Helper()
-	m := f.assignment.Member
-	assertion, err := publisherproof.Verify(proof, m.PublisherIdentityId, m.KeyId, scope, audience, f.Key.Public().(publisherproof.PublicKey), time.Now())
+	m := f.lease
+	assertion, err := publisherproof.Verify(proof, m.PublisherIdentityId, m.KeyId, scope, audience, f.key, time.Now())
 	if err != nil || f.proofs[assertion.ID] {
 		t.Error("publisher proof or replay boundary failed")
 		return false
@@ -194,53 +215,49 @@ func (f *Fixture) serve(t *testing.T, w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(400)
 		return
 	}
-	m := f.assignment.Member
+	const reference = "setup_0123456789abcdefghijkl"
+	m := f.lease
 	switch r.URL.Path {
-	case "/v1/publisher/runtimes/" + m.PublisherIdentityId + "/inspect", "/v1/publisher/runtimes/" + m.PublisherIdentityId + "/start", "/v1/publisher/runtimes/" + m.PublisherIdentityId + "/renew", "/v1/publisher/runtimes/" + m.PublisherIdentityId + "/stop":
-		var request controlv1.PublisherRuntimeRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Error(err)
+	case "/v1/integration-setups":
+		var req controlv1.IntegrationInstallation
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Team != m.Team || req.Spec.Name != f.host.Name {
+			t.Error("wrong installation")
 			w.WriteHeader(400)
 			return
 		}
-		scope := publisherproof.RuntimeScope(m.DeploymentId, string(request.Action), request.ProcessRunId, request.ExpectedEpoch, "")
-		if !f.verify(t, request.Assertion, scope, f.Server.URL+r.URL.Path) {
+		installation, err := integrationproof.VerifyHostInstallation(f.Server.URL, req, time.Now())
+		if err != nil {
+			t.Error(err)
 			w.WriteHeader(401)
 			return
 		}
-		if request.Action == controlv1.RuntimeInspect {
-			write(w, controlv1.PublisherRuntimeResponse{Epoch: 0})
+		f.installation = installation
+		write(w, controlv1.IntegrationReference{Reference: reference, SetupUrl: f.Server.URL + "/setup/host/" + reference, ApproveBefore: time.Now().Add(time.Hour)})
+	case "/v1/publisher/integrations":
+		var req controlv1.IntegrationPublisherRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Reference != reference || req.App != nil || req.ActivationId != "" {
+			t.Error("unexpected registration")
+			w.WriteHeader(400)
 			return
 		}
-		if request.Action == controlv1.RuntimeStop {
-			f.Stops.Add(1)
-		}
-		until := time.Now().Add(time.Minute)
-		write(w, controlv1.PublisherRuntimeResponse{Epoch: 1, LeaseExpiresAt: &until, DeploymentLease: &controlv1.DeploymentPublisherLease{AccessToken: "fixture-group", ExpiresAt: until}})
-	case "/v1/publisher/deployments/lease", "/v1/publisher/deployments/verify":
-		var request controlv1.DeploymentPublisherLeaseRequest
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		if !f.verify(t, request.Assertion, m.DeploymentId, f.Server.URL+r.URL.Path) {
+		pub, _, err := integrationproof.VerifyProcess(f.Server.URL, req, time.Now())
+		_, _, hostErr := integrationproof.VerifyHostPublisher(f.Server.URL, req, pub, f.installation.ResourceID, time.Now())
+		if err != nil || hostErr != nil || f.key != nil {
+			t.Error("expected a single verified process", err, hostErr)
 			w.WriteHeader(401)
 			return
 		}
-		if r.URL.Path == "/v1/publisher/deployments/verify" {
-			write(w, controlv1.DeploymentPublisherVerification{Member: m, DeploymentNames: []string{m.DeploymentName}})
-		} else {
-			write(w, controlv1.DeploymentPublisherLease{AccessToken: "fixture-group", ExpiresAt: time.Now().Add(time.Minute)})
-		}
-	case "/v1/publisher/deployments/assignments":
-		if r.Header.Get("Authorization") != "Bearer fixture-group" {
-			t.Error("assignment lacked group lease")
+		f.key = pub
+		f.Registrations.Add(1)
+		m.ExpiresAt = time.Now().Add(time.Minute)
+		write(w, m)
+	case "/v1/publisher/environment":
+		if r.Header.Get("Authorization") != "Bearer fixture-service" || r.URL.RawQuery != "" {
+			t.Error("assignment lacked its scoped token")
 			w.WriteHeader(401)
 			return
 		}
 		write(w, f.assignment)
-	case "/v1/publisher/deployments/configuration-acknowledgements":
-		if r.Header.Get("Authorization") != "Bearer fixture-group" {
-			t.Error("ack lacked group lease")
-		}
-		w.WriteHeader(http.StatusNoContent)
 	case "/v1/publisher-token":
 		var request authorityv1.PublisherTokenRequest
 		_ = json.NewDecoder(r.Body).Decode(&request)

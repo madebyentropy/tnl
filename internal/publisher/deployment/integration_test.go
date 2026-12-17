@@ -20,6 +20,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 	"github.com/madebyentropy/tnl/internal/publisher/identity"
 	"github.com/madebyentropy/tnl/internal/publisher/service"
+	publisherdiscovery "github.com/madebyentropy/tnl/internal/publisher/target/discovery"
 	"github.com/madebyentropy/tnl/internal/security/integrationproof"
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 	authorityv1 "github.com/madebyentropy/tnl/pkg/api/control/authority/v1"
@@ -432,6 +433,68 @@ func TestDisposableRuntimeJoinsOnlyChangedHTTPWorker(t *testing.T) {
 		cancel()
 		if err := <-done; err != nil || len(joins) != 2 {
 			t.Fatal("shutdown did not join both workers", err)
+		}
+	})
+}
+
+func TestDisposableRuntimeWaitsForChangedCloudBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, f := runtimeForTest(t, 2)
+		grant := f.lease.Assignments[0].GrantId
+		env := f.envs[grant]
+		binding := env.Services[0]
+		binding.Configuration.Target = ""
+		binding.Configuration.TargetDiscovery = &controlv1.ProjectTargetDiscovery{Type: controlv1.Rds, Region: "us-east-1", Instance: new("orders")}
+		update := func() {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			env.Revision++
+			env.Services = []controlv1.DeploymentPublisherServiceAssignment{binding}
+			f.envs[grant] = env
+		}
+		update()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var attempts, sibling atomic.Int32
+		done := make(chan error, 1)
+		go func() {
+			done <- r.serve(ctx, func(ctx context.Context, s controlv1.DeploymentPublisherServiceAssignment, cfg service.RunConfig, _ *identity.Native) error {
+				if s.GrantId != grant {
+					sibling.Add(1)
+				} else {
+					switch attempts.Add(1) {
+					case 1:
+						return &publisherdiscovery.Error{Kind: publisherdiscovery.NotReady}
+					case 2:
+						return &publisherdiscovery.Error{Kind: publisherdiscovery.Changed}
+					default:
+						if *s.Configuration.TargetDiscovery.Instance != "replacement" {
+							t.Error("accepted a new cloud identity without a changed selector")
+						}
+					}
+				}
+				cfg.ObserveReadiness(service.RunStatus{Ready: true})
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		env.Name = "renamed"
+		binding.PreferredRegions = &[]string{"us-west-2"}
+		update()
+		time.Sleep(35 * time.Second)
+		synctest.Wait()
+		if attempts.Load() != 2 || sibling.Load() != 1 || f.checks.Load() < 2 {
+			t.Fatal("retry or renewal disturbed a fenced binding or its sibling")
+		}
+		binding.Configuration.TargetDiscovery = &controlv1.ProjectTargetDiscovery{Type: controlv1.Rds, Region: "us-east-1", Instance: new("replacement")}
+		update()
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		cancel()
+		if err := <-done; err != nil || attempts.Load() != 3 || sibling.Load() != 1 {
+			t.Fatal("a new selector did not start exactly one replacement", err)
 		}
 	})
 }

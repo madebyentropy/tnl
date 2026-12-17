@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	clientcontrol "github.com/madebyentropy/tnl/internal/client/control"
+	clienttelemetry "github.com/madebyentropy/tnl/internal/client/telemetry"
 	"github.com/madebyentropy/tnl/internal/clioutput"
 	"github.com/madebyentropy/tnl/internal/failure"
 	installedjobs "github.com/madebyentropy/tnl/internal/installed"
@@ -78,13 +79,15 @@ type pairHostCommand struct {
 }
 
 type runHostCommand struct {
-	hostFlags        `embed:""`
-	systemStateFlags `embed:""`
-	Install          bool   `name:"install" help:"Keep this host running under the installed supervisor."`
-	Directory        string `name:"certificates" type:"path" help:"Private certificate directory. Defaults to this host's state directory."`
-	Bucket           string `name:"s3-bucket" help:"Store shared service certificates in this S3 bucket."`
-	Region           string `name:"s3-region" help:"Region for the certificate bucket."`
-	Endpoint         string `name:"s3-endpoint" help:"HTTPS endpoint for S3-compatible storage."`
+	telemetry         *clienttelemetry.Collector
+	telemetryDisabled bool
+	hostFlags         `embed:""`
+	systemStateFlags  `embed:""`
+	Install           bool   `name:"install" help:"Keep this host running under the installed supervisor."`
+	Directory         string `name:"certificates" type:"path" help:"Private certificate directory. Defaults to this host's state directory."`
+	Bucket            string `name:"s3-bucket" help:"Store shared service certificates in this S3 bucket."`
+	Region            string `name:"s3-region" help:"Region for the certificate bucket."`
+	Endpoint          string `name:"s3-endpoint" help:"HTTPS endpoint for S3-compatible storage."`
 }
 
 func (f hostFlags) host() (deployment.Host, error) {
@@ -222,7 +225,7 @@ func (a *commandApp) runHost(ctx context.Context, f runHostCommand) error {
 		if err != nil {
 			return err
 		}
-		job, err := registry.InstallHost(ctx, host, storage)
+		job, err := registry.InstallHost(ctx, host, storage, f.telemetryDisabled)
 		if err = errors.Join(hostRunError(err), registry.Close()); err != nil {
 			return err
 		}
@@ -241,6 +244,7 @@ func (a *commandApp) runHost(ctx context.Context, f runHostCommand) error {
 	if err != nil {
 		return hostRunError(err)
 	}
+	r.Telemetry = f.telemetry
 	return a.serveHost(ctx, r)
 }
 

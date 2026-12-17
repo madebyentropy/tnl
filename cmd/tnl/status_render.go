@@ -360,8 +360,8 @@ func (item statusPublication) detail(flags statusCommand) []clioutput.Block {
 }
 
 type serverStatusView struct {
-	services, bindings, members, publishers statusRows
-	details, notices, warnings              []clioutput.Block
+	services, bindings, publishers statusRows
+	details, notices, warnings     []clioutput.Block
 }
 
 func (view *serverStatusView) collect(project projectStatus, flags statusCommand, label string, local []statusPublication) {
@@ -475,24 +475,8 @@ func (view *serverStatusView) collect(project projectStatus, flags statusCommand
 			view.services.add(label, name, state, string(s.Protocol), access, statusValue(address))
 		}
 	}
-	if applied := server.Applied; applied != nil {
-		if applied.RetiredAt != nil {
-			view.notices = append(view.notices, statusNotice(label, "Environment "+applied.Deployment+": retired"))
-		}
-		for _, member := range applied.Members {
-			health := "not healthy"
-			if member.Healthy {
-				health = "healthy"
-			}
-			if member.Runtime != nil && !member.Runtime.Active {
-				health += ", last observed process offline"
-			}
-			instance := "-"
-			if member.Runtime != nil && member.Runtime.Deployment != nil && member.Runtime.Deployment.Report.Instance != "" {
-				instance = member.Runtime.Deployment.Report.Instance
-			}
-			view.members.add(label, member.DeploymentName, instance, health)
-		}
+	if applied := server.Applied; applied != nil && applied.RetiredAt != nil {
+		view.notices = append(view.notices, statusNotice(label, "Environment "+applied.Deployment+": retired"))
 	}
 	for i, binding := range services {
 		if joined[i] {
@@ -546,7 +530,6 @@ func (view *serverStatusView) blocks(origin string, all bool) []clioutput.Block 
 	blocks := view.services.appendTable(view.details, all, "SERVICE", "STATE", "PROTOCOL", "ACCESS", "ADDRESS")
 	blocks = view.bindings.appendTable(blocks, all, "SERVICE", "ENVIRONMENT", "ACCESS", "ADDRESS")
 	blocks = view.publishers.appendTable(blocks, all, "SERVICE", "PROTOCOL", "PUBLISHER", "LAST OBSERVED")
-	blocks = view.members.appendTable(blocks, all, "ENVIRONMENT", "PUBLISHER INSTANCE", "HEALTH")
 	blocks = appendStatusSection(blocks, view.notices...)
 	if len(blocks) != 0 && origin != "" {
 		blocks = append([]clioutput.Block{clioutput.Line("Server: " + origin)}, blocks...)

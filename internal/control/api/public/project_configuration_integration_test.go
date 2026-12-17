@@ -390,7 +390,7 @@ func TestIntegrationAppliedProjectHTTPContracts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(current.Members) != 0 || current.Publishers == nil || len(*current.Publishers) != 2 {
+	if current.Publishers == nil || len(*current.Publishers) != 2 {
 		t.Fatal("wire status lost the publisher's two socket targets")
 	}
 	for _, observation := range *current.Publishers {

@@ -196,7 +196,21 @@ type environmentWatch struct {
 	cancel   context.CancelFunc
 	revision int64
 	services map[string]controlv1.DeploymentPublisherServiceAssignment
-	failed   map[string]bool
+	failed   map[string]publicationFailure
+}
+
+type publicationFailure struct{ waitForChange bool }
+
+// an unchanged watch response must not silently accept replacement cloud
+// resources or trust roots. other assignments on this process keep running.
+func publicationFailureFor(err error) publicationFailure {
+	reason, _ := failure.ReasonOf(err)
+	switch reason {
+	case failure.TargetDiscoveryChanged, failure.TargetDiscoveryInvalid, failure.TargetDiscoveryDenied,
+		failure.TargetDiscoveryAuthentication, failure.TargetDiscoveryNotFound, failure.TargetDiscoveryMetadata:
+		return publicationFailure{waitForChange: true}
+	}
+	return publicationFailure{}
 }
 
 type environmentUpdate struct {
@@ -257,7 +271,7 @@ func (w *environmentWatch) update(env controlv1.AssignedEnvironment) error {
 		next[s.ServiceId], names[s.Service] = s, true
 	}
 	for id := range w.failed {
-		if !reflect.DeepEqual(next[id], w.services[id]) {
+		if !sameBinding(next[id], w.services[id]) {
 			delete(w.failed, id)
 		}
 	}
@@ -432,7 +446,7 @@ func (r IntegrationProcess) serve(parent context.Context, publish publication) (
 				w := watches[scope.AssignmentId]
 				if w == nil && drain.IsZero() {
 					watchCtx, stop := context.WithCancel(ctx)
-					w = &environmentWatch{scope: scope, cancel: stop, failed: map[string]bool{}}
+					w = &environmentWatch{scope: scope, cancel: stop, failed: map[string]publicationFailure{}}
 					wg.Go(func() { r.watch(watchCtx, next, key, w, updates) })
 				}
 				if w != nil {
@@ -520,15 +534,15 @@ func (r IntegrationProcess) serve(parent context.Context, publish publication) (
 				worker.cancel()
 				delete(runs, id)
 				if worker.err != nil {
-					if worker.stopping || !drain.IsZero() {
+					if worker.stopping || !drain.IsZero() || ctx.Err() != nil {
 						result = errors.Join(result, worker.err)
 					} else {
 						// report the first failure until recovery. a failed
 						// target must not stop unrelated environments.
-						if !w.failed[id] && r.PublicationFailed != nil {
+						if _, reported := w.failed[id]; !reported && r.PublicationFailed != nil {
 							r.PublicationFailed(id, worker.err)
 						}
-						w.failed[id] = true
+						w.failed[id] = publicationFailureFor(worker.err)
 					}
 				}
 			default:
@@ -542,7 +556,7 @@ func (r IntegrationProcess) serve(parent context.Context, publish publication) (
 				if ctx.Err() != nil {
 					return result
 				}
-				if runs[id] != nil || binding.Configuration.Target == "app" {
+				if runs[id] != nil || refresh.failed[id].waitForChange || binding.Configuration.Target == "app" {
 					continue
 				}
 				native, err := identity.NewAssignedService(r.Control, r.Authority, key, lease.TeamId, lease.PublisherIdentityId, lease.KeyId, binding.GrantId, id)

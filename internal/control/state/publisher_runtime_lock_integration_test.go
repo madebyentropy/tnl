@@ -48,7 +48,7 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 				signedAt = signedAt.Add(-publisherproof.AssertionLifetime + 2*time.Second)
 			}
 			request.Assertion, err = publisherproof.Sign(request.PublisherIdentityID, first.KeyID,
-				publisherproof.RuntimeScope(request.ScopeID, request.Action, request.ProcessRunID, 0, ""),
+				publisherproof.RuntimeScope(request.ScopeID, request.Action, request.ProcessRunID, 0),
 				request.Audience, first.private, signedAt)
 			if err != nil {
 				t.Fatal(err)
@@ -65,7 +65,7 @@ func TestIntegrationPublisherRuntimeAuthorityAfterIdentityWait(t *testing.T) {
 			independent.Now = time.Now()
 			independent.PublisherIdentityID, independent.ScopeID = second.ID, second.GrantID
 			independent.Assertion, err = publisherproof.Sign(independent.PublisherIdentityID, second.KeyID,
-				publisherproof.RuntimeScope(independent.ScopeID, independent.Action, independent.ProcessRunID, 0, ""),
+				publisherproof.RuntimeScope(independent.ScopeID, independent.Action, independent.ProcessRunID, 0),
 				independent.Audience, second.private, time.Now())
 			if err != nil {
 				t.Fatal(err)

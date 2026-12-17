@@ -37,11 +37,9 @@ func kindFixture(t *testing.T, kind Kind) (Job, authorityv1.PublisherEnrollmentR
 			job.PublisherIdentityID, job.GrantID = "", ""
 			job.IdentityID, job.StateDir = id(opaqueid.IdentityPrefix), t.TempDir()
 		}
-	case KindDeployment:
-		job.DeploymentInstance = "replica-1"
-		job.ServiceID, job.GrantID, job.Target, job.Protocol, job.TrustRevision = "", "", "", "", 0
-		job.DeploymentMember = &controlv1.DeploymentPublisherIdentity{PublisherIdentityId: job.PublisherIdentityID, KeyId: identity.KeyId,
-			TeamId: identity.TeamId, ProjectKey: "project-one", DeploymentName: "cluster", DeploymentId: id("dpl_")}
+	case KindIntegration:
+		job = Job{Kind: kind, Server: job.Server, Name: "office", StateDir: t.TempDir(),
+			Integration: &HostInstallation{Reference: id(opaqueid.IntegrationSetupPrefix)}}
 	}
 	return job, identity, key
 }
@@ -49,8 +47,8 @@ func kindFixture(t *testing.T, kind Kind) (Job, authorityv1.PublisherEnrollmentR
 func installKind(t *testing.T, registry *Registry, kind Kind, job Job, identity authorityv1.PublisherEnrollmentResult, key publisherproof.PrivateKey) error {
 	t.Helper()
 	switch kind {
-	case KindDeployment:
-		_, err := registry.InstallDeployment(t.Context(), job, *job.DeploymentMember, key)
+	case KindIntegration:
+		_, err := registry.installHost(t.Context(), job)
 		return err
 	case KindConnector:
 		_, err := registry.InstallConnector(t.Context(), job)
@@ -135,7 +133,7 @@ func TestInstalledPublisherProviderRegions(t *testing.T) {
 		job.PreferredRegions = []string{"sjc"}
 		requireScopeFailure(t, validateJob(&job))
 	}
-	for _, kind := range []Kind{KindConnector, KindDeployment} {
+	for _, kind := range []Kind{KindConnector, KindIntegration} {
 		job, _, _ := kindFixture(t, kind)
 		job.PreferredRegions = []string{"fly:sjc"}
 		requireScopeFailure(t, validateJob(&job))
@@ -143,7 +141,7 @@ func TestInstalledPublisherProviderRegions(t *testing.T) {
 }
 
 func TestInstallationRejectsCrossKindMetadata(t *testing.T) {
-	for _, kind := range []Kind{KindService, KindConnector, KindDeployment} {
+	for _, kind := range []Kind{KindService, KindConnector, KindIntegration} {
 		name := string(kind)
 		t.Run(name, func(t *testing.T) {
 			registry := userRegistry(t)
@@ -152,11 +150,13 @@ func TestInstallationRejectsCrossKindMetadata(t *testing.T) {
 				"unknown kind": func(j *Job) { j.Kind = "unknown" },
 				"server trust": func(j *Job) { j.ServerCAPEM = []byte("not a certificate") },
 			}
-			if kind != KindDeployment {
-				mutations["deployment metadata"] = func(j *Job) { j.DeploymentMember = &controlv1.DeploymentPublisherIdentity{} }
+			if kind != KindIntegration {
+				mutations["installation"] = func(j *Job) { j.Integration = &HostInstallation{} }
 			}
 			if kind != KindConnector {
 				mutations["visitor identity"] = func(j *Job) { j.IdentityID = "visitor" }
+			}
+			if kind == KindService {
 				mutations["visitor state"] = func(j *Job) { j.StateDir = t.TempDir() }
 			}
 			if kind != KindService {
@@ -167,7 +167,7 @@ func TestInstallationRejectsCrossKindMetadata(t *testing.T) {
 			if kind != KindService {
 				mutations["public readiness"] = func(j *Job) { j.ReadinessPath = "/health" }
 			}
-			if kind == KindDeployment {
+			if kind == KindIntegration {
 				mutations["service TLS"] = func(j *Job) { j.Endpoint = &controlv1.ServiceEndpoint{Hostname: "service.example", Port: 443} }
 				mutations["private trust"] = func(j *Job) { j.Trust = &targettrust.Snapshot{} }
 				mutations["private revision"] = func(j *Job) { j.TrustRevision = 1 }
@@ -176,25 +176,19 @@ func TestInstallationRejectsCrossKindMetadata(t *testing.T) {
 				mutations["missing trust revision"] = func(j *Job) { j.TrustRevision = 0 }
 				mutations["malformed target trust"] = func(j *Job) { j.Trust = &targettrust.Snapshot{Hostname: "target.example"} }
 			}
-			if kind == KindDeployment || kind == KindConnector {
+			if kind == KindIntegration || kind == KindConnector {
 				mutations["publisher grant"] = func(j *Job) { j.GrantID = identity.GrantId }
 				mutations["publisher capacity"] = func(j *Job) { j.StreamCapacity = 10 }
 			} else {
 				mutations["missing publisher"] = func(j *Job) { j.PublisherIdentityID = "" }
 				mutations["missing grant"] = func(j *Job) { j.GrantID = "" }
 			}
-			if kind == KindDeployment {
+			if kind == KindIntegration {
 				mutations["target"] = func(j *Job) { j.Target = "127.0.0.1:5432" }
-				mutations["deployment signer"] = func(j *Job) {
-					member := *j.DeploymentMember
-					member.PublisherIdentityId = "other-publisher"
-					j.DeploymentMember = &member
-				}
-				mutations["deployment key"] = func(j *Job) {
-					member := *j.DeploymentMember
-					member.KeyId = "invalid-key"
-					j.DeploymentMember = &member
-				}
+				mutations["missing installation"] = func(j *Job) { j.Integration = nil }
+				mutations["invalid installation"] = func(j *Job) { j.Integration = &HostInstallation{Reference: "invalid"} }
+				mutations["relative state"] = func(j *Job) { j.StateDir = "state" }
+				mutations["publisher identity"] = func(j *Job) { j.PublisherIdentityID = identity.ClientId }
 			}
 			if kind == KindConnector {
 				mutations["publisher identity"] = func(j *Job) { j.PublisherIdentityID = identity.ClientId }
@@ -226,7 +220,7 @@ func TestInstallationRejectsCrossKindMetadata(t *testing.T) {
 }
 
 func TestPublisherInstallCannotAcceptSupervisorOnlyKinds(t *testing.T) {
-	for _, kind := range []Kind{KindDeployment, KindConnector} {
+	for _, kind := range []Kind{KindIntegration, KindConnector} {
 		t.Run(string(kind), func(t *testing.T) {
 			registry := userRegistry(t)
 			job, identity, key := kindFixture(t, kind)

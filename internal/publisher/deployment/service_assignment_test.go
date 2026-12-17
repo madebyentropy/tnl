@@ -241,7 +241,7 @@ func (f *assignedHTTPControl) GetAssignedEnvironment(_ context.Context, token st
 	return f.env, nil
 }
 
-func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool, disposable bool) {
+func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool, omitEndpoint bool) {
 	t.Helper()
 	if !testutil.IsolatedPublishingTest(t) {
 		return
@@ -276,9 +276,10 @@ func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool, dispo
 	roots.AddCert(ca)
 	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",x509usefallbackroots=1")
 	x509.SetFallbackRoots(roots)
-	member := controlv1.DeploymentPublisherIdentity{TeamId: id(opaqueid.TeamPrefix), DeploymentId: id("dpl_"), DeploymentName: "production",
-		PublisherIdentityId: id(opaqueid.PublisherIdentityPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix)}
 	serviceID, runID, grantID := id(opaqueid.ServicePrefix), id(opaqueid.ServiceRunPrefix), id(opaqueid.PublisherGrantPrefix)
+	scope := controlv1.IntegrationPublisherAssignment{AssignmentId: id(opaqueid.IntegrationAssignmentPrefix), EnvironmentId: id("dpl_"), GrantId: grantID}
+	member := controlv1.IntegrationPublisherLease{TeamId: id(opaqueid.TeamPrefix), DisplayId: "p-abcdefghijkl",
+		PublisherIdentityId: id(opaqueid.PublisherIdentityPrefix), KeyId: id(opaqueid.PublisherIdentityKeyPrefix), Assignments: []controlv1.IntegrationPublisherAssignment{scope}}
 	const hostname = "web.production.example.test"
 	traffic := &controlv1.TrafficSelection{Connections: new(7), TotalDownloadBytes: new(int64(4096))}
 	control := &assignmentServiceControl{ca: ca, caKey: caKey, traffic: traffic, installed: make(chan struct{}), anonymous: !restricted, browserLogin: browserLogin,
@@ -421,40 +422,26 @@ func testHTTPAssignment(t *testing.T, restricted bool, browserLogin *bool, dispo
 			}
 		}
 	}
-	var serve func(context.Context) error
-	if disposable {
-		records, err := clientstate.OpenCertificateRecords(filepath.Join(t.TempDir(), "certificates"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		scope := controlv1.IntegrationPublisherAssignment{AssignmentId: id(opaqueid.IntegrationAssignmentPrefix), EnvironmentId: member.DeploymentId, GrantId: grantID}
+	records, err := clientstate.OpenCertificateRecords(filepath.Join(t.TempDir(), "certificates"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omitEndpoint {
 		// control projects out public endpoint fields. the worker reads
 		// current endpoint facts from the saved service.
 		assignment.Configuration.Public = nil
-		assigned := &assignedHTTPControl{assignmentServiceControl: control,
-			lease:      controlv1.IntegrationPublisherLease{TeamId: member.TeamId, PublisherIdentityId: member.PublisherIdentityId, KeyId: member.KeyId, DisplayId: "p-abcdefghijkl", Assignments: []controlv1.IntegrationPublisherAssignment{scope}},
-			env:        controlv1.AssignedEnvironment{Project: "test", Name: member.DeploymentName, Revision: 1, AssignmentId: scope.AssignmentId, EnvironmentId: scope.EnvironmentId, Services: []controlv1.DeploymentPublisherServiceAssignment{assignment}},
-			registered: func(k publisherproof.PublicKey) { proofMu.Lock(); public = k; proofMu.Unlock() },
-		}
-		serve = (publisherdeployment.IntegrationRuntime{IntegrationProcess: publisherdeployment.IntegrationProcess{Control: assigned, Authority: authority, Reference: id(opaqueid.IntegrationSetupPrefix), Certificates: records,
-			Evidence: func(_ context.Context, origin string, r controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
-				return integrationproof.HostPublisher(origin, r, key, at)
-			},
-			Observe: func(s publisherdeployment.IntegrationStatus) { observe(s.Current && s.Ready == 1) },
-		}}).Serve
-	} else {
-		database, err := clientstate.OpenWithOptions(t.Context(), filepath.Join(t.TempDir(), "state"), clientstate.OpenOptions{Protection: clientstate.ProtectionFile})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer database.Close()
-		profile, err := database.Server(t.Context(), server.URL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		publication := publisherdeployment.AssignmentPublisher{Member: member, Private: key, State: profile, Control: publisheridentity.NativeControl{Services: control}, Authority: authority, ServerDiscovery: control}
-		serve = func(ctx context.Context) error { return publication.Publish(ctx, assignment, observe, nil) }
 	}
+	assigned := &assignedHTTPControl{assignmentServiceControl: control,
+		lease:      member,
+		env:        controlv1.AssignedEnvironment{Project: "test", Name: "production", Revision: 1, AssignmentId: scope.AssignmentId, EnvironmentId: scope.EnvironmentId, Services: []controlv1.DeploymentPublisherServiceAssignment{assignment}},
+		registered: func(k publisherproof.PublicKey) { proofMu.Lock(); public = k; proofMu.Unlock() },
+	}
+	serve := (publisherdeployment.IntegrationRuntime{IntegrationProcess: publisherdeployment.IntegrationProcess{Control: assigned, Authority: authority, Reference: id(opaqueid.IntegrationSetupPrefix), Certificates: records,
+		Evidence: func(_ context.Context, origin string, r controlv1.IntegrationPublisherRequest, at time.Time) (controlv1.IntegrationEvidence, error) {
+			return integrationproof.HostPublisher(origin, r, key, at)
+		},
+		Observe: func(s publisherdeployment.IntegrationStatus) { observe(s.Current && s.Ready == 1) },
+	}}).Serve
 	go func() {
 		defer close(done)
 		publicationErr = serve(ctx)

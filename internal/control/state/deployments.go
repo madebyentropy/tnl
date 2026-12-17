@@ -21,6 +21,45 @@ var (
 	ErrDeploymentStale    = errors.New("deployment changed")
 )
 
+func (d *Database) removeDeploymentPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, deployment string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE control.integration_assignments SET revoked_at=$2
+		WHERE environment_id=$1 AND revoked_at IS NULL`, deployment, now); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT allocation.service_id FROM control.publisher_namespace_allocations allocation JOIN control.services service ON service.id=allocation.service_id WHERE allocation.deployment_id=$1 AND service.deleted_at IS NULL ORDER BY allocation.service_id`, deployment)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		service, err := q.LockService(ctx, id)
+		if err != nil {
+			return err
+		}
+		if err = d.retireProjectResource(ctx, tx, q, controlstatedb.ControlAppliedProjectService{ServiceID: text(id), TeamID: service.TeamID.String}, now); err != nil {
+			return err
+		}
+	}
+	if err := retireServiceNamespace(ctx, tx, deployment, now); err != nil {
+		return err
+	}
+	// invalidate historical keys and grants along with their saved deployment.
+	if _, err := tx.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=COALESCE(revoked_at,$2) WHERE publisher_identity_id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=COALESCE(revoked_at,$2) WHERE id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE control.deployment_publisher_enrollments SET revoked_at=COALESCE(revoked_at,$2) WHERE deployment_id=$1`, deployment, now); err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE control.deployments SET deleted_at=$2 WHERE id=$1`, deployment, now)
+	return err
+}
+
 // local desired input and deleted history do not consume saved deployment slots.
 
 type DeploymentService struct {

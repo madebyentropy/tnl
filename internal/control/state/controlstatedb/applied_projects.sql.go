@@ -264,67 +264,6 @@ func (q *Queries) ListDeploymentPublisherServices(ctx context.Context, deploymen
 	return items, nil
 }
 
-const listDeploymentPublisherStatus = `-- name: ListDeploymentPublisherStatus :many
-SELECT g.id AS deployment_id, g.name AS deployment_name, m.publisher_identity_id, m.key_id,
-    m.observed_revision, g.revision AS current_revision, m.acknowledged_at,
-    (m.healthy AND m.lease_expires_at>$1 AND m.observed_revision=g.revision)::boolean AS healthy,
-    m.lease_expires_at
-FROM control.deployments g
-JOIN control.deployment_publisher_members m ON m.deployment_id=g.id
-JOIN control.publisher_identities i ON i.id=m.publisher_identity_id
-WHERE g.team_id=$2 AND g.project_key=$3
-    AND g.deleted_at IS NULL AND i.revoked_at IS NULL
-ORDER BY g.name,m.publisher_identity_id
-`
-
-type ListDeploymentPublisherStatusParams struct {
-	Now        pgtype.Timestamptz
-	TeamID     string
-	ProjectKey string
-}
-
-type ListDeploymentPublisherStatusRow struct {
-	DeploymentID        string
-	DeploymentName      string
-	PublisherIdentityID string
-	KeyID               string
-	ObservedRevision    int64
-	CurrentRevision     int64
-	AcknowledgedAt      pgtype.Timestamptz
-	Healthy             bool
-	LeaseExpiresAt      pgtype.Timestamptz
-}
-
-func (q *Queries) ListDeploymentPublisherStatus(ctx context.Context, arg ListDeploymentPublisherStatusParams) ([]ListDeploymentPublisherStatusRow, error) {
-	rows, err := q.db.Query(ctx, listDeploymentPublisherStatus, arg.Now, arg.TeamID, arg.ProjectKey)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListDeploymentPublisherStatusRow
-	for rows.Next() {
-		var i ListDeploymentPublisherStatusRow
-		if err := rows.Scan(
-			&i.DeploymentID,
-			&i.DeploymentName,
-			&i.PublisherIdentityID,
-			&i.KeyID,
-			&i.ObservedRevision,
-			&i.CurrentRevision,
-			&i.AcknowledgedAt,
-			&i.Healthy,
-			&i.LeaseExpiresAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listDeploymentServiceConfigurations = `-- name: ListDeploymentServiceConfigurations :many
 SELECT binding.service_id,binding.service,deployment.ownership, deployment.id, deployment.team_id, deployment.project_key, deployment.name, deployment.description, deployment.domain_id, deployment.namespace, deployment.revision, deployment.configuration_hash, deployment.configuration_ciphertext, deployment.storage_key_id, deployment.create_principal_id, deployment.create_idempotency_key, deployment.create_request_digest, deployment.deleted_at
 FROM control.applied_project_services binding

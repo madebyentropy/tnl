@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"runtime"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -147,10 +146,7 @@ func runServiceStart(ctx context.Context, flags serviceJobCommand, output io.Wri
 	if err != nil {
 		return err
 	}
-	status, err := readInstalledJobStatus(ctx, registry, current, flags.System)
-	if err != nil {
-		return err
-	}
+	status := installedJobStatus(current, flags.System)
 	name := status.Name
 	if name == "" {
 		name = status.JobID
@@ -206,13 +202,6 @@ func runServiceServeWithUserJobs(ctx context.Context, flags serviceServeCommand,
 	engine := installedjobs.Engine{Registry: registry, UserJobs: runners, Telemetry: flags.telemetry}
 	if options.User {
 		engine.Connect = runInstalledConnector
-		engine.Deployment = func(ctx context.Context, job installedjobs.Job, telemetry *clienttelemetry.Collector, observe func(int64, bool) error, deadline func() time.Time, shutdown context.Context) error {
-			_, private, profile, err := registry.DeploymentIdentity(ctx, job)
-			if err != nil {
-				return err
-			}
-			return serveDeploymentPublisherWithDiscovery(ctx, job, profile, private, telemetry, observe, nil, deadline, shutdown, nil)
-		}
 	}
 	return engine.Serve(ctx)
 }

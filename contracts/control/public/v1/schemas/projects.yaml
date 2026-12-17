@@ -880,7 +880,6 @@ schemas:
       - configuration_hash
       - configuration
       - services
-      - members
     properties:
       compute:
         type: string
@@ -936,11 +935,6 @@ schemas:
         items:
           $ref: "../openapi.yaml#/components/schemas/AppliedProjectService"
         description: The services included in this request or response.
-      members:
-        type: array
-        items:
-          $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherStatus"
-        description: Publisher members associated with the applied configuration.
       deployments:
         type: array
         items:

@@ -138,7 +138,6 @@ type AppliedProjectConfiguration struct {
 	ConfigurationHash   string                           `json:"configuration_hash"`
 	Configuration       ProjectConfiguration             `json:"configuration"`
 	Services            []AppliedProjectService          `json:"services"`
-	Members             []DeploymentPublisherStatus      `json:"members"`
 	Deployments         []AppliedDeployment              `json:"deployments"`
 	Deployment          string                           `json:"deployment"`
 	ServiceDeclarations map[string]string                `json:"service_declarations"`
@@ -799,7 +798,7 @@ func (d *Database) GetProjectConfiguration(ctx context.Context, team, key, actor
 }
 
 func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row controlstatedb.ControlAppliedProject, selection string, c ProjectConfiguration) (AppliedProjectConfiguration, error) {
-	result := AppliedProjectConfiguration{Deployment: selection, TeamID: row.TeamID, ProjectKey: row.ProjectKey, SourceFingerprint: row.SourceFingerprint, Revision: row.Revision, ConfigurationHash: row.ConfigurationHash, Configuration: c, Services: []AppliedProjectService{}, Members: []DeploymentPublisherStatus{}, Deployments: []AppliedDeployment{}}
+	result := AppliedProjectConfiguration{Deployment: selection, TeamID: row.TeamID, ProjectKey: row.ProjectKey, SourceFingerprint: row.SourceFingerprint, Revision: row.Revision, ConfigurationHash: row.ConfigurationHash, Configuration: c, Services: []AppliedProjectService{}, Deployments: []AppliedDeployment{}}
 	result.RetiredAt = optionalTime(row.RetiredAt)
 	record, err := d.openAppliedProjectRecord(row)
 	if err != nil {
@@ -838,11 +837,6 @@ func (d *Database) appliedProjectStatus(ctx context.Context, tx pgx.Tx, row cont
 		}
 		result.Services = append(result.Services, v)
 	}
-	result.Members, err = listDeploymentPublisherStatus(ctx, tx, row.TeamID, row.ProjectKey)
-	if err != nil {
-		return result, err
-	}
-	result.Members = slices.DeleteFunc(result.Members, func(member DeploymentPublisherStatus) bool { return member.DeploymentName != selection })
 	for _, deployment := range deployments {
 		if deployment.Name != selection {
 			continue

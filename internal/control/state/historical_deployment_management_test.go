@@ -18,7 +18,23 @@ import (
 	"github.com/madebyentropy/tnl/internal/observability"
 )
 
+// these fixtures exercise databases populated by pre-integration writers.
+// current control binaries cannot create or manage deployment members.
 var ErrDeploymentPublisherNotFound = errors.New("deployment publisher not found")
+
+func (a deploymentAccess) publisherAllowed(ctx context.Context, q *controlstatedb.Queries, publisher string) error {
+	if a.grantID == "" {
+		return nil
+	}
+	allowed, err := q.DeploymentManagementPublisherAllowed(ctx, controlstatedb.DeploymentManagementPublisherAllowedParams{GrantID: a.grantID, PublisherID: publisher})
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return ErrDeploymentPublisherNotFound
+	}
+	return nil
+}
 
 type CreateDeploymentPublisherEnrollmentRequest struct {
 	DeploymentScope
@@ -42,10 +58,6 @@ type DeploymentPublisher struct {
 	DeploymentPublisherStatus
 	Services  map[string]string `json:"services"`
 	RevokedAt *time.Time        `json:"revoked_at,omitempty"`
-}
-
-func deploymentPublisherEnrollmentContext(id string) string {
-	return "deployment-publisher-enrollment/" + id
 }
 
 // enrollment captures exact saved bindings, not a rule that admits future names.

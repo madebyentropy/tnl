@@ -19,6 +19,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/security/publisherproof"
 )
 
+// only historical database fixtures can issue or redeem these leases.
 var ErrDeploymentPublisher = errors.New("deployment lease or enrollment is unavailable")
 
 const DeploymentPublisherLeaseLifetime = 2 * time.Minute
@@ -48,14 +49,6 @@ type DeploymentPublisherLease struct {
 type DeploymentPublisherVerification struct {
 	Member          DeploymentPublisherIdentity `json:"member"`
 	DeploymentNames []string                    `json:"deployment_names"`
-}
-type DeploymentPublisherServiceAssignment struct {
-	PreferredRegions []string                    `json:"preferred_regions,omitempty"`
-	Service          string                      `json:"service"`
-	ServiceID        string                      `json:"service_id"`
-	GrantID          string                      `json:"grant_id"`
-	TrustRevision    int64                       `json:"trust_revision,string"`
-	Configuration    ProjectServiceConfiguration `json:"configuration"`
 }
 type DeploymentPublisherAssignments struct {
 	Member                DeploymentPublisherIdentity            `json:"member"`
@@ -207,6 +200,24 @@ func (d *Database) RedeemScopedDeploymentPublisherEnrollment(ctx context.Context
 		return DeploymentPublisherIdentity{}, ErrDeploymentPublisher
 	}
 	return result, tx.Commit(ctx)
+}
+
+func publisherScopeForAppliedService(s controlstatedb.ControlAppliedProjectService, protocols publisherProtocols) resolvedPublisherScope {
+	return servicePublisherScope{teamID: s.TeamID, serviceID: s.ServiceID.String, protocols: protocols}
+}
+
+func insertDeploymentServiceGrant(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, publisher string, s controlstatedb.ControlAppliedProjectService, approvedProtocol, actor string, now time.Time) error {
+	protocols, err := normalizePublisherProtocols([]string{approvedProtocol})
+	if err != nil {
+		return err
+	}
+	scope := publisherScopeForAppliedService(s, protocols)
+	g, err := insertPublisherGrant(ctx, q, publisher, actor, scope, nil, now)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO control.deployment_publisher_service_grants(publisher_identity_id,team_id,project_key,service,grant_id,deployment_id) VALUES($1,$2,$3,$4,$5,$6)`, publisher, s.TeamID, s.ProjectKey, s.Service, g.ID, s.DeploymentID)
+	return err
 }
 
 // verification consumes a one-use proof but never rotates the active lease.
@@ -449,83 +460,4 @@ func (d *Database) AcknowledgeDeploymentPublisherConfiguration(ctx context.Conte
 		return ErrDeploymentPublisher
 	}
 	return tx.Commit(ctx)
-}
-
-func listDeploymentPublisherStatus(ctx context.Context, tx pgx.Tx, team, project string) ([]DeploymentPublisherStatus, error) {
-	now := time.Now().UTC()
-	rows, err := controlstatedb.New(tx).ListDeploymentPublisherStatus(ctx, controlstatedb.ListDeploymentPublisherStatusParams{TeamID: team, ProjectKey: project, Now: timestamptz(now)})
-	if err != nil {
-		return nil, err
-	}
-	result := []DeploymentPublisherStatus{}
-	for _, row := range rows {
-		s := DeploymentPublisherStatus{DeploymentPublisherIdentity: DeploymentPublisherIdentity{TeamID: team, ProjectKey: project, DeploymentID: row.DeploymentID, DeploymentName: row.DeploymentName, PublisherIdentityID: row.PublisherIdentityID, KeyID: row.KeyID}, ObservedRevision: row.ObservedRevision, CurrentRevision: row.CurrentRevision, Healthy: row.Healthy, SnapshotAt: now}
-		if row.LeaseExpiresAt.Valid {
-			s.LeaseExpiresAt = &row.LeaseExpiresAt.Time
-		}
-		if row.AcknowledgedAt.Valid {
-			s.AcknowledgedAt = &row.AcknowledgedAt.Time
-		}
-		result = append(result, s)
-	}
-	for i := range result {
-		result[i].Runtime, err = publisherRuntimeStatus(ctx, controlstatedb.New(tx), result[i].PublisherIdentityID, now)
-		if err != nil {
-			return nil, err
-		}
-		if result[i].Runtime != nil {
-			result[i].Healthy = result[i].Healthy && result[i].Runtime.Active
-		}
-	}
-	return result, nil
-}
-
-func (d *Database) removeDeploymentPublisher(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, deployment string, now time.Time) error {
-	if _, err := tx.Exec(ctx, `UPDATE control.integration_assignments SET revoked_at=$2
-		WHERE environment_id=$1 AND revoked_at IS NULL`, deployment, now); err != nil {
-		return err
-	}
-	rows, err := tx.Query(ctx, `SELECT allocation.service_id FROM control.publisher_namespace_allocations allocation JOIN control.services service ON service.id=allocation.service_id WHERE allocation.deployment_id=$1 AND service.deleted_at IS NULL ORDER BY allocation.service_id`, deployment)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	for _, id := range ids {
-		service, err := q.LockService(ctx, id)
-		if err != nil {
-			return err
-		}
-		if err = d.retireProjectResource(ctx, tx, q, controlstatedb.ControlAppliedProjectService{ServiceID: text(id), TeamID: service.TeamID.String}, now); err != nil {
-			return err
-		}
-	}
-	if err := retireServiceNamespace(ctx, tx, deployment, now); err != nil {
-		return err
-	}
-	// all its service assignments were reconciled first. revoking identities also
-	// invalidates any access tokens previously exchanged for exact-service grants.
-	if _, err := tx.Exec(ctx, `UPDATE control.publisher_grants SET revoked_at=COALESCE(revoked_at,$2) WHERE publisher_identity_id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE control.publisher_identities SET revoked_at=COALESCE(revoked_at,$2) WHERE id IN(SELECT publisher_identity_id FROM control.deployment_publisher_members WHERE deployment_id=$1)`, deployment, now); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE control.deployment_publisher_enrollments SET revoked_at=COALESCE(revoked_at,$2) WHERE deployment_id=$1`, deployment, now); err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE control.deployments SET deleted_at=$2 WHERE id=$1`, deployment, now)
-	return err
 }

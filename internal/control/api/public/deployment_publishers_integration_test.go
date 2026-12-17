@@ -26,6 +26,10 @@ func TestIntegrationDeploymentPublisherHTTPContracts(t *testing.T) {
 		{"GET", base + "/publishers/pub_1234567890123456789012"},
 		{"DELETE", base + "/publishers/pub_1234567890123456789012"},
 		{"POST", "/v1/publisher/deployments/enroll"},
+		{"POST", "/v1/publisher/deployments/verify"},
+		{"POST", "/v1/publisher/deployments/lease"},
+		{"GET", "/v1/publisher/deployments/assignments"},
+		{"POST", "/v1/publisher/deployments/configuration-acknowledgements"},
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), op.method, f.server.URL+op.path+"?team_id="+team,
 			strings.NewReader(`{"enrollment_key":"private-old-key"}`))

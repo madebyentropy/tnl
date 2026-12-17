@@ -128,7 +128,7 @@ func (d *Database) PublisherRuntime(ctx context.Context, r PublisherRuntimeReque
 	if k.RetiredAt.Valid || k.SigningAlgorithm != publisherproof.Algorithm {
 		return result, ErrPublisherIdentity
 	}
-	a, err := publisherproof.Verify(r.Assertion, i.ID, kid, publisherproof.RuntimeScope(r.ScopeID, r.Action, r.ProcessRunID, r.ExpectedEpoch, ""), r.Audience, k.PublicKey, clock.current())
+	a, err := publisherproof.Verify(r.Assertion, i.ID, kid, publisherproof.RuntimeScope(r.ScopeID, r.Action, r.ProcessRunID, r.ExpectedEpoch), r.Audience, k.PublicKey, clock.current())
 	if err != nil {
 		return result, ErrPublisherIdentity
 	}

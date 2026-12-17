@@ -502,7 +502,7 @@ func runSharedPublisherWorkflow(t *testing.T, publishers, parallel, controlCount
 						ProcessRunID: process, Action: action, ExpectedEpoch: epoch, Audience: "https://control.example/v1/publisher-runtime", Now: time.Now()}
 					var err error
 					r.Assertion, err = publisherproof.Sign(r.PublisherIdentityID, member.KeyID,
-						publisherproof.RuntimeScope(r.ScopeID, action, process, epoch, ""), r.Audience, keys[index], r.Now)
+						publisherproof.RuntimeScope(r.ScopeID, action, process, epoch), r.Audience, keys[index], r.Now)
 					if err != nil {
 						return PublisherRuntimeResponse{}, err
 					}

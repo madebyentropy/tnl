@@ -245,17 +245,3 @@ func reconcileProjectVisitorGrant(ctx context.Context, tx pgx.Tx, s controlstate
 	}
 	return id, nil
 }
-
-func insertDeploymentServiceGrant(ctx context.Context, tx pgx.Tx, q *controlstatedb.Queries, publisher string, s controlstatedb.ControlAppliedProjectService, approvedProtocol, actor string, now time.Time) error {
-	protocols, err := normalizePublisherProtocols([]string{approvedProtocol})
-	if err != nil {
-		return err
-	}
-	scope := publisherScopeForAppliedService(s, protocols)
-	g, err := insertPublisherGrant(ctx, q, publisher, actor, scope, nil, now)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `INSERT INTO control.deployment_publisher_service_grants(publisher_identity_id,team_id,project_key,service,grant_id,deployment_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(publisher_identity_id,team_id,project_key,service) DO UPDATE SET grant_id=EXCLUDED.grant_id`, publisher, s.TeamID, s.ProjectKey, s.Service, g.ID, s.DeploymentID)
-	return err
-}

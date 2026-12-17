@@ -91,18 +91,6 @@ UPDATE control.deployment_publisher_members
 SET observed_revision=sqlc.arg(revision), healthy=sqlc.arg(healthy), acknowledged_at=sqlc.arg(acknowledged_at)
 WHERE publisher_identity_id=sqlc.arg(publisher_identity_id);
 
--- name: ListDeploymentPublisherStatus :many
-SELECT g.id AS deployment_id, g.name AS deployment_name, m.publisher_identity_id, m.key_id,
-    m.observed_revision, g.revision AS current_revision, m.acknowledged_at,
-    (m.healthy AND m.lease_expires_at>sqlc.arg(now) AND m.observed_revision=g.revision)::boolean AS healthy,
-    m.lease_expires_at
-FROM control.deployments g
-JOIN control.deployment_publisher_members m ON m.deployment_id=g.id
-JOIN control.publisher_identities i ON i.id=m.publisher_identity_id
-WHERE g.team_id=sqlc.arg(team_id) AND g.project_key=sqlc.arg(project_key)
-    AND g.deleted_at IS NULL AND i.revoked_at IS NULL
-ORDER BY g.name,m.publisher_identity_id;
-
 -- name: GetLocalProjectService :one
 SELECT local.source_fingerprint, sqlc.embed(s)
 FROM control.local_project_services local

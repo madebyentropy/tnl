@@ -347,17 +347,3 @@ func (d *Database) commitDeploymentAccess(ctx context.Context, tx pgx.Tx, a depl
 	}
 	return tx.Commit(ctx)
 }
-
-func (a deploymentAccess) publisherAllowed(ctx context.Context, q *controlstatedb.Queries, publisher string) error {
-	if a.grantID == "" {
-		return nil
-	}
-	allowed, err := q.DeploymentManagementPublisherAllowed(ctx, controlstatedb.DeploymentManagementPublisherAllowedParams{GrantID: a.grantID, PublisherID: publisher})
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return ErrDeploymentPublisherNotFound
-	}
-	return nil
-}

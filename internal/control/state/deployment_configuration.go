@@ -13,7 +13,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 )
 
-// publisher assignments and acknowledgements use this deployment's saved facts,
+// publisher assignments use this deployment's saved facts,
 // not another deployment's targets or the project's apply revision.
 type deploymentConfiguration struct {
 	Namespace string                                 `json:"namespace"`
@@ -87,7 +87,7 @@ func saveBindingRevisions(ctx context.Context, tx pgx.Tx, id string, revision in
 func (d *Database) openDeploymentConfiguration(row controlstatedb.ControlDeployment) (deploymentConfiguration, error) {
 	var c deploymentConfiguration
 	if row.Revision < 1 || !row.StorageKeyID.Valid {
-		return c, ErrDeploymentPublisher
+		return c, fmt.Errorf("missing saved deployment configuration")
 	}
 	data, _, err := d.storageKey.Open(row.StorageKeyID.String, deploymentConfigurationContext(row.ID), row.ConfigurationCiphertext)
 	if err != nil {

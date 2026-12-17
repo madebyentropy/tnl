@@ -14,8 +14,8 @@ import (
 )
 
 // rename changes the desired selector, not the durable namespace or credentials.
-// historical names remain bound to this ID so a stale deployment cannot enroll
-// into an unrelated deployment merely because its old key was reused.
+// historical names remain bound to this ID so a stale selector cannot
+// refer to an unrelated environment.
 func (d *Database) RenameDeployment(ctx context.Context, team, project, old, name, actor string, expected int64, now time.Time) (result AppliedProjectConfiguration, retErr error) {
 	clock := newAuthorizationClock(now)
 	if !naming.ValidProjectKey(project) || !naming.ValidServiceName(old) && !opaqueid.Valid(old, "dpl_") || !naming.ValidServiceName(name) || name == "local" || old == "local" || expected < 1 || expected == 1<<63-1 {
@@ -43,7 +43,7 @@ func (d *Database) RenameDeployment(ctx context.Context, team, project, old, nam
 	}
 	deployment, err := q.LockDeployment(ctx, controlstatedb.LockDeploymentParams{TeamID: team, ProjectKey: project, Selector: old})
 	if err != nil {
-		return result, publisherLookupError(err, ErrDeploymentPublisher)
+		return result, err
 	}
 	id, current := deployment.ID, deployment.Name
 	record, err := d.openAppliedProjectRecord(row)

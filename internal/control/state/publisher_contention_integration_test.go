@@ -83,7 +83,7 @@ func TestIntegrationPublisherRuntimeWaitIsIdentityScoped(t *testing.T) {
 			ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", Now: now}
 		var err error
 		request.Assertion, err = publisherproof.Sign(member.ID, member.KeyID,
-			publisherproof.RuntimeScope(member.GrantID, request.Action, request.ProcessRunID, 0, ""), request.Audience, member.private, now)
+			publisherproof.RuntimeScope(member.GrantID, request.Action, request.ProcessRunID, 0), request.Audience, member.private, now)
 		if err != nil {
 			t.Fatal(err)
 		}

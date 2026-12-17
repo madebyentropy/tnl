@@ -316,12 +316,14 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(status.Members) != 2 || status.Members[0].ObservedRevision != 1 {
-		t.Fatal("member acknowledgement was not observed")
+	scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
+	members, err := d.ListDeploymentPublishers(t.Context(), scope, "production", "", 10)
+	if err != nil || len(members) != 2 || members[0].ObservedRevision != 1 || members[0].SnapshotAt.IsZero() || len(status.Publishers) != 0 {
+		t.Fatal("historical acknowledgements were lost or mistaken for current publishers", err)
 	}
-	stageStatus, err := d.GetProjectConfiguration(t.Context(), r.TeamID, r.ProjectKey, r.ActorID, "staging")
-	if err != nil || len(stageStatus.Members) != 1 {
-		t.Fatal("selected status lost or borrowed staging members", stageStatus, err)
+	stageMembers, err := d.ListDeploymentPublishers(t.Context(), scope, "staging", "", 10)
+	if err != nil || len(stageMembers) != 1 || stageMembers[0].PublisherIdentityID != stage.member.PublisherIdentityID {
+		t.Fatal("selected status lost or borrowed staging members", err)
 	}
 	if err = d.RevokeDeploymentPublisher(t.Context(), DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}, "staging", a.member.PublisherIdentityID, now); !errors.Is(err, ErrDeploymentPublisherNotFound) {
 		t.Fatal("member revocation crossed deployment scope", err)
@@ -404,7 +406,6 @@ func TestIntegrationAppliedProjectDeploymentAssignmentsRunsAndRevocation(t *test
 	if !enrolled || !revoked || !described {
 		t.Fatalf("missing deployment audit facts: enrolled=%t revoked=%t description=%t", enrolled, revoked, described)
 	}
-	scope := DeploymentScope{TeamID: r.TeamID, ProjectKey: r.ProjectKey, ActorID: r.ActorID}
 	productionDeployment, err := d.GetDeployment(t.Context(), scope, "production")
 	if err != nil {
 		t.Fatal(err)

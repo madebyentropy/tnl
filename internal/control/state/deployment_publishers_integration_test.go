@@ -112,7 +112,7 @@ func TestIntegrationDeploymentPublisherScopeRecoveryAndRevocation(t *testing.T) 
 		t.Fatal(err)
 	}
 	runtime := PublisherRuntimeRequest{PublisherIdentityID: a.member.PublisherIdentityID, ScopeID: a.member.DeploymentID, ProcessRunID: strings.Repeat("a", 32), Action: "start", Audience: "https://control.example/v1/publisher-runtime", SourceIP: "8.8.8.8", Now: now}
-	runtime.Assertion, err = publisherproof.Sign(a.member.PublisherIdentityID, a.member.KeyID, publisherproof.RuntimeScope(runtime.ScopeID, runtime.Action, runtime.ProcessRunID, 0, ""), runtime.Audience, a.private, now)
+	runtime.Assertion, err = publisherproof.Sign(a.member.PublisherIdentityID, a.member.KeyID, publisherproof.RuntimeScope(runtime.ScopeID, runtime.Action, runtime.ProcessRunID, 0), runtime.Audience, a.private, now)
 	if err != nil {
 		t.Fatal(err)
 	}

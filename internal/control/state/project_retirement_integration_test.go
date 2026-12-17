@@ -89,7 +89,7 @@ func TestIntegrationProjectRetirement(t *testing.T) {
 		t.Fatal("retirement accepted stale revision", err)
 	}
 	retired, err := d.RetireProject(ctx, r.TeamID, r.ProjectKey, r.ActorID, applied.Revision, now.Add(time.Second))
-	if err != nil || retired.RetiredAt == nil || retired.Revision != applied.Revision+1 || len(retired.Services) != 0 || len(retired.Deployments) != 0 || len(retired.Members) != 0 {
+	if err != nil || retired.RetiredAt == nil || retired.Revision != applied.Revision+1 || len(retired.Services) != 0 || len(retired.Deployments) != 0 || len(retired.Publishers) != 0 {
 		t.Fatal("retired project", retired, err)
 	}
 	page, err := d.ListProjects(ctx, r.TeamID, r.ActorID, "")

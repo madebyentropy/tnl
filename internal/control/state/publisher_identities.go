@@ -59,12 +59,6 @@ func (s namespacePublisherScope) teamOwnedDefault() bool {
 	return s.namespaceScope == NamespaceScopeShared
 }
 
-// applied services have already been authorized under the project/team guard.
-// their saved target, rather than a caller's submitted scope, determines grants.
-func publisherScopeForAppliedService(s controlstatedb.ControlAppliedProjectService, protocols publisherProtocols) resolvedPublisherScope {
-	return servicePublisherScope{teamID: s.TeamID, serviceID: s.ServiceID.String, protocols: protocols}
-}
-
 type PublisherIdentity struct {
 	ID, KeyID, GrantID, CreatorID, Kind, GuestID string
 	Ownership, OwnerMembershipID                 string

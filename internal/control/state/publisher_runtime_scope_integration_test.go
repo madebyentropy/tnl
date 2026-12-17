@@ -47,7 +47,7 @@ func TestIntegrationPublisherRuntimeResourceAvailability(t *testing.T) {
 				t.Fatal(err)
 			}
 			request := func(action string, epoch int64) PublisherRuntimeRequest {
-				proof, err := publisherproof.Sign(p.ID, p.KeyID, publisherproof.RuntimeScope(p.GrantID, action, strings.Repeat("a", 32), epoch, ""), "https://control.example/v1/publisher-runtime", key, now)
+				proof, err := publisherproof.Sign(p.ID, p.KeyID, publisherproof.RuntimeScope(p.GrantID, action, strings.Repeat("a", 32), epoch), "https://control.example/v1/publisher-runtime", key, now)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -98,7 +98,7 @@ func TestIntegrationPublisherRuntimeDeploymentUsesEnrolledKey(t *testing.T) {
 	}
 	m := host.register(t, d, r, false)
 	request := func(action, run, kid string, epoch int64, key publisherproof.PrivateKey) PublisherRuntimeRequest {
-		proof, err := publisherproof.Sign(m.ID, kid, publisherproof.RuntimeScope(m.GrantID, action, run, epoch, ""), "https://control.example/v1/publisher-runtime", key, now)
+		proof, err := publisherproof.Sign(m.ID, kid, publisherproof.RuntimeScope(m.GrantID, action, run, epoch), "https://control.example/v1/publisher-runtime", key, now)
 		if err != nil {
 			t.Fatal(err)
 		}

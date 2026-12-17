@@ -97,7 +97,7 @@ func TestIntegrationCLIInstalledHostsCrossTeamIsolation(t *testing.T) {
 		}}}}})
 		host := f.pairTeamHost(t, person, via, team, state)
 		applied = append(applied, pushWorkflowEnvironment(t, configuration, person, "production"))
-		job, err := registry.InstallHost(t.Context(), host, deployment.HostCertificates{})
+		job, err := registry.InstallHost(t.Context(), host, deployment.HostCertificates{}, false)
 		if err != nil {
 			t.Fatal(err)
 		}

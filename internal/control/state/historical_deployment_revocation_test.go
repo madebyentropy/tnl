@@ -7,7 +7,7 @@ import (
 	"github.com/madebyentropy/tnl/internal/control/state/controlstatedb"
 )
 
-// target publication parents precede both publisher fences. globally order the
+// historical publication parents precede both publisher fences. globally order the
 // identities: two management publishers can revoke each other. the target gets
 // exclusive authority; its manager is checked under shared authority and never
 // needs a later lock on an independent publication parent.

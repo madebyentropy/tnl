@@ -56,11 +56,11 @@ func (c *Runtime) PublisherRuntime(ctx context.Context, request controlv1.Publis
 	}
 	public, key := append(publisherproof.PublicKey(nil), enrolled.public...), enrolled.result.KeyId
 	f.mu.Unlock()
-	if request.Deployment != nil || request.ProcessRunId == "" {
+	if request.ProcessRunId == "" {
 		return controlv1.PublisherRuntimeResponse{}, publisherproof.ErrProof
 	}
 	proof, err := publisherproof.Verify(request.Assertion, request.PublisherIdentityId, key,
-		publisherproof.RuntimeScope(request.ScopeId, string(request.Action), request.ProcessRunId, request.ExpectedEpoch, ""),
+		publisherproof.RuntimeScope(request.ScopeId, string(request.Action), request.ProcessRunId, request.ExpectedEpoch),
 		f.URL+"/v1/publisher/runtimes/"+request.PublisherIdentityId+"/"+string(request.Action), public, time.Now())
 	if err != nil {
 		return controlv1.PublisherRuntimeResponse{}, err

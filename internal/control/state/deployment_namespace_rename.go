@@ -80,7 +80,7 @@ func (d *Database) RenameDeploymentNamespace(ctx context.Context, r RenameDeploy
 	}
 	deployment, err := q.LockDeployment(ctx, controlstatedb.LockDeploymentParams{TeamID: r.TeamID, ProjectKey: r.ProjectKey, Selector: r.Deployment})
 	if err != nil {
-		return result, publisherLookupError(err, ErrDeploymentPublisher)
+		return result, err
 	}
 	id, name, namespace := deployment.ID, deployment.Name, deployment.Namespace
 	record, err := d.openAppliedProjectRecord(row)

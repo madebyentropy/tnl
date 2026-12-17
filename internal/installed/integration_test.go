@@ -84,7 +84,7 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := registry.InstallHost(ctx, host, deployment.HostCertificates{})
+	job, err := registry.InstallHost(ctx, host, deployment.HostCertificates{}, true)
 	if err != nil || job.Integration.Reference != ref || job.PublisherIdentityID != "" || job.GrantID != "" {
 		t.Fatal("install host", err)
 	}
@@ -97,8 +97,8 @@ func TestHostJobRestoresOnlyPairedInstallation(t *testing.T) {
 	}
 	defer registry.Close()
 	job, err = registry.ResolveJob(ctx, job.ID)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !job.TelemetryDisabled {
+		t.Fatal("restored job lost installer telemetry choice", err)
 	}
 	for i := range 2 {
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)

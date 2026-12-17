@@ -48,9 +48,9 @@ paths:
       security:
         - bearerAuth: []
       description: |-
-        Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and publisher grants. Old keys remain reserved for this deployment.
+        Change the deployment's configuration key while keeping its ID, DNS namespace, services, ports, and integration assignment. Old keys remain reserved for this deployment.
 
-        Update project configuration before the next apply. Repeating a completed rename is safe.
+        Update project configuration before the next push. Repeating a completed rename is safe.
       parameters:
         - name: project_key
           in: path
@@ -77,99 +77,5 @@ paths:
             application/json:
               schema:
                 $ref: "../openapi.yaml#/components/schemas/AppliedProjectConfiguration"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/deployments/verify:
-    post:
-      operationId: verifyDeploymentIdentity
-      tags:
-        - deployment-runtime
-      summary: Verify a publisher's deployment membership
-      security: []
-      description: Send a one-use signed assertion whose audience is this endpoint's full control URL. Return the publisher's current and historical deployment selectors without acquiring or replacing its lease.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest"
-      responses:
-        "200":
-          description: Verified membership without a lease or service targets
-          content:
-            application/json:
-              schema:
-                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherVerification"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/deployments/lease:
-    post:
-      operationId: acquireDeploymentPublisherLease
-      tags:
-        - deployment-runtime
-      summary: Get a deployment publisher lease
-      security: []
-      description: Exchange a one-use signed assertion for a `dpl_lease_` credential. Set the assertion's audience to this endpoint's full control URL and its grant claim to the deployment ID.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLeaseRequest"
-      responses:
-        "200":
-          description: Current deployment lease
-          content:
-            application/json:
-              schema:
-                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherLease"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/deployments/assignments:
-    get:
-      operationId: getDeploymentPublisherAssignments
-      tags:
-        - deployment-runtime
-      summary: Get a publisher's assigned services
-      description: |-
-        Use the replica's current `dpl_lease_` credential to read assigned services and publishing grants. By default, return socket targets. Set `app_owned=true` to return only app-owned services.
-
-        A `pta_` publisher token cannot read these assignments.
-      security:
-        - deploymentPublisherLeaseAuth: []
-      parameters:
-        - name: app_owned
-          in: query
-          schema:
-            type: boolean
-            default: false
-          description: Set to true to return app-owned service bindings instead of socket targets.
-      responses:
-        "200":
-          description: Exact assigned services and native publisher grants for this replica
-          content:
-            application/json:
-              schema:
-                $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAssignments"
-        default:
-          $ref: "../openapi.yaml#/components/responses/Problem"
-  /v1/publisher/deployments/configuration-acknowledgements:
-    post:
-      operationId: acknowledgeDeploymentPublisherConfiguration
-      tags:
-        - deployment-runtime
-      summary: Confirm publisher configuration
-      description: Use the replica's current `dpl_lease_` credential to report the installed configuration revision, hash, and health. Stale or mismatched configuration is rejected. A `pta_` publisher token cannot acknowledge it.
-      security:
-        - deploymentPublisherLeaseAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "../openapi.yaml#/components/schemas/DeploymentPublisherAcknowledgement"
-      responses:
-        "204":
-          description: Exact current configuration revision acknowledged
         default:
           $ref: "../openapi.yaml#/components/responses/Problem"

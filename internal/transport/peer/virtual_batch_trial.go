@@ -22,7 +22,6 @@ func (t *SessionTransport) endpointPacketIO() bool {
 func (t *SessionTransport) configureVirtualBatch() {
 	if testing.Testing() && *virtualBatchTrial {
 		t.transport.WritePacketBatch = t.packets.writeVirtualBatch
-		t.configurePacketWriter()
 	}
 }
 

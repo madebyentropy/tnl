@@ -235,7 +235,7 @@ var deliveryDatagrams = sync.Pool{New: func() any { return new(deliveryDatagram)
 
 func (d *deliveryDatagram) release() {
 	if d != nil {
-		d.discarded()
+		d.submission.discarded()
 		if d.forwarded.Buffer != nil {
 			d.forwarded.Buffer.Release()
 			d.forwarded = muxsession.OwnedDatagram{}

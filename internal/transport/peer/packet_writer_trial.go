@@ -15,7 +15,7 @@ import (
 var writerReadyTrial = flag.Bool("tnl-quic-writer-ready", false, "check endpoint queue space before packing ordinary QUIC batches in test binaries")
 
 func (t *SessionTransport) configurePacketWriter() {
-	if !*writerReadyTrial && !muxsession.SubmissionTrial() {
+	if t.transport.WritePacketBatch == nil || !*writerReadyTrial && !muxsession.SubmissionTrial() {
 		return
 	}
 	e := t.packets
@@ -150,9 +150,9 @@ func (d *deliveryDatagram) submitted() {
 	}
 }
 
-func (d *deliveryDatagram) discarded() {
-	if d.submission.receipt != nil {
-		d.submission.receipt.Finish(0)
-		d.submission = frameSubmission{}
+func (s *frameSubmission) discarded() {
+	if s.receipt != nil {
+		s.receipt.Finish(0)
+		*s = frameSubmission{}
 	}
 }

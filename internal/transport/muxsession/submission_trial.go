@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	yamux "github.com/libp2p/go-yamux/v5"
 	quic "github.com/quic-go/quic-go"
 )
 
@@ -55,11 +56,11 @@ type streamSubmissions struct {
 	pending  []RecordSubmission
 }
 
-func (s *yamuxStream) writeStream(p []byte) (int, error) {
+func (s *streamSubmissions) writeStream(owner *yamuxSession, stream *yamux.Stream, p []byte) (int, error) {
 	if !SubmissionTrial() || len(p) == 0 {
-		return s.Stream.Write(p)
+		return stream.Write(p)
 	}
-	return s.writes.write(&s.owner.owned.submissions, s.StreamID(), p, nil, s.Stream.Write)
+	return s.write(&owner.owned.submissions, stream.StreamID(), p, nil, stream.Write)
 }
 
 func (s *yamuxStream) WriteRecords(p []byte, records []RecordSubmission) (int, error) {

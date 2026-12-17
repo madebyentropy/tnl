@@ -324,7 +324,7 @@ func (s *yamuxStream) Read(p []byte) (int, error) {
 }
 
 func (s *yamuxStream) Write(p []byte) (int, error) {
-	n, err := s.writeStream(p)
+	n, err := s.writes.writeStream(s.owner, s.Stream, p)
 	return n, s.operationError(err)
 }
 

@@ -40,6 +40,7 @@ func NewSocketSessionTransport(packets *Endpoint, socket *Socket) *SessionTransp
 			t.useSocket(socket)
 		} else {
 			t.configureVirtualBatch()
+			t.configurePacketWriter()
 		}
 	}
 	return t
